@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Clapperboard, Download, Layers, Settings } from "lucide-react";
+import { Clapperboard, Download, Layers, Settings, Share } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -16,58 +16,108 @@ declare global {
   }
 }
 
+/** Detect if running in standalone (already installed) mode */
+function isStandalone(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.matchMedia("(display-mode: standalone)").matches) return true;
+  if ((window.navigator as unknown as Record<string, unknown>).standalone === true) return true;
+  return false;
+}
+
+/** Detect iOS Safari */
+function isIOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as unknown as Record<string, unknown>).MSStream;
+}
+
 export function StudioShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isLogin = pathname === "/login";
 
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
-  const [canInstall, setCanInstall] = useState(false);
+  const [showInstall, setShowInstall] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   useEffect(() => {
+    // Register service worker
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
 
-    const supportsNativeInstall =
-      typeof navigator !== "undefined" && typeof navigator.install === "function";
-    if (supportsNativeInstall) {
-      setCanInstall(true);
+    // Already installed — hide the button
+    if (isStandalone()) {
+      setShowInstall(false);
+      return;
     }
 
+    // Native install API (future Chrome spec)
+    if (typeof navigator.install === "function") {
+      setShowInstall(true);
+    }
+
+    // Standard PWA install prompt (Android Chrome, Edge, etc.)
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setCanInstall(true);
+      setShowInstall(true);
     };
-
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
-    return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+
+    // For iOS Safari, always show the install button with manual instructions
+    if (isIOS()) {
+      setShowInstall(true);
+    }
+
+    // Also show on any browser after a short delay so users can find it
+    const timer = setTimeout(() => {
+      if (!isStandalone()) setShowInstall(true);
+    }, 2000);
+
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      clearTimeout(timer);
+    };
   }, []);
 
-  const handleInstallClick = async () => {
+  const handleInstallClick = useCallback(async () => {
     if (installing) return;
     setInstalling(true);
     try {
+      // 1. Native install API
       if (typeof navigator.install === "function") {
         await navigator.install();
-        setCanInstall(false);
-      } else if (deferredPrompt) {
+        setShowInstall(false);
+        return;
+      }
+
+      // 2. Standard beforeinstallprompt (Android Chrome)
+      if (deferredPrompt) {
         const promptEvent = deferredPrompt;
         setDeferredPrompt(null);
         await promptEvent.prompt();
         const { outcome } = await promptEvent.userChoice;
         if (outcome === "accepted") {
-          setCanInstall(false);
+          setShowInstall(false);
         }
+        return;
       }
+
+      // 3. iOS Safari — show manual instructions
+      if (isIOS()) {
+        setShowIOSGuide(true);
+        return;
+      }
+
+      // 4. Fallback for other browsers — guide user to browser menu
+      setShowIOSGuide(true);
     } catch {
       // Aborted or unsupported
     } finally {
       setInstalling(false);
     }
-  };
+  }, [installing, deferredPrompt]);
 
   if (isLogin) {
     return <main className="mx-auto min-h-dvh max-w-md px-4 py-8">{children}</main>;
@@ -107,7 +157,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             </div>
           </Link>
 
-          {canInstall && (
+          {showInstall && (
             <button
               type="button"
               onClick={handleInstallClick}
@@ -115,11 +165,62 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#111111] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition active:scale-95"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Install App</span>
+              <span>{installing ? "Installing…" : "Install App"}</span>
             </button>
           )}
         </div>
       </header>
+
+      {/* iOS / fallback install guide overlay */}
+      {showIOSGuide && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-sm">
+          <div className="mx-4 mb-8 w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <h2 className="mb-3 text-base font-black text-[#111111]">
+              Install Viral ReelShort Studio
+            </h2>
+            {isIOS() ? (
+              <div className="space-y-3 text-sm font-semibold text-[#4B5563]">
+                <p>
+                  <span className="font-bold text-[#111]">1.</span> Tap the{" "}
+                  <Share className="inline h-4 w-4 -mt-0.5" aria-hidden="true" />{" "}
+                  <strong>Share</strong> button in Safari&apos;s toolbar.
+                </p>
+                <p>
+                  <span className="font-bold text-[#111]">2.</span> Scroll down and tap{" "}
+                  <strong>&quot;Add to Home Screen&quot;</strong>.
+                </p>
+                <p>
+                  <span className="font-bold text-[#111]">3.</span> Tap{" "}
+                  <strong>&quot;Add&quot;</strong> — the app icon will appear on your home screen.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3 text-sm font-semibold text-[#4B5563]">
+                <p>
+                  <span className="font-bold text-[#111]">1.</span> Tap the{" "}
+                  <strong>⋮ menu</strong> (three dots) in your browser.
+                </p>
+                <p>
+                  <span className="font-bold text-[#111]">2.</span> Tap{" "}
+                  <strong>&quot;Install app&quot;</strong> or{" "}
+                  <strong>&quot;Add to Home Screen&quot;</strong>.
+                </p>
+                <p>
+                  <span className="font-bold text-[#111]">3.</span> Confirm — the app will
+                  install and open like a native app.
+                </p>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowIOSGuide(false)}
+              className="mt-5 w-full rounded-full bg-[#111111] py-3 text-sm font-bold text-white"
+            >
+              Got It
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 px-4 pt-5 pb-6">{children}</main>
 

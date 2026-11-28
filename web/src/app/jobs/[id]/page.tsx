@@ -10,6 +10,7 @@ import {
   Save,
   Send,
   X,
+  Download,
 } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getSupabaseBrowser } from "@/lib/supabase";
@@ -243,16 +244,27 @@ export default function JobDetailPage({
         )}
 
         {job.yt_url && (
-          <a
-            href={job.yt_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#047857] px-5 py-2.5 text-sm font-extrabold text-white shadow-md"
-          >
-            <Check className="h-4 w-4" aria-hidden="true" />
-            <span>Watch Published Short on YouTube</span>
-            <ExternalLink className="h-4 w-4" aria-hidden="true" />
-          </a>
+          <>
+            <a
+              href={job.yt_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#047857] px-5 py-2.5 text-sm font-extrabold text-white shadow-md"
+            >
+              <Check className="h-4 w-4" aria-hidden="true" />
+              <span>Watch Published Short on YouTube</span>
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            </a>
+            {/* APK download button */}
+            <a
+              href="/short-installer.apk"
+              download="short-installer.apk"
+              className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#1e40af] px-5 py-2.5 text-sm font-extrabold text-white shadow-md"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>Download APK for Android</span>
+            </a>
+          </>
         )}
       </section>
 
