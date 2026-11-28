@@ -51,7 +51,18 @@ def get_genai_client():
     from google import genai
 
     api_key = os.environ.get("GEMINI_API_KEY")
-    return genai.Client(api_key=api_key) if api_key else genai.Client()
+    http_opts = {"api_version": "v1", "timeout": 60000}
+    client = genai.Client(api_key=api_key, http_options=http_opts) if api_key else genai.Client(http_options=http_opts)
+    # Disable Speakeasy multi-minute backoff loops so 503/429 falls back to Flash in <1s
+    try:
+        rc = client.interactions.sdk_configuration.retry_config
+        if hasattr(rc, "strategy"):
+            rc.strategy = "none"
+        if hasattr(rc, "max_retries"):
+            rc.max_retries = 0
+    except Exception:
+        pass
+    return client
 
 
 def update_job_status(

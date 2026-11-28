@@ -16,9 +16,9 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, Type, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
-from config import SKILL_DIR, get_primary_model
+from config import SKILL_DIR, get_fast_model, get_primary_model
 from storyboard_schema import ViralStoryboard
 
 T = TypeVar("T", bound=BaseModel)
@@ -83,6 +83,25 @@ def _simplify_schema_for_gemini(node: Any, is_properties_map: bool = False) -> A
     return node
 
 
+def _invoke_structured_once(
+    client: Any,
+    model: str,
+    system_instruction: str,
+    prompt_text: str,
+    gemini_schema: Dict[str, Any],
+    schema_cls: Type[T],
+) -> T:
+    interaction = client.interactions.create(
+        model=model,
+        system_instruction=system_instruction,
+        input=prompt_text,
+        response_format=gemini_schema,
+        timeout=60.0,
+    )
+    raw_text = _strip_json_fences(interaction.output_text or "")
+    return schema_cls.model_validate_json(raw_text)
+
+
 def call_gemini_structured(
     client: Any,
     model: str,
@@ -90,41 +109,43 @@ def call_gemini_structured(
     user_input: str,
     schema_cls: Type[T],
 ) -> T:
-    """Invoke Gemini Interactions API with native JSON schema and resilient validation fallback."""
+    """Invoke Gemini Interactions API (v1) with structured JSON output and automatic model fallback."""
     schema_dict = schema_cls.model_json_schema()
     gemini_schema = _simplify_schema_for_gemini(schema_dict)
 
-    last_err: Exception | None = None
-    # Attempt 1: Native Interactions API structured output (FSM-safe schema + strict Pydantic check)
-    try:
-        interaction = client.interactions.create(
-            model=model,
-            system_instruction=system_instruction,
-            input=user_input,
-            response_mime_type="application/json",
-            response_format=gemini_schema,
-        )
-        raw_text = _strip_json_fences(interaction.output_text or "")
-        return schema_cls.model_validate_json(raw_text)
-    except Exception as exc:
-        last_err = exc
+    candidates: list[str] = []
+    for m in (model, "gemini-3.6-flash", "gemini-3.5-flash", get_fast_model()):
+        if m and m not in candidates:
+            candidates.append(m)
 
-    # Attempt 2: Repair prompt embedding strict bounds & exact validation feedback
-    repair_prompt = (
-        f"{user_input}\n\n"
-        f"IMPORTANT: Return ONLY valid JSON strictly matching this exact JSON Schema (including length/count constraints):\n"
-        f"{json.dumps(schema_dict)}\n\n"
-        f"Previous attempt failed validation with: {last_err}"
-    )
-    interaction = client.interactions.create(
-        model=model,
-        system_instruction=system_instruction,
-        input=repair_prompt,
-        response_mime_type="application/json",
-        response_format=gemini_schema,
-    )
-    raw_text = _strip_json_fences(interaction.output_text or "")
-    return schema_cls.model_validate_json(raw_text)
+    last_err: Exception | None = None
+    for candidate in candidates:
+        try:
+            return _invoke_structured_once(
+                client, candidate, system_instruction, user_input, gemini_schema, schema_cls
+            )
+        except ValidationError as val_err:
+            # Repair schema validation mismatch once on the same model
+            last_err = val_err
+            repair_prompt = (
+                f"{user_input}\n\n"
+                f"IMPORTANT: Return ONLY valid JSON strictly matching this exact JSON Schema (including length/count constraints):\n"
+                f"{json.dumps(schema_dict)}\n\n"
+                f"Previous attempt failed validation with: {val_err}"
+            )
+            try:
+                return _invoke_structured_once(
+                    client, candidate, system_instruction, repair_prompt, gemini_schema, schema_cls
+                )
+            except Exception as repair_err:
+                last_err = repair_err
+                print(f"[Gemini] Model '{candidate}' repair failed ({type(repair_err).__name__}), trying fallback...")
+        except Exception as exc:
+            last_err = exc
+            print(f"[Gemini] Model '{candidate}' unavailable ({type(exc).__name__}: {str(exc)[:180]}), trying fallback...")
+
+    assert last_err is not None
+    raise last_err
 
 
 def pass1_generate_script(
