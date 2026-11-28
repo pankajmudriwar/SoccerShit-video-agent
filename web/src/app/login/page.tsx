@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Lock } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -25,15 +26,17 @@ export default function LoginPage() {
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
-        setError(data.error || "Invalid access PIN.");
+        setError(data.error || "Invalid studio passcode.");
         setSubmitting(false);
+        inputRef.current?.focus();
         return;
       }
       router.replace("/");
       router.refresh();
     } catch {
-      setError("Network error while verifying PIN.");
+      setError("Network error while verifying passcode.");
       setSubmitting(false);
+      inputRef.current?.focus();
     }
   };
 
@@ -45,7 +48,7 @@ export default function LoginPage() {
             <Lock className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-xl font-black tracking-tight text-[#111111]">
+            <h1 id="login-heading" className="text-xl font-black tracking-tight text-[#111111]">
               Studio Unlock
             </h1>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
@@ -54,41 +57,43 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5" aria-label="Studio PIN login">
+        <form onSubmit={handleSubmit} className="space-y-5" aria-labelledby="login-heading">
           <div>
             <label
               htmlFor="studio-pin"
               className="mb-1.5 block text-sm font-bold text-[#111111]"
             >
-              Access PIN <span aria-hidden="true">*</span>
+              Access Passcode <span aria-hidden="true">*</span>
             </label>
             <p id="pin-hint" className="mb-2 text-xs text-[#6B7280]">
-              Enter the studio passcode configured in <code>APP_ACCESS_PIN</code>.
+              Enter your alphanumeric PIN or passphrase configured in <code>APP_ACCESS_PIN</code>.
             </p>
             <div className="relative flex items-center gap-2">
               <input
+                ref={inputRef}
                 id="studio-pin"
                 name="pin"
                 type={showPin ? "text" : "password"}
-                inputMode="numeric"
                 autoComplete="current-password"
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
+                enterKeyHint="done"
                 required
+                aria-invalid={error ? "true" : undefined}
                 aria-describedby="pin-hint"
                 value={pin}
                 onChange={(e) => {
                   setPin(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="••••"
-                className="studio-input pr-12 font-mono tracking-widest"
+                placeholder="Enter studio passcode"
+                className="studio-input pr-12 font-mono"
               />
               <button
                 type="button"
                 aria-pressed={showPin}
-                aria-label={showPin ? "Hide PIN" : "Show PIN"}
+                aria-label={showPin ? "Hide passcode" : "Show passcode"}
                 onClick={() => setShowPin((v) => !v)}
                 className="absolute right-2 flex h-10 w-10 items-center justify-center rounded-xl text-[#6B7280] hover:bg-black/5 hover:text-[#111111]"
               >
