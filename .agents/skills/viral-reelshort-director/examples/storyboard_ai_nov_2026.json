@@ -1,0 +1,232 @@
+{
+  "title": "The Week AI Stopped Being a Chatbot",
+  "watermark_text": "SoccerShit",
+  "scenes": [
+    {
+      "archetype": "kinetic_hook",
+      "start_keyword": "AI is no longer",
+      "end_keyword": "November alone",
+      "eyebrow": "Frontier AI Thesis",
+      "headline": "Not Just A Chatbot.",
+      "prompt_header": "Ask AI anything...",
+      "prompt_text": "\"How do I automate my entire business?\"",
+      "shatter_keyword": "became",
+      "reveal_pill": "GLOBAL ECONOMY",
+      "reveal_sub_pill": "OCTOBER - NOVEMBER SHIFT"
+    },
+    {
+      "archetype": "pillar_highlight_grid",
+      "start_keyword": "Tech giants",
+      "end_keyword": "44 models",
+      "eyebrow": "2026 Model Explosion",
+      "headline": "12 Major Models In 6 Weeks.",
+      "pillars": [
+        {
+          "title": "Google Gemini",
+          "tag": "FRONTIER LAUNCH",
+          "accent": "indigo",
+          "cue_keyword": "12"
+        },
+        {
+          "title": "OpenAI o3 & GPT",
+          "tag": "AUTONOMOUS",
+          "accent": "green",
+          "cue_keyword": "frontier"
+        },
+        {
+          "title": "Anthropic Claude",
+          "tag": "CODE & AGENTS",
+          "accent": "orange",
+          "cue_keyword": "44"
+        }
+      ],
+      "closing_pill": "44 MODELS IN 2026",
+      "closing_keyword": "44"
+    },
+    {
+      "archetype": "live_ticker_chart",
+      "start_keyword": "real earthquake",
+      "end_keyword": "valuation",
+      "eyebrow": "Wall Street Earthquake",
+      "headline": "Anthropic Goes Public On Nasdaq.",
+      "ticker_badge": "NASDAQ : ANT",
+      "live_label": "TRADING LIVE",
+      "price_prefix": "$",
+      "price_start": 68.40,
+      "price_end": 83.00,
+      "price_decimals": 2,
+      "delta_start": 0.0,
+      "delta_end": 18.5,
+      "callout_label": "IPO VALUATION",
+      "callout_prefix": "$",
+      "callout_value": 1.5,
+      "callout_decimals": 1,
+      "callout_suffix": " TRILLION",
+      "callout_keyword": "eye-watering",
+      "closing_pill": "HISTORIC TECH IPO"
+    },
+    {
+      "archetype": "stacked_flip_cards",
+      "start_keyword": "Skeptics",
+      "end_keyword": "cloud providers",
+      "flip_from_badge": "VENTURE BUBBLE / FAD ✕",
+      "flip_to_badge": "✓ GLOBAL ASSET CLASS",
+      "flip_keyword": "Frontier",
+      "headline": "Permanent Infrastructure.",
+      "cards": [
+        {
+          "icon_kind": "power",
+          "title": "⚡ Power Grids",
+          "subtitle": "Foundational Energy Backbone",
+          "accent": "orange",
+          "cue_keyword": "power"
+        },
+        {
+          "icon_kind": "cloud",
+          "title": "☁️ Cloud Infrastructure",
+          "subtitle": "Global Computing Infrastructure",
+          "accent": "indigo",
+          "cue_keyword": "cloud"
+        },
+        {
+          "icon_kind": "ai",
+          "title": "🧠 Frontier AI Core",
+          "subtitle": "Permanent Economic Engine",
+          "accent": "dark",
+          "cue_keyword": "Frontier"
+        }
+      ],
+      "closing_pill": "NOT A BUBBLE"
+    },
+    {
+      "archetype": "icon_ratio_grid",
+      "start_keyword": "Inside OpenAI",
+      "end_keyword": "coding agents",
+      "subtitle_left": "INSIDE OPENAI RESEARCH LABS",
+      "stamp_text": "INTERNAL REPORT • NOV 2026",
+      "stamp_keyword": "confidential",
+      "card_title": "Human Team vs. Coding Agents",
+      "fade_count": 4,
+      "cascade_keyword": "surrender",
+      "footer_target_pct": -40,
+      "footer_label": "Headcount",
+      "priority_badge": "AI Coding Agents Priority",
+      "priority_keyword": "coding",
+      "quote_text": "Surrender 40% of humans before losing agents.",
+      "closing_pill": "AGENTS OVER HEADCOUNT"
+    },
+    {
+      "archetype": "macos_live_terminal",
+      "start_keyword": "Top power users",
+      "end_keyword": "API usage",
+      "eyebrow": "Power User Consumption",
+      "window_title": "agent_runner --autonomous",
+      "log_lines": [
+        "[04:12:01] swarm_orchestrator: 16 agents deployed",
+        "[04:12:02] token_burn: 480,000 tokens / sec",
+        "[04:12:03] auto-scaling compute: billing active",
+        "status: BURNING_API_CREDITS"
+      ],
+      "meter_label": "DAILY API SPEND",
+      "meter_prefix": "$",
+      "meter_start": 0,
+      "meter_end": 23000,
+      "meter_suffix": " / day",
+      "meter_keyword": "$23,000",
+      "meter_sublabel": "TOP 10% POWER USERS",
+      "closing_pill": "MASSIVE AGENT COMPUTE"
+    },
+    {
+      "archetype": "slop_reject_deck",
+      "start_keyword": "Yet, here is",
+      "end_keyword": "AI slop",
+      "warning_pill": "⚠️ REALITY CHECK : ZERO TASTE",
+      "headline": "AI Agents Produce Slop.",
+      "cards": [
+        {
+          "title": "PR #401: Unchecked LLM Loop",
+          "subtitle": "Hallucinated dependencies",
+          "badge_text": "FAILED CI",
+          "cue_keyword": "reality"
+        },
+        {
+          "title": "PR #402: Auto-Code Swarm",
+          "subtitle": "1,480 files changed • AI Slop",
+          "badge_text": "❌ Rejected: AI Slop",
+          "cue_keyword": "terrible"
+        },
+        {
+          "title": "PR #403: Infinite Recursion",
+          "subtitle": "Broken production state",
+          "badge_text": "❌ Rejected: AI Slop",
+          "cue_keyword": "unsupervised"
+        },
+        {
+          "title": "PR #404: Duplicate API Swarm",
+          "subtitle": "940 dead abstractions",
+          "badge_text": "❌ Rejected: AI Slop",
+          "cue_keyword": "endless"
+        }
+      ],
+      "subcaption": "Unsupervised agents produce endless loops of AI slop.",
+      "closing_pill": "TASTE MATTERS"
+    },
+    {
+      "archetype": "numbered_workflow_steps",
+      "start_keyword": "winning formula",
+      "end_keyword": "agent executes",
+      "eyebrow": "The Winning Formula",
+      "headline": "How The Top 1% Win With AI.",
+      "steps": [
+        {
+          "title": "✦ Generate Draft",
+          "subtitle": "Agent synthesizes code at light speed",
+          "accent": "dark",
+          "cue_keyword": "drafts"
+        },
+        {
+          "title": "✦ Human Review & Taste",
+          "subtitle": "Architect enforces taste, judgment & limits",
+          "accent": "orange",
+          "cue_keyword": "reviews"
+        },
+        {
+          "title": "✦ Autonomous Scale",
+          "subtitle": "Agent executes production rollout",
+          "accent": "green",
+          "cue_keyword": "architecture"
+        }
+      ],
+      "closing_pill": "DRAFT ➔ ARCHITECT ➔ SCALE"
+    },
+    {
+      "archetype": "pillar_highlight_grid",
+      "start_keyword": "Taste, judgment",
+      "end_keyword": "workforce",
+      "eyebrow": "Highest Paid Skills",
+      "headline": "Skills That Cannot Be Automated:",
+      "pillars": [
+        {
+          "title": "Taste",
+          "tag": "DIRECTION",
+          "accent": "orange",
+          "cue_keyword": "Taste"
+        },
+        {
+          "title": "Judgment",
+          "tag": "RISK & QUALITY",
+          "accent": "indigo",
+          "cue_keyword": "judgment"
+        },
+        {
+          "title": "Architecture",
+          "tag": "SYSTEM DESIGN",
+          "accent": "green",
+          "cue_keyword": "architecture"
+        }
+      ],
+      "closing_pill": "24/7 SUPER WORKFORCE",
+      "closing_keyword": "workforce"
+    }
+  ]
+}

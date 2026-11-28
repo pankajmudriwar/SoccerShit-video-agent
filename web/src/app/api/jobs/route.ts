@@ -1,0 +1,141 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import type { PublishMode, SourceType } from "@/lib/types";
+
+const ALLOWED_EXTS = new Set([".txt", ".md", ".pdf", ".docx"]);
+
+export async function GET() {
+  try {
+    const sb = getSupabaseAdmin();
+    const { data, error } = await sb
+      .from("video_jobs")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(40);
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ jobs: data || [] });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to fetch jobs" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const sb = getSupabaseAdmin();
+    const contentType = request.headers.get("content-type") || "";
+
+    let sourceType: SourceType = "text";
+    let rawText: string | null = null;
+    let sourceFilePath: string | null = null;
+    let instructions: string | null = null;
+    let watermarkText = "SoccerShit";
+    let publishMode: PublishMode = "review_before_upload";
+
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      const modeField = String(formData.get("source_type") || "text");
+      sourceType = modeField === "file" ? "file" : "text";
+      rawText = String(formData.get("raw_text") || "").trim() || null;
+      instructions = String(formData.get("instructions") || "").trim() || null;
+      watermarkText = String(formData.get("watermark_text") || "SoccerShit").trim() || "SoccerShit";
+
+      const pubRaw = String(formData.get("publish_mode") || "review_before_upload");
+      if (pubRaw === "auto_unlisted" || pubRaw === "auto_public") {
+        publishMode = pubRaw;
+      }
+
+      const fileEntry = formData.get("file");
+      if (fileEntry && fileEntry instanceof File && fileEntry.size > 0) {
+        const fileName = fileEntry.name || "source.txt";
+        const dotIdx = fileName.lastIndexOf(".");
+        const ext = dotIdx >= 0 ? fileName.slice(dotIdx).toLowerCase() : "";
+        if (!ALLOWED_EXTS.has(ext)) {
+          return NextResponse.json(
+            { error: "Unsupported file format. Please upload .txt, .md, .pdf, or .docx." },
+            { status: 400 }
+          );
+        }
+
+        sourceType = "file";
+        const safeBase = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const storagePath = `uploads/${Date.now()}_${crypto.randomUUID().slice(0, 8)}_${safeBase}`;
+        const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+
+        const { error: uploadErr } = await sb.storage
+          .from("job-inputs")
+          .upload(storagePath, bytes, {
+            contentType: fileEntry.type || "application/octet-stream",
+            upsert: false,
+          });
+
+        if (uploadErr) {
+          return NextResponse.json(
+            { error: `Storage upload failed: ${uploadErr.message}` },
+            { status: 500 }
+          );
+        }
+        sourceFilePath = storagePath;
+      }
+    } else {
+      const body = (await request.json()) as {
+        source_type?: SourceType;
+        raw_text?: string;
+        source_file_path?: string;
+        instructions?: string;
+        watermark_text?: string;
+        publish_mode?: PublishMode;
+      };
+      sourceType = body.source_type === "file" ? "file" : "text";
+      rawText = body.raw_text?.trim() || null;
+      sourceFilePath = body.source_file_path?.trim() || null;
+      instructions = body.instructions?.trim() || null;
+      watermarkText = body.watermark_text?.trim() || "SoccerShit";
+      if (body.publish_mode === "auto_unlisted" || body.publish_mode === "auto_public") {
+        publishMode = body.publish_mode;
+      }
+    }
+
+    if (sourceType === "text" && !rawText) {
+      return NextResponse.json({ error: "Please enter script notes or ideas." }, { status: 400 });
+    }
+    if (sourceType === "file" && !sourceFilePath) {
+      return NextResponse.json({ error: "Please attach a source file." }, { status: 400 });
+    }
+
+    const { data: job, error: insertErr } = await sb
+      .from("video_jobs")
+      .insert({
+        source_type: sourceType,
+        raw_text: rawText,
+        source_file_path: sourceFilePath,
+        instructions,
+        watermark_text: watermarkText,
+        publish_mode: publishMode,
+        status: "queued",
+        progress_percent: 2,
+        current_step_log: "Queued cleanly. Waiting for Cloud Worker trigger...",
+      })
+      .select("*")
+      .single();
+
+    if (insertErr || !job) {
+      return NextResponse.json(
+        { error: insertErr?.message || "Failed to insert video job." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ job }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to create job" },
+      { status: 500 }
+    );
+  }
+}

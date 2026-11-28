@@ -1,0 +1,246 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ViralReelShortStoryboard",
+  "description": "Strict JSON Schema for deterministic compilation of 9:16 matte-studio reels from 8 animation-rich scene archetypes.",
+  "type": "object",
+  "required": ["title", "scenes"],
+  "properties": {
+    "title": {
+      "type": "string",
+      "maxLength": 100
+    },
+    "watermark_text": {
+      "type": "string",
+      "default": "SoccerShit",
+      "maxLength": 32
+    },
+    "scenes": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 12,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/definitions/kinetic_hook" },
+          { "$ref": "#/definitions/live_ticker_chart" },
+          { "$ref": "#/definitions/stacked_flip_cards" },
+          { "$ref": "#/definitions/icon_ratio_grid" },
+          { "$ref": "#/definitions/macos_live_terminal" },
+          { "$ref": "#/definitions/slop_reject_deck" },
+          { "$ref": "#/definitions/numbered_workflow_steps" },
+          { "$ref": "#/definitions/pillar_highlight_grid" }
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "kinetic_hook": {
+      "type": "object",
+      "description": "0-4s or section hook: floating prompt card shattering into bold vector reveal + impact pill.",
+      "required": ["archetype", "start_keyword", "end_keyword", "eyebrow", "headline", "prompt_text", "reveal_pill"],
+      "properties": {
+        "archetype": { "const": "kinetic_hook" },
+        "start_keyword": { "type": "string" },
+        "end_keyword": { "type": "string" },
+        "eyebrow": { "type": "string", "maxLength": 40 },
+        "headline": { "type": "string", "maxLength": 64 },
+        "prompt_header": { "type": "string", "default": "Ask AI anything..." },
+        "prompt_text": { "type": "string", "maxLength": 90 },
+        "shatter_keyword": { "type": "string" },
+        "reveal_pill": { "type": "string", "maxLength": 34 },
+        "reveal_sub_pill": { "type": "string", "maxLength": 40 }
+      }
+    },
+    "live_ticker_chart": {
+      "type": "object",
+      "description": "Tilted 3D stock/metric card with animated SVG growth line, linked animated price + delta %, and pop-in valuation card.",
+      "required": ["archetype", "start_keyword", "end_keyword", "eyebrow", "headline", "ticker_badge", "price_start", "price_end", "delta_end", "callout_label", "callout_value", "closing_pill"],
+      "properties": {
+        "archetype": { "const": "live_ticker_chart" },
+        "start_keyword": { "type": "string" },
+        "end_keyword": { "type": "string" },
+        "eyebrow": { "type": "string", "maxLength": 40 },
+        "headline": { "type": "string", "maxLength": 64 },
+        "ticker_badge": { "type": "string", "maxLength": 24 },
+        "live_label": { "type": "string", "default": "TRADING LIVE" },
+        "price_prefix": { "type": "string", "default": "$" },
+        "price_start": { "type": "number" },
+        "price_end": { "type": "number" },
+        "price_decimals": { "type": "integer", "default": 2 },
+        "delta_start": { "type": "number", "default": 0.0 },
+        "delta_end": { "type": "number" },
+        "callout_label": { "type": "string", "maxLength": 36 },
+        "callout_prefix": { "type": "string", "default": "$" },
+        "callout_value": { "type": "number" },
+        "callout_decimals": { "type": "integer", "default": 1 },
+        "callout_suffix": { "type": "string", "default": " TRILLION" },
+        "callout_keyword": { "type": "string" },
+        "closing_pill": { "type": "string", "maxLength": 34 }
+      }
+    },
+    "stacked_flip_cards": {
+      "type": "object",
+      "description": "Top status flip pill (bad -> good) over 3 stacked category cards synced individually to speech keywords.",
+      "required": ["archetype", "start_keyword", "end_keyword", "flip_from_badge", "flip_to_badge", "headline", "cards", "closing_pill"],
+      "properties": {
+        "archetype": { "const": "stacked_flip_cards" },
+        "start_keyword": { "type": "string" },
+        "end_keyword": { "type": "string" },
+        "flip_from_badge": { "type": "string", "maxLength": 36 },
+        "flip_to_badge": { "type": "string", "maxLength": 36 },
+        "flip_keyword": { "type": "string" },
+        "headline": { "type": "string", "maxLength": 64 },
+        "cards": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["icon_kind", "title", "subtitle", "cue_keyword"],
+            "properties": {
+              "icon_kind": { "enum": ["power", "cloud", "ai", "chart", "globe", "shield", "code"] },
+              "title": { "type": "string", "maxLength": 38 },
+              "subtitle": { "type": "string", "maxLength": 48 },
+              "accent": { "enum": ["dark", "orange", "indigo", "green"], "default": "dark" },
+              "cue_keyword": { "type": "string" }
+            }
+          }
+        },
+        "closing_pill": { "type": "string", "maxLength": 34 }
+      }
+    },
+    "icon_ratio_grid": {
+      "type": "object",
+      "description": "10-icon silhouette grid inside card with flex header-row stamp, rolling delta %, and priority badge pulse.",
+      "required": ["archetype", "start_keyword", "end_keyword", "subtitle_left", "stamp_text", "card_title", "fade_count", "footer_target_pct", "footer_label", "priority_badge", "quote_text", "closing_pill"],
+      "properties": {
+        "archetype": { "const": "icon_ratio_grid" },
+        "start_keyword": { "type": "string" },
+        "end_keyword": { "type": "string" },
+        "subtitle_left": { "type": "string", "maxLength": 36 },
+        "stamp_text": { "type": "string", "maxLength": 28 },
+        "stamp_keyword": { "type": "string" },
+        "card_title": { "type": "string", "maxLength": 42 },
+        "fade_count": { "type": "integer", "minimum": 1, "maximum": 9 },
+        "cascade_keyword": { "type": "string" },
+        "footer_target_pct": { "type": "integer" },
+        "footer_label": { "type": "string", "maxLength": 24 },
+        "priority_badge": { "type": "string", "maxLength": 32 },
+        "priority_keyword": { "type": "string" },
+        "quote_text": { "type": "string", "maxLength": 72 },
+        "closing_pill": { "type": "string", "maxLength": 34 }
+      }
+    },
+    "macos_live_terminal": {
+      "type": "object",
+      "description": "Dark macOS terminal with 4 animated log lines, blinking cursor block, and rolling metric odometer.",
+      "required": ["archetype", "start_keyword", "end_keyword", "eyebrow", "window_title", "log_lines", "meter_label", "meter_end", "closing_pill"],
+      "properties": {
+        "archetype": { "const": "macos_live_terminal" },
+        "start_keyword": { "type": "string" },
+        "end_keyword": { "type": "string" },
+        "eyebrow": { "type": "string", "maxLength": 40 },
+        "window_title": { "type": "string", "maxLength": 44 },
+        "log_lines": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 4,
+          "items": { "type": "string", "maxLength": 64 }
+        },
+        "meter_label": { "type": "string", "maxLength": 32 },
+        "meter_prefix": { "type": "string", "default": "$" },
+        "meter_start": { "type": "number", "default": 0 },
+        "meter_end": { "type": "number" },
+        "meter_suffix": { "type": "string", "default": " / day" },
+        "meter_keyword": { "type": "string" },
+        "meter_sublabel": { "type": "string", "maxLength": 36 },
+        "closing_pill": { "type": "string", "maxLength": 34 }
+      }
+    },
+    "slop_reject_deck": {
+      "type": "object",
+      "description": "Active dealing stack of 3-4 rejected cards/PRs with unclipped sub-text, single-line pills, and impact shakes.",
+      "required": ["archetype", "start_keyword", "end_keyword", "warning_pill", "headline", "cards", "subcaption", "closing_pill"],
+      "properties": {
+        "archetype": { "const": "slop_reject_deck" },
+        "start_keyword": { "type": "string" },
+        "end_keyword": { "type": "string" },
+        "warning_pill": { "type": "string", "maxLength": 38 },
+        "headline": { "type": "string", "maxLength": 58 },
+        "cards": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["title", "subtitle", "badge_text"],
+            "properties": {
+              "title": { "type": "string", "maxLength": 44 },
+              "subtitle": { "type": "string", "maxLength": 48 },
+              "badge_text": { "type": "string", "maxLength": 24 },
+              "cue_keyword": { "type": "string" }
+            }
+          }
+        },
+        "subcaption": { "type": "string", "maxLength": 68 },
+        "closing_pill": { "type": "string", "maxLength": 34 }
+      }
+    },
+    "numbered_workflow_steps": {
+      "type": "object",
+      "description": "3-step sequential flow with circular badges and un-duplicated titles; Step 3 guaranteed >= 2.2s visible.",
+      "required": ["archetype", "start_keyword", "end_keyword", "eyebrow", "headline", "steps", "closing_pill"],
+      "properties": {
+        "archetype": { "const": "numbered_workflow_steps" },
+        "start_keyword": { "type": "string" },
+        "end_keyword": { "type": "string" },
+        "eyebrow": { "type": "string", "maxLength": 40 },
+        "headline": { "type": "string", "maxLength": 58 },
+        "steps": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["title", "subtitle", "cue_keyword"],
+            "properties": {
+              "title": { "type": "string", "maxLength": 36 },
+              "subtitle": { "type": "string", "maxLength": 52 },
+              "accent": { "enum": ["dark", "orange", "green", "indigo"], "default": "dark" },
+              "cue_keyword": { "type": "string" }
+            }
+          }
+        },
+        "closing_pill": { "type": "string", "maxLength": 36 }
+      }
+    },
+    "pillar_highlight_grid": {
+      "type": "object",
+      "description": "3-card or 4-card takeaway grid with speech-synced early highlight sweep (0.8s anticipation) and closing pill.",
+      "required": ["archetype", "start_keyword", "end_keyword", "eyebrow", "headline", "pillars", "closing_pill"],
+      "properties": {
+        "archetype": { "const": "pillar_highlight_grid" },
+        "start_keyword": { "type": "string" },
+        "end_keyword": { "type": "string" },
+        "eyebrow": { "type": "string", "maxLength": 40 },
+        "headline": { "type": "string", "maxLength": 64 },
+        "pillars": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["title", "cue_keyword"],
+            "properties": {
+              "title": { "type": "string", "maxLength": 28 },
+              "tag": { "type": "string", "maxLength": 20 },
+              "accent": { "enum": ["orange", "indigo", "green", "dark"], "default": "orange" },
+              "cue_keyword": { "type": "string" }
+            }
+          }
+        },
+        "closing_pill": { "type": "string", "maxLength": 36 },
+        "closing_keyword": { "type": "string" }
+      }
+    }
+  }
+}

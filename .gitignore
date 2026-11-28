@@ -27,6 +27,15 @@ Export/
 Raw Footage/
 hyperframes_project/renders/
 hyperframes_project/assets/
+hyperframes_project/index.html
+hyperframes_project/meta.json
+hyperframes_project/motion_helpers.js
+hyperframes_project/motion_standards.css
+hyperframes_project/AGENTS.md
+hyperframes_project/CLAUDE.md
+.agents/skills/*
+!.agents/skills/viral-reelshort-director/
+web/tsconfig.tsbuildinfo
 
 # OS Files
 Thumbs.db

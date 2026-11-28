@@ -1,0 +1,469 @@
+"use client";
+
+import React, { use, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  Check,
+  ExternalLink,
+  RotateCcw,
+  Save,
+  Send,
+  X,
+} from "lucide-react";
+import { StatusBadge } from "@/components/StatusBadge";
+import { getSupabaseBrowser } from "@/lib/supabase";
+import type { VideoJob } from "@/lib/types";
+
+export default function JobDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = use(params);
+  const [job, setJob] = useState<VideoJob | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  // Editable YouTube metadata state
+  const [ytTitle, setYtTitle] = useState("");
+  const [ytDesc, setYtDesc] = useState("");
+  const [ytTags, setYtTags] = useState<string[]>([]);
+  const [tagDraft, setTagDraft] = useState("");
+  const [ytComment, setYtComment] = useState("");
+
+  const [saving, setSaving] = useState(false);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const syncFormFields = (data: VideoJob) => {
+    setYtTitle((prev) => prev || data.yt_title || "");
+    setYtDesc((prev) => prev || data.yt_description || "");
+    setYtTags((prev) => (prev.length > 0 ? prev : data.yt_tags || []));
+    setYtComment((prev) => prev || data.yt_pinned_comment || "");
+  };
+
+  useEffect(() => {
+    let active = true;
+
+    const fetchJob = async () => {
+      try {
+        const res = await fetch(`/api/jobs/${id}`, { cache: "no-store" });
+        if (res.ok && active) {
+          const data = (await res.json()) as { job: VideoJob };
+          setJob(data.job);
+          syncFormFields(data.job);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    fetchJob();
+
+    // Realtime subscription for live pipeline stages
+    let channel: ReturnType<ReturnType<typeof getSupabaseBrowser>["channel"]> | null = null;
+    try {
+      const sb = getSupabaseBrowser();
+      channel = sb
+        .channel(`video-job-${id}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "UPDATE",
+            schema: "public",
+            table: "video_jobs",
+            filter: `id=eq.${id}`,
+          },
+          (payload) => {
+            const updated = payload.new as VideoJob;
+            setJob(updated);
+            if (updated.yt_title) setYtTitle(updated.yt_title);
+            if (updated.yt_description) setYtDesc(updated.yt_description);
+            if (updated.yt_tags) setYtTags(updated.yt_tags);
+            if (updated.yt_pinned_comment) setYtComment(updated.yt_pinned_comment);
+          }
+        )
+        .subscribe();
+    } catch {
+      // Realtime fallback polling handles local dev without anon env
+    }
+
+    const pollTimer = setInterval(async () => {
+      if (!active) return;
+      const res = await fetch(`/api/jobs/${id}`, { cache: "no-store" });
+      if (res.ok && active) {
+        const data = (await res.json()) as { job: VideoJob };
+        setJob(data.job);
+      }
+    }, 6000);
+
+    return () => {
+      active = false;
+      clearInterval(pollTimer);
+      if (channel) channel.unsubscribe();
+    };
+  }, [id]);
+
+  const totalTagsChars = ytTags.join(",").length;
+
+  const handleAddTag = () => {
+    const clean = tagDraft.trim().replace(/^#/, "");
+    if (!clean) return;
+    if (!ytTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      setYtTags([...ytTags, clean]);
+    }
+    setTagDraft("");
+  };
+
+  const handleSaveEdits = async () => {
+    if (saving || !job) return;
+    setSaving(true);
+    setFeedback(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/jobs/${job.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          yt_title: ytTitle,
+          yt_description: ytDesc,
+          yt_tags: ytTags,
+          yt_pinned_comment: ytComment,
+        }),
+      });
+      const data = (await res.json()) as { job?: VideoJob; error?: string };
+      if (!res.ok || !data.job) {
+        throw new Error(data.error || "Failed to save edits.");
+      }
+      setJob(data.job);
+      setFeedback("YouTube metadata saved to Supabase.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Save failed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTrigger = async (eventType: "render_video" | "upload_video") => {
+    if (!job || actionLoading) return;
+    setErrorMsg(null);
+    setFeedback(null);
+    setActionLoading(eventType);
+    try {
+      // Auto-save any edited metadata before publishing
+      if (eventType === "upload_video") {
+        await fetch(`/api/jobs/${job.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            yt_title: ytTitle,
+            yt_description: ytDesc,
+            yt_tags: ytTags,
+            yt_pinned_comment: ytComment,
+          }),
+        });
+      }
+
+      const res = await fetch("/api/trigger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobId: job.id, eventType }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to trigger GitHub Actions worker.");
+      }
+      setFeedback(data.message || "Workflow dispatched.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Dispatch failed.");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="studio-card p-6 text-center text-sm font-semibold text-[#6B7280]">
+        Loading job telemetry...
+      </div>
+    );
+  }
+
+  if (!job) {
+    return (
+      <div className="studio-card p-6 text-center">
+        <p className="font-bold text-[#991B1B]">Job not found.</p>
+        <Link href="/jobs" className="mt-3 inline-block text-sm font-bold underline">
+          Back to Queue
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-2">
+        <Link
+          href="/jobs"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-bold text-[#111111] shadow-sm"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Queue</span>
+        </Link>
+        <StatusBadge status={job.status} />
+      </div>
+
+      {/* Live Progress Card */}
+      <section className="studio-card space-y-3 p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-base font-black text-[#111111]">
+            {job.yt_title || "Autonomous Production Pipeline"}
+          </h1>
+          <span className="font-mono text-sm font-extrabold text-[#111111]">
+            {job.progress_percent}%
+          </span>
+        </div>
+
+        <progress
+          aria-label="Render pipeline completion"
+          className="studio-progress"
+          value={job.progress_percent}
+          max={100}
+        />
+
+        <p role="status" aria-live="polite" className="text-xs font-semibold text-[#6B7280]">
+          {job.current_step_log || `Current phase: ${job.status}`}
+        </p>
+
+        {job.error_message && (
+          <p className="rounded-2xl border border-red-200 bg-[#FEE2E2] p-3 text-xs font-bold text-[#991B1B]">
+            {job.error_message}
+          </p>
+        )}
+
+        {job.yt_url && (
+          <a
+            href={job.yt_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#047857] px-5 py-2.5 text-sm font-extrabold text-white shadow-md"
+          >
+            <Check className="h-4 w-4" aria-hidden="true" />
+            <span>Watch Published Short on YouTube</span>
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+          </a>
+        )}
+      </section>
+
+      {/* 9:16 Vertical Video Preview */}
+      {job.video_public_url && (
+        <section className="studio-card p-5">
+          <h2 className="mb-3 text-center text-xs font-extrabold uppercase tracking-wider text-[#6B7280]">
+            Mobile 9:16 Master Preview
+          </h2>
+          <div className="mx-auto max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-black shadow-2xl">
+            <video
+              src={job.video_public_url}
+              poster={job.thumbnail_public_url || undefined}
+              controls
+              playsInline
+              preload="metadata"
+              className="aspect-[9/16] w-full object-contain"
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Editable YouTube Strategist Card */}
+      <section className="studio-card space-y-4 p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-lg font-black text-[#111111]">
+            YouTube Growth Strategist
+          </h2>
+          <span className="rounded-full bg-[#EFEFEF] px-3 py-1 text-[11px] font-bold text-[#4B5563]">
+            Cat #{job.yt_category_id || "28"}
+          </span>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <label htmlFor="yt-title" className="text-sm font-bold text-[#111111]">
+              Shorts Title
+            </label>
+            <span
+              className={`font-mono text-xs font-bold ${
+                ytTitle.length > 65 ? "text-[#DC2626]" : "text-[#6B7280]"
+              }`}
+            >
+              {ytTitle.length}/65
+            </span>
+          </div>
+          <input
+            id="yt-title"
+            type="text"
+            value={ytTitle}
+            onChange={(e) => setYtTitle(e.target.value)}
+            placeholder="Curiosity-driven headline..."
+            className="studio-input"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="yt-desc" className="mb-1 block text-sm font-bold text-[#111111]">
+            Description &amp; Hashtags
+          </label>
+          <textarea
+            id="yt-desc"
+            rows={5}
+            value={ytDesc}
+            onChange={(e) => setYtDesc(e.target.value)}
+            className="studio-textarea"
+          />
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <label htmlFor="yt-tag-input" className="text-sm font-bold text-[#111111]">
+              SEO Tags
+            </label>
+            <span
+              className={`font-mono text-xs font-bold ${
+                totalTagsChars > 480 ? "text-[#DC2626]" : "text-[#6B7280]"
+              }`}
+            >
+              {totalTagsChars}/480 chars
+            </span>
+          </div>
+
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {ytTags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 rounded-full border border-black/10 bg-[#EFEFEF] px-3 py-1 text-xs font-bold text-[#111111]"
+              >
+                <span>{tag}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove tag ${tag}`}
+                  onClick={() => setYtTags(ytTags.filter((t) => t !== tag))}
+                  className="rounded-full p-0.5 text-[#6B7280] hover:text-[#991B1B]"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              id="yt-tag-input"
+              type="text"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={tagDraft}
+              onChange={(e) => setTagDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  handleAddTag();
+                }
+              }}
+              placeholder="Add tag..."
+              className="studio-input flex-1"
+            />
+            <button
+              type="button"
+              onClick={handleAddTag}
+              className="min-h-[48px] shrink-0 rounded-2xl border border-black/15 bg-[#EFEFEF] px-4 text-sm font-bold text-[#111111]"
+            >
+              Add
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="yt-comment" className="mb-1 block text-sm font-bold text-[#111111]">
+            Pinned Debate Comment
+          </label>
+          <textarea
+            id="yt-comment"
+            rows={2}
+            value={ytComment}
+            onChange={(e) => setYtComment(e.target.value)}
+            className="studio-textarea"
+          />
+        </div>
+
+        <div role="status" aria-live="polite">
+          {errorMsg && (
+            <p className="rounded-2xl border border-red-200 bg-[#FEE2E2] px-3.5 py-2.5 text-xs font-bold text-[#991B1B]">
+              {errorMsg}
+            </p>
+          )}
+          {feedback && (
+            <p className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-[#047857]">
+              {feedback}
+            </p>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSaveEdits}
+            className="flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-black/15 bg-white px-5 py-2.5 text-sm font-extrabold text-[#111111] shadow-sm active:scale-95 disabled:opacity-60"
+          >
+            <Save className="h-4 w-4" aria-hidden="true" />
+            <span>{saving ? "Saving..." : "Save Edits"}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={Boolean(actionLoading) || !job.video_storage_path}
+            onClick={() => handleTrigger("upload_video")}
+            className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#111111] px-5 py-2.5 text-sm font-extrabold text-white shadow-md active:scale-95 disabled:opacity-45"
+          >
+            <Send className="h-4 w-4" aria-hidden="true" />
+            <span>
+              {actionLoading === "upload_video" ? "Dispatching..." : "Publish to YouTube Now"}
+            </span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          disabled={Boolean(actionLoading)}
+          onClick={() => handleTrigger("render_video")}
+          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border border-black/10 bg-[#EFEFEF] px-5 py-2.5 text-sm font-bold text-[#111111] active:scale-95 disabled:opacity-50"
+        >
+          <RotateCcw className="h-4 w-4" aria-hidden="true" />
+          <span>
+            {actionLoading === "render_video" ? "Re-queuing..." : "Regenerate Video"}
+          </span>
+        </button>
+      </section>
+
+      {/* Script & Storyboard Inspector */}
+      {(job.generated_script || job.storyboard_json) && (
+        <details className="studio-card p-5">
+          <summary className="cursor-pointer text-sm font-extrabold text-[#111111]">
+            Inspect Generated Script &amp; Storyboard JSON
+          </summary>
+          {job.generated_script && (
+            <div className="mt-3 rounded-2xl bg-[#FAFAFA] p-3.5 text-sm leading-relaxed text-[#111111]">
+              {job.generated_script}
+            </div>
+          )}
+          {job.storyboard_json && (
+            <pre className="mt-3 max-h-80 overflow-auto rounded-2xl bg-[#141414] p-3.5 font-mono text-xs text-[#7EE787]">
+              {JSON.stringify(job.storyboard_json, null, 2)}
+            </pre>
+          )}
+        </details>
+      )}
+    </div>
+  );
+}

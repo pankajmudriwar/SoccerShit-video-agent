@@ -1,0 +1,155 @@
+"""
+YouTube Data API v3 Uploader (`worker/youtube_uploader.py`):
+Reads single-row credentials from Supabase `youtube_credentials`, refreshes OAuth2 access
+tokens, uploads 1080x1920 MP4 via resumable transfer, optionally posts pinned comment,
+and records published YouTube URL back into `video_jobs`.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from config import update_job_status
+
+YOUTUBE_SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+]
+
+
+def _get_oauth_credentials(sb: Any):
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    res = sb.table("youtube_credentials").select("*").eq("id", 1).limit(1).execute()
+    rows = res.data or []
+    if not rows:
+        raise RuntimeError(
+            "No YouTube credentials stored in Supabase `youtube_credentials`. "
+            "Connect your YouTube channel in the Web PWA Settings tab first."
+        )
+
+    row = rows[0]
+    client_id = os.environ["YOUTUBE_CLIENT_ID"]
+    client_secret = os.environ["YOUTUBE_CLIENT_SECRET"]
+
+    creds = Credentials(
+        token=row.get("access_token"),
+        refresh_token=row["refresh_token"],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=YOUTUBE_SCOPES,
+    )
+
+    if not creds.valid:
+        creds.refresh(Request())
+        expiry_iso = (
+            creds.expiry.astimezone(timezone.utc).isoformat()
+            if creds.expiry
+            else datetime.now(timezone.utc).isoformat()
+        )
+        sb.table("youtube_credentials").update({
+            "access_token": creds.token,
+            "token_expiry": expiry_iso,
+        }).eq("id", 1).execute()
+
+    return creds
+
+
+def upload_job_to_youtube(
+    sb: Any,
+    job: Dict[str, Any],
+    work_dir: Path,
+    local_mp4_path: Optional[Path] = None,
+    privacy_override: Optional[str] = None,
+) -> Dict[str, str]:
+    from googleapiclient.discovery import build
+    from googleapiclient.http import MediaFileUpload
+
+    job_id = job["id"]
+    update_job_status(sb, job_id, status="uploading", progress_percent=92, step_log="Authenticating YouTube OAuth2 & preparing upload...")
+
+    # Download MP4 from Supabase Storage if running in upload-only mode
+    if not local_mp4_path or not local_mp4_path.exists():
+        storage_path = job.get("video_storage_path")
+        if not storage_path:
+            raise ValueError(f"Job {job_id} has no rendered video_storage_path to upload.")
+        work_dir.mkdir(parents=True, exist_ok=True)
+        local_mp4_path = work_dir / f"{job_id}.mp4"
+        video_bytes: bytes = sb.storage.from_("job-exports").download(storage_path)
+        local_mp4_path.write_bytes(video_bytes)
+
+    creds = _get_oauth_credentials(sb)
+    youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+
+    publish_mode = job.get("publish_mode", "review_before_upload")
+    if privacy_override:
+        privacy_status = privacy_override
+    elif publish_mode == "auto_unlisted":
+        privacy_status = "unlisted"
+    else:
+        privacy_status = "public"
+
+    title = (job.get("yt_title") or "Untitled Short").strip()[:100]
+    description = (job.get("yt_description") or "#Shorts").strip()
+    if "#shorts" not in description.lower():
+        description = f"{description}\n\n#Shorts"
+    tags = job.get("yt_tags") or ["Shorts"]
+    category_id = str(job.get("yt_category_id") or "28")
+
+    body = {
+        "snippet": {
+            "title": title,
+            "description": description,
+            "tags": tags,
+            "categoryId": category_id,
+        },
+        "status": {
+            "privacyStatus": privacy_status,
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+
+    update_job_status(sb, job_id, progress_percent=95, step_log=f"Uploading Short ({privacy_status}) to YouTube...")
+    media = MediaFileUpload(str(local_mp4_path), mimetype="video/mp4", chunksize=4 * 1024 * 1024, resumable=True)
+    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+
+    response = None
+    while response is None:
+        status, response = request.next_chunk()
+        if status:
+            pct = 95 + int(status.progress() * 3)
+            update_job_status(sb, job_id, progress_percent=min(98, pct))
+
+    video_id = response["id"]
+    yt_url = f"https://youtube.com/shorts/{video_id}"
+
+    # Post engagement question as top-level comment (best-effort)
+    pinned_comment = (job.get("yt_pinned_comment") or "").strip()
+    if pinned_comment and privacy_status in ("public", "unlisted"):
+        try:
+            youtube.commentThreads().insert(
+                part="snippet",
+                body={
+                    "snippet": {
+                        "videoId": video_id,
+                        "topLevelComment": {"snippet": {"textOriginal": pinned_comment}},
+                    }
+                },
+            ).execute()
+        except Exception as comment_err:
+            print(f"[YouTube] Non-fatal comment insert warning: {comment_err}")
+
+    update_job_status(
+        sb,
+        job_id,
+        status="published",
+        progress_percent=100,
+        step_log=f"Published live at {yt_url}",
+        extra={"yt_video_id": video_id, "yt_url": yt_url},
+    )
+    return {"yt_video_id": video_id, "yt_url": yt_url}

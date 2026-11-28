@@ -1,0 +1,106 @@
+name: Viral ReelShort Cloud Render & Upload
+
+on:
+  repository_dispatch:
+    types: [render_video, upload_video]
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Supabase video_jobs UUID"
+        required: true
+        type: string
+      action:
+        description: "Action to execute (render or upload-only)"
+        required: false
+        default: "render"
+        type: choice
+        options:
+          - render
+          - upload-only
+
+concurrency:
+  group: reelshort-${{ github.event.client_payload.job_id || github.event.inputs.job_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  execute-job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+      GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      PRODUCER_LOW_MEMORY_MODE: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine job parameters
+        id: params
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            JOB_ID="${{ github.event.client_payload.job_id }}"
+            if [ "${{ github.event.action }}" = "upload_video" ]; then
+              ACTION="upload-only"
+            else
+              ACTION="render"
+            fi
+          else
+            JOB_ID="${{ github.event.inputs.job_id }}"
+            ACTION="${{ github.event.inputs.action || 'render' }}"
+          fi
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Set up Node.js 22 (for HyperFrames render)
+        if: steps.params.outputs.action == 'render'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install FFmpeg & Fonts (Render only)
+        if: steps.params.outputs.action == 'render'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-color-emoji fonts-liberation libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || sudo apt-get install -y ffmpeg fonts-noto-color-emoji fonts-liberation
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r worker/requirements.txt
+
+      - name: Cache Whisper & HyperFrames assets
+        if: steps.params.outputs.action == 'render'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/hyperframes
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-reelshort-media-v1
+
+      - name: Install Playwright Chromium & Pre-warm HyperFrames CLI
+        if: steps.params.outputs.action == 'render'
+        run: |
+          python -m playwright install chromium --with-deps || python -m playwright install chromium
+          npx --yes hyperframes@0.9.75 --version
+
+      - name: Execute Autonomous Worker
+        run: |
+          python worker/main.py \
+            --job-id "${{ steps.params.outputs.job_id }}" \
+            --action "${{ steps.params.outputs.action }}"

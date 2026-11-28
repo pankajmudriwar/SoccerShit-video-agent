@@ -1,0 +1,125 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --canvas-bg: #EFEFEF;
+  --grid-line: #D8D8D8;
+  --card-bg: #FFFFFF;
+  --ink-primary: #000000;
+  --ink-dark: #111111;
+  --ink-secondary: #6B7280;
+  --accent-green: #047857;
+  --accent-orange: #C2410C;
+  --accent-indigo: #4338CA;
+  --accent-red: #991B1B;
+  --brand-color: #111111;
+}
+
+html,
+body {
+  background-color: var(--canvas-bg);
+  color: var(--ink-dark);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  accent-color: var(--brand-color);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle Matte Architectural Grid matching our 9:16 Video Engine */
+.studio-grid-bg {
+  background-color: var(--canvas-bg);
+  background-image:
+    repeating-linear-gradient(to right, rgba(0, 0, 0, 0.045) 0, rgba(0, 0, 0, 0.045) 1px, transparent 1px, transparent 48px),
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.045) 0, rgba(0, 0, 0, 0.045) 1px, transparent 1px, transparent 48px);
+}
+
+.studio-card {
+  background: var(--card-bg);
+  border-radius: 24px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.04);
+}
+
+/* Accessible inputs: >= 16px prevents mobile browser zoom, >= 48px tap target */
+.studio-input,
+.studio-textarea,
+.studio-select {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  min-height: 48px;
+  border: 1.5px solid #D1D5DB;
+  border-radius: 16px;
+  background: #FAFAFA;
+  color: var(--ink-dark);
+  padding: 0.75rem 1rem;
+  width: 100%;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.studio-input:focus-visible,
+.studio-textarea:focus-visible,
+.studio-select:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #4338CA;
+  outline-offset: 2px;
+}
+
+/* Validate only after interaction via :user-invalid (never premature on load) */
+:is(.studio-input, .studio-textarea):user-invalid {
+  border-color: #DC2626;
+  background-color: #FEF2F2;
+}
+
+:is(.studio-input, .studio-textarea):user-valid {
+  border-color: #047857;
+}
+
+/* Semantic <progress> bar styling (modern-web-guidance: separate WebKit & Moz rules) */
+progress.studio-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  container-type: inline-size;
+  width: 100%;
+  height: 10px;
+  --progress-bar-radius: 999px;
+  border-radius: var(--progress-bar-radius);
+  background: rgba(0, 0, 0, 0.09);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+progress.studio-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.studio-progress::-webkit-progress-value {
+  background: #111111;
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.35s ease;
+}
+
+progress.studio-progress::-moz-progress-bar {
+  background: #111111;
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.35s ease;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+@supports not (accent-color: #111111) {
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+  }
+}

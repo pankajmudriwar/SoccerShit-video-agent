@@ -1,0 +1,2282 @@
+{
+  "audio_file": "Raw Footage\\voiceover_en_clean.mp3",
+  "language": "en",
+  "duration": 73.24,
+  "total_words": 178,
+  "segments": [
+    {
+      "id": 1,
+      "start": 0.0,
+      "end": 3.68,
+      "text": "AI is no longer just a chatbot answering prompts in a text box.",
+      "words": [
+        {
+          "word": "AI",
+          "start": 0.0,
+          "end": 0.16,
+          "probability": 0.09
+        },
+        {
+          "word": "is",
+          "start": 0.16,
+          "end": 0.42,
+          "probability": 0.853
+        },
+        {
+          "word": "no",
+          "start": 0.42,
+          "end": 0.62,
+          "probability": 0.982
+        },
+        {
+          "word": "longer",
+          "start": 0.62,
+          "end": 1.06,
+          "probability": 0.999
+        },
+        {
+          "word": "just",
+          "start": 1.06,
+          "end": 1.34,
+          "probability": 0.926
+        },
+        {
+          "word": "a",
+          "start": 1.34,
+          "end": 1.42,
+          "probability": 0.916
+        },
+        {
+          "word": "chatbot",
+          "start": 1.42,
+          "end": 1.9,
+          "probability": 0.551
+        },
+        {
+          "word": "answering",
+          "start": 1.9,
+          "end": 2.4,
+          "probability": 0.933
+        },
+        {
+          "word": "prompts",
+          "start": 2.4,
+          "end": 2.88,
+          "probability": 0.987
+        },
+        {
+          "word": "in",
+          "start": 2.88,
+          "end": 3.06,
+          "probability": 0.945
+        },
+        {
+          "word": "a",
+          "start": 3.06,
+          "end": 3.12,
+          "probability": 0.993
+        },
+        {
+          "word": "text",
+          "start": 3.12,
+          "end": 3.36,
+          "probability": 0.884
+        },
+        {
+          "word": "box.",
+          "start": 3.36,
+          "end": 3.68,
+          "probability": 0.822
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "start": 4.08,
+      "end": 7.98,
+      "text": "It just became the global economy between October and November alone.",
+      "words": [
+        {
+          "word": "It",
+          "start": 4.08,
+          "end": 4.24,
+          "probability": 0.959
+        },
+        {
+          "word": "just",
+          "start": 4.24,
+          "end": 4.36,
+          "probability": 0.994
+        },
+        {
+          "word": "became",
+          "start": 4.36,
+          "end": 4.66,
+          "probability": 0.989
+        },
+        {
+          "word": "the",
+          "start": 4.66,
+          "end": 4.84,
+          "probability": 0.854
+        },
+        {
+          "word": "global",
+          "start": 4.84,
+          "end": 5.12,
+          "probability": 0.984
+        },
+        {
+          "word": "economy",
+          "start": 5.12,
+          "end": 5.64,
+          "probability": 0.998
+        },
+        {
+          "word": "between",
+          "start": 5.64,
+          "end": 6.18,
+          "probability": 0.506
+        },
+        {
+          "word": "October",
+          "start": 6.18,
+          "end": 6.78,
+          "probability": 0.973
+        },
+        {
+          "word": "and",
+          "start": 6.78,
+          "end": 7.06,
+          "probability": 0.98
+        },
+        {
+          "word": "November",
+          "start": 7.06,
+          "end": 7.5,
+          "probability": 0.981
+        },
+        {
+          "word": "alone.",
+          "start": 7.5,
+          "end": 7.98,
+          "probability": 0.985
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "start": 8.34,
+      "end": 13.82,
+      "text": "Tech giants dropped 12 frontier models, bringing 2026 to 44 models.",
+      "words": [
+        {
+          "word": "Tech",
+          "start": 8.34,
+          "end": 8.54,
+          "probability": 0.918
+        },
+        {
+          "word": "giants",
+          "start": 8.54,
+          "end": 8.94,
+          "probability": 0.801
+        },
+        {
+          "word": "dropped",
+          "start": 8.94,
+          "end": 9.24,
+          "probability": 0.955
+        },
+        {
+          "word": "12",
+          "start": 9.24,
+          "end": 9.72,
+          "probability": 0.919
+        },
+        {
+          "word": "frontier",
+          "start": 9.72,
+          "end": 10.28,
+          "probability": 0.958
+        },
+        {
+          "word": "models,",
+          "start": 10.28,
+          "end": 10.72,
+          "probability": 0.995
+        },
+        {
+          "word": "bringing",
+          "start": 11.2,
+          "end": 11.36,
+          "probability": 0.987
+        },
+        {
+          "word": "2026",
+          "start": 11.36,
+          "end": 12.28,
+          "probability": 0.909
+        },
+        {
+          "word": "to",
+          "start": 12.28,
+          "end": 12.82,
+          "probability": 0.955
+        },
+        {
+          "word": "44",
+          "start": 12.82,
+          "end": 13.26,
+          "probability": 0.966
+        },
+        {
+          "word": "models.",
+          "start": 13.26,
+          "end": 13.82,
+          "probability": 0.991
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "start": 14.12,
+      "end": 20.26,
+      "text": "The real earthquake and the tropic went public on the NASDAQ at an eye-watering $1.5 trillion",
+      "words": [
+        {
+          "word": "The",
+          "start": 14.12,
+          "end": 14.24,
+          "probability": 0.986
+        },
+        {
+          "word": "real",
+          "start": 14.24,
+          "end": 14.44,
+          "probability": 0.985
+        },
+        {
+          "word": "earthquake",
+          "start": 14.44,
+          "end": 14.96,
+          "probability": 0.995
+        },
+        {
+          "word": "and",
+          "start": 14.96,
+          "end": 15.46,
+          "probability": 0.7
+        },
+        {
+          "word": "the",
+          "start": 15.46,
+          "end": 15.66,
+          "probability": 0.161
+        },
+        {
+          "word": "tropic",
+          "start": 15.66,
+          "end": 15.92,
+          "probability": 0.549
+        },
+        {
+          "word": "went",
+          "start": 15.92,
+          "end": 16.16,
+          "probability": 0.958
+        },
+        {
+          "word": "public",
+          "start": 16.16,
+          "end": 16.56,
+          "probability": 0.992
+        },
+        {
+          "word": "on",
+          "start": 16.56,
+          "end": 16.72,
+          "probability": 0.98
+        },
+        {
+          "word": "the",
+          "start": 16.72,
+          "end": 16.8,
+          "probability": 0.897
+        },
+        {
+          "word": "Nasdaq",
+          "start": 16.8,
+          "end": 17.44,
+          "probability": 0.924
+        },
+        {
+          "word": "at",
+          "start": 17.44,
+          "end": 17.64,
+          "probability": 0.588
+        },
+        {
+          "word": "an",
+          "start": 17.64,
+          "end": 17.76,
+          "probability": 0.962
+        },
+        {
+          "word": "eye",
+          "start": 17.76,
+          "end": 17.96,
+          "probability": 0.436
+        },
+        {
+          "word": "-watering",
+          "start": 17.96,
+          "end": 18.48,
+          "probability": 0.778
+        },
+        {
+          "word": "$1",
+          "start": 18.48,
+          "end": 18.82,
+          "probability": 0.815
+        },
+        {
+          "word": ".5",
+          "start": 18.82,
+          "end": 19.6,
+          "probability": 0.989
+        },
+        {
+          "word": "trillion",
+          "start": 19.6,
+          "end": 20.26,
+          "probability": 0.989
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "start": 20.26,
+      "end": 21.18,
+      "text": "valuation.",
+      "words": [
+        {
+          "word": "valuation.",
+          "start": 20.26,
+          "end": 21.18,
+          "probability": 0.847
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "start": 21.54,
+      "end": 23.74,
+      "text": "Skeptics called AI a venture bubble.",
+      "words": [
+        {
+          "word": "Skeptics",
+          "start": 21.54,
+          "end": 21.9,
+          "probability": 0.927
+        },
+        {
+          "word": "called",
+          "start": 21.9,
+          "end": 22.24,
+          "probability": 0.988
+        },
+        {
+          "word": "AI",
+          "start": 22.24,
+          "end": 22.88,
+          "probability": 0.913
+        },
+        {
+          "word": "a",
+          "start": 22.88,
+          "end": 23.22,
+          "probability": 0.642
+        },
+        {
+          "word": "venture",
+          "start": 23.22,
+          "end": 23.48,
+          "probability": 0.848
+        },
+        {
+          "word": "bubble.",
+          "start": 23.48,
+          "end": 23.74,
+          "probability": 0.993
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "start": 24.04,
+      "end": 27.28,
+      "text": "But you don't put a $1.5 trillion price tag on a fat.",
+      "words": [
+        {
+          "word": "But",
+          "start": 24.04,
+          "end": 24.14,
+          "probability": 0.959
+        },
+        {
+          "word": "you",
+          "start": 24.14,
+          "end": 24.26,
+          "probability": 0.976
+        },
+        {
+          "word": "don't",
+          "start": 24.26,
+          "end": 24.4,
+          "probability": 0.995
+        },
+        {
+          "word": "put",
+          "start": 24.4,
+          "end": 24.52,
+          "probability": 0.99
+        },
+        {
+          "word": "a",
+          "start": 24.52,
+          "end": 24.62,
+          "probability": 0.957
+        },
+        {
+          "word": "$1",
+          "start": 24.62,
+          "end": 24.88,
+          "probability": 0.973
+        },
+        {
+          "word": ".5",
+          "start": 24.88,
+          "end": 25.6,
+          "probability": 0.997
+        },
+        {
+          "word": "trillion",
+          "start": 25.6,
+          "end": 26.08,
+          "probability": 0.982
+        },
+        {
+          "word": "price",
+          "start": 26.08,
+          "end": 26.6,
+          "probability": 0.841
+        },
+        {
+          "word": "tag",
+          "start": 26.6,
+          "end": 26.82,
+          "probability": 1.0
+        },
+        {
+          "word": "on",
+          "start": 26.82,
+          "end": 26.98,
+          "probability": 0.997
+        },
+        {
+          "word": "a",
+          "start": 26.98,
+          "end": 27.1,
+          "probability": 0.878
+        },
+        {
+          "word": "fat.",
+          "start": 27.1,
+          "end": 27.28,
+          "probability": 0.13
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "start": 27.28,
+      "end": 33.62,
+      "text": "Frontier AI is now permanent infrastructure right alongside power grids and cloud providers.",
+      "words": [
+        {
+          "word": "Frontier",
+          "start": 27.28,
+          "end": 28.1,
+          "probability": 0.64
+        },
+        {
+          "word": "AI",
+          "start": 28.1,
+          "end": 28.34,
+          "probability": 0.929
+        },
+        {
+          "word": "is",
+          "start": 28.34,
+          "end": 28.88,
+          "probability": 0.976
+        },
+        {
+          "word": "now",
+          "start": 28.88,
+          "end": 29.12,
+          "probability": 0.989
+        },
+        {
+          "word": "permanent",
+          "start": 29.12,
+          "end": 29.72,
+          "probability": 0.942
+        },
+        {
+          "word": "infrastructure",
+          "start": 29.72,
+          "end": 30.58,
+          "probability": 0.986
+        },
+        {
+          "word": "right",
+          "start": 30.58,
+          "end": 31.08,
+          "probability": 0.532
+        },
+        {
+          "word": "alongside",
+          "start": 31.08,
+          "end": 31.58,
+          "probability": 0.972
+        },
+        {
+          "word": "power",
+          "start": 31.58,
+          "end": 32.0,
+          "probability": 0.847
+        },
+        {
+          "word": "grids",
+          "start": 32.0,
+          "end": 32.44,
+          "probability": 0.978
+        },
+        {
+          "word": "and",
+          "start": 32.44,
+          "end": 32.82,
+          "probability": 0.987
+        },
+        {
+          "word": "cloud",
+          "start": 32.82,
+          "end": 33.12,
+          "probability": 0.968
+        },
+        {
+          "word": "providers.",
+          "start": 33.12,
+          "end": 33.62,
+          "probability": 0.993
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "start": 34.04,
+      "end": 40.74,
+      "text": "Inside open AI, a confidential report revealed researchers would rather surrender 40% of their",
+      "words": [
+        {
+          "word": "Inside",
+          "start": 34.04,
+          "end": 34.54,
+          "probability": 0.974
+        },
+        {
+          "word": "OpenAI",
+          "start": 34.54,
+          "end": 35.02,
+          "probability": 0.641
+        },
+        {
+          "word": "AI,",
+          "start": 35.02,
+          "end": 35.42,
+          "probability": 0.959
+        },
+        {
+          "word": "a",
+          "start": 35.84,
+          "end": 36.02,
+          "probability": 0.972
+        },
+        {
+          "word": "confidential",
+          "start": 36.02,
+          "end": 36.5,
+          "probability": 0.97
+        },
+        {
+          "word": "report",
+          "start": 36.5,
+          "end": 36.96,
+          "probability": 0.996
+        },
+        {
+          "word": "revealed",
+          "start": 36.96,
+          "end": 37.56,
+          "probability": 0.971
+        },
+        {
+          "word": "researchers",
+          "start": 37.56,
+          "end": 38.2,
+          "probability": 0.991
+        },
+        {
+          "word": "would",
+          "start": 38.2,
+          "end": 38.64,
+          "probability": 0.989
+        },
+        {
+          "word": "rather",
+          "start": 38.64,
+          "end": 38.94,
+          "probability": 0.995
+        },
+        {
+          "word": "surrender",
+          "start": 38.94,
+          "end": 39.38,
+          "probability": 0.977
+        },
+        {
+          "word": "40",
+          "start": 39.38,
+          "end": 40.0,
+          "probability": 0.897
+        },
+        {
+          "word": "%",
+          "start": 40.0,
+          "end": 40.42,
+          "probability": 0.827
+        },
+        {
+          "word": "of",
+          "start": 40.42,
+          "end": 40.62,
+          "probability": 0.998
+        },
+        {
+          "word": "their",
+          "start": 40.62,
+          "end": 40.74,
+          "probability": 0.995
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "start": 40.74,
+      "end": 43.42,
+      "text": "human team before losing their coding agents.",
+      "words": [
+        {
+          "word": "human",
+          "start": 40.74,
+          "end": 41.04,
+          "probability": 0.974
+        },
+        {
+          "word": "team",
+          "start": 41.04,
+          "end": 41.4,
+          "probability": 0.995
+        },
+        {
+          "word": "before",
+          "start": 41.4,
+          "end": 41.92,
+          "probability": 0.978
+        },
+        {
+          "word": "losing",
+          "start": 41.92,
+          "end": 42.48,
+          "probability": 0.991
+        },
+        {
+          "word": "their",
+          "start": 42.48,
+          "end": 42.72,
+          "probability": 0.997
+        },
+        {
+          "word": "coding",
+          "start": 42.72,
+          "end": 43.02,
+          "probability": 0.977
+        },
+        {
+          "word": "agents.",
+          "start": 43.02,
+          "end": 43.42,
+          "probability": 0.989
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "start": 43.96,
+      "end": 48.76,
+      "text": "Top power users are burning $23,000 a day in API usage.",
+      "words": [
+        {
+          "word": "Top",
+          "start": 43.96,
+          "end": 44.04,
+          "probability": 0.957
+        },
+        {
+          "word": "power",
+          "start": 44.04,
+          "end": 44.4,
+          "probability": 0.643
+        },
+        {
+          "word": "users",
+          "start": 44.4,
+          "end": 44.76,
+          "probability": 0.995
+        },
+        {
+          "word": "are",
+          "start": 44.76,
+          "end": 45.1,
+          "probability": 0.997
+        },
+        {
+          "word": "burning",
+          "start": 45.1,
+          "end": 45.44,
+          "probability": 0.987
+        },
+        {
+          "word": "$23",
+          "start": 45.44,
+          "end": 46.16,
+          "probability": 0.898
+        },
+        {
+          "word": ",000",
+          "start": 46.16,
+          "end": 46.88,
+          "probability": 0.981
+        },
+        {
+          "word": "a",
+          "start": 46.88,
+          "end": 47.1,
+          "probability": 0.986
+        },
+        {
+          "word": "day",
+          "start": 47.1,
+          "end": 47.28,
+          "probability": 0.998
+        },
+        {
+          "word": "in",
+          "start": 47.28,
+          "end": 47.8,
+          "probability": 0.905
+        },
+        {
+          "word": "API",
+          "start": 47.8,
+          "end": 48.3,
+          "probability": 0.97
+        },
+        {
+          "word": "usage.",
+          "start": 48.3,
+          "end": 48.76,
+          "probability": 0.996
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "start": 49.28,
+      "end": 53.66,
+      "text": "Yet, here is the reality check AI agents still have terrible taste.",
+      "words": [
+        {
+          "word": "Yet,",
+          "start": 49.28,
+          "end": 49.44,
+          "probability": 0.942
+        },
+        {
+          "word": "here",
+          "start": 49.7,
+          "end": 49.92,
+          "probability": 0.985
+        },
+        {
+          "word": "is",
+          "start": 49.92,
+          "end": 50.22,
+          "probability": 0.959
+        },
+        {
+          "word": "the",
+          "start": 50.22,
+          "end": 50.3,
+          "probability": 0.97
+        },
+        {
+          "word": "reality",
+          "start": 50.3,
+          "end": 50.66,
+          "probability": 0.967
+        },
+        {
+          "word": "check",
+          "start": 50.66,
+          "end": 51.04,
+          "probability": 0.963
+        },
+        {
+          "word": "AI",
+          "start": 51.04,
+          "end": 51.5,
+          "probability": 0.173
+        },
+        {
+          "word": "agents",
+          "start": 51.5,
+          "end": 52.08,
+          "probability": 0.988
+        },
+        {
+          "word": "still",
+          "start": 52.08,
+          "end": 52.46,
+          "probability": 0.994
+        },
+        {
+          "word": "have",
+          "start": 52.46,
+          "end": 52.82,
+          "probability": 0.999
+        },
+        {
+          "word": "terrible",
+          "start": 52.82,
+          "end": 53.22,
+          "probability": 0.984
+        },
+        {
+          "word": "taste.",
+          "start": 53.22,
+          "end": 53.66,
+          "probability": 0.899
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "start": 53.66,
+      "end": 58.4,
+      "text": "Left unsupervised, they produce endless loops of AI slop.",
+      "words": [
+        {
+          "word": "Left",
+          "start": 53.66,
+          "end": 54.1,
+          "probability": 0.092
+        },
+        {
+          "word": "unsupervised,",
+          "start": 54.1,
+          "end": 55.36,
+          "probability": 0.986
+        },
+        {
+          "word": "they",
+          "start": 55.56,
+          "end": 55.74,
+          "probability": 0.948
+        },
+        {
+          "word": "produce",
+          "start": 55.74,
+          "end": 56.06,
+          "probability": 0.994
+        },
+        {
+          "word": "endless",
+          "start": 56.06,
+          "end": 56.52,
+          "probability": 0.972
+        },
+        {
+          "word": "loops",
+          "start": 56.52,
+          "end": 56.92,
+          "probability": 0.993
+        },
+        {
+          "word": "of",
+          "start": 56.92,
+          "end": 57.56,
+          "probability": 0.994
+        },
+        {
+          "word": "AI",
+          "start": 57.56,
+          "end": 57.94,
+          "probability": 0.864
+        },
+        {
+          "word": "slop.",
+          "start": 57.94,
+          "end": 58.4,
+          "probability": 0.294
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "start": 58.74,
+      "end": 60.08,
+      "text": "The winning formula is simple.",
+      "words": [
+        {
+          "word": "The",
+          "start": 58.74,
+          "end": 58.84,
+          "probability": 0.984
+        },
+        {
+          "word": "winning",
+          "start": 58.84,
+          "end": 59.0,
+          "probability": 0.829
+        },
+        {
+          "word": "formula",
+          "start": 59.0,
+          "end": 59.4,
+          "probability": 0.999
+        },
+        {
+          "word": "is",
+          "start": 59.4,
+          "end": 59.66,
+          "probability": 0.996
+        },
+        {
+          "word": "simple.",
+          "start": 59.66,
+          "end": 60.08,
+          "probability": 0.989
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "start": 60.5,
+      "end": 65.82,
+      "text": "The agent drafts the human reviews and sets architecture and the agent executes.",
+      "words": [
+        {
+          "word": "The",
+          "start": 60.5,
+          "end": 60.58,
+          "probability": 0.985
+        },
+        {
+          "word": "agent",
+          "start": 60.58,
+          "end": 60.96,
+          "probability": 0.856
+        },
+        {
+          "word": "drafts",
+          "start": 60.96,
+          "end": 61.74,
+          "probability": 0.972
+        },
+        {
+          "word": "the",
+          "start": 61.74,
+          "end": 62.06,
+          "probability": 0.643
+        },
+        {
+          "word": "human",
+          "start": 62.06,
+          "end": 62.34,
+          "probability": 0.956
+        },
+        {
+          "word": "reviews",
+          "start": 62.34,
+          "end": 62.72,
+          "probability": 0.984
+        },
+        {
+          "word": "and",
+          "start": 62.72,
+          "end": 63.32,
+          "probability": 0.622
+        },
+        {
+          "word": "sets",
+          "start": 63.32,
+          "end": 63.7,
+          "probability": 0.989
+        },
+        {
+          "word": "architecture",
+          "start": 63.7,
+          "end": 64.22,
+          "probability": 0.987
+        },
+        {
+          "word": "and",
+          "start": 64.22,
+          "end": 64.9,
+          "probability": 0.631
+        },
+        {
+          "word": "the",
+          "start": 64.9,
+          "end": 65.0,
+          "probability": 0.988
+        },
+        {
+          "word": "agent",
+          "start": 65.0,
+          "end": 65.24,
+          "probability": 0.954
+        },
+        {
+          "word": "executes.",
+          "start": 65.24,
+          "end": 65.82,
+          "probability": 0.995
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "start": 66.22,
+      "end": 70.68,
+      "text": "Taste, judgment and architecture are now the highest paid skills on earth.",
+      "words": [
+        {
+          "word": "Taste,",
+          "start": 66.22,
+          "end": 66.38,
+          "probability": 0.681
+        },
+        {
+          "word": "judgment",
+          "start": 66.88,
+          "end": 67.18,
+          "probability": 0.76
+        },
+        {
+          "word": "and",
+          "start": 67.18,
+          "end": 67.64,
+          "probability": 0.702
+        },
+        {
+          "word": "architecture",
+          "start": 67.64,
+          "end": 68.26,
+          "probability": 0.997
+        },
+        {
+          "word": "are",
+          "start": 68.26,
+          "end": 68.52,
+          "probability": 0.993
+        },
+        {
+          "word": "now",
+          "start": 68.52,
+          "end": 68.78,
+          "probability": 0.997
+        },
+        {
+          "word": "the",
+          "start": 68.78,
+          "end": 69.18,
+          "probability": 0.996
+        },
+        {
+          "word": "highest",
+          "start": 69.18,
+          "end": 69.64,
+          "probability": 0.997
+        },
+        {
+          "word": "paid",
+          "start": 69.64,
+          "end": 69.88,
+          "probability": 0.942
+        },
+        {
+          "word": "skills",
+          "start": 69.88,
+          "end": 70.2,
+          "probability": 0.992
+        },
+        {
+          "word": "on",
+          "start": 70.2,
+          "end": 70.46,
+          "probability": 0.996
+        },
+        {
+          "word": "earth.",
+          "start": 70.46,
+          "end": 70.68,
+          "probability": 0.446
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "start": 70.98,
+      "end": 73.24,
+      "text": "Turn AI into your 24-7 workforce.",
+      "words": [
+        {
+          "word": "Turn",
+          "start": 70.98,
+          "end": 71.12,
+          "probability": 0.98
+        },
+        {
+          "word": "AI",
+          "start": 71.12,
+          "end": 71.5,
+          "probability": 0.959
+        },
+        {
+          "word": "into",
+          "start": 71.5,
+          "end": 72.04,
+          "probability": 0.991
+        },
+        {
+          "word": "your",
+          "start": 72.04,
+          "end": 72.18,
+          "probability": 0.989
+        },
+        {
+          "word": "24",
+          "start": 72.18,
+          "end": 72.54,
+          "probability": 0.987
+        },
+        {
+          "word": "-7",
+          "start": 72.54,
+          "end": 72.9,
+          "probability": 0.514
+        },
+        {
+          "word": "workforce.",
+          "start": 72.9,
+          "end": 73.24,
+          "probability": 0.916
+        }
+      ]
+    }
+  ],
+  "words": [
+    {
+      "word": "AI",
+      "start": 0.0,
+      "end": 0.16,
+      "probability": 0.09
+    },
+    {
+      "word": "is",
+      "start": 0.16,
+      "end": 0.42,
+      "probability": 0.853
+    },
+    {
+      "word": "no",
+      "start": 0.42,
+      "end": 0.62,
+      "probability": 0.982
+    },
+    {
+      "word": "longer",
+      "start": 0.62,
+      "end": 1.06,
+      "probability": 0.999
+    },
+    {
+      "word": "just",
+      "start": 1.06,
+      "end": 1.34,
+      "probability": 0.926
+    },
+    {
+      "word": "a",
+      "start": 1.34,
+      "end": 1.42,
+      "probability": 0.916
+    },
+    {
+      "word": "chatbot",
+      "start": 1.42,
+      "end": 1.9,
+      "probability": 0.551
+    },
+    {
+      "word": "answering",
+      "start": 1.9,
+      "end": 2.4,
+      "probability": 0.933
+    },
+    {
+      "word": "prompts",
+      "start": 2.4,
+      "end": 2.88,
+      "probability": 0.987
+    },
+    {
+      "word": "in",
+      "start": 2.88,
+      "end": 3.06,
+      "probability": 0.945
+    },
+    {
+      "word": "a",
+      "start": 3.06,
+      "end": 3.12,
+      "probability": 0.993
+    },
+    {
+      "word": "text",
+      "start": 3.12,
+      "end": 3.36,
+      "probability": 0.884
+    },
+    {
+      "word": "box.",
+      "start": 3.36,
+      "end": 3.68,
+      "probability": 0.822
+    },
+    {
+      "word": "It",
+      "start": 4.08,
+      "end": 4.24,
+      "probability": 0.959
+    },
+    {
+      "word": "just",
+      "start": 4.24,
+      "end": 4.36,
+      "probability": 0.994
+    },
+    {
+      "word": "became",
+      "start": 4.36,
+      "end": 4.66,
+      "probability": 0.989
+    },
+    {
+      "word": "the",
+      "start": 4.66,
+      "end": 4.84,
+      "probability": 0.854
+    },
+    {
+      "word": "global",
+      "start": 4.84,
+      "end": 5.12,
+      "probability": 0.984
+    },
+    {
+      "word": "economy",
+      "start": 5.12,
+      "end": 5.64,
+      "probability": 0.998
+    },
+    {
+      "word": "between",
+      "start": 5.64,
+      "end": 6.18,
+      "probability": 0.506
+    },
+    {
+      "word": "October",
+      "start": 6.18,
+      "end": 6.78,
+      "probability": 0.973
+    },
+    {
+      "word": "and",
+      "start": 6.78,
+      "end": 7.06,
+      "probability": 0.98
+    },
+    {
+      "word": "November",
+      "start": 7.06,
+      "end": 7.5,
+      "probability": 0.981
+    },
+    {
+      "word": "alone.",
+      "start": 7.5,
+      "end": 7.98,
+      "probability": 0.985
+    },
+    {
+      "word": "Tech",
+      "start": 8.34,
+      "end": 8.54,
+      "probability": 0.918
+    },
+    {
+      "word": "giants",
+      "start": 8.54,
+      "end": 8.94,
+      "probability": 0.801
+    },
+    {
+      "word": "dropped",
+      "start": 8.94,
+      "end": 9.24,
+      "probability": 0.955
+    },
+    {
+      "word": "12",
+      "start": 9.24,
+      "end": 9.72,
+      "probability": 0.919
+    },
+    {
+      "word": "frontier",
+      "start": 9.72,
+      "end": 10.28,
+      "probability": 0.958
+    },
+    {
+      "word": "models,",
+      "start": 10.28,
+      "end": 10.72,
+      "probability": 0.995
+    },
+    {
+      "word": "bringing",
+      "start": 11.2,
+      "end": 11.36,
+      "probability": 0.987
+    },
+    {
+      "word": "2026",
+      "start": 11.36,
+      "end": 12.28,
+      "probability": 0.909
+    },
+    {
+      "word": "to",
+      "start": 12.28,
+      "end": 12.82,
+      "probability": 0.955
+    },
+    {
+      "word": "44",
+      "start": 12.82,
+      "end": 13.26,
+      "probability": 0.966
+    },
+    {
+      "word": "models.",
+      "start": 13.26,
+      "end": 13.82,
+      "probability": 0.991
+    },
+    {
+      "word": "The",
+      "start": 14.12,
+      "end": 14.24,
+      "probability": 0.986
+    },
+    {
+      "word": "real",
+      "start": 14.24,
+      "end": 14.44,
+      "probability": 0.985
+    },
+    {
+      "word": "earthquake",
+      "start": 14.44,
+      "end": 14.96,
+      "probability": 0.995
+    },
+    {
+      "word": "and",
+      "start": 14.96,
+      "end": 15.46,
+      "probability": 0.7
+    },
+    {
+      "word": "the",
+      "start": 15.46,
+      "end": 15.66,
+      "probability": 0.161
+    },
+    {
+      "word": "tropic",
+      "start": 15.66,
+      "end": 15.92,
+      "probability": 0.549
+    },
+    {
+      "word": "went",
+      "start": 15.92,
+      "end": 16.16,
+      "probability": 0.958
+    },
+    {
+      "word": "public",
+      "start": 16.16,
+      "end": 16.56,
+      "probability": 0.992
+    },
+    {
+      "word": "on",
+      "start": 16.56,
+      "end": 16.72,
+      "probability": 0.98
+    },
+    {
+      "word": "the",
+      "start": 16.72,
+      "end": 16.8,
+      "probability": 0.897
+    },
+    {
+      "word": "Nasdaq",
+      "start": 16.8,
+      "end": 17.44,
+      "probability": 0.924
+    },
+    {
+      "word": "at",
+      "start": 17.44,
+      "end": 17.64,
+      "probability": 0.588
+    },
+    {
+      "word": "an",
+      "start": 17.64,
+      "end": 17.76,
+      "probability": 0.962
+    },
+    {
+      "word": "eye",
+      "start": 17.76,
+      "end": 17.96,
+      "probability": 0.436
+    },
+    {
+      "word": "-watering",
+      "start": 17.96,
+      "end": 18.48,
+      "probability": 0.778
+    },
+    {
+      "word": "$1",
+      "start": 18.48,
+      "end": 18.82,
+      "probability": 0.815
+    },
+    {
+      "word": ".5",
+      "start": 18.82,
+      "end": 19.6,
+      "probability": 0.989
+    },
+    {
+      "word": "trillion",
+      "start": 19.6,
+      "end": 20.26,
+      "probability": 0.989
+    },
+    {
+      "word": "valuation.",
+      "start": 20.26,
+      "end": 21.18,
+      "probability": 0.847
+    },
+    {
+      "word": "Skeptics",
+      "start": 21.54,
+      "end": 21.9,
+      "probability": 0.927
+    },
+    {
+      "word": "called",
+      "start": 21.9,
+      "end": 22.24,
+      "probability": 0.988
+    },
+    {
+      "word": "AI",
+      "start": 22.24,
+      "end": 22.88,
+      "probability": 0.913
+    },
+    {
+      "word": "a",
+      "start": 22.88,
+      "end": 23.22,
+      "probability": 0.642
+    },
+    {
+      "word": "venture",
+      "start": 23.22,
+      "end": 23.48,
+      "probability": 0.848
+    },
+    {
+      "word": "bubble.",
+      "start": 23.48,
+      "end": 23.74,
+      "probability": 0.993
+    },
+    {
+      "word": "But",
+      "start": 24.04,
+      "end": 24.14,
+      "probability": 0.959
+    },
+    {
+      "word": "you",
+      "start": 24.14,
+      "end": 24.26,
+      "probability": 0.976
+    },
+    {
+      "word": "don't",
+      "start": 24.26,
+      "end": 24.4,
+      "probability": 0.995
+    },
+    {
+      "word": "put",
+      "start": 24.4,
+      "end": 24.52,
+      "probability": 0.99
+    },
+    {
+      "word": "a",
+      "start": 24.52,
+      "end": 24.62,
+      "probability": 0.957
+    },
+    {
+      "word": "$1",
+      "start": 24.62,
+      "end": 24.88,
+      "probability": 0.973
+    },
+    {
+      "word": ".5",
+      "start": 24.88,
+      "end": 25.6,
+      "probability": 0.997
+    },
+    {
+      "word": "trillion",
+      "start": 25.6,
+      "end": 26.08,
+      "probability": 0.982
+    },
+    {
+      "word": "price",
+      "start": 26.08,
+      "end": 26.6,
+      "probability": 0.841
+    },
+    {
+      "word": "tag",
+      "start": 26.6,
+      "end": 26.82,
+      "probability": 1.0
+    },
+    {
+      "word": "on",
+      "start": 26.82,
+      "end": 26.98,
+      "probability": 0.997
+    },
+    {
+      "word": "a",
+      "start": 26.98,
+      "end": 27.1,
+      "probability": 0.878
+    },
+    {
+      "word": "fat.",
+      "start": 27.1,
+      "end": 27.28,
+      "probability": 0.13
+    },
+    {
+      "word": "Frontier",
+      "start": 27.28,
+      "end": 28.1,
+      "probability": 0.64
+    },
+    {
+      "word": "AI",
+      "start": 28.1,
+      "end": 28.34,
+      "probability": 0.929
+    },
+    {
+      "word": "is",
+      "start": 28.34,
+      "end": 28.88,
+      "probability": 0.976
+    },
+    {
+      "word": "now",
+      "start": 28.88,
+      "end": 29.12,
+      "probability": 0.989
+    },
+    {
+      "word": "permanent",
+      "start": 29.12,
+      "end": 29.72,
+      "probability": 0.942
+    },
+    {
+      "word": "infrastructure",
+      "start": 29.72,
+      "end": 30.58,
+      "probability": 0.986
+    },
+    {
+      "word": "right",
+      "start": 30.58,
+      "end": 31.08,
+      "probability": 0.532
+    },
+    {
+      "word": "alongside",
+      "start": 31.08,
+      "end": 31.58,
+      "probability": 0.972
+    },
+    {
+      "word": "power",
+      "start": 31.58,
+      "end": 32.0,
+      "probability": 0.847
+    },
+    {
+      "word": "grids",
+      "start": 32.0,
+      "end": 32.44,
+      "probability": 0.978
+    },
+    {
+      "word": "and",
+      "start": 32.44,
+      "end": 32.82,
+      "probability": 0.987
+    },
+    {
+      "word": "cloud",
+      "start": 32.82,
+      "end": 33.12,
+      "probability": 0.968
+    },
+    {
+      "word": "providers.",
+      "start": 33.12,
+      "end": 33.62,
+      "probability": 0.993
+    },
+    {
+      "word": "Inside",
+      "start": 34.04,
+      "end": 34.54,
+      "probability": 0.974
+    },
+    {
+      "word": "OpenAI",
+      "start": 34.54,
+      "end": 35.02,
+      "probability": 0.641
+    },
+    {
+      "word": "AI,",
+      "start": 35.02,
+      "end": 35.42,
+      "probability": 0.959
+    },
+    {
+      "word": "a",
+      "start": 35.84,
+      "end": 36.02,
+      "probability": 0.972
+    },
+    {
+      "word": "confidential",
+      "start": 36.02,
+      "end": 36.5,
+      "probability": 0.97
+    },
+    {
+      "word": "report",
+      "start": 36.5,
+      "end": 36.96,
+      "probability": 0.996
+    },
+    {
+      "word": "revealed",
+      "start": 36.96,
+      "end": 37.56,
+      "probability": 0.971
+    },
+    {
+      "word": "researchers",
+      "start": 37.56,
+      "end": 38.2,
+      "probability": 0.991
+    },
+    {
+      "word": "would",
+      "start": 38.2,
+      "end": 38.64,
+      "probability": 0.989
+    },
+    {
+      "word": "rather",
+      "start": 38.64,
+      "end": 38.94,
+      "probability": 0.995
+    },
+    {
+      "word": "surrender",
+      "start": 38.94,
+      "end": 39.38,
+      "probability": 0.977
+    },
+    {
+      "word": "40",
+      "start": 39.38,
+      "end": 40.0,
+      "probability": 0.897
+    },
+    {
+      "word": "%",
+      "start": 40.0,
+      "end": 40.42,
+      "probability": 0.827
+    },
+    {
+      "word": "of",
+      "start": 40.42,
+      "end": 40.62,
+      "probability": 0.998
+    },
+    {
+      "word": "their",
+      "start": 40.62,
+      "end": 40.74,
+      "probability": 0.995
+    },
+    {
+      "word": "human",
+      "start": 40.74,
+      "end": 41.04,
+      "probability": 0.974
+    },
+    {
+      "word": "team",
+      "start": 41.04,
+      "end": 41.4,
+      "probability": 0.995
+    },
+    {
+      "word": "before",
+      "start": 41.4,
+      "end": 41.92,
+      "probability": 0.978
+    },
+    {
+      "word": "losing",
+      "start": 41.92,
+      "end": 42.48,
+      "probability": 0.991
+    },
+    {
+      "word": "their",
+      "start": 42.48,
+      "end": 42.72,
+      "probability": 0.997
+    },
+    {
+      "word": "coding",
+      "start": 42.72,
+      "end": 43.02,
+      "probability": 0.977
+    },
+    {
+      "word": "agents.",
+      "start": 43.02,
+      "end": 43.42,
+      "probability": 0.989
+    },
+    {
+      "word": "Top",
+      "start": 43.96,
+      "end": 44.04,
+      "probability": 0.957
+    },
+    {
+      "word": "power",
+      "start": 44.04,
+      "end": 44.4,
+      "probability": 0.643
+    },
+    {
+      "word": "users",
+      "start": 44.4,
+      "end": 44.76,
+      "probability": 0.995
+    },
+    {
+      "word": "are",
+      "start": 44.76,
+      "end": 45.1,
+      "probability": 0.997
+    },
+    {
+      "word": "burning",
+      "start": 45.1,
+      "end": 45.44,
+      "probability": 0.987
+    },
+    {
+      "word": "$23",
+      "start": 45.44,
+      "end": 46.16,
+      "probability": 0.898
+    },
+    {
+      "word": ",000",
+      "start": 46.16,
+      "end": 46.88,
+      "probability": 0.981
+    },
+    {
+      "word": "a",
+      "start": 46.88,
+      "end": 47.1,
+      "probability": 0.986
+    },
+    {
+      "word": "day",
+      "start": 47.1,
+      "end": 47.28,
+      "probability": 0.998
+    },
+    {
+      "word": "in",
+      "start": 47.28,
+      "end": 47.8,
+      "probability": 0.905
+    },
+    {
+      "word": "API",
+      "start": 47.8,
+      "end": 48.3,
+      "probability": 0.97
+    },
+    {
+      "word": "usage.",
+      "start": 48.3,
+      "end": 48.76,
+      "probability": 0.996
+    },
+    {
+      "word": "Yet,",
+      "start": 49.28,
+      "end": 49.44,
+      "probability": 0.942
+    },
+    {
+      "word": "here",
+      "start": 49.7,
+      "end": 49.92,
+      "probability": 0.985
+    },
+    {
+      "word": "is",
+      "start": 49.92,
+      "end": 50.22,
+      "probability": 0.959
+    },
+    {
+      "word": "the",
+      "start": 50.22,
+      "end": 50.3,
+      "probability": 0.97
+    },
+    {
+      "word": "reality",
+      "start": 50.3,
+      "end": 50.66,
+      "probability": 0.967
+    },
+    {
+      "word": "check",
+      "start": 50.66,
+      "end": 51.04,
+      "probability": 0.963
+    },
+    {
+      "word": "AI",
+      "start": 51.04,
+      "end": 51.5,
+      "probability": 0.173
+    },
+    {
+      "word": "agents",
+      "start": 51.5,
+      "end": 52.08,
+      "probability": 0.988
+    },
+    {
+      "word": "still",
+      "start": 52.08,
+      "end": 52.46,
+      "probability": 0.994
+    },
+    {
+      "word": "have",
+      "start": 52.46,
+      "end": 52.82,
+      "probability": 0.999
+    },
+    {
+      "word": "terrible",
+      "start": 52.82,
+      "end": 53.22,
+      "probability": 0.984
+    },
+    {
+      "word": "taste.",
+      "start": 53.22,
+      "end": 53.66,
+      "probability": 0.899
+    },
+    {
+      "word": "Left",
+      "start": 53.66,
+      "end": 54.1,
+      "probability": 0.092
+    },
+    {
+      "word": "unsupervised,",
+      "start": 54.1,
+      "end": 55.36,
+      "probability": 0.986
+    },
+    {
+      "word": "they",
+      "start": 55.56,
+      "end": 55.74,
+      "probability": 0.948
+    },
+    {
+      "word": "produce",
+      "start": 55.74,
+      "end": 56.06,
+      "probability": 0.994
+    },
+    {
+      "word": "endless",
+      "start": 56.06,
+      "end": 56.52,
+      "probability": 0.972
+    },
+    {
+      "word": "loops",
+      "start": 56.52,
+      "end": 56.92,
+      "probability": 0.993
+    },
+    {
+      "word": "of",
+      "start": 56.92,
+      "end": 57.56,
+      "probability": 0.994
+    },
+    {
+      "word": "AI",
+      "start": 57.56,
+      "end": 57.94,
+      "probability": 0.864
+    },
+    {
+      "word": "slop.",
+      "start": 57.94,
+      "end": 58.4,
+      "probability": 0.294
+    },
+    {
+      "word": "The",
+      "start": 58.74,
+      "end": 58.84,
+      "probability": 0.984
+    },
+    {
+      "word": "winning",
+      "start": 58.84,
+      "end": 59.0,
+      "probability": 0.829
+    },
+    {
+      "word": "formula",
+      "start": 59.0,
+      "end": 59.4,
+      "probability": 0.999
+    },
+    {
+      "word": "is",
+      "start": 59.4,
+      "end": 59.66,
+      "probability": 0.996
+    },
+    {
+      "word": "simple.",
+      "start": 59.66,
+      "end": 60.08,
+      "probability": 0.989
+    },
+    {
+      "word": "The",
+      "start": 60.5,
+      "end": 60.58,
+      "probability": 0.985
+    },
+    {
+      "word": "agent",
+      "start": 60.58,
+      "end": 60.96,
+      "probability": 0.856
+    },
+    {
+      "word": "drafts",
+      "start": 60.96,
+      "end": 61.74,
+      "probability": 0.972
+    },
+    {
+      "word": "the",
+      "start": 61.74,
+      "end": 62.06,
+      "probability": 0.643
+    },
+    {
+      "word": "human",
+      "start": 62.06,
+      "end": 62.34,
+      "probability": 0.956
+    },
+    {
+      "word": "reviews",
+      "start": 62.34,
+      "end": 62.72,
+      "probability": 0.984
+    },
+    {
+      "word": "and",
+      "start": 62.72,
+      "end": 63.32,
+      "probability": 0.622
+    },
+    {
+      "word": "sets",
+      "start": 63.32,
+      "end": 63.7,
+      "probability": 0.989
+    },
+    {
+      "word": "architecture",
+      "start": 63.7,
+      "end": 64.22,
+      "probability": 0.987
+    },
+    {
+      "word": "and",
+      "start": 64.22,
+      "end": 64.9,
+      "probability": 0.631
+    },
+    {
+      "word": "the",
+      "start": 64.9,
+      "end": 65.0,
+      "probability": 0.988
+    },
+    {
+      "word": "agent",
+      "start": 65.0,
+      "end": 65.24,
+      "probability": 0.954
+    },
+    {
+      "word": "executes.",
+      "start": 65.24,
+      "end": 65.82,
+      "probability": 0.995
+    },
+    {
+      "word": "Taste,",
+      "start": 66.22,
+      "end": 66.38,
+      "probability": 0.681
+    },
+    {
+      "word": "judgment",
+      "start": 66.88,
+      "end": 67.18,
+      "probability": 0.76
+    },
+    {
+      "word": "and",
+      "start": 67.18,
+      "end": 67.64,
+      "probability": 0.702
+    },
+    {
+      "word": "architecture",
+      "start": 67.64,
+      "end": 68.26,
+      "probability": 0.997
+    },
+    {
+      "word": "are",
+      "start": 68.26,
+      "end": 68.52,
+      "probability": 0.993
+    },
+    {
+      "word": "now",
+      "start": 68.52,
+      "end": 68.78,
+      "probability": 0.997
+    },
+    {
+      "word": "the",
+      "start": 68.78,
+      "end": 69.18,
+      "probability": 0.996
+    },
+    {
+      "word": "highest",
+      "start": 69.18,
+      "end": 69.64,
+      "probability": 0.997
+    },
+    {
+      "word": "paid",
+      "start": 69.64,
+      "end": 69.88,
+      "probability": 0.942
+    },
+    {
+      "word": "skills",
+      "start": 69.88,
+      "end": 70.2,
+      "probability": 0.992
+    },
+    {
+      "word": "on",
+      "start": 70.2,
+      "end": 70.46,
+      "probability": 0.996
+    },
+    {
+      "word": "earth.",
+      "start": 70.46,
+      "end": 70.68,
+      "probability": 0.446
+    },
+    {
+      "word": "Turn",
+      "start": 70.98,
+      "end": 71.12,
+      "probability": 0.98
+    },
+    {
+      "word": "AI",
+      "start": 71.12,
+      "end": 71.5,
+      "probability": 0.959
+    },
+    {
+      "word": "into",
+      "start": 71.5,
+      "end": 72.04,
+      "probability": 0.991
+    },
+    {
+      "word": "your",
+      "start": 72.04,
+      "end": 72.18,
+      "probability": 0.989
+    },
+    {
+      "word": "24",
+      "start": 72.18,
+      "end": 72.54,
+      "probability": 0.987
+    },
+    {
+      "word": "-7",
+      "start": 72.54,
+      "end": 72.9,
+      "probability": 0.514
+    },
+    {
+      "word": "workforce.",
+      "start": 72.9,
+      "end": 73.24,
+      "probability": 0.916
+    }
+  ]
+}

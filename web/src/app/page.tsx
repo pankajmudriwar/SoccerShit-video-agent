@@ -1,0 +1,324 @@
+"use client";
+
+import React, { useState } from "react";
+import { useRouter } from "next/navigation";
+import { FileText, Sparkles, Upload } from "lucide-react";
+import type { PublishMode, SourceType } from "@/lib/types";
+
+export default function CreatePage() {
+  const router = useRouter();
+  const [sourceType, setSourceType] = useState<SourceType>("text");
+  const [rawText, setRawText] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [instructions, setInstructions] = useState("");
+  const [watermark, setWatermark] = useState("SoccerShit");
+  const [publishMode, setPublishMode] = useState<PublishMode>("review_before_upload");
+  const [submitting, setSubmitting] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submitting) return;
+
+    setErrorMessage(null);
+    if (sourceType === "text" && !rawText.trim()) {
+      setErrorMessage("Please paste your notes, script, or topic ideas.");
+      document.getElementById("raw-text-input")?.focus();
+      return;
+    }
+    if (sourceType === "file" && !selectedFile) {
+      setErrorMessage("Please attach a .txt, .md, .pdf, or .docx document.");
+      document.getElementById("source-file-input")?.focus();
+      return;
+    }
+
+    setSubmitting(true);
+    setStatusMessage("Creating job in Supabase...");
+
+    try {
+      const formData = new FormData();
+      formData.set("source_type", sourceType);
+      if (sourceType === "text") {
+        formData.set("raw_text", rawText.trim());
+      } else if (selectedFile) {
+        formData.set("file", selectedFile);
+        if (rawText.trim()) formData.set("raw_text", rawText.trim());
+      }
+      formData.set("instructions", instructions.trim());
+      formData.set("watermark_text", watermark.trim() || "SoccerShit");
+      formData.set("publish_mode", publishMode);
+
+      const createRes = await fetch("/api/jobs", {
+        method: "POST",
+        body: formData,
+      });
+      const createData = (await createRes.json()) as {
+        job?: { id: string };
+        error?: string;
+      };
+
+      if (!createRes.ok || !createData.job) {
+        throw new Error(createData.error || "Failed to create render job.");
+      }
+
+      const jobId = createData.job.id;
+      setStatusMessage("Dispatching Cloud Render Worker...");
+
+      const triggerRes = await fetch("/api/trigger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobId, eventType: "render_video" }),
+      });
+      const triggerData = (await triggerRes.json()) as { error?: string };
+      if (!triggerRes.ok) {
+        throw new Error(triggerData.error || "Job created, but cloud dispatch failed.");
+      }
+
+      router.push(`/jobs/${jobId}`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Submission failed.");
+      setStatusMessage(null);
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="studio-card p-5 sm:p-6">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-black/8 bg-[#EFEFEF] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#111111]">
+              <span className="h-2 w-2 rounded-full bg-[#C2410C]" />
+              New Short Production
+            </span>
+            <h1 className="mt-2 text-2xl font-black tracking-tight text-[#111111]">
+              Turn Notes Into a Viral Short
+            </h1>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-6" noValidate>
+          {/* Input Source Toggle */}
+          <fieldset>
+            <legend className="mb-2 text-sm font-bold text-[#111111]">
+              Source Material Type
+            </legend>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label
+                htmlFor="src-text"
+                className={`flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-sm font-bold transition ${
+                  sourceType === "text"
+                    ? "border-[#111111] bg-[#111111] text-white shadow-sm"
+                    : "border-black/10 bg-[#FAFAFA] text-[#4B5563]"
+                }`}
+              >
+                <input
+                  id="src-text"
+                  type="radio"
+                  name="source_mode"
+                  value="text"
+                  checked={sourceType === "text"}
+                  onChange={() => setSourceType("text")}
+                  className="visually-hidden"
+                />
+                <FileText className="h-4 w-4" aria-hidden="true" />
+                <span>Paste Text</span>
+              </label>
+
+              <label
+                htmlFor="src-file"
+                className={`flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-sm font-bold transition ${
+                  sourceType === "file"
+                    ? "border-[#111111] bg-[#111111] text-white shadow-sm"
+                    : "border-black/10 bg-[#FAFAFA] text-[#4B5563]"
+                }`}
+              >
+                <input
+                  id="src-file"
+                  type="radio"
+                  name="source_mode"
+                  value="file"
+                  checked={sourceType === "file"}
+                  onChange={() => setSourceType("file")}
+                  className="visually-hidden"
+                />
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                <span>Upload File</span>
+              </label>
+            </div>
+          </fieldset>
+
+          {sourceType === "text" ? (
+            <div>
+              <label
+                htmlFor="raw-text-input"
+                className="mb-1.5 block text-sm font-bold text-[#111111]"
+              >
+                Raw Thoughts, Article, or Research <span aria-hidden="true">*</span>
+              </label>
+              <textarea
+                id="raw-text-input"
+                name="raw_text"
+                rows={6}
+                required
+                value={rawText}
+                onChange={(e) => {
+                  setRawText(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                placeholder="Paste bullet points, newsletter text, tweet thread, or rough voice notes..."
+                className="studio-textarea resize-y"
+              />
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <label
+                htmlFor="source-file-input"
+                className="block text-sm font-bold text-[#111111]"
+              >
+                Document (.txt, .md, .pdf, .docx) <span aria-hidden="true">*</span>
+              </label>
+              <input
+                id="source-file-input"
+                name="file"
+                type="file"
+                accept=".txt,.md,.pdf,.docx"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  setSelectedFile(file);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                className="studio-input file:mr-3 file:rounded-full file:border-0 file:bg-[#111111] file:px-4 file:py-1.5 file:text-xs file:font-bold file:text-white"
+              />
+              {selectedFile && (
+                <p className="text-xs font-semibold text-[#047857]">
+                  Attached: {selectedFile.name} ({Math.max(1, Math.round(selectedFile.size / 1024))} KB)
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Director Instructions */}
+          <div>
+            <label
+              htmlFor="director-instructions"
+              className="mb-1.5 block text-sm font-bold text-[#111111]"
+            >
+              Director Instructions (Angle, Hook &amp; Focus)
+            </label>
+            <textarea
+              id="director-instructions"
+              name="instructions"
+              rows={3}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder="e.g. Target 55s, emphasize the $1.5T figure, contrast hype vs reality, fast contrarian opening."
+              className="studio-textarea resize-y"
+            />
+          </div>
+
+          {/* Watermark */}
+          <div>
+            <label
+              htmlFor="watermark-input"
+              className="mb-1.5 block text-sm font-bold text-[#111111]"
+            >
+              Corner Watermark
+            </label>
+            <input
+              id="watermark-input"
+              name="watermark_text"
+              type="text"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={32}
+              value={watermark}
+              onChange={(e) => setWatermark(e.target.value)}
+              className="studio-input"
+            />
+          </div>
+
+          {/* Publish Mode Radio Group (2-5 visible options per forms guide) */}
+          <fieldset>
+            <legend className="mb-2 text-sm font-bold text-[#111111]">
+              Publishing Workflow
+            </legend>
+            <div className="space-y-2">
+              {[
+                {
+                  value: "review_before_upload" as PublishMode,
+                  title: "Review Before Upload (Recommended)",
+                  desc: "Watch the 9:16 preview & edit YouTube title/tags on your phone first.",
+                },
+                {
+                  value: "auto_unlisted" as PublishMode,
+                  title: "Auto-Upload Unlisted",
+                  desc: "Automatically publish as Unlisted on YouTube once QA passes.",
+                },
+                {
+                  value: "auto_public" as PublishMode,
+                  title: "Auto-Upload Public",
+                  desc: "Publish straight to your YouTube Shorts feed hands-free.",
+                },
+              ].map((opt) => (
+                <label
+                  key={opt.value}
+                  htmlFor={`pub-${opt.value}`}
+                  className={`flex min-h-[52px] cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition ${
+                    publishMode === opt.value
+                      ? "border-[#111111] bg-[#FAFAFA]"
+                      : "border-black/8 bg-white"
+                  }`}
+                >
+                  <input
+                    id={`pub-${opt.value}`}
+                    type="radio"
+                    name="publish_mode"
+                    value={opt.value}
+                    checked={publishMode === opt.value}
+                    onChange={() => setPublishMode(opt.value)}
+                    className="mt-1 h-4 w-4 shrink-0"
+                  />
+                  <div>
+                    <span className="block text-sm font-extrabold text-[#111111]">
+                      {opt.title}
+                    </span>
+                    <span className="block text-xs text-[#6B7280]">{opt.desc}</span>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          {/* Accessible Live Feedback */}
+          <div role="status" aria-live="polite" className="min-h-[20px]">
+            {errorMessage && (
+              <p className="rounded-2xl border border-red-200 bg-[#FEE2E2] px-4 py-3 text-sm font-bold text-[#991B1B]">
+                <span role="img" aria-label="Error">
+                  ⚠️
+                </span>{" "}
+                {errorMessage}
+              </p>
+            )}
+            {statusMessage && !errorMessage && (
+              <p className="rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-bold text-[#4338CA]">
+                {statusMessage}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="flex min-h-[56px] w-full items-center justify-center gap-2 rounded-full bg-[#111111] px-6 py-3.5 text-base font-extrabold text-white shadow-xl transition active:scale-[0.98] disabled:opacity-60"
+          >
+            <Sparkles className="h-5 w-5" aria-hidden="true" />
+            <span>{submitting ? "Launching Cloud Pipeline..." : "Generate Viral Reel"}</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

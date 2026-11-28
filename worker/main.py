@@ -1,0 +1,199 @@
+"""
+Main Autonomous Cloud/Local Worker CLI (`worker/main.py`).
+Supports:
+  python worker/main.py --job-id <uuid>
+  python worker/main.py --job-id <uuid> --action upload-only
+  python worker/main.py --daemon
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+import time
+import traceback
+from pathlib import Path
+
+from config import ROOT_DIR, get_genai_client, get_supabase_admin, update_job_status
+from director_agent import (
+    extract_word_timestamps,
+    pass1_generate_script,
+    pass2_direct_storyboard,
+    synthesize_and_clean_audio,
+)
+from ingest import ingest_job_source
+from render_pipeline import compile_qa_and_render
+from youtube_strategist import generate_youtube_strategy
+from youtube_uploader import upload_job_to_youtube
+
+
+def process_render_job(job_id: str) -> None:
+    sb = get_supabase_admin()
+    genai_client = get_genai_client()
+    work_dir = ROOT_DIR / ".temp" / "jobs" / job_id
+
+    try:
+        res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
+        job = res.data
+        if not job:
+            raise RuntimeError(f"Job {job_id} not found.")
+
+        watermark = (job.get("watermark_text") or "SoccerShit").strip()
+        instructions = (job.get("instructions") or "").strip()
+
+        # 1. Source Ingestion & Scripting
+        update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Ingesting source & writing high-retention script...")
+        source_text = ingest_job_source(sb, job, work_dir)
+        script = pass1_generate_script(genai_client, source_text, instructions, watermark)
+
+        update_job_status(
+            sb, job_id,
+            status="audio",
+            progress_percent=28,
+            step_log="Generating studio English voiceover (Andrew Multilingual Neural)...",
+            extra={"generated_script": script.spoken_narration},
+        )
+
+        # 2. Voiceover + Clean Audio
+        clean_audio = synthesize_and_clean_audio(script.spoken_narration, work_dir)
+
+        # 3. Word-Level Whisper Alignment
+        update_job_status(sb, job_id, status="syncing", progress_percent=42, step_log="Running faster-whisper word-level timestamp alignment...")
+        ts_path = work_dir / "timestamps.json"
+        timestamps_data = extract_word_timestamps(clean_audio, ts_path)
+
+        # 4. AI Visual Direction
+        update_job_status(sb, job_id, status="directing", progress_percent=54, step_log="Directing storyboard archetypes locked to word timestamps...")
+        storyboard = pass2_direct_storyboard(genai_client, script, timestamps_data, instructions, watermark)
+
+        # 5. Compile + Visual QA + Render + Storage Upload
+        render_out = compile_qa_and_render(
+            sb=sb,
+            genai_client=genai_client,
+            job_id=job_id,
+            storyboard=storyboard,
+            timestamps_path=ts_path,
+            audio_path=clean_audio,
+            watermark=watermark,
+            work_dir=work_dir,
+        )
+
+        # 6. YouTube Growth Strategist
+        update_job_status(
+            sb, job_id,
+            status="strategizing",
+            progress_percent=88,
+            step_log="Generating YouTube Shorts CTR title, tags & pinned question...",
+            extra={
+                "video_storage_path": render_out["video_storage_path"],
+                "video_public_url": render_out["video_public_url"],
+                "thumbnail_public_url": render_out["thumbnail_public_url"],
+            },
+        )
+        yt_meta = generate_youtube_strategy(genai_client, script.spoken_narration, instructions)
+
+        meta_updates = {
+            "yt_title": yt_meta.title,
+            "yt_description": yt_meta.description,
+            "yt_tags": yt_meta.tags,
+            "yt_pinned_comment": yt_meta.pinned_comment,
+            "yt_category_id": yt_meta.category_id,
+        }
+
+        publish_mode = job.get("publish_mode", "review_before_upload")
+        if publish_mode == "review_before_upload":
+            update_job_status(
+                sb, job_id,
+                status="awaiting_review",
+                progress_percent=90,
+                step_log="Ready for mobile preview & YouTube publish approval.",
+                extra=meta_updates,
+            )
+        else:
+            update_job_status(sb, job_id, progress_percent=91, step_log="Auto-publishing to YouTube...", extra=meta_updates)
+            refreshed = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data
+            upload_job_to_youtube(sb, refreshed, work_dir, local_mp4_path=render_out["local_mp4"])
+
+    except Exception as exc:
+        err_trace = traceback.format_exc()
+        print(err_trace)
+        update_job_status(
+            sb, job_id,
+            status="failed",
+            step_log="Pipeline failed.",
+            error_message=f"{type(exc).__name__}: {str(exc)[:800]}",
+        )
+        raise
+    finally:
+        if work_dir.exists():
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def process_upload_only_job(job_id: str) -> None:
+    sb = get_supabase_admin()
+    work_dir = ROOT_DIR / ".temp" / "jobs" / f"{job_id}_upload"
+    try:
+        res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
+        job = res.data
+        if not job:
+            raise RuntimeError(f"Job {job_id} not found.")
+        upload_job_to_youtube(sb, job, work_dir, privacy_override="public" if job.get("publish_mode") != "auto_unlisted" else "unlisted")
+    except Exception as exc:
+        print(traceback.format_exc())
+        update_job_status(
+            sb, job_id,
+            status="failed",
+            step_log="YouTube upload failed.",
+            error_message=f"{type(exc).__name__}: {str(exc)[:800]}",
+        )
+        raise
+    finally:
+        if work_dir.exists():
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def run_daemon(poll_interval: int = 15) -> None:
+    print(f"[Daemon] Polling Supabase `video_jobs` every {poll_interval}s...")
+    sb = get_supabase_admin()
+    while True:
+        try:
+            res = (
+                sb.table("video_jobs")
+                .select("id")
+                .eq("status", "queued")
+                .order("created_at", desc=False)
+                .limit(1)
+                .execute()
+            )
+            rows = res.data or []
+            if rows:
+                process_render_job(rows[0]["id"])
+        except Exception as err:
+            print(f"[Daemon Error] {err}")
+        time.sleep(poll_interval)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Viral ReelShort Studio Autonomous Worker")
+    parser.add_argument("--job-id", help="Supabase video_jobs UUID")
+    parser.add_argument("--action", choices=["render", "upload-only"], default="render")
+    parser.add_argument("--daemon", action="store_true", help="Poll queued jobs continuously")
+    args = parser.parse_args()
+
+    if args.daemon:
+        run_daemon()
+        return 0
+
+    if not args.job_id:
+        parser.error("--job-id is required unless --daemon is set.")
+
+    if args.action == "upload-only":
+        process_upload_only_job(args.job_id)
+    else:
+        process_render_job(args.job_id)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

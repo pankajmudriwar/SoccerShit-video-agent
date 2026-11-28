@@ -1,0 +1,770 @@
+/* ============================================================================
+ * VIRAL REELSHORT STUDIO — LOCKED V2 STUDIO DESIGN TOKENS & ARCHETYPES CSS
+ * Single Source of Truth extracted from verified Export/ai_november_2026_v2.mp4
+ * Canvas: 1080x1920 (9:16 Vertical), Matte Editorial Aesthetic
+ * ============================================================================ */
+
+:root {
+  --canvas-bg: #EFEFEF;
+  --grid-line: #D8D8D8;
+  --card-bg: #FFFFFF;
+  --terminal-bg: #141414;
+  --ink-primary: #000000;
+  --ink-dark: #111111;
+  --ink-secondary: #6B7280;
+  --caption-muted: #8E8E93;
+  --accent-green: #047857;
+  --accent-green-bright: #00FF88;
+  --accent-orange: #C2410C;
+  --accent-indigo: #4338CA;
+  --accent-red: #991B1B;
+  --accent-red-border: #EF4444;
+  --accent-red-bg: #FEE2E2;
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --shadow-studio: 0 24px 60px rgba(0, 0, 0, 0.12), 0 4px 14px rgba(0, 0, 0, 0.06);
+  --shadow-puck: 0 16px 36px rgba(0, 0, 0, 0.14), inset 0 2px 2px #FFFFFF;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background-color: var(--canvas-bg);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  background-color: var(--canvas-bg);
+  overflow: hidden;
+}
+
+/* Continuous Drifting Architectural Grid */
+.architectural-grid {
+  position: absolute;
+  inset: -192px;
+  background-image:
+    repeating-linear-gradient(to right, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 96px),
+    repeating-linear-gradient(to bottom, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 96px);
+  background-size: 96px 96px;
+  background-position: 0px 0px;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.65;
+  will-change: transform;
+}
+
+/* Permanent Corner Watermark */
+#watermark {
+  position: fixed;
+  top: 64px;
+  right: 48px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: rgba(20, 20, 20, 0.42);
+  z-index: 9999;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Top Progress Bar */
+.top-progress-bar {
+  position: absolute;
+  top: 64px;
+  left: 48px;
+  width: 480px;
+  height: 6px;
+  background: rgba(0, 0, 0, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+  z-index: 9990;
+}
+
+#progress-fill {
+  width: 0%;
+  height: 100%;
+  background: var(--ink-dark);
+  border-radius: 999px;
+}
+
+/* Scene Shell & Continuous Hero Float Wrapper */
+.scene {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1080px;
+  height: 1920px;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 160px 80px 260px 80px;
+  opacity: 0;
+  z-index: 10;
+  will-change: opacity, transform;
+}
+
+.hero-float-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  will-change: transform;
+}
+
+.studio-card {
+  background: var(--card-bg);
+  border-radius: 28px;
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-studio);
+}
+
+/* Non-Colliding Flex Header Row (Bans Absolute Header Badges) */
+.card-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.card-subtitle-left {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+
+/* Shared Non-Wrapping Pills & Badges */
+.status-pill,
+.memo-stamp,
+.pr-badge-red,
+.ticker-badge,
+.black-pill,
+.category-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.memo-stamp {
+  border: 3px solid var(--accent-red-border);
+  color: var(--accent-red);
+  font-size: 19px;
+  font-weight: 900;
+  padding: 6px 14px;
+  border-radius: 8px;
+  text-transform: uppercase;
+  background: rgba(254, 226, 226, 0.35);
+}
+
+.category-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
+  padding: 10px 24px;
+  border-radius: 9999px;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #1A1A1A;
+  margin-bottom: 24px;
+}
+
+.pulse-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent-orange);
+  flex-shrink: 0;
+}
+
+.black-pill {
+  display: inline-block;
+  background: var(--ink-dark);
+  color: #FFFFFF;
+  padding: 14px 34px;
+  border-radius: 9999px;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+}
+
+.icon-puck {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #FFFFFF 0%, #EDEDED 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-puck);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  flex-shrink: 0;
+}
+
+/* Editorial Typography */
+.headline-main {
+  font-size: 56px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: var(--ink-primary);
+  text-align: center;
+  margin-bottom: 24px;
+  max-width: 920px;
+}
+
+.sub-caption {
+  font-size: 30px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  text-align: center;
+  line-height: 1.4;
+}
+
+/* Bottom Zero-Overlap Caption Bar */
+#captions-master-container {
+  position: absolute;
+  bottom: 190px;
+  left: 80px;
+  right: 80px;
+  height: 100px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  pointer-events: none;
+  z-index: 9000;
+}
+
+.caption-chunk {
+  position: absolute;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.caption-pill {
+  display: inline-flex;
+  gap: 10px;
+  background: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.12);
+  padding: 14px 36px;
+  border-radius: 9999px;
+  font-size: 42px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--caption-muted);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.cap-word {
+  display: inline-block;
+}
+
+/* ============================================================================
+ * ARCHETYPE 1: KINETIC HOOK
+ * ============================================================================ */
+.hook-prompt-card {
+  width: 880px;
+  padding: 36px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 28px;
+  font-weight: 700;
+  color: #4B5563;
+}
+
+.chat-text-area {
+  font-size: 38px;
+  font-weight: 700;
+  color: var(--ink-dark);
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.prompt-word {
+  display: inline-block;
+  opacity: 0;
+}
+
+.blinking-cursor {
+  display: inline-block;
+  width: 4px;
+  height: 40px;
+  background: var(--accent-indigo);
+  margin-left: 4px;
+  border-radius: 2px;
+}
+
+.hook-reveal-box {
+  width: 880px;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  opacity: 0;
+}
+
+.hook-sub-pill {
+  margin-top: 18px;
+  font-size: 26px;
+  font-weight: 700;
+  color: #4B5563;
+  background: #FFFFFF;
+  padding: 10px 24px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.06);
+  white-space: nowrap;
+}
+
+/* ============================================================================
+ * ARCHETYPE 2: LIVE TICKER CHART
+ * ============================================================================ */
+.ticker-card {
+  width: 880px;
+  padding: 40px;
+  position: relative;
+}
+
+.ticker-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+
+.ticker-badge {
+  background: #F3F4F6;
+  padding: 8px 18px;
+  border-radius: 12px;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--ink-dark);
+}
+
+.live-status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--accent-green);
+  white-space: nowrap;
+}
+
+.live-pulse-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent-green);
+  display: inline-block;
+}
+
+.stock-price {
+  font-size: 78px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  color: var(--ink-dark);
+  margin: 16px 0 8px 0;
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-delta {
+  font-size: 36px;
+  font-weight: 800;
+  color: var(--accent-green);
+  font-variant-numeric: tabular-nums;
+}
+
+.valuation-callout {
+  width: 880px;
+  padding: 32px;
+  margin-top: 24px;
+  text-align: center;
+}
+
+.valuation-big-num {
+  font-size: 80px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  color: var(--ink-dark);
+  margin: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * ARCHETYPE 3: STACKED FLIP CARDS
+ * ============================================================================ */
+.status-swap-slot {
+  position: relative;
+  width: 640px;
+  height: 68px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.swap-pill {
+  position: absolute;
+  padding: 10px 28px;
+  border-radius: 999px;
+  font-size: 26px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.infra-diagram {
+  width: 880px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin: 20px 0;
+}
+
+.infra-item {
+  width: 840px;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  background: #FFFFFF;
+  padding: 20px 32px;
+  border-radius: 24px;
+  border: 2px solid var(--border-subtle);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.08);
+}
+
+.infra-title {
+  font-size: 34px;
+  font-weight: 800;
+  color: var(--ink-dark);
+}
+
+.infra-sub {
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+/* ============================================================================
+ * ARCHETYPE 4: ICON RATIO GRID
+ * ============================================================================ */
+.ratio-memo-card {
+  width: 880px;
+  padding: 36px 40px;
+  position: relative;
+  margin-bottom: 24px;
+}
+
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 18px;
+  justify-items: center;
+  margin: 26px 0;
+}
+
+.avatar-icon {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  background: #F3F4F6;
+  color: var(--ink-dark);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #D1D5DB;
+}
+
+.memo-footer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 18px;
+}
+
+.headcount-counter {
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--accent-red);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.priority-badge {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--accent-green);
+  padding: 6px 16px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+/* ============================================================================
+ * ARCHETYPE 5: MACOS LIVE TERMINAL
+ * ============================================================================ */
+.terminal-card {
+  width: 880px;
+  background: var(--terminal-bg);
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.30);
+  padding: 36px;
+  color: #E6EDF3;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.terminal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.term-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.terminal-stream {
+  font-size: 23px;
+  line-height: 1.65;
+  color: #7EE787;
+  margin-bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.term-line {
+  opacity: 0;
+}
+
+.term-cursor {
+  display: inline-block;
+  width: 14px;
+  height: 24px;
+  background: var(--accent-green-bright);
+  vertical-align: middle;
+  margin-left: 8px;
+  border-radius: 2px;
+}
+
+.meter-box {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  padding: 24px;
+  text-align: center;
+}
+
+.meter-val {
+  font-size: 76px;
+  font-weight: 900;
+  color: var(--accent-green-bright);
+  font-family: 'Inter', sans-serif;
+  letter-spacing: -0.03em;
+  line-height: 1.25;
+  padding-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * ARCHETYPE 6: SLOP REJECT DECK (Overflow Visible + Generous Padding)
+ * ============================================================================ */
+.pr-stack-container {
+  width: 880px;
+  height: 416px;
+  position: relative;
+  margin: 20px 0;
+  overflow: visible;
+}
+
+.pr-card-row {
+  position: absolute;
+  top: 0;
+  left: 10px;
+  width: 860px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 28px 26px 28px;
+  overflow: visible;
+}
+
+.pr-card-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: visible;
+}
+
+.pr-title {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--ink-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pr-sub {
+  font-size: 22px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  margin-top: 4px;
+  padding-bottom: 2px;
+  overflow: visible;
+}
+
+.pr-badge-red {
+  background: var(--accent-red-bg);
+  color: var(--accent-red);
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+/* ============================================================================
+ * ARCHETYPE 7: NUMBERED WORKFLOW STEPS (No Duplicate Prefix Numbers)
+ * ============================================================================ */
+.workflow-steps {
+  width: 880px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 24px 0;
+}
+
+.step-card {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 22px 34px;
+  background: #FFFFFF;
+  border-radius: 24px;
+  border: 2px solid var(--border-subtle);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.08);
+  opacity: 0;
+}
+
+.step-num {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--ink-dark);
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.step-title {
+  font-size: 32px;
+  font-weight: 800;
+  color: var(--ink-dark);
+  line-height: 1.25;
+}
+
+.step-desc {
+  font-size: 26px;
+  color: var(--ink-secondary);
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+/* ============================================================================
+ * ARCHETYPE 8: PILLAR HIGHLIGHT GRID (Speech-Synced Closing Grid)
+ * ============================================================================ */
+.triad-box {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 880px;
+  margin: 28px 0;
+}
+
+.triad-item {
+  background: #FFFFFF;
+  padding: 26px 40px;
+  border-radius: 24px;
+  font-size: 42px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--ink-dark);
+  border: 2px solid var(--border-subtle);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.triad-left {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.triad-tag {
+  font-size: 20px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
