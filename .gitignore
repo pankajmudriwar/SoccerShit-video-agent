@@ -1,0 +1,36 @@
+# Environments & Secrets
+.venv/
+env/
+venv/
+.env
+.env.local
+web/.env*
+!.env.example
+
+# Node & Next.js
+node_modules/
+web/node_modules/
+web/.next/
+hyperframes_project/node_modules/
+hyperframes_project/.hyperframes/
+hyperframes_project/.thumbnails/
+
+# Temporary and build files
+.temp/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Heavy local media & exported video binaries (not needed by Cloud Worker)
+Style Reference/
+Export/
+Raw Footage/
+hyperframes_project/renders/
+hyperframes_project/assets/
+
+# OS Files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
