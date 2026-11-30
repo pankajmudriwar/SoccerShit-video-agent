@@ -1,10 +1,11 @@
 """
 Autonomous Director Agent (`worker/director_agent.py`):
-- Loads `.agents/skills/viral-reelshort-director/SKILL.md` + `scene_archetypes.json`
-- Pass 1: Generates high-retention auto-dub-friendly English script via Gemini Interactions API
+- Loads `.agents/skills/viral-reelshort-director/SKILL.md` + `themes.json` + `scene_archetypes.json`
+- Anti-Repetition Memory: Queries Supabase for the last 5 completed jobs to ensure fresh themes & opening grammars
+- Pass 1: Generates high-retention auto-dub-friendly English script via Gemini
 - Synthesizes voiceover (`edge-tts` en-US-AndrewMultilingualNeural + FFmpeg loudnorm)
 - Extracts exact word-level timings (`faster-whisper` base model -> `timestamps.json`)
-- Pass 2: Maps script + exact word timings into Pydantic-validated `storyboard.json`
+- Pass 2: Acts as Senior Motion Designer via `worker/scene_artist.py` to produce a bespoke storyboard with zero repeated adjacent visual grammars
 """
 
 from __future__ import annotations
@@ -14,12 +15,13 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, Type, TypeVar
+from typing import Any, Dict, List, Optional, Type, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
-from config import SKILL_DIR, get_fast_model, get_primary_model
-from storyboard_schema import ViralStoryboard
+from config import ROOT_DIR, SKILL_DIR, get_fast_model, get_primary_model, get_supabase_admin
+from engine.themes import THEMES, detect_theme_for_topic, get_theme
+from scene_artist import BespokeStoryboard, generate_bespoke_scenes
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -30,16 +32,39 @@ class ViralScriptOutput(BaseModel):
         ...,
         description="Clean spoken English narration ONLY (no stage directions, no markdown bullets, 125-175 words).",
     )
+    theme_recommendation: str = Field(
+        default="editorial_matte",
+        description="One of: editorial_matte, obsidian_kinetic, swiss_brutalist, broadcast_stadium, blueprint_lab, warm_documentary",
+    )
     visual_notes: str = Field(
         default="",
-        description="Brief 3-5 line director notes summarizing visual tone and numeric proof points.",
+        description="Brief 3-5 line director notes summarizing visual tone and visual metaphors.",
     )
 
 
-def load_skill_context() -> tuple[str, str]:
+def load_skill_context() -> tuple[str, str, str]:
     skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     archetypes_json = (SKILL_DIR / "resources" / "scene_archetypes.json").read_text(encoding="utf-8")
-    return skill_md, archetypes_json
+    themes_path = SKILL_DIR / "resources" / "themes.json"
+    themes_json = themes_path.read_text(encoding="utf-8") if themes_path.exists() else "{}"
+    return skill_md, archetypes_json, themes_json
+
+
+def fetch_recent_video_styles(limit: int = 5) -> List[Dict[str, Any]]:
+    """Query the last N completed video jobs from Supabase to prevent repetitive visuals."""
+    try:
+        sb = get_supabase_admin()
+        res = (
+            sb.table("video_jobs")
+            .select("id, yt_title, theme_id, transition_pack, scene_signature")
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return res.data or []
+    except Exception as exc:
+        print(f"[Director] Supabase query for recent video styles skipped: {exc}")
+        return []
 
 
 def _strip_json_fences(raw: str) -> str:
@@ -54,27 +79,18 @@ def _strip_json_fences(raw: str) -> str:
     return txt
 
 
-_SCHEMA_FSM_CONSTRAINT_KEYS = {
-    "maxLength",
-    "minLength",
-    "minimum",
-    "maximum",
-    "exclusiveMinimum",
-    "exclusiveMaximum",
-    "minItems",
-    "maxItems",
-    "discriminator",
-}
-
-
 def _simplify_schema_for_gemini(node: Any, is_properties_map: bool = False) -> Any:
-    """Strip regex/length/item-count FSM bounds that overload Gemini's serving constraint compiler."""
+    """Strip regex/length/item-count bounds that overload Gemini constraint compiler."""
+    constraint_keys = {
+        "maxLength", "minLength", "minimum", "maximum",
+        "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems", "discriminator",
+    }
     if isinstance(node, dict):
         if is_properties_map:
             return {k: _simplify_schema_for_gemini(v, False) for k, v in node.items()}
         out: Dict[str, Any] = {}
         for k, v in node.items():
-            if k in _SCHEMA_FSM_CONSTRAINT_KEYS:
+            if k in constraint_keys:
                 continue
             out[k] = _simplify_schema_for_gemini(v, k in ("properties", "$defs"))
         return out
@@ -125,13 +141,12 @@ def call_gemini_structured(
                 client, candidate, system_instruction, user_input, gemini_schema, schema_cls
             )
         except ValidationError as val_err:
-            # Repair schema validation mismatch once on the same model
             last_err = val_err
             repair_prompt = (
                 f"{user_input}\n\n"
-                f"IMPORTANT: Return ONLY valid JSON strictly matching this exact JSON Schema (including length/count constraints):\n"
+                f"IMPORTANT: Return ONLY valid JSON strictly matching this schema:\n"
                 f"{json.dumps(schema_dict)}\n\n"
-                f"Previous attempt failed validation with: {val_err}"
+                f"Validation error: {val_err}"
             )
             try:
                 return _invoke_structured_once(
@@ -139,10 +154,10 @@ def call_gemini_structured(
                 )
             except Exception as repair_err:
                 last_err = repair_err
-                print(f"[Gemini] Model '{candidate}' repair failed ({type(repair_err).__name__}), trying fallback...")
+                print(f"[Gemini] Model '{candidate}' repair failed: {repair_err}")
         except Exception as exc:
             last_err = exc
-            print(f"[Gemini] Model '{candidate}' unavailable ({type(exc).__name__}: {str(exc)[:180]}), trying fallback...")
+            print(f"[Gemini] Model '{candidate}' error ({type(exc).__name__}): {str(exc)[:160]}")
 
     assert last_err is not None
     raise last_err
@@ -154,19 +169,32 @@ def pass1_generate_script(
     instructions: str,
     watermark: str,
 ) -> ViralScriptOutput:
-    skill_md, _ = load_skill_context()
+    skill_md, _, themes_json = load_skill_context()
     model = get_primary_model()
+
+    # Query recent video jobs to avoid repeating visual themes
+    recent_jobs = fetch_recent_video_styles(limit=5)
+    recent_themes = [j.get("theme_id") for j in recent_jobs if j.get("theme_id")]
 
     system_prompt = (
         "You are an elite viral YouTube Shorts & Reels strategist and scriptwriter.\n"
         "Strictly follow the viral scriptwriting rules in the workspace skill below:\n\n"
-        f"{skill_md}"
+        f"{skill_md}\n\n"
+        f"AVAILABLE ART DIRECTION THEMES:\n{themes_json}\n"
     )
+
+    anti_repetition_clause = ""
+    if recent_themes:
+        anti_repetition_clause = (
+            f"\nANTI-REPETITION CONSTRAINT: The following themes were used in recent videos: {list(set(recent_themes))[:3]}.\n"
+            "Do NOT pick any of these recent themes unless the source text specifically demands it! Select a fresh distinct theme."
+        )
 
     user_prompt = (
         f"Create a punchy, authoritative, auto-dub-friendly English short-form script (45-70 seconds, ~125-175 spoken words).\n"
         f"Brand Watermark: {watermark}\n"
-        f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers.'}\n\n"
+        f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers.'}\n"
+        f"{anti_repetition_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
         "Requirements for `spoken_narration`:\n"
         "- Open 0-3s with an immediate contrarian statement, concrete statistic, or pattern interrupt.\n"
@@ -199,7 +227,6 @@ def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
     except Exception:
         asyncio.run(_run_edge_tts(narration, raw_mp3, "en-US-AndrewNeural", rate))
 
-    # Preserve brief ~150-200ms natural pauses and apply broadcast loudness normalization
     filter_chain = (
         "silenceremove=start_periods=1:start_threshold=-45dB:"
         "stop_periods=-1:stop_duration=0.22:stop_threshold=-45dB,"
@@ -264,39 +291,35 @@ def pass2_direct_storyboard(
     timestamps_data: Dict[str, Any],
     instructions: str,
     watermark: str,
-) -> ViralStoryboard:
-    skill_md, archetypes_json = load_skill_context()
-    model = get_primary_model()
+) -> BespokeStoryboard:
+    """
+    Direct bespoke storyboard with fresh visual theme and alternating visual grammars.
+    """
+    recent_jobs = fetch_recent_video_styles(limit=5)
+    recent_themes = [j.get("theme_id") for j in recent_jobs if j.get("theme_id")]
 
-    # Build compact timestamp transcript table so Gemini picks verbatim anchors
-    compact_lines = []
-    for seg in timestamps_data.get("segments", []):
-        compact_lines.append(f"[{seg['start']:.2f}s - {seg['end']:.2f}s] {seg['text']}")
-    transcript_map = "\n".join(compact_lines)
+    # 1. Resolve Theme
+    chosen_theme_id = getattr(script, "theme_recommendation", None)
+    if not chosen_theme_id or chosen_theme_id not in THEMES or chosen_theme_id in recent_themes[:2]:
+        chosen_theme_id = detect_theme_for_topic(script.title, script.spoken_narration, instructions)
+        # If auto-detected theme was also just used, rotate to next available theme
+        if chosen_theme_id in recent_themes[:2]:
+            all_themes = list(THEMES.keys())
+            for t_candidate in all_themes:
+                if t_candidate not in recent_themes:
+                    chosen_theme_id = t_candidate
+                    break
 
-    system_prompt = (
-        "You are an elite HyperFrames Motion Graphics Director.\n"
-        "You NEVER write raw HTML or CSS. Instead you produce a structured storyboard JSON "
-        "mapping every 4-9 second beat onto one of our 8 deterministic visual archetypes.\n\n"
-        "SKILL RULES:\n"
-        f"{skill_md}\n\n"
-        "ARCHETYPE DEFINITIONS & SCHEMA:\n"
-        f"{archetypes_json}"
+    theme = get_theme(chosen_theme_id)
+    print(f"[Director] Selected visual theme: '{theme.name}' ({theme.id})")
+
+    # 2. Generate Bespoke Scenes with Senior Motion Designer agent
+    storyboard = generate_bespoke_scenes(
+        client=client,
+        script_text=script.spoken_narration,
+        timestamps_data=timestamps_data,
+        theme=theme,
+        watermark=watermark,
+        recent_signatures=recent_jobs,
     )
-
-    user_prompt = (
-        f"Map the narration below into 6 to 9 tightly paced sequential scenes covering 0.00s to {timestamps_data.get('duration', 60):.2f}s.\n"
-        f"Watermark: {watermark}\n"
-        f"Title: {script.title}\n"
-        f"Instructions: {instructions or 'Default high-retention tech breakdown pacing'}\n\n"
-        "TIMED SEGMENTS FROM FASTER-WHISPER (use VERBATIM words for start_keyword, end_keyword, and cue_keyword):\n"
-        f"{transcript_map}\n\n"
-        "STRICT CONSTRAINTS:\n"
-        "1. NEVER repeat the exact same `archetype` on two consecutive scenes.\n"
-        "2. Keep every title/badge concise within schema maxLength so badges never wrap onto 2 lines.\n"
-        "3. Never include '1.', '2.', '3.' prefixes inside `numbered_workflow_steps` step titles.\n"
-        "4. Use concrete metrics from the script inside `live_ticker_chart`, `icon_ratio_grid`, `macos_live_terminal`, etc.\n"
-        "5. Close on `pillar_highlight_grid` whenever summarizing 3-4 final takeaways."
-    )
-
-    return call_gemini_structured(client, model, system_prompt, user_prompt, ViralStoryboard)
+    return storyboard

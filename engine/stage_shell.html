@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en" data-resolution="portrait">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>{{ TITLE }}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    {{ GOOGLE_FONTS_LINK }}
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      /* =========================================================================
+       * VIRAL REELSHORT STUDIO — STAGE SHELL MASTER CSS
+       * Safe Area: 1080x1920, Top >= 140px, Bottom <= 1580px (340px margin)
+       * ========================================================================= */
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      :root {
+{{ THEME_CSS_VARIABLES }}
+      }
+
+      html, body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background-color: var(--canvas-bg);
+        font-family: var(--font-body, 'Inter', sans-serif);
+        color: var(--ink-primary);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1920px;
+        background-color: var(--canvas-bg);
+        overflow: hidden;
+      }
+
+      /* Ambient background layer */
+      .theme-background-layer {
+{{ THEME_BACKGROUND_CSS }}
+        will-change: transform;
+      }
+
+      /* Permanent Corner Watermark */
+      #watermark {
+        position: fixed;
+        top: 64px;
+        right: 48px;
+        font-family: var(--font-display, 'Inter', sans-serif);
+        font-size: 26px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--watermark-color, rgba(255, 255, 255, 0.40));
+        z-index: 9999;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+
+      /* Top Progress Bar */
+      .top-progress-bar {
+        position: absolute;
+        top: 64px;
+        left: 48px;
+        width: 440px;
+        height: 6px;
+        background: var(--progress-bar-bg, rgba(0, 0, 0, 0.1));
+        border-radius: 999px;
+        overflow: hidden;
+        z-index: 9990;
+      }
+
+      #progress-fill {
+        width: 0%;
+        height: 100%;
+        background: var(--progress-bar-fill, var(--accent-primary));
+        border-radius: 999px;
+      }
+
+      /* Generic Scene Stage - Strict 1080x1920 with safe margins */
+      .scene {
+        position: absolute;
+        top: 140px;
+        bottom: 340px;
+        left: 64px;
+        right: 64px;
+        display: none;
+        flex-direction: column;
+        justify-content: flex-start;
+        align-items: center;
+        z-index: 10;
+        opacity: 0;
+        overflow: visible;
+      }
+
+      /* Universal Studio Card Shell */
+      .studio-card {
+{{ THEME_CARD_STYLE_CSS }}
+      }
+
+      /* Universal Category / Eyebrow Pill */
+      .category-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        background: var(--card-bg);
+        border: 1px solid var(--card-border);
+        border-radius: 999px;
+        padding: 10px 24px;
+        font-family: var(--font-mono, 'JetBrains Mono', monospace);
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--ink-secondary);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+        margin-bottom: 24px;
+      }
+
+      .pulse-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--accent-primary);
+        display: inline-block;
+      }
+
+      /* Universal Headline Main */
+      .headline-main {
+        font-family: var(--font-display, 'Inter', sans-serif);
+        font-size: 58px;
+        font-weight: 900;
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+        text-align: center;
+        max-width: 920px;
+        color: var(--ink-primary);
+        margin-bottom: 32px;
+      }
+
+      /* Hero Float Container */
+      .hero-float-wrap {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        will-change: transform;
+      }
+
+      /* Synchronized Bottom Captions */
+      #captions-master-container {
+        position: absolute;
+        bottom: 190px;
+        left: 64px;
+        right: 64px;
+        height: 110px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        z-index: 9000;
+        pointer-events: none;
+      }
+
+      .caption-chunk {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        width: 100%;
+      }
+
+      .caption-pill {
+        background: var(--caption-bg, #FFFFFF);
+        border: 1.5px solid var(--caption-border, rgba(0,0,0,0.12));
+        border-radius: 999px;
+        padding: 18px 40px;
+        font-family: var(--font-display, 'Inter', sans-serif);
+        font-size: 34px;
+        font-weight: 800;
+        letter-spacing: -0.01em;
+        color: var(--caption-text, #111111);
+        box-shadow: 0 16px 36px rgba(0, 0, 0, 0.15);
+        display: inline-flex;
+        gap: 12px;
+        white-space: nowrap;
+      }
+
+      .cap-word {
+        color: var(--ink-secondary);
+        transition: color 0.05s ease;
+      }
+
+      .cap-word.highlight {
+        color: var(--caption-highlight, var(--accent-primary));
+        font-weight: 900;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-width="1080" data-height="1920" data-duration="{{ TOTAL_DURATION }}">
+      <div class="theme-background-layer" data-layout-ignore="true"></div>
+      <div id="watermark" data-layout-ignore="true">{{ WATERMARK }}</div>
+      <div class="top-progress-bar" data-layout-ignore="true"><div id="progress-fill"></div></div>
+      <audio id="voiceover" src="{{ AUDIO_SRC }}" data-start="0" data-duration="{{ TOTAL_DURATION }}" preload="auto"></audio>
+
+{{ SCENES_HTML }}
+
+      <div id="captions-master-container" data-layout-allow-safe-zone="true">
+{{ CAPTIONS_HTML }}
+      </div>
+    </div>
+
+    <script type="application/json" id="hf-scene-windows">
+{{ WINDOWS_JSON }}
+    </script>
+    <script>
+{{ MOTION_LIB_JS }}
+
+      const tl = gsap.timeline({ paused: true });
+      // Guarantee seek() always evaluates onUpdate numeric counters deterministically
+      const __origSeek = tl.seek.bind(tl);
+      tl.seek = function(t, suppressEvents) {
+        return __origSeek(t, suppressEvents === undefined ? false : suppressEvents);
+      };
+
+      // Top progress bar linked to timeline duration
+      tl.to("#progress-fill", { width: "100%", duration: {{ TOTAL_DURATION }}, ease: "none" }, 0);
+
+      // Ambient background drift
+      HFMotion.addAmbientGridDrift(tl, ".theme-background-layer", {{ TOTAL_DURATION }}, 96, 5.2);
+
+{{ SCENES_JS }}
+
+{{ CAPTIONS_JS }}
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

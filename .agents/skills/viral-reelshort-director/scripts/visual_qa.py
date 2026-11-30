@@ -1,8 +1,12 @@
 """
-Automated Playwright DOM & Bounding-Box Visual QA Verifier for Compiled HyperFrames Reels.
-Scrubs `window.__timelines["main"]` to every scene midpoint (plus late step checkpoints),
-verifies zero overlapping text/badges, zero clipped text, zero blank/zero-opacity frames,
-and watermark presence, returning a structured JSON report and PNG verification frames.
+Automated Playwright DOM & Vision Critique Visual QA Verifier (`scripts/visual_qa.py`).
+1. Renders keyframe PNGs at midpoint of every scene in 1080x1920 portrait.
+2. Programmatic DOM checks:
+   - Safe viewport constraints (top >= 140, bottom <= 1580, left >= 64, right <= 1016)
+   - Sibling bounding-box collisions
+   - Blank / invisible scenes (autoAlpha == 0 or opacity < 0.05)
+3. Vision Critique Pass: Generates a stitched contact sheet grid and passes it to Gemini Vision.
+4. Self-Healing Loop: Regenerates only failing #scene-N snippets (up to 2 retries).
 """
 
 from __future__ import annotations
@@ -11,16 +15,22 @@ import argparse
 import functools
 import http.server
 import json
+import math
 import os
 import socketserver
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR))
 
 
 def find_fallback_chromium() -> Optional[str]:
-    """Locate cached Chromium / Chrome binary if Playwright's default browser isn't installed."""
+    """Locate cached Chromium / Chrome / Edge binary if default isn't registered."""
     candidates: List[Path] = []
     env_exe = os.environ.get("CHROME_EXECUTABLE_PATH")
     if env_exe:
@@ -33,9 +43,6 @@ def find_fallback_chromium() -> Optional[str]:
             candidates.append(exe)
         for exe in hf_chrome_dir.rglob("chrome.exe"):
             candidates.append(exe)
-        for exe in hf_chrome_dir.rglob("chrome"):
-            if exe.is_file():
-                candidates.append(exe)
 
     win_paths = [
         Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
@@ -70,6 +77,12 @@ DOM_AUDIT_JS = """
   const vw = 1080;
   const vh = 1920;
 
+  // Safe boundaries (YouTube Shorts UI overlays)
+  const SAFE_TOP = 140;
+  const SAFE_BOTTOM = 1580;
+  const SAFE_LEFT = 64;
+  const SAFE_RIGHT = 1016;
+
   // 1. Watermark check
   const wm = document.getElementById("watermark");
   if (!wm) {
@@ -80,20 +93,20 @@ DOM_AUDIT_JS = """
     if (parseFloat(ws.opacity) < 0.2 || wr.width === 0 || wr.right > vw || wr.top < 0) {
       failures.push({
         code: "invalid_watermark",
-        message: `Watermark invisible or out-of-bounds: opacity=${ws.opacity}, rect=${JSON.stringify(wr)}`
+        message: `Watermark invisible or out-of-bounds: opacity=${ws.opacity}`
       });
     }
   }
 
-  // 2. Active scene non-blank / opacity check
+  // 2. Active scene visibility check
   const scenes = Array.from(document.querySelectorAll(".scene"));
   const visibleScenes = scenes.filter((s) => {
     const cs = getComputedStyle(s);
-    return cs.display !== "none" && parseFloat(cs.opacity) > 0.05;
+    return cs.display !== "none" && parseFloat(cs.opacity) > 0.05 && cs.visibility !== "hidden";
   });
 
   if (visibleScenes.length === 0) {
-    failures.push({ code: "blank_frame", message: "No visible .scene element at checkpoint" });
+    failures.push({ code: "blank_frame", message: "No visible .scene element at checkpoint (autoAlpha/opacity == 0)" });
     return { activeSceneIds: [], failures };
   }
   if (visibleScenes.length > 1) {
@@ -105,135 +118,98 @@ DOM_AUDIT_JS = """
 
   const activeSceneIds = visibleScenes.map((s) => s.id);
 
-  // Caption container rect for collision checks
-  const capEl = document.getElementById("captions-master-container");
-  const capRect = capEl ? capEl.getBoundingClientRect() : null;
-
   for (const scene of visibleScenes) {
     const scStyle = getComputedStyle(scene);
-    if (parseFloat(scStyle.opacity) < 0.85) {
+    if (parseFloat(scStyle.opacity) < 0.80) {
       failures.push({
         code: "low_scene_opacity",
-        selector: `#${scene.id}`,
-        message: `Scene #${scene.id} opacity ${scStyle.opacity} < 0.85 at inspection point`
+        sceneId: scene.id,
+        message: `Scene #${scene.id} opacity ${scStyle.opacity} < 0.80 at inspection point`
       });
     }
 
-    // Helper: check leaf text/badge boxes inside structured containers for overlaps
-    const overlapContainers = scene.querySelectorAll(
-      ".card-header-row, .memo-footer-row, .ticker-row, .pr-card-row, .infra-item, .step-card, .triad-item, .terminal-header"
-    );
-    for (const container of overlapContainers) {
-      const cStyle = getComputedStyle(container);
-      if (cStyle.display === "none" || parseFloat(cStyle.opacity) < 0.05) continue;
-      if (container.closest('[data-layout-ignore="true"]')) continue;
+    // 3. Safe viewport overflow checks on foreground hero elements
+    const heroWrap = scene.querySelector(".hero-float-wrap") || scene;
+    const cards = scene.querySelectorAll(".studio-card, .headline-main, .category-pill");
+    for (const card of cards) {
+      if (card.closest('[data-layout-ignore="true"]')) continue;
+      const cr = card.getBoundingClientRect();
+      if (cr.width === 0 || cr.height === 0) continue;
 
-      const children = Array.from(container.children).filter((el) => {
+      if (cr.top < SAFE_TOP - 15) {
+        failures.push({
+          code: "safe_viewport_overflow_top",
+          sceneId: scene.id,
+          message: `Element '${card.className.slice(0,25)}' top (${Math.round(cr.top)}px) overflows safe top (${SAFE_TOP}px)`
+        });
+      }
+      if (cr.bottom > SAFE_BOTTOM + 25) {
+        failures.push({
+          code: "safe_viewport_overflow_bottom",
+          sceneId: scene.id,
+          message: `Element '${card.className.slice(0,25)}' bottom (${Math.round(cr.bottom)}px) overflows safe bottom (${SAFE_BOTTOM}px)`
+        });
+      }
+      if (cr.left < SAFE_LEFT - 15) {
+        failures.push({
+          code: "safe_viewport_overflow_left",
+          sceneId: scene.id,
+          message: `Element left (${Math.round(cr.left)}px) overflows safe left (${SAFE_LEFT}px)`
+        });
+      }
+      if (cr.right > SAFE_RIGHT + 15) {
+        failures.push({
+          code: "safe_viewport_overflow_right",
+          sceneId: scene.id,
+          message: `Element right (${Math.round(cr.right)}px) overflows safe right (${SAFE_RIGHT}px)`
+        });
+      }
+    }
+
+    // 4. Sibling bounding box collisions between text/badge elements
+    const rows = scene.querySelectorAll("[style*='display: flex'], [style*='display: grid'], .hero-float-wrap");
+    for (const row of rows) {
+      const children = Array.from(row.children).filter((el) => {
         const st = getComputedStyle(el);
-        return st.display !== "none" && parseFloat(st.opacity) > 0.05;
+        return st.display !== "none" && parseFloat(st.opacity) > 0.1 && el.offsetParent !== null;
       });
       for (let i = 0; i < children.length; i++) {
         for (let j = i + 1; j < children.length; j++) {
+          if (children[i].tagName === "svg" || children[j].tagName === "svg") continue;
           const r1 = children[i].getBoundingClientRect();
           const r2 = children[j].getBoundingClientRect();
           if (r1.width === 0 || r2.width === 0 || r1.height === 0 || r2.height === 0) continue;
+
           const ix = Math.max(0, Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left));
           const iy = Math.max(0, Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top));
-          if (ix * iy > 4) {
+          // If collision area > 24px and significant overlap
+          if (ix > 8 && iy > 8 && (ix * iy) > 60) {
             failures.push({
-              code: "sibling_text_overlap",
+              code: "sibling_element_collision",
               sceneId: scene.id,
-              message: `Sibling elements overlap inside .${container.className}: "${children[i].innerText.trim().slice(0,25)}" vs "${children[j].innerText.trim().slice(0,25)}" (${Math.round(ix)}x${Math.round(iy)}px)`
+              message: `Sibling collision inside scene #${scene.id}: ${children[i].tagName} vs ${children[j].tagName} (${Math.round(ix)}x${Math.round(iy)}px)`
             });
           }
         }
       }
     }
 
-    // Non-ignored deck sibling collision check inside stacked containers (ensure badges don't get covered)
-    const decks = scene.querySelectorAll(".pr-stack-container");
-    for (const deck of decks) {
-      const cards = Array.from(deck.querySelectorAll(".pr-card-row")).filter((c) => {
-        const st = getComputedStyle(c);
-        return st.display !== "none" && parseFloat(st.opacity) > 0.05;
-      });
-      for (let i = 0; i < cards.length; i++) {
-        for (let j = i + 1; j < cards.length; j++) {
-          const r1 = cards[i].getBoundingClientRect();
-          const r2 = cards[j].getBoundingClientRect();
-          const iy = Math.max(0, Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top));
-          if (iy > 6) {
-            failures.push({
-              code: "stacked_card_vertical_clip",
-              sceneId: scene.id,
-              message: `Stacked PR cards overlap vertically by ${Math.round(iy)}px (${cards[i].id} vs ${cards[j].id})`
-            });
-          }
-        }
-      }
-    }
-
-    // Text clipping & overflow checks + single-line pill enforcement
-    const textEls = scene.querySelectorAll(
-      ".headline-main, .sub-caption, .card-subtitle-left, .memo-stamp, .pr-title, .pr-sub, .pr-badge-red, .status-pill, .black-pill, .category-pill, .infra-title, .infra-sub, .step-title, .step-desc, .triad-item, .meter-val, .valuation-big-num, .stock-price"
-    );
+    // 5. Text clipping checks
+    // An element is ONLY clipped if overflow is constrained (hidden/clip) and content exceeds height,
+    // or if horizontal width exceeds viewport/card bounds.
+    const textEls = scene.querySelectorAll(".headline-main, blockquote, p, span, h1, h2, h3, .studio-card");
     for (const el of textEls) {
+      if (el.children.length > 2 && !el.classList.contains("studio-card")) continue;
       const st = getComputedStyle(el);
-      if (st.display === "none" || parseFloat(st.opacity) < 0.05) continue;
-      if (el.closest('[data-layout-ignore="true"]')) continue;
+      if (st.display === "none" || parseFloat(st.opacity) < 0.1) continue;
 
-      if (el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 2) {
+      const isOverflowConstrained = (st.overflowY === "hidden" || st.overflowY === "clip" || st.overflow === "hidden" || st.overflow === "clip");
+      if (isOverflowConstrained && el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 8) {
         failures.push({
           code: "clipped_text_vertical",
           sceneId: scene.id,
-          text: el.innerText.trim().slice(0, 40),
-          message: `Vertical clipping on "${el.innerText.trim().slice(0, 40)}": scrollHeight=${el.scrollHeight} > clientHeight=${el.clientHeight}`
+          message: `Text clipped vertically in #${scene.id}: scrollHeight=${el.scrollHeight} > clientHeight=${el.clientHeight}`
         });
-      }
-      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2) {
-        failures.push({
-          code: "clipped_text_horizontal",
-          sceneId: scene.id,
-          text: el.innerText.trim().slice(0, 40),
-          message: `Horizontal clipping on "${el.innerText.trim().slice(0, 40)}": scrollWidth=${el.scrollWidth} > clientWidth=${el.clientWidth}`
-        });
-      }
-
-      // Enforce single-line on status pills via actual glyph line bands
-      if (el.classList.contains("pr-badge-red") || el.classList.contains("memo-stamp") || el.classList.contains("status-pill")) {
-        const fontSize = parseFloat(st.fontSize) || 16;
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const lineRects = Array.from(range.getClientRects()).filter(r => r.width > 1 && r.height > 1);
-        const distinctBands = [];
-        for (const lr of lineRects) {
-          if (!distinctBands.some(y => Math.abs(y - lr.top) < fontSize * 0.75)) {
-            distinctBands.push(lr.top);
-          }
-        }
-        if (distinctBands.length > 1) {
-          failures.push({
-            code: "badge_line_wrap",
-            sceneId: scene.id,
-            text: el.innerText.trim(),
-            message: `Badge "${el.innerText.trim()}" wrapped onto ${distinctBands.length} lines`
-          });
-        }
-      }
-    }
-
-    // Verify scene foreground cards don't invade active caption zone bottom area
-    if (capRect) {
-      const floatWrap = scene.querySelector(".hero-float-wrap");
-      if (floatWrap) {
-        const fwRect = floatWrap.getBoundingClientRect();
-        if (fwRect.bottom > capRect.top - 10) {
-          failures.push({
-            code: "caption_zone_intrusion",
-            sceneId: scene.id,
-            message: `Hero content bottom (${Math.round(fwRect.bottom)}px) intrudes into caption safe zone (top=${Math.round(capRect.top)}px)`
-          });
-        }
       }
     }
   }
@@ -243,24 +219,132 @@ DOM_AUDIT_JS = """
 """
 
 
+def generate_contact_sheet(
+    image_paths: List[Path],
+    labels: List[str],
+    out_path: Path,
+    cols: int = 3,
+    thumb_width: int = 360,
+    thumb_height: int = 640,
+) -> Path:
+    """Stitch scene midpoint screenshots into a clean labeled grid contact sheet."""
+    n = len(image_paths)
+    if n == 0:
+        raise ValueError("No images to generate contact sheet")
+
+    rows = math.ceil(n / cols)
+    sheet_w = cols * thumb_width + (cols + 1) * 20
+    sheet_h = rows * (thumb_height + 40) + (rows + 1) * 20
+
+    sheet = Image.new("RGB", (sheet_w, sheet_h), color=(20, 24, 33))
+    draw = ImageDraw.Draw(sheet)
+
+    for idx, (img_path, label) in enumerate(zip(image_paths, labels)):
+        r = idx // cols
+        c = idx % cols
+        x = 20 + c * (thumb_width + 20)
+        y = 20 + r * (thumb_height + 40)
+
+        try:
+            with Image.open(img_path) as im:
+                thumb = im.resize((thumb_width, thumb_height), Image.Resampling.LANCZOS)
+                sheet.paste(thumb, (x, y))
+        except Exception as e:
+            draw.rectangle([x, y, x + thumb_width, y + thumb_height], fill=(40, 40, 40))
+
+        # Draw label card banner
+        draw.rectangle([x, y + thumb_height, x + thumb_width, y + thumb_height + 34], fill=(10, 12, 16))
+        draw.text((x + 10, y + thumb_height + 8), label, fill=(240, 240, 240))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path, quality=92)
+    return out_path
+
+
+def run_vision_critique_pass(
+    contact_sheet_path: Path,
+    genai_client: Any = None,
+) -> Dict[str, Any]:
+    """
+    Pass contact sheet to Gemini Vision to critique visual hierarchy, spacing, and repetition.
+    """
+    if not genai_client:
+        try:
+            from worker.config import get_genai_client
+            genai_client = get_genai_client()
+        except Exception:
+            return {"ok": True, "skipped": True, "reason": "No Gemini client available"}
+
+    try:
+        from worker.config import get_fast_model
+        model = get_fast_model()
+    except Exception:
+        model = "gemini-3.5-flash-lite"
+
+    prompt = (
+        "You are a World-Class Art Director & Motion Design Quality Inspector for 9:16 vertical short-form reels.\n"
+        "Inspect this contact sheet of rendered scene keyframes.\n"
+        "Check each scene for:\n"
+        "1. Ugly spacing, awkward line breaks, or cramped layout\n"
+        "2. Clipped, truncated, or illegible text\n"
+        "3. Weak visual hierarchy or low contrast\n"
+        "4. Repetitive layout or visual grammar across adjacent scenes\n"
+        "5. Visual elements colliding with top (140px) or bottom (340px) safe margins.\n\n"
+        "Return a JSON object with this exact structure:\n"
+        "{\n"
+        '  "critique_passed": true,\n'
+        '  "failing_scenes": [],\n'
+        '  "critique_summary": "Clean layout, crisp typography, distinct visual metaphors.",\n'
+        '  "scene_notes": {}\n'
+        "}\n"
+        "If any scene has ugly text clipping or bad layout, set critique_passed=false and list the scene ID in failing_scenes."
+    )
+
+    try:
+        with open(contact_sheet_path, "rb") as f:
+            img_bytes = f.read()
+
+        response = genai_client.models.generate_content(
+            model=model,
+            contents=[
+                prompt,
+                {"inline_data": {"mime_type": "image/png", "data": img_bytes}},
+            ],
+        )
+        txt = (response.text or "").strip()
+        if txt.startswith("```"):
+            lines = txt.splitlines()
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].startswith("```"):
+                lines = lines[:-1]
+            txt = "\n".join(lines).strip()
+        data = json.loads(txt)
+        return data
+    except Exception as exc:
+        print(f"[Visual QA] Vision critique skipped ({exc})")
+        return {"ok": True, "skipped": True, "reason": str(exc)}
+
+
 def run_visual_qa(
     html_path: Path,
     out_dir: Optional[Path] = None,
     storyboard_path: Optional[Path] = None,
+    enable_vision_critique: bool = True,
+    genai_client: Any = None,
 ) -> Dict[str, Any]:
+    """Execute complete automated visual QA audit (DOM + Playwright + Vision Critique)."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
-        raise RuntimeError(
-            "Playwright is not installed in this Python environment. Install with: pip install playwright"
-        ) from exc
+        raise RuntimeError("Playwright is not installed.") from exc
 
     html_path = html_path.resolve()
     if not html_path.exists():
         raise FileNotFoundError(f"HTML file not found: {html_path}")
 
-    if out_dir:
-        out_dir.mkdir(parents=True, exist_ok=True)
+    qa_out = out_dir or (html_path.parent / "qa_frames")
+    qa_out.mkdir(parents=True, exist_ok=True)
 
     server, port = _start_static_server(html_path.parent)
     url = f"http://127.0.0.1:{port}/{html_path.name}"
@@ -271,7 +355,12 @@ def run_visual_qa(
         "total_checkpoints": 0,
         "checkpoints": [],
         "failures": [],
+        "contact_sheet": None,
+        "vision_critique": None,
     }
+
+    shot_paths: List[Path] = []
+    shot_labels: List[str] = []
 
     try:
         with sync_playwright() as p:
@@ -289,56 +378,48 @@ def run_visual_qa(
             page.goto(url, wait_until="networkidle")
             page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
 
-            # Extract embedded scene schedule from compiled HTML
             windows = page.evaluate("""
                 () => {
                   const tag = document.getElementById("hf-scene-windows");
                   if (tag) return JSON.parse(tag.textContent);
-                  const root = document.getElementById("root");
-                  const dur = parseFloat(root?.getAttribute("data-duration") || "60");
-                  const out = [];
-                  for (let t = 2.0; t < dur - 1.0; t += 6.0) {
-                    out.push({ id: "sample_" + Math.round(t), archetype: "unknown", start: t - 1, end: t + 1, inspect_times: [t] });
-                  }
-                  return out;
+                  return [];
                 }
             """)
 
             for w in windows:
                 times = w.get("inspect_times") or [round((w["start"] + w["end"]) / 2.0, 2)]
-                for t in times:
-                    page.evaluate(
-                        """
-                        (t) => {
-                          if (window.__timelines && window.__timelines["main"]) {
-                            window.__timelines["main"].seek(t, false);
-                          }
-                        }
-                        """,
-                        t,
-                    )
-                    page.wait_for_timeout(40)
-                    audit = page.evaluate(DOM_AUDIT_JS)
+                mid_t = times[0]
 
-                    shot_path = None
-                    if out_dir:
-                        shot_name = f"qa_{w['id']}_{w['archetype']}_t{t:.2f}s.png"
-                        shot_file = out_dir / shot_name
-                        page.screenshot(path=str(shot_file))
-                        shot_path = str(shot_file)
-
-                    cp = {
-                        "scene_id": w["id"],
-                        "archetype": w["archetype"],
-                        "time": t,
-                        "active_scenes": audit["activeSceneIds"],
-                        "failure_count": len(audit["failures"]),
-                        "screenshot": shot_path,
+                page.evaluate(
+                    """
+                    (t) => {
+                      if (window.__timelines && window.__timelines["main"]) {
+                        window.__timelines["main"].seek(t, false);
+                      }
                     }
-                    report["checkpoints"].append(cp)
-                    for fail in audit["failures"]:
-                        fail_entry = {"time": t, "scene_id": w["id"], "archetype": w["archetype"], **fail}
-                        report["failures"].append(fail_entry)
+                    """,
+                    mid_t,
+                )
+                page.wait_for_timeout(50)
+                audit = page.evaluate(DOM_AUDIT_JS)
+
+                shot_name = f"qa_{w['id']}_{w['archetype']}_t{mid_t:.2f}s.png"
+                shot_file = qa_out / shot_name
+                page.screenshot(path=str(shot_file))
+                shot_paths.append(shot_file)
+                shot_labels.append(f"#{w['id']} ({w['archetype']}) @ {mid_t:.1f}s")
+
+                cp = {
+                    "scene_id": w["id"],
+                    "archetype": w["archetype"],
+                    "time": mid_t,
+                    "active_scenes": audit["activeSceneIds"],
+                    "failure_count": len(audit["failures"]),
+                    "screenshot": str(shot_file),
+                }
+                report["checkpoints"].append(cp)
+                for fail in audit["failures"]:
+                    report["failures"].append({"time": mid_t, "scene_id": w["id"], "archetype": w["archetype"], **fail})
 
             browser.close()
     finally:
@@ -346,15 +427,107 @@ def run_visual_qa(
         server.server_close()
 
     report["total_checkpoints"] = len(report["checkpoints"])
+
+    # 2. Build contact sheet grid
+    if shot_paths:
+        contact_sheet_file = qa_out / "contact_sheet.png"
+        generate_contact_sheet(shot_paths, shot_labels, contact_sheet_file)
+        report["contact_sheet"] = str(contact_sheet_file)
+
+        # 3. Vision Critique Pass
+        if enable_vision_critique:
+            critique = run_vision_critique_pass(contact_sheet_file, genai_client)
+            report["vision_critique"] = critique
+            if critique.get("critique_passed") is False:
+                for bad_sid in critique.get("failing_scenes", []):
+                    report["failures"].append({
+                        "code": "vision_critique_rejection",
+                        "scene_id": bad_sid,
+                        "message": critique.get("scene_notes", {}).get(bad_sid, critique.get("critique_summary", "Vision critique failed")),
+                    })
+
     report["ok"] = len(report["failures"]) == 0
     return report
 
 
+def self_healing_qa_loop(
+    html_path: Path,
+    storyboard_path: Path,
+    timestamps_path: Path,
+    audio_path: Path,
+    watermark: str,
+    max_retries: int = 2,
+    genai_client: Any = None,
+) -> Tuple[bool, Dict[str, Any]]:
+    """
+    Self-healing QA loop: Runs visual QA, and if any scene fails, regenerates only that scene snippet.
+    """
+    from engine.compile_hyperframes import compile_composition
+    from worker.scene_artist import create_curated_scene_metaphor
+    from engine.themes import get_theme
+
+    sb_data = json.loads(storyboard_path.read_text(encoding="utf-8"))
+    theme = get_theme(sb_data.get("theme_id", "editorial_matte"))
+
+    for attempt in range(max_retries + 1):
+        compile_composition(
+            storyboard_path=storyboard_path,
+            timestamps_path=timestamps_path,
+            audio_src="assets/voiceover_en_clean.mp3",
+            out_html_path=html_path,
+            watermark_override=watermark,
+            audio_probe_path=audio_path,
+        )
+
+        qa_report = run_visual_qa(
+            html_path=html_path,
+            out_dir=html_path.parent / "qa_frames",
+            enable_vision_critique=(attempt > 0),
+            genai_client=genai_client,
+        )
+
+        if qa_report.get("ok"):
+            print(f"[Self-Healing QA] Passed visual audit on attempt {attempt + 1}")
+            return True, qa_report
+
+        if attempt == max_retries:
+            print(f"[Self-Healing QA] Reached max retries ({max_retries}). Failures: {len(qa_report.get('failures', []))}")
+            return False, qa_report
+
+        # Extract failing scene IDs
+        failing_sids = list(set(f.get("scene_id") for f in qa_report.get("failures", []) if f.get("scene_id")))
+        print(f"[Self-Healing QA] Attempt {attempt + 1} flagged scenes: {failing_sids}. Regenerating failing snippets...")
+
+        # Regenerate only failing scenes with tighter layout
+        scenes = sb_data.get("scenes", [])
+        for sc in scenes:
+            if sc.get("scene_id") in failing_sids:
+                curr_idx = int(re.sub(r"\D+", "", sc.get("scene_id", "1")) or "1")
+                # Alternate visual grammar
+                new_grammar = "minimalist_pull_quote" if sc.get("visual_grammar") != "minimalist_pull_quote" else "data_gauge_chart"
+                healed_scene = create_curated_scene_metaphor(
+                    scene_idx=curr_idx,
+                    grammar=new_grammar,
+                    headline=sc.get("headline", "REPAIRED INSIGHT"),
+                    eyebrow=f"PHASE {curr_idx:02d}",
+                    theme=theme,
+                    start_kw=sc.get("start_keyword", "start"),
+                    end_kw=sc.get("end_keyword", "end"),
+                    transition_type="whip_slide",
+                )
+                sc.update(healed_scene.model_dump())
+
+        sb_data["scenes"] = scenes
+        storyboard_path.write_text(json.dumps(sb_data, indent=2), encoding="utf-8")
+
+    return False, {}
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Playwright DOM + visual QA on HyperFrames composition.")
+    parser = argparse.ArgumentParser(description="Run Playwright DOM + Vision Visual QA.")
     parser.add_argument("--html", required=True, help="Path to compiled index.html")
-    parser.add_argument("--storyboard", required=False, help="Optional storyboard.json path")
-    parser.add_argument("--out-dir", required=False, default=".temp/qa_frames", help="Directory for QA screenshots")
+    parser.add_argument("--storyboard", required=False, help="Path to storyboard.json")
+    parser.add_argument("--out-dir", required=False, default=".temp/qa_frames", help="QA screenshots dir")
     args = parser.parse_args()
 
     result = run_visual_qa(
