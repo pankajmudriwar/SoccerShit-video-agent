@@ -96,7 +96,7 @@ jobs:
       - name: Install Playwright Chromium & Pre-warm HyperFrames CLI
         if: steps.params.outputs.action == 'render'
         run: |
-          python -m playwright install chromium --with-deps || python -m playwright install chromium
+          python -m playwright install --with-deps chromium
           npx --yes hyperframes@0.9.75 --version
 
       - name: Execute Autonomous Worker

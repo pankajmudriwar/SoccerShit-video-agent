@@ -17,6 +17,7 @@ import http.server
 import json
 import math
 import os
+import re
 import socketserver
 import sys
 import threading
@@ -26,7 +27,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT_DIR))
+if str(ROOT_DIR) not in sys.path:
+    sys.path.append(str(ROOT_DIR))
 
 
 def find_fallback_chromium() -> Optional[str]:
@@ -326,6 +328,104 @@ def run_vision_critique_pass(
         return {"ok": True, "skipped": True, "reason": str(exc)}
 
 
+def wait_for_theme_fonts(
+    page: Any,
+    display_font: Optional[str] = None,
+    body_font: Optional[str] = None,
+    timeout_ms: int = 5000,
+) -> Dict[str, Any]:
+    """
+    Wait for document.fonts.ready AND explicitly load/check active theme display & body fonts.
+    Falls back cleanly with a console warning after `timeout_ms` if running offline.
+    """
+    status = page.evaluate(
+        """
+        async ({ displayFont, bodyFont, timeoutMs }) => {
+          if (!document.fonts) {
+            return { ready: true, timedOut: false, checked: {}, fallback: "no_font_loading_api" };
+          }
+
+          const rootStyle = getComputedStyle(document.documentElement);
+          const rawDisplay = displayFont || document.documentElement.dataset.displayFont || rootStyle.getPropertyValue("--font-display") || "'Inter', sans-serif";
+          const rawBody = bodyFont || document.documentElement.dataset.bodyFont || rootStyle.getPropertyValue("--font-body") || "'Inter', sans-serif";
+          const rawMono = rootStyle.getPropertyValue("--font-mono") || "'JetBrains Mono', monospace";
+
+          const extractPrimary = (cssStack) => {
+            const first = String(cssStack || "").split(",")[0].trim().replace(/^['"]|['"]$/g, "");
+            if (!first || /^(sans-serif|serif|monospace|system-ui)$/i.test(first)) return null;
+            return first;
+          };
+
+          const families = Array.from(new Set([
+            extractPrimary(rawDisplay),
+            extractPrimary(rawBody),
+            extractPrimary(rawMono),
+          ].filter(Boolean)));
+
+          const descriptors = [];
+          for (const fam of families) {
+            const quoted = fam.includes(" ") ? `"${fam}"` : fam;
+            descriptors.push({ fam, spec: `700 48px ${quoted}` });
+            descriptors.push({ fam, spec: `600 32px ${quoted}` });
+          }
+
+          const loadAll = (async () => {
+            await document.fonts.ready;
+            await Promise.allSettled(descriptors.map((d) => document.fonts.load(d.spec)));
+            await document.fonts.ready;
+            // Poll briefly until document.fonts.check confirms active families
+            const deadline = Date.now() + timeoutMs;
+            while (Date.now() < deadline) {
+              const allReady = descriptors.every((d) => document.fonts.check(d.spec));
+              if (allReady) return { timedOut: false };
+              await new Promise((r) => setTimeout(r, 50));
+            }
+            return { timedOut: true };
+          })();
+
+          const timeoutPromise = new Promise((resolve) =>
+            setTimeout(() => resolve({ timedOut: true }), timeoutMs)
+          );
+
+          let outcome = { timedOut: true };
+          try {
+            outcome = await Promise.race([loadAll, timeoutPromise]);
+          } catch (err) {
+            console.warn("[FontReadiness] Font load error (offline fallback):", String(err));
+            return { ready: false, timedOut: true, families, checked: {}, error: String(err) };
+          }
+
+          const checked = {};
+          for (const d of descriptors) {
+            checked[d.spec] = document.fonts.check(d.spec);
+          }
+
+          const allChecked = Object.values(checked).every(Boolean);
+          if (outcome.timedOut || !allChecked) {
+            console.warn(
+              "[FontReadiness] Warning: Some theme fonts did not finish loading within " +
+                timeoutMs + "ms (offline or fallback active).",
+              checked
+            );
+          }
+          return {
+            ready: allChecked && !outcome.timedOut,
+            timedOut: Boolean(outcome.timedOut),
+            families,
+            checked,
+          };
+        }
+        """,
+        {"displayFont": display_font, "bodyFont": body_font, "timeoutMs": timeout_ms},
+    )
+    if not status.get("ready"):
+        print(
+            f"[FontReadiness] WARNING: Theme fonts did not fully confirm within {timeout_ms}ms "
+            f"(offline/fallback): {status.get('checked', {})}"
+        )
+    return status
+
+
 def run_visual_qa(
     html_path: Path,
     out_dir: Optional[Path] = None,
@@ -376,7 +476,8 @@ def run_visual_qa(
 
             page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
             page.goto(url, wait_until="networkidle")
-            page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
+            font_status = wait_for_theme_fonts(page, timeout_ms=5000)
+            report["font_status"] = font_status
 
             windows = page.evaluate("""
                 () => {

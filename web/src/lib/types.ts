@@ -35,6 +35,9 @@ export interface VideoJob {
   error_message: string | null;
   generated_script: string | null;
   storyboard_json: Record<string, unknown> | null;
+  theme_id?: string | null;
+  transition_pack?: string | null;
+  scene_signature?: string[] | null;
   video_storage_path: string | null;
   video_public_url: string | null;
   thumbnail_public_url: string | null;

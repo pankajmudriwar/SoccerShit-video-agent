@@ -13,16 +13,21 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 ENGINE_DIR = ROOT_DIR / "engine"
 SKILL_DIR = ROOT_DIR / ".agents" / "skills" / "viral-reelshort-director"
 
-# Ensure engine/ is importable by worker modules without putting ROOT_DIR on sys.path
-# (ROOT_DIR contains `supabase/` migrations folder which would shadow PyPI `supabase`).
+# Ensure engine/ and ROOT_DIR are importable by worker modules.
+# Appending ROOT_DIR to the end of sys.path keeps PyPI `supabase` ahead of ROOT_DIR/supabase/.
 if str(ENGINE_DIR) not in sys.path:
     sys.path.append(str(ENGINE_DIR))
+if str(ROOT_DIR) not in sys.path:
+    sys.path.append(str(ROOT_DIR))
 
 load_dotenv(ROOT_DIR / ".env")
 
 # Current non-deprecated Gemini 4 models (substitutes for legacy gemini-2.5-* names)
 DEFAULT_PRIMARY_MODEL = "gemini-4-hydrogen"
 DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite"
+
+# Optional schema columns introduced in 002_anti_repetition_memory.sql
+_OPTIONAL_MEMORY_COLUMNS = ("theme_id", "transition_pack", "scene_signature")
 
 
 def get_primary_model() -> str:
@@ -86,6 +91,32 @@ def update_job_status(
     if extra:
         payload.update(extra)
 
-    if payload:
+    if not payload:
+        return
+
+    try:
         sb.table("video_jobs").update(payload).eq("id", job_id).execute()
-        print(f"[Worker:{job_id[:8]}] status={payload.get('status', '-')} pct={payload.get('progress_percent', '-')} | {payload.get('current_step_log', '')}")
+    except Exception as exc:
+        err_str = str(exc)
+        has_optional = any(col in payload for col in _OPTIONAL_MEMORY_COLUMNS)
+        is_schema_lag = (
+            "PGRST204" in err_str
+            or "does not exist" in err_str
+            or "schema cache" in err_str.lower()
+            or any(col in err_str for col in _OPTIONAL_MEMORY_COLUMNS)
+        )
+        if has_optional and is_schema_lag:
+            print(
+                f"[Worker:{job_id[:8]}] WARNING: Optional anti-repetition columns missing or "
+                f"PostgREST schema cache stale ({err_str[:160]}). Retrying update without them."
+            )
+            fallback_payload = {k: v for k, v in payload.items() if k not in _OPTIONAL_MEMORY_COLUMNS}
+            if fallback_payload:
+                sb.table("video_jobs").update(fallback_payload).eq("id", job_id).execute()
+        else:
+            raise
+
+    print(
+        f"[Worker:{job_id[:8]}] status={payload.get('status', '-')} "
+        f"pct={payload.get('progress_percent', '-')} | {payload.get('current_step_log', '')}"
+    )

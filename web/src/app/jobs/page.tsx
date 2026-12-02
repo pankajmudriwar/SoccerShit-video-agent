@@ -144,9 +144,16 @@ export default function JobsQueuePage() {
                     <span className="truncate font-medium">
                       {job.current_step_log || `Status: ${job.status}`}
                     </span>
-                    <span className="shrink-0 font-mono font-bold text-[#111111]">
-                      {job.progress_percent}%
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {job.theme_id && (
+                        <span className="rounded-full bg-[#EFEFEF] px-2 py-0.5 font-mono text-[10px] font-bold text-[#4B5563]">
+                          {job.theme_id}
+                        </span>
+                      )}
+                      <span className="font-mono font-bold text-[#111111]">
+                        {job.progress_percent}%
+                      </span>
+                    </div>
                   </div>
                 </div>
 

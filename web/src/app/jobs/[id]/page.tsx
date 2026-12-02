@@ -221,9 +221,16 @@ export default function JobDetailPage({
           <h1 className="text-base font-black text-[#111111]">
             {job.yt_title || "Autonomous Production Pipeline"}
           </h1>
-          <span className="font-mono text-sm font-extrabold text-[#111111]">
-            {job.progress_percent}%
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {job.theme_id && (
+              <span className="rounded-full bg-[#EFEFEF] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#4B5563]">
+                {job.theme_id}
+              </span>
+            )}
+            <span className="font-mono text-sm font-extrabold text-[#111111]">
+              {job.progress_percent}%
+            </span>
+          </div>
         </div>
 
         <progress

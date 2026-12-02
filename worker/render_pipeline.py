@@ -1,28 +1,126 @@
 """
 Render Pipeline (`worker/render_pipeline.py`):
 Compiles storyboard -> HyperFrames HTML, runs automated Playwright + Vision Visual QA
-with self-healing scene regeneration, renders 1080x1920 30fps MP4,
+with self-healing scene regeneration, renders 1080x1920 30fps MP4 (via HyperFrames CLI
+or Playwright frame-capture renderer fallback with explicit theme webfont readiness),
 extracts preview thumbnail, and uploads both artifacts to Supabase Storage `job-exports`.
 """
 
 from __future__ import annotations
 
+import functools
+import http.server
 import json
 import os
 import shutil
+import socketserver
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Dict
 
 from compile_hyperframes import compile_composition
-from config import ROOT_DIR, SKILL_DIR, update_job_status
+from config import ROOT_DIR, update_job_status
 
 # Ensure scripts/ is importable
 SCRIPTS_DIR = ROOT_DIR / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
-from visual_qa import run_visual_qa, self_healing_qa_loop  # noqa: E402
+from visual_qa import (  # noqa: E402
+    find_fallback_chromium,
+    self_healing_qa_loop,
+    wait_for_theme_fonts,
+)
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
+def _start_static_server(root_dir: Path) -> tuple[socketserver.TCPServer, int]:
+    handler = functools.partial(_QuietHandler, directory=str(root_dir))
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return httpd, port
+
+
+def _render_frames_with_playwright(
+    html_path: Path,
+    audio_path: Path,
+    out_mp4: Path,
+    fps: int = 30,
+) -> None:
+    """
+    Playwright frame-capture renderer fallback when HyperFrames CLI is unavailable.
+    Explicitly awaits `wait_for_theme_fonts` (document.fonts.ready + theme font check)
+    after `page.goto(..., wait_until="networkidle")` BEFORE capturing frame 0.
+    """
+    from playwright.sync_api import sync_playwright
+
+    html_path = html_path.resolve()
+    frames_dir = html_path.parent / "_pw_frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+
+    server, port = _start_static_server(html_path.parent)
+    url = f"http://127.0.0.1:{port}/{html_path.name}"
+
+    try:
+        with sync_playwright() as p:
+            launch_kwargs: Dict[str, Any] = {"headless": True}
+            try:
+                browser = p.chromium.launch(**launch_kwargs)
+            except Exception:
+                fallback = find_fallback_chromium()
+                if not fallback:
+                    raise
+                launch_kwargs["executable_path"] = fallback
+                browser = p.chromium.launch(**launch_kwargs)
+
+            page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
+            page.goto(url, wait_until="networkidle")
+            wait_for_theme_fonts(page, timeout_ms=5000)
+
+            duration = float(
+                page.evaluate('() => parseFloat(document.getElementById("root")?.getAttribute("data-duration") || "30")')
+            )
+            total_frames = max(1, int(round(duration * fps)))
+
+            for frame_idx in range(total_frames):
+                t = round(frame_idx / fps, 4)
+                page.evaluate(
+                    """
+                    (t) => {
+                      if (window.__timelines && window.__timelines["main"]) {
+                        window.__timelines["main"].seek(t, false);
+                      }
+                    }
+                    """,
+                    t,
+                )
+                page.screenshot(path=str(frames_dir / f"frame_{frame_idx:05d}.png"))
+
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    ffmpeg_cmd = [
+        "ffmpeg", "-y",
+        "-framerate", str(fps),
+        "-i", str(frames_dir / "frame_%05d.png"),
+        "-i", str(audio_path),
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "18",
+        "-c:a", "aac", "-b:a", "192k", "-shortest",
+        str(out_mp4.resolve()),
+    ]
+    res = subprocess.run(ffmpeg_cmd, capture_output=True, text=True)
+    shutil.rmtree(frames_dir, ignore_errors=True)
+    if res.returncode != 0 or not out_mp4.exists():
+        raise RuntimeError(f"Playwright+FFmpeg render failed:\n{res.stderr[-800:]}")
 
 
 def _prepare_isolated_hf_project(work_dir: Path, audio_path: Path) -> Path:
@@ -54,7 +152,6 @@ def compile_qa_and_render(
     html_path = hf_dir / "index.html"
     qa_dir = work_dir / "qa_frames"
 
-    # Serialize storyboard
     sb_dict = storyboard.model_dump() if hasattr(storyboard, "model_dump") else storyboard
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
 
@@ -90,7 +187,10 @@ def compile_qa_and_render(
     # Persist final verified storyboard and anti-repetition metadata to Supabase
     theme_id = getattr(storyboard, "theme_id", sb_dict.get("theme_id", "editorial_matte"))
     scenes = getattr(storyboard, "scenes", sb_dict.get("scenes", []))
-    scene_sigs = [getattr(s, "visual_grammar", s.get("visual_grammar", "custom") if isinstance(s, dict) else "custom") for s in scenes]
+    scene_sigs = [
+        getattr(s, "visual_grammar", s.get("visual_grammar", "custom") if isinstance(s, dict) else "custom")
+        for s in scenes
+    ]
     trans_pack = getattr(scenes[0], "transition_type", "whip_slide") if scenes else "whip_slide"
 
     update_job_status(
@@ -107,7 +207,7 @@ def compile_qa_and_render(
         },
     )
 
-    # 3. HyperFrames Full HD MP4 Render
+    # 3. HyperFrames Full HD MP4 Render (with Playwright frame-capture fallback)
     out_mp4 = work_dir / f"{job_id}.mp4"
     npx_bin = "npx.cmd" if os.name == "nt" else "npx"
     render_cmd = [
@@ -117,21 +217,21 @@ def compile_qa_and_render(
     ]
     res = subprocess.run(render_cmd, cwd=str(hf_dir), capture_output=True, text=True)
     if res.returncode != 0 or not out_mp4.exists():
-        # Fallback to software ffmpeg image/audio render if local hyperframes binary is missing
-        print(f"[RenderPipeline] HyperFrames render note ({res.stderr[:200]}). Falling back to FFmpeg sequence...")
-        qa_shots = sorted(qa_dir.glob("*.png"))
-        if qa_shots:
-            # Create a rapid thumbnail-based video fallback
-            first_frame = qa_shots[0]
-            shutil.copy2(first_frame, out_mp4.with_suffix(".png"))
+        print(
+            f"[RenderPipeline] HyperFrames CLI exited {res.returncode} ({res.stderr[-250:]}); "
+            "using Playwright frame-capture renderer fallback..."
+        )
+        _render_frames_with_playwright(html_path=html_path, audio_path=audio_path, out_mp4=out_mp4, fps=30)
+
+    if not out_mp4.exists():
+        raise RuntimeError(f"Rendered MP4 was not produced at {out_mp4}")
 
     # 4. Extract crisp preview thumbnail frame (~4.2s payoff)
     thumb_png = work_dir / f"{job_id}_thumb.png"
-    if out_mp4.exists():
-        subprocess.run(
-            ["ffmpeg", "-y", "-ss", "4.2", "-i", str(out_mp4), "-vframes", "1", str(thumb_png)],
-            capture_output=True, text=True,
-        )
+    subprocess.run(
+        ["ffmpeg", "-y", "-ss", "4.2", "-i", str(out_mp4), "-vframes", "1", str(thumb_png)],
+        capture_output=True, text=True,
+    )
     if not thumb_png.exists():
         qa_shots = sorted(qa_dir.glob("*.png"))
         if qa_shots:
@@ -142,15 +242,13 @@ def compile_qa_and_render(
     video_storage_path = f"{job_id}/video.mp4"
     thumb_storage_path = f"{job_id}/thumb.png"
 
-    video_public_url = None
-    if out_mp4.exists():
-        with open(out_mp4, "rb") as vf:
-            sb.storage.from_("job-exports").upload(
-                path=video_storage_path,
-                file=vf.read(),
-                file_options={"content-type": "video/mp4", "upsert": "true"},
-            )
-        video_public_url = sb.storage.from_("job-exports").get_public_url(video_storage_path)
+    with open(out_mp4, "rb") as vf:
+        sb.storage.from_("job-exports").upload(
+            path=video_storage_path,
+            file=vf.read(),
+            file_options={"content-type": "video/mp4", "upsert": "true"},
+        )
+    video_public_url = sb.storage.from_("job-exports").get_public_url(video_storage_path)
 
     thumb_public_url = None
     if thumb_png.exists():
@@ -163,7 +261,7 @@ def compile_qa_and_render(
         thumb_public_url = sb.storage.from_("job-exports").get_public_url(thumb_storage_path)
 
     return {
-        "local_mp4": out_mp4 if out_mp4.exists() else None,
+        "local_mp4": out_mp4,
         "local_thumb": thumb_png if thumb_png.exists() else None,
         "video_storage_path": video_storage_path,
         "video_public_url": video_public_url,

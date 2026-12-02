@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT_DIR))
+if str(ROOT_DIR) not in sys.path:
+    sys.path.append(str(ROOT_DIR))
 
 from engine.themes import VisualTheme, detect_theme_for_topic, get_theme
 
@@ -331,7 +332,7 @@ def compile_composition(
     shell_template = shell_template_path.read_text(encoding="utf-8")
     motion_lib_js = motion_lib_path.read_text(encoding="utf-8")
 
-    google_fonts_link = f'<link href="{theme.typography.google_fonts_url}" rel="stylesheet" />'
+    google_fonts_link = ""
     theme_vars = theme.generate_css_variables()
     theme_bg_css = theme.background_css
     theme_card_css = theme.card_style_css
@@ -339,6 +340,9 @@ def compile_composition(
     # 7. Render complete HTML
     full_html = (
         shell_template
+        .replace("{{ THEME_ID }}", html.escape(theme.id))
+        .replace("{{ DISPLAY_FONT }}", html.escape(theme.typography.display_font))
+        .replace("{{ BODY_FONT }}", html.escape(theme.typography.body_font))
         .replace("{{ TITLE }}", html.escape(title))
         .replace("{{ GOOGLE_FONTS_LINK }}", google_fonts_link)
         .replace("{{ THEME_CSS_VARIABLES }}", theme_vars)

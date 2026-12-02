@@ -51,19 +51,34 @@ def load_skill_context() -> tuple[str, str, str]:
 
 
 def fetch_recent_video_styles(limit: int = 5) -> List[Dict[str, Any]]:
-    """Query the last N completed video jobs from Supabase to prevent repetitive visuals."""
+    """Query the last N completed video jobs from Supabase to prevent repetitive visuals.
+
+    Safely degrades to [] if `002_anti_repetition_memory.sql` has not been applied yet,
+    PostgREST schema cache is lagging, or Supabase is unreachable locally.
+    """
     try:
         sb = get_supabase_admin()
         res = (
             sb.table("video_jobs")
-            .select("id, yt_title, theme_id, transition_pack, scene_signature")
+            .select("id, yt_title, theme_id, transition_pack, scene_signature, status")
+            .in_("status", ["awaiting_review", "uploading", "published"])
             .order("created_at", desc=True)
             .limit(limit)
             .execute()
         )
         return res.data or []
     except Exception as exc:
-        print(f"[Director] Supabase query for recent video styles skipped: {exc}")
+        err_msg = str(exc)
+        if "PGRST204" in err_msg or "does not exist" in err_msg or "schema cache" in err_msg.lower():
+            print(
+                "[Director] WARNING: Anti-repetition columns missing or PostgREST schema cache lag "
+                f"({err_msg[:200]}). Falling back to empty history []."
+            )
+        else:
+            print(
+                f"[Director] WARNING: Could not query recent video styles ({type(exc).__name__}: {err_msg[:200]}). "
+                "Falling back to empty history []."
+            )
         return []
 
 
