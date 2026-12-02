@@ -1,8 +1,10 @@
 """
 Bespoke Scene Generator (`worker/scene_artist.py`).
-Acts as a Senior Motion Designer to generate custom, topic-matched visual metaphors,
-inline SVGs, and GSAP timeline animations for every 4-7s spoken beat.
-Enforces alternating visual grammar so no two adjacent scenes share the same layout structure.
+Acts as a Senior Motion Designer calling Gemini per beat to generate custom,
+topic-matched 3-zone vertical HTML + inline SVG + GSAP choreography.
+
+Zero hardcoded placeholder templates. If Gemini fails after retries + backoff,
+raises a detailed RuntimeError so the job fails loudly with full diagnostics.
 """
 
 from __future__ import annotations
@@ -10,12 +12,14 @@ from __future__ import annotations
 import html
 import json
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
-from engine.themes import VisualTheme, get_theme
+from config import get_fast_model, get_primary_model
+from engine.themes import VisualTheme
 
-# Allowed scene transitions
+# 6 distinct GPU-accelerated scene transitions (never repeat consecutively)
 TRANSITION_TYPES = [
     "whip_slide",
     "clip_wipe",
@@ -25,284 +29,488 @@ TRANSITION_TYPES = [
     "snap_pop",
 ]
 
-# Visual grammar categories (must alternate between adjacent scenes)
+# 8 distinct visual grammar archetypes (never repeat consecutively)
 VISUAL_GRAMMARS = [
-    "kinetic_typography_punch",
-    "svg_diagram_network",
-    "split_vs_comparison",
-    "data_gauge_chart",
-    "layered_terminal_mockup",
-    "flowchart_pipeline",
-    "counter_metric_reveal",
-    "minimalist_pull_quote",
+    "kinetic_stat_monument",
+    "compounding_curve_svg",
+    "split_era_comparison",
+    "illustrated_artifact_card",
+    "timeline_milestone_strip",
+    "portfolio_emblem_grid",
+    "stylized_editorial_quote",
+    "newspaper_headline_clipping",
 ]
+
+# Dangling words that indicate a truncated transcript fragment rather than a real editorial headline
+DANGLING_HEADLINE_WORDS = {
+    "a", "an", "the", "and", "but", "or", "nor", "for", "so", "yet",
+    "from", "to", "of", "in", "on", "at", "by", "with", "into", "over",
+    "what", "who", "which", "that", "this", "as", "is", "was", "are", "were",
+    "if", "when", "while", "because", "until", "than", "you",
+}
+
+BANNED_PLACEHOLDERS = (
+    "completely rigged",
+    "soccer-agent",
+    "efficiency delta",
+    "core thesis 2026",
+    "48 hours",
+    "12 seconds",
+    "1,420,000",
+    "compile bespoke vector geometry",
+)
+
+STOPWORDS = {
+    "about", "after", "again", "against", "almost", "already", "also", "always",
+    "another", "around", "because", "became", "before", "being", "between",
+    "could", "didn", "doesn", "every", "first", "found", "going", "great",
+    "having", "inside", "instead", "later", "never", "other", "really",
+    "right", "since", "still", "their", "there", "these", "thing", "think",
+    "those", "through", "today", "until", "using", "where", "which", "while",
+    "world", "would", "years", "nearly", "worth", "single", "called",
+}
 
 
 class BespokeScene(BaseModel):
     scene_id: str = Field(..., description="Unique ID, e.g. scene1, scene2")
-    headline: str = Field(..., max_length=90, description="Punchy headline for this beat")
-    eyebrow: str = Field(default="KEY INSIGHT", max_length=35, description="Category / eyebrow tag")
-    visual_grammar: str = Field(
-        ...,
-        description="One of: kinetic_typography_punch, svg_diagram_network, split_vs_comparison, data_gauge_chart, layered_terminal_mockup, flowchart_pipeline, counter_metric_reveal, minimalist_pull_quote",
-    )
-    start_keyword: str = Field(..., description="Verbatim word from Whisper marking scene start")
-    end_keyword: str = Field(..., description="Verbatim word from Whisper marking scene end")
-    transition_type: str = Field(
-        default="whip_slide",
-        description="Transition into next scene: whip_slide, clip_wipe, zoom_portal, card_toss, split_curtain, snap_pop",
-    )
-    html_content: str = Field(
-        ...,
-        description="Inner HTML inside #scene-N. Contains custom inline SVG, metric cards, badges, diagrams. NO script tags.",
-    )
-    gsap_script: str = Field(
-        ...,
-        description="GSAP animation lines for elements inside this scene. Uses HFMotion and GPU properties.",
-    )
+    headline: str = Field(..., max_length=90, description="Punchy 2-5 word editorial title")
+    eyebrow: str = Field(..., max_length=40, description="Short uppercase category or date eyebrow")
+    visual_grammar: str = Field(..., description="Visual layout grammar used for this scene")
+    start_keyword: str = Field(..., description="Verbatim opening phrase from Whisper")
+    end_keyword: str = Field(..., description="Verbatim closing phrase from Whisper")
+    start_sec: float = Field(default=0.0)
+    end_sec: float = Field(default=5.0)
+    mid_sec: float = Field(default=2.5)
+    spoken_text: str = Field(default="")
+    expected_keywords: List[str] = Field(default_factory=list)
+    transition_type: str = Field(default="whip_slide")
+    html_content: str = Field(..., description="Full 3-zone inner HTML inside #scene-N")
+    gsap_script: str = Field(..., description="GSAP animation lines for #scene-N")
 
 
 class BespokeStoryboard(BaseModel):
     title: str = Field(..., max_length=120)
-    theme_id: str = Field(default="editorial_matte")
+    theme_id: str
     watermark: str = Field(default="SoccerShit")
-    scenes: List[BespokeScene] = Field(..., min_length=3, max_length=10)
+    scenes: List[BespokeScene] = Field(..., min_length=3, max_length=16)
 
 
-def create_curated_scene_metaphor(
-    scene_idx: int,
-    grammar: str,
-    headline: str,
-    eyebrow: str,
-    theme: VisualTheme,
-    start_kw: str,
-    end_kw: str,
-    transition_type: str,
-    topic_data: Optional[Dict[str, Any]] = None,
-) -> BespokeScene:
-    """
-    Curated studio-grade generator for visual metaphors.
-    Used when running offline or as baseline templates for Gemini to customize.
-    """
-    sid = f"scene{scene_idx}"
-    c = theme.colors
-    data = topic_data or {}
-    metric_num = data.get("metric_num", 84)
-    metric_label = data.get("metric_label", "EFFICIENCY DELTA")
-    col_a_label = data.get("col_a", "TRADITIONAL MODEL")
-    col_b_label = data.get("col_b", "AUTONOMOUS AGENTS")
-
-    if grammar == "kinetic_typography_punch":
-        html_code = f"""
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div class="studio-card" style="padding: 44px 38px; max-width: 860px; text-align: center;">
-            <div id="{sid}-kinetic-words" style="display: flex; flex-direction: column; gap: 16px; align-items: center;">
-              <span class="{sid}-word" style="font-size: 52px; font-weight: 900; letter-spacing: -0.02em; color: var(--ink-secondary);">THE SYSTEM WAS</span>
-              <span class="{sid}-word" style="font-size: 82px; font-weight: 900; letter-spacing: -0.04em; color: var(--accent-primary); line-height: 1;">COMPLETELY RIGGED</span>
-              <span class="{sid}-word" style="font-size: 38px; font-family: var(--font-mono); font-weight: 700; color: var(--ink-primary); background: var(--card-border); padding: 8px 24px; border-radius: 999px;">UNTIL NOW.</span>
-            </div>
-          </div>
-        </div>"""
-        gsap_code = f"""
-  HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-  tl.fromTo("#{sid} .{sid}-word", {{ y: 40, autoAlpha: 0, scale: 0.92 }}, {{ y: 0, autoAlpha: 1, scale: 1, stagger: 0.22, duration: 0.42, ease: "back.out(1.5)" }}, st + 0.12);
-"""
-
-    elif grammar == "svg_diagram_network":
-        html_code = f"""
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div class="studio-card" style="padding: 36px 32px; width: 880px; display: flex; flex-direction: column; align-items: center;">
-            <svg id="{sid}-svg" width="620" height="340" viewBox="0 0 620 340" style="overflow: visible;">
-              <circle cx="160" cy="170" r="54" fill="var(--card-bg)" stroke="var(--ink-secondary)" stroke-width="3"/>
-              <text x="160" y="176" text-anchor="middle" font-family="var(--font-mono)" font-size="20" font-weight="700" fill="var(--ink-primary)">INPUT</text>
-              <circle cx="460" cy="90" r="54" fill="var(--card-bg)" stroke="var(--accent-primary)" stroke-width="4"/>
-              <text x="460" y="96" text-anchor="middle" font-family="var(--font-mono)" font-size="20" font-weight="700" fill="var(--accent-primary)">AGENT A</text>
-              <circle cx="460" cy="250" r="54" fill="var(--card-bg)" stroke="var(--accent-secondary)" stroke-width="4"/>
-              <text x="460" y="256" text-anchor="middle" font-family="var(--font-mono)" font-size="20" font-weight="700" fill="var(--accent-secondary)">AGENT B</text>
-              <!-- Connecting paths with dashed stroke draw -->
-              <path id="{sid}-path1" d="M 214 170 Q 320 120 406 100" fill="none" stroke="var(--accent-primary)" stroke-width="5" stroke-linecap="round"/>
-              <path id="{sid}-path2" d="M 214 170 Q 320 220 406 240" fill="none" stroke="var(--accent-secondary)" stroke-width="5" stroke-linecap="round"/>
-              <!-- Live radar pulses -->
-              <circle id="{sid}-pulse" cx="160" cy="170" r="60" fill="none" stroke="var(--accent-primary)" stroke-width="2"/>
-            </svg>
-            <div style="margin-top: 18px; display: inline-flex; gap: 12px;">
-              <span style="font-family: var(--font-mono); font-size: 16px; font-weight: 700; background: var(--accent-primary); color: #fff; padding: 6px 18px; border-radius: 999px;">REALTIME MULTI-AGENT SYNC</span>
-            </div>
-          </div>
-        </div>"""
-        gsap_code = f"""
-  HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-  HFMotion.addDrawSVGLine(tl, "#{sid}-path1", st + 0.18, 0.75);
-  HFMotion.addDrawSVGLine(tl, "#{sid}-path2", st + 0.32, 0.75);
-  HFMotion.addRadarPulse(tl, "#{sid}-pulse", st + 0.25, 4, 1.1);
-  tl.fromTo("#{sid}-svg circle", {{ scale: 0.85, transformOrigin: "center center" }}, {{ scale: 1, duration: 0.38, stagger: 0.12, ease: "back.out(1.4)" }}, st + 0.1);
-"""
-
-    elif grammar == "split_vs_comparison":
-        html_code = f"""
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; width: 880px;">
-            <div class="studio-card {sid}-col" style="padding: 34px 28px; border-left: 6px solid var(--ink-secondary);">
-              <div style="font-family: var(--font-mono); font-size: 15px; font-weight: 700; color: var(--ink-secondary); margin-bottom: 12px;">{html.escape(col_a_label)}</div>
-              <div style="font-size: 38px; font-weight: 900; color: var(--ink-primary); line-height: 1.1; margin-bottom: 18px;">48 HOURS</div>
-              <p style="font-size: 20px; color: var(--ink-secondary); font-weight: 600; line-height: 1.4;">Manual coordination, missed alerts, and delayed response times.</p>
-            </div>
-            <div class="studio-card {sid}-col" style="padding: 34px 28px; border-left: 6px solid var(--accent-primary);">
-              <div style="font-family: var(--font-mono); font-size: 15px; font-weight: 700; color: var(--accent-primary); margin-bottom: 12px;">{html.escape(col_b_label)}</div>
-              <div style="font-size: 38px; font-weight: 900; color: var(--accent-primary); line-height: 1.1; margin-bottom: 18px;">12 SECONDS</div>
-              <p style="font-size: 20px; color: var(--ink-primary); font-weight: 700; line-height: 1.4;">Deterministic autonomous pipeline executing at machine speed.</p>
-            </div>
-          </div>
-        </div>"""
-        gsap_code = f"""
-  HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-  tl.fromTo("#{sid} .{sid}-col", {{ x: (i) => i === 0 ? -60 : 60, autoAlpha: 0 }}, {{ x: 0, autoAlpha: 1, duration: 0.44, stagger: 0.14, ease: "power3.out" }}, st + 0.12);
-  HFMotion.addCardHighlightPulse(tl, "#{sid} .{sid}-col:last-child", null, st + 0.7, 1.4, "var(--accent-primary)");
-"""
-
-    elif grammar == "data_gauge_chart":
-        html_code = f"""
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div class="studio-card" style="padding: 38px 34px; width: 880px; display: flex; align-items: center; justify-content: space-around;">
-            <div style="position: relative; width: 220px; height: 220px;">
-              <svg width="220" height="220" viewBox="0 0 220 220" style="transform: rotate(-90deg);">
-                <circle cx="110" cy="110" r="90" fill="none" stroke="var(--grid-line)" stroke-width="16" opacity="0.4"/>
-                <circle id="{sid}-gauge" cx="110" cy="110" r="90" fill="none" stroke="var(--accent-primary)" stroke-width="18" stroke-dasharray="565" stroke-dashoffset="565" stroke-linecap="round"/>
-              </svg>
-              <div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                <span id="{sid}-num" style="font-family: var(--font-display); font-size: 58px; font-weight: 900; color: var(--ink-primary); line-height: 1;">0%</span>
-                <span style="font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: var(--ink-secondary);">EFFICIENCY</span>
-              </div>
-            </div>
-            <div style="max-width: 440px;">
-              <div style="font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: var(--accent-secondary); margin-bottom: 8px;">VERIFIED BENCHMARK</div>
-              <div style="font-size: 32px; font-weight: 900; line-height: 1.2; color: var(--ink-primary); margin-bottom: 12px;">+312% Throughput Increase</div>
-              <p style="font-size: 18px; color: var(--ink-secondary); font-weight: 600;">Sustained across 14,000 continuous benchmark cycles.</p>
-            </div>
-          </div>
-        </div>"""
-        gsap_code = f"""
-  HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-  HFMotion.addNumericCounter(tl, "{sid}-num", st + 0.2, 1.4, 0, {metric_num}, (v) => Math.round(v) + "%");
-  tl.to("#{sid}-gauge", {{ strokeDashoffset: {565 - int(565 * metric_num / 100)}, duration: 1.4, ease: "power2.out" }}, st + 0.2);
-"""
-
-    elif grammar == "layered_terminal_mockup":
-        html_code = f"""
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div class="studio-card" style="padding: 24px; width: 880px; background: #11141B; border-color: rgba(255,255,255,0.12); color: #F3F4F6;">
-            <div style="display: flex; gap: 8px; margin-bottom: 16px;">
-              <span style="width: 12px; height: 12px; border-radius: 50%; background: #EF4444;"></span>
-              <span style="width: 12px; height: 12px; border-radius: 50%; background: #F59E0B;"></span>
-              <span style="width: 12px; height: 12px; border-radius: 50%; background: #10B981;"></span>
-              <span style="margin-left: 12px; font-family: var(--font-mono); font-size: 13px; color: #9CA3AF;">runtime_worker.sh</span>
-            </div>
-            <div style="font-family: var(--font-mono); font-size: 20px; line-height: 1.6; display: flex; flex-direction: column; gap: 8px;">
-              <div class="{sid}-line" style="color: #6EE7B7;">$ soccer-agent deploy --cluster live-01</div>
-              <div class="{sid}-line" style="color: #93C5FD;">[INFO] Synthesizing video graph at 60fps...</div>
-              <div class="{sid}-line" style="color: #FCD34D;">[SUCCESS] Render pipeline locked. Zero latency.</div>
-              <div class="{sid}-line" style="color: #F3F4F6;">STATUS: <span style="background: var(--accent-primary); color: #fff; padding: 2px 10px; border-radius: 6px;">PRODUCTION READY</span><span id="{sid}-cur" style="display: inline-block; width: 10px; height: 20px; background: #fff; margin-left: 6px; vertical-align: middle;"></span></div>
-            </div>
-          </div>
-        </div>"""
-        gsap_code = f"""
-  HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-  tl.fromTo("#{sid} .{sid}-line", {{ autoAlpha: 0, x: -16 }}, {{ autoAlpha: 1, x: 0, duration: 0.28, stagger: 0.35, ease: "power2.out" }}, st + 0.15);
-  HFMotion.addBlinkCursor(tl, "#{sid}-cur", st + 0.3, en - 0.2, 0.35);
-"""
-
-    elif grammar == "flowchart_pipeline":
-        html_code = f"""
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div class="studio-card" style="padding: 34px 28px; width: 880px; display: flex; flex-direction: column; gap: 18px;">
-            <div class="{sid}-step" style="display: flex; align-items: center; gap: 20px; padding: 16px 20px; background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 20px;">
-              <span style="font-family: var(--font-mono); font-size: 22px; font-weight: 900; background: var(--accent-primary); color: #fff; width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;">1</span>
-              <div>
-                <div style="font-size: 22px; font-weight: 800; color: var(--ink-primary);">Detect Topic & Viral Angle</div>
-                <div style="font-size: 16px; color: var(--ink-secondary); font-weight: 600;">Automated fact-checking & hook extraction</div>
-              </div>
-            </div>
-            <div class="{sid}-step" style="display: flex; align-items: center; gap: 20px; padding: 16px 20px; background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 20px;">
-              <span style="font-family: var(--font-mono); font-size: 22px; font-weight: 900; background: var(--accent-secondary); color: #fff; width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;">2</span>
-              <div>
-                <div style="font-size: 22px; font-weight: 800; color: var(--ink-primary);">Compile Bespoke Vector Geometry</div>
-                <div style="font-size: 16px; color: var(--ink-secondary); font-weight: 600;">Zero repetitive card templates, topic-matched SVGs</div>
-              </div>
-            </div>
-            <div class="{sid}-step" style="display: flex; align-items: center; gap: 20px; padding: 16px 20px; background: var(--card-bg); border: 2px solid var(--accent-highlight); border-radius: 20px;">
-              <span style="font-family: var(--font-mono); font-size: 22px; font-weight: 900; background: var(--accent-highlight); color: #fff; width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;">3</span>
-              <div>
-                <div style="font-size: 22px; font-weight: 800; color: var(--ink-primary);">Publish High-Retention Master</div>
-                <div style="font-size: 16px; color: var(--ink-secondary); font-weight: 600;">Strict YouTube Shorts safe area compliance</div>
-              </div>
-            </div>
-          </div>
-        </div>"""
-        gsap_code = f"""
-  HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-  tl.fromTo("#{sid} .{sid}-step", {{ y: 32, autoAlpha: 0, scale: 0.95 }}, {{ y: 0, autoAlpha: 1, scale: 1, stagger: 0.32, duration: 0.40, ease: "power3.out" }}, st + 0.15);
-"""
-
-    elif grammar == "counter_metric_reveal":
-        html_code = f"""
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div class="studio-card" style="padding: 48px 36px; width: 880px; text-align: center;">
-            <div style="font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--accent-primary); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 12px;">{html.escape(metric_label)}</div>
-            <div id="{sid}-counter" style="font-family: var(--font-display); font-size: 110px; font-weight: 900; line-height: 1; color: var(--ink-primary); letter-spacing: -0.04em;">$0</div>
-            <div style="margin-top: 24px; font-size: 24px; font-weight: 700; color: var(--ink-secondary);">Total Value Captured Across Ecosystem</div>
-          </div>
-        </div>"""
-        gsap_code = f"""
-  HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-  HFMotion.addNumericCounter(tl, "{sid}-counter", st + 0.18, 1.5, 0, 1420000, (v) => "$" + Math.round(v).toLocaleString());
-"""
-
-    else:  # minimalist_pull_quote
-        html_code = f"""
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div class="studio-card" style="padding: 48px 44px; width: 880px; text-align: left; position: relative;">
-            <div style="font-family: var(--font-display); font-size: 120px; line-height: 0.6; color: var(--accent-primary); opacity: 0.35; margin-bottom: 24px;">“</div>
-            <blockquote style="font-size: 34px; font-weight: 800; line-height: 1.35; color: var(--ink-primary); margin-bottom: 24px;">
-              Those who automate the entire stack will make legacy production obsolete overnight.
-            </blockquote>
-            <div style="display: flex; align-items: center; gap: 14px;">
-              <span style="width: 40px; height: 3px; background: var(--accent-primary);"></span>
-              <span style="font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--ink-secondary);">CORE THESIS 2026</span>
-            </div>
-          </div>
-        </div>"""
-        gsap_code = f"""
-  HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-  tl.fromTo("#{sid} blockquote", {{ autoAlpha: 0, y: 24 }}, {{ autoAlpha: 1, y: 0, duration: 0.44, ease: "power3.out" }}, st + 0.14);
-"""
-
-    return BespokeScene(
-        scene_id=sid,
-        headline=headline,
-        eyebrow=eyebrow,
-        visual_grammar=grammar,
-        start_keyword=start_kw,
-        end_keyword=end_kw,
-        transition_type=transition_type,
-        html_content=html_code,
-        gsap_script=gsap_code,
+class _SingleSceneGeminiPayload(BaseModel):
+    eyebrow: str = Field(..., description="2-4 word uppercase eyebrow tag relevant to this exact beat")
+    headline: str = Field(..., description="2-5 word punchy rewritten headline (never truncated sentence fragment)")
+    hero_html: str = Field(
+        ...,
+        description="Rich Zone 2 hero HTML + custom inline SVG (min-height 520px, width 100%) using theme CSS vars and prefixing all IDs/classes with the scene ID",
     )
+    context_html: str = Field(
+        ...,
+        description="Zone 3 lower synced context strip HTML (220-280px tall, e.g. 2-column stat pills or timeline bar) positioned cleanly above captions",
+    )
+    gsap_script: str = Field(
+        ...,
+        description="GSAP animation code using tl, HFMotion, st, mid, en. Must animate entrance at st+0.08 AND lower Zone 3 reveal at mid. GPU properties only.",
+    )
+
+
+def extract_expected_keywords(spoken_text: str) -> List[str]:
+    """Extract distinctive numbers, dollar figures, years, and salient entities from a beat."""
+    keywords: List[str] = []
+    # 1. Currency / percentages / numbers / years
+    for m in re.findall(r"\$?\d[\d,\.]*%?", spoken_text):
+        tok = m.strip(".,!?;:")
+        if tok and tok not in keywords:
+            keywords.append(tok)
+    # 2. Capitalized / proper words & long content nouns
+    for raw in re.findall(r"[A-Za-z0-9'-]+", spoken_text):
+        clean = raw.strip("'-")
+        low = clean.lower()
+        if len(clean) >= 4 and low not in STOPWORDS and low not in DANGLING_HEADLINE_WORDS:
+            if clean[0].isupper() or len(clean) >= 6:
+                if clean not in keywords:
+                    keywords.append(clean)
+    return keywords[:12]
+
+
+def segment_narration_into_beats(
+    timestamps_data: Dict[str, Any],
+    min_sec: float = 4.5,
+    max_sec: float = 7.5,
+) -> List[Dict[str, Any]]:
+    """
+    Split Whisper word timestamps into tightly paced 4.5s - 7.5s beats.
+    Never produces 12-second frozen holds.
+    """
+    words: List[Dict[str, Any]] = []
+    if timestamps_data.get("words"):
+        words = [
+            {
+                "word": str(w["word"]).strip(),
+                "start": round(float(w["start"]), 2),
+                "end": round(float(w["end"]), 2),
+            }
+            for w in timestamps_data["words"]
+            if str(w.get("word", "")).strip()
+        ]
+    elif timestamps_data.get("segments"):
+        for seg in timestamps_data["segments"]:
+            for w in seg.get("words", []):
+                if str(w.get("word", "")).strip():
+                    words.append({
+                        "word": str(w["word"]).strip(),
+                        "start": round(float(w["start"]), 2),
+                        "end": round(float(w["end"]), 2),
+                    })
+
+    total_duration = round(float(timestamps_data.get("duration") or (words[-1]["end"] if words else 45.0)), 2)
+
+    if not words:
+        raise ValueError("timestamps_data contains zero aligned words; cannot direct scenes.")
+
+    beats: List[Dict[str, Any]] = []
+    buf: List[Dict[str, Any]] = []
+    beat_start = 0.0
+
+    for i, w in enumerate(words):
+        if not buf:
+            beat_start = 0.0 if not beats else beats[-1]["end"]
+        buf.append(w)
+        elapsed = w["end"] - beat_start
+        remaining = total_duration - w["end"]
+
+        is_sentence_end = w["word"].endswith((".", "!", "?"))
+        is_clause_break = w["word"].endswith((",", ";", "—", ":"))
+
+        should_split = False
+        # Avoid creating a tiny <2.5s tail beat at the very end
+        if remaining >= 2.8:
+            if elapsed >= min_sec and is_sentence_end:
+                should_split = True
+            elif elapsed >= 5.8 and is_clause_break:
+                should_split = True
+            elif elapsed >= max_sec:
+                should_split = True
+
+        if should_split:
+            beat_end = round(w["end"] + 0.06, 2)
+            if i + 1 < len(words) and words[i + 1]["start"] > w["end"]:
+                beat_end = round((w["end"] + words[i + 1]["start"]) / 2.0, 2)
+            text = " ".join(x["word"] for x in buf)
+            beats.append({
+                "start": round(beat_start, 2),
+                "end": beat_end,
+                "mid": round((beat_start + beat_end) / 2.0, 2),
+                "text": text,
+                "start_kw": " ".join(x["word"] for x in buf[:3]),
+                "end_kw": " ".join(x["word"] for x in buf[-3:]),
+                "expected_keywords": extract_expected_keywords(text),
+            })
+            buf = []
+
+    if buf:
+        beat_end = round(max(total_duration, buf[-1]["end"] + 0.35), 2)
+        text = " ".join(x["word"] for x in buf)
+        beats.append({
+            "start": round(beat_start, 2),
+            "end": beat_end,
+            "mid": round((beat_start + beat_end) / 2.0, 2),
+            "text": text,
+            "start_kw": " ".join(x["word"] for x in buf[:3]),
+            "end_kw": " ".join(x["word"] for x in buf[-3:]),
+            "expected_keywords": extract_expected_keywords(text),
+        })
+
+    return beats
+
+
+def _strip_json_fences(raw: str) -> str:
+    txt = raw.strip()
+    if txt.startswith("```"):
+        lines = txt.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        txt = "\n".join(lines).strip()
+    return txt
+
+
+def _simplify_schema(node: Any, is_properties_map: bool = False) -> Any:
+    constraint_keys = {
+        "maxLength", "minLength", "minimum", "maximum",
+        "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems", "discriminator",
+    }
+    if isinstance(node, dict):
+        if is_properties_map:
+            return {k: _simplify_schema(v, False) for k, v in node.items()}
+        out: Dict[str, Any] = {}
+        for k, v in node.items():
+            if k in constraint_keys:
+                continue
+            out[k] = _simplify_schema(v, k in ("properties", "$defs"))
+        return out
+    if isinstance(node, list):
+        return [_simplify_schema(x, False) for x in node]
+    return node
+
+
+def _validate_generated_scene(
+    sid: str,
+    payload: _SingleSceneGeminiPayload,
+    beat: Dict[str, Any],
+) -> None:
+    """Validate script relevance, headline completeness, 3-zone structure, and GPU-safe GSAP."""
+    headline = payload.headline.strip()
+    words = [w for w in re.split(r"\s+", headline) if w]
+    if len(words) < 2 or len(words) > 7:
+        raise ValueError(f"Headline '{headline}' must be 2-7 punchy words (got {len(words)}).")
+
+    last_word = re.sub(r"[^a-zA-Z0-9]+", "", words[-1]).lower()
+    if last_word in DANGLING_HEADLINE_WORDS or headline.endswith((",", "-", "—", ":")):
+        raise ValueError(f"Headline '{headline}' is a truncated/dangling fragment ending in '{words[-1]}'.")
+
+    combined_html = f"{payload.eyebrow} {headline} {payload.hero_html} {payload.context_html}"
+    combined_low = combined_html.lower()
+
+    if "<script" in combined_low or "javascript:" in combined_low:
+        raise ValueError("Generated HTML must not contain <script> tags or javascript: handlers.")
+
+    for bad in BANNED_PLACEHOLDERS:
+        if bad in combined_low:
+            raise ValueError(f"Generated scene contains banned placeholder string: '{bad}'.")
+
+    if len(payload.hero_html.strip()) < 100:
+        raise ValueError("hero_html is too short to form a 540px+ visual centerpiece.")
+    if len(payload.context_html.strip()) < 60:
+        raise ValueError("context_html is too short to form a 220px+ lower synced strip.")
+
+    # Topic relevance check: require at least one expected keyword/number/entity from the beat
+    expected = beat.get("expected_keywords") or []
+    if expected:
+        plain_text = re.sub(r"<[^>]+>", " ", combined_html).lower()
+        matched = False
+        for kw in expected:
+            norm_kw = kw.lower().strip("$%,.")
+            if len(norm_kw) >= 2 and norm_kw in plain_text:
+                matched = True
+                break
+        if not matched:
+            raise ValueError(
+                f"Scene '{sid}' lacks script-specific relevance. Expected one of {expected[:6]} in scene HTML."
+            )
+
+    # Ensure GSAP uses timeline + entrance/mid cues and GPU-safe properties
+    js_low = payload.gsap_script.lower()
+    if "tl." not in js_low and "hfmotion." not in js_low:
+        raise ValueError("gsap_script must animate via `tl.` or `HFMotion.`")
+    if re.search(r"\{\s*[^}]*\b(width|height|top|left)\s*:", payload.gsap_script):
+        raise ValueError("gsap_script must animate GPU-only properties (no width/height/top/left).")
+
+
+def _wrap_3zone_html(sid: str, payload: _SingleSceneGeminiPayload) -> str:
+    """Assemble deterministic 3-zone vertical layout wrapping Gemini's bespoke HTML/SVG."""
+    return f"""
+        <div id="{sid}-header" class="scene-zone-header">
+          <div class="category-pill"><span class="pulse-dot"></span> {html.escape(payload.eyebrow.strip())}</div>
+          <div class="headline-main">{html.escape(payload.headline.strip())}</div>
+        </div>
+        <div id="{sid}-hero" class="scene-zone-hero">
+{payload.hero_html.strip()}
+        </div>
+        <div id="{sid}-context" class="scene-zone-context">
+{payload.context_html.strip()}
+        </div>"""
+
+
+def _wrap_gsap_safety(sid: str, raw_gsap: str) -> str:
+    """Ensure Zone 1 header, Zone 2 hero, and Zone 3 context always animate cleanly with full vertical presence."""
+    return f"""
+    tl.fromTo("#{sid}-header", {{ y: 24, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.34, ease: "power3.out" }}, st + 0.04);
+    tl.fromTo("#{sid}-hero", {{ y: 28, autoAlpha: 0, scale: 0.96 }}, {{ y: 0, autoAlpha: 1, scale: 1, duration: 0.42, ease: "power3.out" }}, st + 0.12);
+    HFMotion.addHeroFloat(tl, "#{sid}-hero", st + 0.45, Math.max(st + 0.65, en - 0.30), 6, 2.5);
+    tl.fromTo("#{sid}-context", {{ y: 26, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.38, ease: "power3.out" }}, st + 0.22);
+    tl.to("#{sid}-context", {{ scale: 1.015, duration: 0.26, yoyo: true, repeat: 1, ease: "power2.inOut" }}, Math.min(mid, Math.max(st + 0.6, en - 0.7)));
+    try {{
+{raw_gsap.strip()}
+    }} catch (sceneAnimErr) {{
+      console.warn("[SceneAnimWarning:{sid}]", sceneAnimErr);
+    }}
+"""
+
+
+def _build_scene_prompt(
+    sid: str,
+    beat_idx: int,
+    total_beats: int,
+    beat: Dict[str, Any],
+    grammar: str,
+    theme: VisualTheme,
+    full_script: str,
+    qa_feedback: Optional[str] = None,
+) -> Tuple[str, str]:
+    c = theme.colors
+    system_prompt = (
+        "You are a World-Class Senior Motion Graphics Designer & Visual Storyteller for 9:16 vertical short-form video.\n"
+        "You design bespoke, custom-illustrated HTML + inline SVG + GSAP scenes tailored to the EXACT spoken words, numbers, and entities.\n"
+        "Strict rules:\n"
+        "1. NEVER use generic tech/AI placeholders or raw sliced transcript sentences for headlines.\n"
+        "2. Rewrite the beat's core idea into a punchy 2-5 word complete headline (no dangling words like BUT, THE, FROM, TO).\n"
+        "3. Every scene uses a mandatory 3-ZONE VERTICAL ARCHITECTURE filling the 1080x1920 safe stage (y=140px to 1580px):\n"
+        "   - Zone 1 (.scene-zone-header): supplied from your `eyebrow` and `headline`.\n"
+        "   - Zone 2 (`hero_html`): A LARGE 520px-680px tall visual centerpiece (`width: 100%`) with custom inline SVG artwork, diagrams, charts, cards, timelines, or giant stat monuments directly depicting the spoken facts/numbers.\n"
+        "   - Zone 3 (`context_html`): A 220px-280px lower synced context strip (`width: 100%`) positioned cleanly above captions (e.g., 2-column comparison pills, timeline bar, or secondary proof stat cards).\n"
+        "4. Use theme CSS variables: var(--card-bg), var(--card-border), var(--ink-primary), var(--ink-secondary), var(--accent-primary), var(--accent-secondary), var(--accent-highlight), var(--font-display), var(--font-body), var(--font-mono).\n"
+        "5. Prefix ALL custom element IDs and CSS classes with `" + sid + "-`.\n"
+        "6. In `gsap_script`, ONLY animate GPU properties (`x`, `y`, `scale`, `rotation`, `clipPath`, `strokeDashoffset`, `autoAlpha`). NEVER animate `width`, `height`, `top`, or `left`. Enter Zone 2 & Zone 3 cards between `st + 0.08` and `st + 0.50` so all 3 zones are visible by `mid`, and trigger a highlight pulse, SVG stroke draw, or metric emphasis at `mid` (NEVER hide Zone 3 cards with `autoAlpha: 0` up to `mid`).\n"
+        "7. Return ONLY valid JSON matching the schema."
+    )
+
+    repair_block = f"\nPREVIOUS QA ISSUES TO FIX IMMEDIATELY:\n{qa_feedback}\n" if qa_feedback else ""
+
+    user_prompt = (
+        f"Design Scene {beat_idx}/{total_beats} (`{sid}`)\n"
+        f"Active Visual World: {theme.name} ({theme.id}) — {theme.description}\n"
+        f"Theme Colors: bg={c.canvas_bg}, card={c.card_bg}, ink={c.ink_primary}, accent1={c.accent_primary}, accent2={c.accent_secondary}, highlight={c.accent_highlight}\n"
+        f"Assigned Visual Grammar (do NOT repeat other layouts): `{grammar}`\n"
+        f"Timing variables available in GSAP scope: `st={beat['start']:.2f}`, `mid={beat['mid']:.2f}`, `en={beat['end']:.2f}`\n\n"
+        f"EXACT SPOKEN BEAT NARRATION:\n\"{beat['text']}\"\n\n"
+        f"KEY ENTITIES / NUMBERS YOU MUST VISUALLY FEATURE:\n{json.dumps(beat.get('expected_keywords', []))}\n\n"
+        f"FULL VIDEO CONTEXT (for continuity only):\n{full_script}\n"
+        f"{repair_block}\n"
+        "Requirements:\n"
+        "- `hero_html`: Must be a single full-width `.studio-card` (`width: 100%; min-height: 540px; background: var(--card-bg); border: 2px solid var(--card-border); border-radius: 28px; padding: 36px; box-sizing: border-box;`) containing rich custom inline `<svg>` artwork (viewBox='0 0 760 320', width='100%', generous >=32px vertical spacing between SVG text lines) + big typography directly illustrating the beat's exact numbers/events.\n"
+        "- `context_html`: Must be a full-width 2-column grid (`width: 100%; min-height: 220px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px;`) of two `.studio-card` stat/fact boxes (`background: var(--card-bg); border: 2px solid var(--card-border); border-radius: 24px; padding: 24px;`) that visually fill the lower third above captions.\n"
+        "- Ensure zero text overflow and zero tiny SVG icons without surrounding cards."
+    )
+    return system_prompt, user_prompt
+
+
+def _call_gemini_for_scene(
+    client: Any,
+    model_candidates: List[str],
+    system_prompt: str,
+    user_prompt: str,
+    sid: str,
+    beat: Dict[str, Any],
+    preferred_model_box: Dict[str, Optional[str]],
+) -> _SingleSceneGeminiPayload:
+    """Call Gemini with 2 retries + exponential backoff across model candidates; never falls back to fake content."""
+    schema_dict = _SingleSceneGeminiPayload.model_json_schema()
+    gemini_schema = _simplify_schema(schema_dict)
+
+    # Prioritize last known healthy model first to prevent repeated 30s timeouts across scenes
+    ordered_models: List[str] = []
+    if preferred_model_box.get("healthy"):
+        ordered_models.append(preferred_model_box["healthy"])  # type: ignore[arg-type]
+    for m in model_candidates:
+        if m and m not in ordered_models:
+            ordered_models.append(m)
+
+    errors_log: List[str] = []
+    max_attempts_per_model = 2
+
+    for candidate in ordered_models:
+        for attempt in range(max_attempts_per_model + 1):
+            prompt_to_send = user_prompt
+            if attempt > 0 and errors_log:
+                prompt_to_send = (
+                    f"{user_prompt}\n\nPREVIOUS ATTEMPT FAILED VALIDATION:\n{errors_log[-1]}\n"
+                    f"Return valid JSON strictly matching schema:\n{json.dumps(schema_dict)}"
+                )
+            try:
+                raw_text = ""
+                # Try Interactions API first, fall back to models.generate_content if needed
+                try:
+                    interaction = client.interactions.create(
+                        model=candidate,
+                        system_instruction=system_prompt,
+                        input=prompt_to_send,
+                        response_format=gemini_schema,
+                        timeout=28.0,
+                    )
+                    raw_text = _strip_json_fences(interaction.output_text or "")
+                except Exception as inter_exc:
+                    # Try standard generate_content with explicit JSON instruction if Interactions failed on schema/endpoint
+                    inter_str = str(inter_exc)
+                    if "404" in inter_str or "NOT_FOUND" in inter_str:
+                        raise
+                    resp = client.models.generate_content(
+                        model=candidate,
+                        contents=f"{system_prompt}\n\n{prompt_to_send}\n\nRespond with ONLY raw valid JSON matching keys: eyebrow, headline, hero_html, context_html, gsap_script.",
+                    )
+                    raw_text = _strip_json_fences(resp.text or "")
+
+                parsed = _SingleSceneGeminiPayload.model_validate_json(raw_text)
+                _validate_generated_scene(sid, parsed, beat)
+                preferred_model_box["healthy"] = candidate
+                return parsed
+
+            except (ValidationError, ValueError, json.JSONDecodeError) as val_err:
+                msg = f"[{candidate} attempt {attempt + 1}] Validation/JSON error: {type(val_err).__name__}: {str(val_err)[:260]}"
+                errors_log.append(msg)
+                print(f"[SceneArtist:{sid}] {msg}")
+                if attempt < max_attempts_per_model:
+                    time.sleep(1.2 * (2 ** attempt))
+            except Exception as api_exc:
+                status_code = getattr(api_exc, "status_code", None) or getattr(api_exc, "code", None)
+                msg = f"[{candidate} attempt {attempt + 1}] API error (status={status_code}): {type(api_exc).__name__}: {str(api_exc)[:240]}"
+                errors_log.append(msg)
+                print(f"[SceneArtist:{sid}] {msg}")
+                err_low = str(api_exc).lower()
+                # Immediate break to next model on 404/503/429/timeout so we don't stall on unavailable models
+                if any(tok in err_low for tok in ("404", "503", "unavailable", "quota", "429", "timed out", "timeout")):
+                    break
+                if attempt < max_attempts_per_model:
+                    time.sleep(1.5 * (2 ** attempt))
+
+    raise RuntimeError(
+        f"Gemini scene generation failed for '{sid}' after retries across models {ordered_models}. "
+        f"Errors: {' | '.join(errors_log[-4:])}"
+    )
+
+
+_PREFERRED_MODEL_BOX: Dict[str, Optional[str]] = {"healthy": None}
+
+
+def regenerate_single_scene_with_gemini(
+    client: Any,
+    scene_dict: Dict[str, Any],
+    theme: VisualTheme,
+    full_script: str,
+    qa_feedback: str,
+) -> Dict[str, Any]:
+    """Self-healing repair pass for ONLY one failing #scene-N."""
+    if client is None:
+        raise RuntimeError("Cannot repair scene without an active Gemini client.")
+
+    sid = scene_dict["scene_id"]
+    beat = {
+        "start": float(scene_dict.get("start_sec", 0.0)),
+        "mid": float(scene_dict.get("mid_sec", 2.5)),
+        "end": float(scene_dict.get("end_sec", 5.0)),
+        "text": scene_dict.get("spoken_text", scene_dict.get("headline", "")),
+        "expected_keywords": scene_dict.get("expected_keywords", []),
+    }
+    grammar = scene_dict.get("visual_grammar", "kinetic_stat_monument")
+    model_candidates = [get_primary_model(), "gemini-3.8-flash", "gemini-3.6-flash", get_fast_model()]
+
+    sys_p, usr_p = _build_scene_prompt(
+        sid=sid,
+        beat_idx=int(re.sub(r"\D+", "", sid) or "1"),
+        total_beats=1,
+        beat=beat,
+        grammar=grammar,
+        theme=theme,
+        full_script=full_script,
+        qa_feedback=qa_feedback,
+    )
+    payload = _call_gemini_for_scene(client, model_candidates, sys_p, usr_p, sid, beat, _PREFERRED_MODEL_BOX)
+
+    repaired = dict(scene_dict)
+    repaired["eyebrow"] = payload.eyebrow.strip()
+    repaired["headline"] = payload.headline.strip()
+    repaired["html_content"] = _wrap_3zone_html(sid, payload)
+    repaired["gsap_script"] = _wrap_gsap_safety(sid, payload.gsap_script)
+    return repaired
 
 
 def generate_bespoke_scenes(
@@ -312,107 +520,86 @@ def generate_bespoke_scenes(
     theme: VisualTheme,
     watermark: str = "SoccerShit",
     recent_signatures: Optional[List[Dict[str, Any]]] = None,
+    title: str = "",
 ) -> BespokeStoryboard:
     """
-    Main Director + Senior Motion Designer agent pass.
-    Synthesizes custom visual metaphors strictly following layout safety and alternating grammar rules.
+    Main Senior Motion Designer pass: splits narration into 4.5s-7.5s beats and invokes Gemini
+    per scene to author custom 3-zone vertical HTML + inline SVG + GSAP motion.
+    Never falls back to dummy placeholders.
     """
-    segments = timestamps_data.get("segments", [])
-    total_duration = timestamps_data.get("duration", 60.0)
+    if client is None:
+        raise RuntimeError("Gemini client is required for bespoke scene generation (hardcoded fallbacks disabled).")
 
-    # 1. Determine natural beat splits (every ~5-8 seconds or major sentence breaks)
-    beats: List[Dict[str, Any]] = []
-    if segments:
-        curr_text = []
-        seg_start = segments[0]["start"]
-        last_seg = segments[0]
-        for seg in segments:
-            curr_text.append(seg["text"])
-            if (seg["end"] - seg_start >= 5.5 and seg["text"].endswith((".", "!", "?"))) or (seg["end"] - seg_start >= 8.5):
-                words = seg.get("words", [])
-                end_kw = words[-1]["word"] if words else seg["text"].split()[-1]
-                st_words = segments[0].get("words", [])
-                st_kw = st_words[0]["word"] if st_words else "start"
-                beats.append({
-                    "start": seg_start,
-                    "end": seg["end"],
-                    "text": " ".join(curr_text),
-                    "start_kw": seg.get("words", [{}])[0].get("word", seg["text"].split()[0]),
-                    "end_kw": end_kw,
-                })
-                curr_text = []
-                seg_start = seg["end"]
-            last_seg = seg
-        if curr_text:
-            words = last_seg.get("words", [])
-            end_kw = words[-1]["word"] if words else last_seg["text"].split()[-1]
-            beats.append({
-                "start": seg_start,
-                "end": last_seg["end"],
-                "text": " ".join(curr_text),
-                "start_kw": beats[-1]["end_kw"] if beats else "start",
-                "end_kw": end_kw,
-            })
-    else:
-        # Fallback 5 equal beats
-        n_beats = 5
-        dur = total_duration / n_beats
-        for b in range(n_beats):
-            beats.append({
-                "start": b * dur,
-                "end": (b + 1) * dur,
-                "text": f"Beat {b+1}",
-                "start_kw": f"beat{b+1}",
-                "end_kw": f"end{b+1}",
-            })
+    beats = segment_narration_into_beats(timestamps_data, min_sec=4.5, max_sec=7.5)
+    model_candidates = [get_primary_model(), "gemini-3.8-flash", "gemini-3.6-flash", get_fast_model()]
+    preferred_model_box = _PREFERRED_MODEL_BOX
 
-    # 2. Select sequence of alternating visual grammars and transitions
-    # Enforce: scene[i].grammar != scene[i-1].grammar
-    # Enforce: scene[i].transition != scene[i-1].transition
-    grammar_palette = [
-        "kinetic_typography_punch",
-        "svg_diagram_network",
-        "split_vs_comparison",
-        "data_gauge_chart",
-        "layered_terminal_mockup",
-        "flowchart_pipeline",
-        "counter_metric_reveal",
-        "minimalist_pull_quote",
-    ]
+    # Avoid opening with the exact same visual grammar as the most recent video
+    recent_opening_grammar = None
+    if recent_signatures:
+        sig0 = recent_signatures[0].get("scene_signature")
+        if isinstance(sig0, list) and sig0:
+            recent_opening_grammar = sig0[0]
 
     scenes: List[BespokeScene] = []
-    prev_grammar = None
-    prev_trans = None
+    prev_grammar: Optional[str] = None
+    prev_trans: Optional[str] = None
 
     for idx, beat in enumerate(beats, start=1):
-        # Pick grammar differing from previous
-        available_grammars = [g for g in grammar_palette if g != prev_grammar]
-        chosen_grammar = available_grammars[(idx - 1) % len(available_grammars)]
+        sid = f"scene{idx}"
+        avail_grammars = [
+            g for g in VISUAL_GRAMMARS
+            if g != prev_grammar and not (idx == 1 and g == recent_opening_grammar)
+        ]
+        chosen_grammar = avail_grammars[(idx - 1) % len(avail_grammars)]
         prev_grammar = chosen_grammar
 
-        # Pick transition differing from previous
-        available_trans = [t for t in TRANSITION_TYPES if t != prev_trans]
-        chosen_trans = available_trans[(idx - 1) % len(available_trans)]
+        avail_trans = [t for t in TRANSITION_TYPES if t != prev_trans]
+        chosen_trans = avail_trans[(idx - 1) % len(avail_trans)]
         prev_trans = chosen_trans
 
-        # Generate headline from beat text
-        words = beat["text"].split()
-        headline = " ".join(words[:6]).upper() if words else f"KEY INSIGHT #{idx}"
-
-        scene = create_curated_scene_metaphor(
-            scene_idx=idx,
+        sys_p, usr_p = _build_scene_prompt(
+            sid=sid,
+            beat_idx=idx,
+            total_beats=len(beats),
+            beat=beat,
             grammar=chosen_grammar,
-            headline=headline,
-            eyebrow=f"PHASE {idx:02d}",
             theme=theme,
-            start_kw=beat["start_kw"],
-            end_kw=beat["end_kw"],
-            transition_type=chosen_trans,
+            full_script=script_text,
         )
-        scenes.append(scene)
+
+        print(f"[SceneArtist] Generating bespoke 3-zone scene {idx}/{len(beats)} ({chosen_grammar}, {beat['start']:.2f}s->{beat['end']:.2f}s)...")
+        payload = _call_gemini_for_scene(
+            client=client,
+            model_candidates=model_candidates,
+            system_prompt=sys_p,
+            user_prompt=usr_p,
+            sid=sid,
+            beat=beat,
+            preferred_model_box=preferred_model_box,
+        )
+
+        scenes.append(
+            BespokeScene(
+                scene_id=sid,
+                headline=payload.headline.strip(),
+                eyebrow=payload.eyebrow.strip(),
+                visual_grammar=chosen_grammar,
+                start_keyword=beat["start_kw"],
+                end_keyword=beat["end_kw"],
+                start_sec=beat["start"],
+                end_sec=beat["end"],
+                mid_sec=beat["mid"],
+                spoken_text=beat["text"],
+                expected_keywords=beat.get("expected_keywords", []),
+                transition_type=chosen_trans,
+                html_content=_wrap_3zone_html(sid, payload),
+                gsap_script=_wrap_gsap_safety(sid, payload.gsap_script),
+            )
+        )
 
     return BespokeStoryboard(
-        title=f"Viral Storyboard ({theme.name})",
+        title=title or f"Viral Storyboard ({theme.name})",
         theme_id=theme.id,
         watermark=watermark,
         scenes=scenes,

@@ -197,8 +197,6 @@ DOM_AUDIT_JS = """
     }
 
     // 5. Text clipping checks
-    // An element is ONLY clipped if overflow is constrained (hidden/clip) and content exceeds height,
-    // or if horizontal width exceeds viewport/card bounds.
     const textEls = scene.querySelectorAll(".headline-main, blockquote, p, span, h1, h2, h3, .studio-card");
     for (const el of textEls) {
       if (el.children.length > 2 && !el.classList.contains("studio-card")) continue;
@@ -214,9 +212,101 @@ DOM_AUDIT_JS = """
         });
       }
     }
+
+    // 6. Full-Stage Vertical Fill & No Blank Lower Half (>= 60% of 1440px stage, bottom >= 1120px)
+    // Measure actual rendered cards, SVGs, and text elements (NOT empty wrapper divs).
+    const contentEls = scene.querySelectorAll(
+      ".studio-card, .headline-main, .category-pill, svg, blockquote, p, [id$='-hero'] > div, [id$='-context'] > div > div, [id$='-context'] > div"
+    );
+    let minTop = Infinity;
+    let maxBottom = -Infinity;
+    for (const el of contentEls) {
+      if (el.closest('[data-layout-ignore="true"]')) continue;
+      if (el.classList.contains("scene-zone-header") || el.classList.contains("scene-zone-hero") || el.classList.contains("scene-zone-context")) continue;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || parseFloat(st.opacity) < 0.1 || st.visibility === "hidden") continue;
+      // For grid/flex row wrappers inside context, only count if at least one child is visible
+      if (el.parentElement && el.parentElement.classList.contains("scene-zone-context") && el.children.length > 0) {
+        const hasVisibleChild = Array.from(el.children).some((ch) => {
+          const cst = getComputedStyle(ch);
+          return cst.display !== "none" && parseFloat(cst.opacity) > 0.1 && cst.visibility !== "hidden";
+        });
+        if (!hasVisibleChild) continue;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (rect.top < minTop) minTop = rect.top;
+      if (rect.bottom > maxBottom) maxBottom = rect.bottom;
+    }
+
+    if (minTop < Infinity && maxBottom > -Infinity) {
+      const span = maxBottom - minTop;
+      if (span < 860) {
+        failures.push({
+          code: "insufficient_vertical_fill",
+          sceneId: scene.id,
+          message: `Scene #${scene.id} vertical span ${Math.round(span)}px < 860px (60% of 1440px safe stage)`
+        });
+      }
+      if (maxBottom < 1120) {
+        failures.push({
+          code: "blank_lower_half",
+          sceneId: scene.id,
+          message: `Scene #${scene.id} bottom-most element ends at y=${Math.round(maxBottom)}px (< 1120px), leaving blank lower half`
+        });
+      }
+    }
+
+    // 6b. Hero centerpiece & Lower context size floor (prevent tiny unstyled thumbnails)
+    const heroZone = scene.querySelector(".scene-zone-hero");
+    if (heroZone) {
+      const hr = heroZone.firstElementChild ? heroZone.firstElementChild.getBoundingClientRect() : heroZone.getBoundingClientRect();
+      if (hr.height < 420 || hr.width < 650) {
+        failures.push({
+          code: "weak_hero_centerpiece",
+          sceneId: scene.id,
+          message: `Hero centerpiece in #${scene.id} is too small (${Math.round(hr.width)}x${Math.round(hr.height)}px; expected >= 650x420px studio card)`
+        });
+      }
+    }
+    const ctxZone = scene.querySelector(".scene-zone-context");
+    if (ctxZone) {
+      const cr = ctxZone.firstElementChild ? ctxZone.firstElementChild.getBoundingClientRect() : ctxZone.getBoundingClientRect();
+      if (cr.height < 140 || cr.width < 650) {
+        failures.push({
+          code: "weak_context_strip",
+          sceneId: scene.id,
+          message: `Lower context strip in #${scene.id} is too small (${Math.round(cr.width)}x${Math.round(cr.height)}px; expected >= 650x140px)`
+        });
+      }
+    }
+
+    // 7. Dangling / Truncated Headline Check
+    const headlineEl = scene.querySelector(".headline-main");
+    if (headlineEl) {
+      const hText = (headlineEl.innerText || "").trim();
+      const hWords = hText.split(/\s+/).filter(Boolean);
+      const danglingSet = new Set([
+        "a", "an", "the", "and", "but", "or", "nor", "for", "so", "yet",
+        "from", "to", "of", "in", "on", "at", "by", "with", "into", "over",
+        "what", "who", "which", "that", "this", "as", "is", "was", "are", "were",
+        "if", "when", "while", "because", "until", "than", "you"
+      ]);
+      if (hWords.length > 0) {
+        const lastClean = hWords[hWords.length - 1].replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+        if (danglingSet.has(lastClean) || /[,:\-—]$/.test(hText)) {
+          failures.push({
+            code: "truncated_headline",
+            sceneId: scene.id,
+            message: `Headline "${hText}" appears truncated or ends in dangling word "${hWords[hWords.length - 1]}"`
+          });
+        }
+      }
+    }
   }
 
-  return { activeSceneIds, failures };
+  const sceneText = visibleScenes.map((s) => s.innerText || "").join(" ");
+  return { activeSceneIds, failures, sceneText };
 }
 """
 
@@ -279,16 +369,18 @@ def run_vision_critique_pass(
 
     try:
         from worker.config import get_fast_model
-        model = get_fast_model()
+        fast_m = get_fast_model()
     except Exception:
-        model = "gemini-3.5-flash-lite"
+        fast_m = "gemini-3.5-flash-lite"
+
+    model_candidates = [fast_m, "gemini-3.5-flash-lite", "gemini-3.6-flash"]
 
     prompt = (
         "You are a World-Class Art Director & Motion Design Quality Inspector for 9:16 vertical short-form reels.\n"
         "Inspect this contact sheet of rendered scene keyframes.\n"
         "Check each scene for:\n"
-        "1. Ugly spacing, awkward line breaks, or cramped layout\n"
-        "2. Clipped, truncated, or illegible text\n"
+        "1. Ugly spacing, awkward line breaks, or large blank lower half below the centerpiece\n"
+        "2. Clipped, truncated, or illegible text (including cut-off headlines)\n"
         "3. Weak visual hierarchy or low contrast\n"
         "4. Repetitive layout or visual grammar across adjacent scenes\n"
         "5. Visual elements colliding with top (140px) or bottom (340px) safe margins.\n\n"
@@ -296,23 +388,32 @@ def run_vision_critique_pass(
         "{\n"
         '  "critique_passed": true,\n'
         '  "failing_scenes": [],\n'
-        '  "critique_summary": "Clean layout, crisp typography, distinct visual metaphors.",\n'
+        '  "critique_summary": "Clean layout, full vertical balance, crisp typography, distinct visual metaphors.",\n'
         '  "scene_notes": {}\n'
         "}\n"
-        "If any scene has ugly text clipping or bad layout, set critique_passed=false and list the scene ID in failing_scenes."
+        "If any scene has text clipping, blank lower half, or bad layout, set critique_passed=false and list the scene ID in failing_scenes."
     )
 
     try:
+        from google.genai import types
         with open(contact_sheet_path, "rb") as f:
             img_bytes = f.read()
 
-        response = genai_client.models.generate_content(
-            model=model,
-            contents=[
-                prompt,
-                {"inline_data": {"mime_type": "image/png", "data": img_bytes}},
-            ],
-        )
+        img_part = types.Part.from_bytes(data=img_bytes, mime_type="image/png")
+        response = None
+        last_err: Optional[Exception] = None
+        for m in dict.fromkeys(model_candidates):
+            try:
+                response = genai_client.models.generate_content(
+                    model=m,
+                    contents=[prompt, img_part],
+                )
+                break
+            except Exception as exc:
+                last_err = exc
+        if response is None:
+            raise last_err or RuntimeError("All vision critique models failed")
+
         txt = (response.text or "").strip()
         if txt.startswith("```"):
             lines = txt.splitlines()
@@ -489,7 +590,8 @@ def run_visual_qa(
 
             for w in windows:
                 times = w.get("inspect_times") or [round((w["start"] + w["end"]) / 2.0, 2)]
-                mid_t = times[0]
+                # Inspect the settled mid/late checkpoint (when entrance + Zone 3 reveal have both landed)
+                mid_t = times[-1] if len(times) > 1 else times[0]
 
                 page.evaluate(
                     """
@@ -521,6 +623,36 @@ def run_visual_qa(
                 report["checkpoints"].append(cp)
                 for fail in audit["failures"]:
                     report["failures"].append({"time": mid_t, "scene_id": w["id"], "archetype": w["archetype"], **fail})
+
+                # 8. Topic-Relevance & Placeholder Check
+                scene_text_low = (audit.get("sceneText") or "").lower()
+                banned = (
+                    "completely rigged", "soccer-agent", "efficiency delta",
+                    "core thesis 2026", "48 hours", "12 seconds", "1,420,000",
+                    "compile bespoke vector geometry",
+                )
+                for bad in banned:
+                    if bad in scene_text_low:
+                        report["failures"].append({
+                            "time": mid_t,
+                            "scene_id": w["id"],
+                            "archetype": w["archetype"],
+                            "code": "irrelevant_or_placeholder_content",
+                            "sceneId": w["id"],
+                            "message": f"Scene #{w['id']} rendered banned placeholder text '{bad}'",
+                        })
+                expected_kws = w.get("expected_keywords") or []
+                if expected_kws:
+                    has_match = any(kw.lower().strip("$%,.") in scene_text_low for kw in expected_kws if len(kw.strip("$%,.")) >= 2)
+                    if not has_match:
+                        report["failures"].append({
+                            "time": mid_t,
+                            "scene_id": w["id"],
+                            "archetype": w["archetype"],
+                            "code": "irrelevant_or_placeholder_content",
+                            "sceneId": w["id"],
+                            "message": f"Scene #{w['id']} missing script-relevant keywords/numbers {expected_kws[:6]}",
+                        })
 
             browser.close()
     finally:
@@ -561,14 +693,16 @@ def self_healing_qa_loop(
     genai_client: Any = None,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
-    Self-healing QA loop: Runs visual QA, and if any scene fails, regenerates only that scene snippet.
+    Self-healing QA loop: Runs DOM + Vision QA, and if any scene fails, calls Gemini
+    to regenerate ONLY that failing #scene-N snippet (up to `max_retries` times).
     """
     from engine.compile_hyperframes import compile_composition
-    from worker.scene_artist import create_curated_scene_metaphor
+    from worker.scene_artist import regenerate_single_scene_with_gemini
     from engine.themes import get_theme
 
     sb_data = json.loads(storyboard_path.read_text(encoding="utf-8"))
     theme = get_theme(sb_data.get("theme_id", "editorial_matte"))
+    full_script = " ".join(sc.get("spoken_text", "") for sc in sb_data.get("scenes", [])).strip()
 
     for attempt in range(max_retries + 1):
         compile_composition(
@@ -583,7 +717,7 @@ def self_healing_qa_loop(
         qa_report = run_visual_qa(
             html_path=html_path,
             out_dir=html_path.parent / "qa_frames",
-            enable_vision_critique=(attempt > 0),
+            enable_vision_critique=bool(genai_client),
             genai_client=genai_client,
         )
 
@@ -595,28 +729,33 @@ def self_healing_qa_loop(
             print(f"[Self-Healing QA] Reached max retries ({max_retries}). Failures: {len(qa_report.get('failures', []))}")
             return False, qa_report
 
-        # Extract failing scene IDs
-        failing_sids = list(set(f.get("scene_id") for f in qa_report.get("failures", []) if f.get("scene_id")))
-        print(f"[Self-Healing QA] Attempt {attempt + 1} flagged scenes: {failing_sids}. Regenerating failing snippets...")
+        # Extract failing scene IDs and exact failure reasons (normalize e.g. 'scene3 (foo)' -> 'scene3')
+        failures_by_sid: Dict[str, List[str]] = {}
+        for f in qa_report.get("failures", []):
+            raw_sid = str(f.get("scene_id") or "")
+            m_sid = re.search(r"scene\d+", raw_sid)
+            sid = m_sid.group(0) if m_sid else raw_sid
+            if sid:
+                failures_by_sid.setdefault(sid, []).append(f.get("message", f.get("code", "layout error")))
 
-        # Regenerate only failing scenes with tighter layout
+        failing_sids = list(failures_by_sid.keys())
+        print(f"[Self-Healing QA] Attempt {attempt + 1} flagged scenes: {failing_sids}. Regenerating failing snippets with Gemini...")
+
+        if not genai_client:
+            return False, qa_report
+
         scenes = sb_data.get("scenes", [])
-        for sc in scenes:
-            if sc.get("scene_id") in failing_sids:
-                curr_idx = int(re.sub(r"\D+", "", sc.get("scene_id", "1")) or "1")
-                # Alternate visual grammar
-                new_grammar = "minimalist_pull_quote" if sc.get("visual_grammar") != "minimalist_pull_quote" else "data_gauge_chart"
-                healed_scene = create_curated_scene_metaphor(
-                    scene_idx=curr_idx,
-                    grammar=new_grammar,
-                    headline=sc.get("headline", "REPAIRED INSIGHT"),
-                    eyebrow=f"PHASE {curr_idx:02d}",
+        for idx, sc in enumerate(scenes):
+            sid = sc.get("scene_id")
+            if sid in failures_by_sid:
+                feedback_txt = "\n".join(f"- {m}" for m in failures_by_sid[sid])
+                scenes[idx] = regenerate_single_scene_with_gemini(
+                    client=genai_client,
+                    scene_dict=sc,
                     theme=theme,
-                    start_kw=sc.get("start_keyword", "start"),
-                    end_kw=sc.get("end_keyword", "end"),
-                    transition_type="whip_slide",
+                    full_script=full_script or sb_data.get("title", ""),
+                    qa_feedback=feedback_txt,
                 )
-                sc.update(healed_scene.model_dump())
 
         sb_data["scenes"] = scenes
         storyboard_path.write_text(json.dumps(sb_data, indent=2), encoding="utf-8")

@@ -393,19 +393,24 @@ def get_theme(theme_id: str) -> VisualTheme:
 
 
 def detect_theme_for_topic(title: str, text: str, instructions: str = "") -> str:
-    """Heuristic keyword topic classifier to pick the best visual theme if director doesn't specify."""
+    """Topic classifier to pick the strongest studio-grade visual world."""
     corpus = f"{title} {text} {instructions}".lower()
 
-    if any(k in corpus for k in ("football", "soccer", "stadium", "match", "vs", "league", "fifa", "score", "goal", "player")):
-        return "broadcast_stadium"
-    if any(k in corpus for k in ("ai", "model", "neural", "gpu", "cyber", "algorithm", "llm", "matrix", "agent", "robot")):
-        return "obsidian_kinetic"
-    if any(k in corpus for k in ("contrarian", "myth", "worst", "lie", "stop", "never", "scam", "truth", "ranking", "vs")):
-        return "swiss_brutalist"
-    if any(k in corpus for k in ("engine", "architecture", "hardware", "cpu", "compiler", "network", "protocol", "how it works")):
-        return "blueprint_lab"
-    if any(k in corpus for k in ("history", "origin", "war", "psychology", "biography", "century", "secret", "story")):
+    if any(k in corpus for k in (
+        "buffett", "berkshire", "billion", "billionaire", "obituary", "fortune",
+        "farmland", "investor", "compounding", "history", "origin", "war",
+        "psychology", "biography", "century", "secret", "story", "legend", "legacy",
+        "1958", "1965", "born", "died", "lost", "omaha"
+    )):
         return "warm_documentary"
+    if any(k in corpus for k in ("football", "soccer", "stadium", "match", "league", "fifa", "score", "goal", "player", "championship", "madrid")):
+        return "broadcast_stadium"
+    if any(k in corpus for k in ("ai", "model", "neural", "gpu", "cyber", "algorithm", "llm", "matrix", "agent", "robot", "automation")):
+        return "obsidian_kinetic"
+    if any(k in corpus for k in ("contrarian", "myth", "worst", "lie", "stop", "never", "scam", "truth", "ranking", "rigged", "mistake")):
+        return "swiss_brutalist"
+    if any(k in corpus for k in ("engine", "architecture", "hardware", "cpu", "compiler", "network", "protocol", "how it works", "infrastructure")):
+        return "blueprint_lab"
     return "editorial_matte"
 
 

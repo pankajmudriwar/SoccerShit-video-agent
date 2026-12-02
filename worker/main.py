@@ -121,7 +121,7 @@ def process_render_job(job_id: str) -> None:
         update_job_status(
             sb, job_id,
             status="failed",
-            step_log="Pipeline failed.",
+            step_log=f"Pipeline failed ({type(exc).__name__}).",
             error_message=f"{type(exc).__name__}: {str(exc)[:800]}",
         )
         raise

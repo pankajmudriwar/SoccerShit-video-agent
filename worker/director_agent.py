@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Type, TypeVar
 
@@ -127,7 +128,7 @@ def _invoke_structured_once(
         system_instruction=system_instruction,
         input=prompt_text,
         response_format=gemini_schema,
-        timeout=60.0,
+        timeout=28.0,
     )
     raw_text = _strip_json_fences(interaction.output_text or "")
     return schema_cls.model_validate_json(raw_text)
@@ -140,42 +141,52 @@ def call_gemini_structured(
     user_input: str,
     schema_cls: Type[T],
 ) -> T:
-    """Invoke Gemini Interactions API (v1) with structured JSON output and automatic model fallback."""
+    """Invoke Gemini Interactions API (v1) with 2 retries + exponential backoff and model fallback."""
     schema_dict = schema_cls.model_json_schema()
     gemini_schema = _simplify_schema_for_gemini(schema_dict)
 
     candidates: list[str] = []
-    for m in (model, "gemini-3.6-flash", "gemini-3.5-flash", get_fast_model()):
+    for m in (model, "gemini-3.8-flash", "gemini-3.6-flash", get_fast_model()):
         if m and m not in candidates:
             candidates.append(m)
 
-    last_err: Exception | None = None
+    errors_summary: list[str] = []
+    max_retries = 2
     for candidate in candidates:
-        try:
-            return _invoke_structured_once(
-                client, candidate, system_instruction, user_input, gemini_schema, schema_cls
-            )
-        except ValidationError as val_err:
-            last_err = val_err
-            repair_prompt = (
-                f"{user_input}\n\n"
-                f"IMPORTANT: Return ONLY valid JSON strictly matching this schema:\n"
-                f"{json.dumps(schema_dict)}\n\n"
-                f"Validation error: {val_err}"
-            )
+        for attempt in range(max_retries + 1):
             try:
                 return _invoke_structured_once(
-                    client, candidate, system_instruction, repair_prompt, gemini_schema, schema_cls
+                    client, candidate, system_instruction, user_input, gemini_schema, schema_cls
                 )
-            except Exception as repair_err:
-                last_err = repair_err
-                print(f"[Gemini] Model '{candidate}' repair failed: {repair_err}")
-        except Exception as exc:
-            last_err = exc
-            print(f"[Gemini] Model '{candidate}' error ({type(exc).__name__}): {str(exc)[:160]}")
+            except ValidationError as val_err:
+                errors_summary.append(f"{candidate} validation: {val_err}")
+                repair_prompt = (
+                    f"{user_input}\n\n"
+                    f"IMPORTANT: Return ONLY valid JSON strictly matching this schema:\n"
+                    f"{json.dumps(schema_dict)}\n\n"
+                    f"Validation error: {val_err}"
+                )
+                try:
+                    return _invoke_structured_once(
+                        client, candidate, system_instruction, repair_prompt, gemini_schema, schema_cls
+                    )
+                except Exception as repair_err:
+                    errors_summary.append(f"{candidate} repair: {repair_err}")
+                    print(f"[Gemini] Model '{candidate}' repair failed: {repair_err}")
+            except Exception as exc:
+                status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+                msg = f"{candidate} (status={status_code}) {type(exc).__name__}: {str(exc)[:180]}"
+                errors_summary.append(msg)
+                print(f"[Gemini] {msg}")
+                err_low = str(exc).lower()
+                if any(tok in err_low for tok in ("404", "503", "unavailable", "429", "quota", "timed out", "timeout")):
+                    break
+            if attempt < max_retries:
+                time.sleep(1.5 * (2 ** attempt))
 
-    assert last_err is not None
-    raise last_err
+    raise RuntimeError(
+        f"All Gemini models failed for {schema_cls.__name__}: {' | '.join(errors_summary[-4:])}"
+    )
 
 
 def pass1_generate_script(
@@ -206,16 +217,24 @@ def pass1_generate_script(
         )
 
     user_prompt = (
-        f"Create a punchy, authoritative, auto-dub-friendly English short-form script (45-70 seconds, ~125-175 spoken words).\n"
+        f"Create a punchy, authoritative, auto-dub-friendly English short-form script (45-65 seconds, ~125-170 spoken words).\n"
         f"Brand Watermark: {watermark}\n"
         f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers.'}\n"
         f"{anti_repetition_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
+        "Requirements for `theme_recommendation`:\n"
+        "- Choose the exact matching theme_id:\n"
+        "  * `warm_documentary` for biography, history, legendary investors (e.g. Warren Buffett), psychology, storytelling.\n"
+        "  * `obsidian_kinetic` for AI, cyber, algorithms, futuristic tech.\n"
+        "  * `broadcast_stadium` for sports, soccer, football, athletic records.\n"
+        "  * `swiss_brutalist` for contrarian takes, debates, rankings, bold critiques.\n"
+        "  * `blueprint_lab` for engineering, architecture, how-it-works breakdowns.\n"
+        "  * `editorial_matte` for modern SaaS/startup business metrics.\n\n"
         "Requirements for `spoken_narration`:\n"
         "- Open 0-3s with an immediate contrarian statement, concrete statistic, or pattern interrupt.\n"
         "- Zero greetings ('Hey guys', 'Welcome back'), zero markdown, zero sound-effect brackets.\n"
         "- Use crisp punctuation so voiceover flows naturally at +2% rate.\n"
-        "- End with a memorable 3-pillar insight + tight closing imperative."
+        "- End with a memorable insight + tight closing imperative."
     )
 
     return call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
@@ -308,27 +327,36 @@ def pass2_direct_storyboard(
     watermark: str,
 ) -> BespokeStoryboard:
     """
-    Direct bespoke storyboard with fresh visual theme and alternating visual grammars.
+    Direct bespoke storyboard with topic-matched visual theme and alternating visual grammars.
     """
     recent_jobs = fetch_recent_video_styles(limit=5)
     recent_themes = [j.get("theme_id") for j in recent_jobs if j.get("theme_id")]
 
-    # 1. Resolve Theme
-    chosen_theme_id = getattr(script, "theme_recommendation", None)
-    if not chosen_theme_id or chosen_theme_id not in THEMES or chosen_theme_id in recent_themes[:2]:
-        chosen_theme_id = detect_theme_for_topic(script.title, script.spoken_narration, instructions)
-        # If auto-detected theme was also just used, rotate to next available theme
-        if chosen_theme_id in recent_themes[:2]:
-            all_themes = list(THEMES.keys())
-            for t_candidate in all_themes:
-                if t_candidate not in recent_themes:
-                    chosen_theme_id = t_candidate
-                    break
+    # 1. Resolve Theme — prefer specialized topic match over generic editorial_matte
+    detected_theme = detect_theme_for_topic(script.title, script.spoken_narration, instructions)
+    recommended = getattr(script, "theme_recommendation", None)
+
+    if recommended and recommended in THEMES and recommended != "editorial_matte":
+        chosen_theme_id = recommended
+    elif detected_theme != "editorial_matte":
+        chosen_theme_id = detected_theme
+    elif recommended and recommended in THEMES:
+        chosen_theme_id = recommended
+    else:
+        chosen_theme_id = detected_theme
+
+    # Enforce anti-repetition against last 2 completed reels (unless explicitly forced by user instructions)
+    explicitly_requested = any(tid in (instructions or "").lower() for tid in THEMES.keys())
+    if not explicitly_requested and chosen_theme_id in recent_themes[:2]:
+        for t_candidate in THEMES.keys():
+            if t_candidate not in recent_themes[:3]:
+                chosen_theme_id = t_candidate
+                break
 
     theme = get_theme(chosen_theme_id)
-    print(f"[Director] Selected visual theme: '{theme.name}' ({theme.id})")
+    print(f"[Director] Selected visual theme: '{theme.name}' ({theme.id}) [recommended={recommended}, detected={detected_theme}]")
 
-    # 2. Generate Bespoke Scenes with Senior Motion Designer agent
+    # 2. Generate Bespoke Scenes with Senior Motion Designer agent (Gemini per-scene)
     storyboard = generate_bespoke_scenes(
         client=client,
         script_text=script.spoken_narration,
@@ -336,5 +364,6 @@ def pass2_direct_storyboard(
         theme=theme,
         watermark=watermark,
         recent_signatures=recent_jobs,
+        title=script.title,
     )
     return storyboard

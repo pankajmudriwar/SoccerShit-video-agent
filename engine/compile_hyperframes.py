@@ -127,35 +127,46 @@ def find_phrase_match(
 
 
 def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dict[str, Any]], total_duration: float) -> List[Dict[str, Any]]:
-    """Lock scene start/end boundaries to natural vocal pauses around start/end keywords."""
+    """Lock scene start/end boundaries to Whisper beat timestamps or phrase boundaries."""
     n = len(scenes_data)
-    starts = [0.0]
-    ends: List[float] = []
+    has_explicit_beats = all(
+        sc.get("end_sec") is not None and sc.get("start_sec") is not None and float(sc["end_sec"]) > float(sc["start_sec"])
+        for sc in scenes_data
+    )
 
-    cursor_t = 0.0
-    for idx in range(1, n):
-        prev_scene = scenes_data[idx - 1]
-        curr_scene = scenes_data[idx]
+    if has_explicit_beats:
+        starts = [round(float(sc["start_sec"]), 2) for sc in scenes_data]
+        ends = [round(float(sc["end_sec"]), 2) for sc in scenes_data]
+        starts[0] = 0.0
+        for idx in range(1, n):
+            starts[idx] = ends[idx - 1]
+        ends[-1] = round(max(ends[-1], total_duration), 2)
+    else:
+        starts = [0.0]
+        ends = []
+        cursor_t = 0.0
+        for idx in range(1, n):
+            prev_scene = scenes_data[idx - 1]
+            curr_scene = scenes_data[idx]
 
-        curr_kw = curr_scene.get("start_keyword", "")
-        prev_kw = prev_scene.get("end_keyword", "")
+            curr_kw = curr_scene.get("start_keyword", "")
+            prev_kw = prev_scene.get("end_keyword", "")
 
-        curr_match = find_phrase_match(words, curr_kw, min_t=cursor_t + 1.8, max_t=total_duration)
-        next_start = curr_match[0] if curr_match else round(total_duration * idx / n, 2)
+            curr_match = find_phrase_match(words, curr_kw, min_t=cursor_t + 1.8, max_t=total_duration)
+            next_start = curr_match[0] if curr_match else round(total_duration * idx / n, 2)
 
-        prev_match = find_phrase_match(words, prev_kw, min_t=starts[-1] + 0.5, max_t=next_start + 0.2)
-        prev_end = prev_match[1] if prev_match else max(starts[-1] + 2.0, next_start - 0.25)
+            prev_match = find_phrase_match(words, prev_kw, min_t=starts[-1] + 0.5, max_t=next_start + 0.2)
+            prev_end = prev_match[1] if prev_match else max(starts[-1] + 2.0, next_start - 0.25)
 
-        if next_start > prev_end + 0.08:
-            cut_t = round((prev_end + next_start) / 2.0, 2)
-        else:
-            cut_t = round(max(starts[-1] + 2.2, next_start - 0.06), 2)
+            if next_start > prev_end + 0.08:
+                cut_t = round((prev_end + next_start) / 2.0, 2)
+            else:
+                cut_t = round(max(starts[-1] + 2.2, next_start - 0.06), 2)
 
-        ends.append(cut_t)
-        starts.append(cut_t)
-        cursor_t = next_start
-
-    ends.append(total_duration)
+            ends.append(cut_t)
+            starts.append(cut_t)
+            cursor_t = next_start
+        ends.append(total_duration)
 
     windows: List[Dict[str, Any]] = []
     for i, sc in enumerate(scenes_data):
@@ -163,14 +174,18 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
         mid = round((st + en) / 2.0, 2)
         inspect = [mid]
         arch = sc.get("visual_grammar") or sc.get("archetype", "custom")
-        late = round(max(mid + 0.4, en - 0.65), 2)
-        if abs(late - mid) >= 0.45 and late < en - 0.25:
+        late = round(max(mid + 0.4, en - 0.55), 2)
+        if abs(late - mid) >= 0.45 and late < en - 0.20:
             inspect.append(late)
         windows.append({
             "id": sc.get("scene_id") or f"scene{i + 1}",
             "index": i + 1,
             "archetype": arch,
+            "headline": sc.get("headline", ""),
+            "spoken_text": sc.get("spoken_text", ""),
+            "expected_keywords": sc.get("expected_keywords", []),
             "start": st,
+            "mid": mid,
             "end": en,
             "inspect_times": inspect,
         })
@@ -271,45 +286,25 @@ def compile_composition(
     for i, sc in enumerate(scenes_data):
         sid = windows[i]["id"]
         st = windows[i]["start"]
+        mid = windows[i]["mid"]
         en = windows[i]["end"]
         is_first = (i == 0)
         is_last = (i == len(scenes_data) - 1)
 
-        # Handle bespoke scenes with direct html_content / gsap_script
-        if "html_content" in sc and "gsap_script" in sc:
-            sc_html = f"""
+        if "html_content" not in sc or "gsap_script" not in sc:
+            raise ValueError(f"Scene {sid} is missing required bespoke `html_content` or `gsap_script`.")
+
+        sc_html = f"""
       <div id="{sid}" class="scene" data-layout-allow-safe-zone="true">
 {sc['html_content']}
       </div>"""
-            # Inject st and en variables for the snippet
-            sc_js = f"""
+        sc_js = f"""
   // === {sid.upper()} ({sc.get('visual_grammar', 'bespoke')}) : {st:.2f}s -> {en:.2f}s ===
   {{
     const st = {st:.2f};
+    const mid = {mid:.2f};
     const en = {en:.2f};
 {sc['gsap_script']}
-  }}"""
-        else:
-            # Fallback for legacy archetype scenes: convert to bespoke structure
-            headline = sc.get("headline", sc.get("title", f"SCENE {i+1}"))
-            eyebrow = sc.get("eyebrow", f"PHASE {i+1:02d}")
-            sc_html = f"""
-      <div id="{sid}" class="scene" data-layout-allow-safe-zone="true">
-        <div class="category-pill"><span class="pulse-dot"></span> {html.escape(eyebrow)}</div>
-        <div class="headline-main">{html.escape(headline)}</div>
-        <div id="{sid}-float" class="hero-float-wrap">
-          <div class="studio-card" style="padding: 42px 36px; width: 880px; text-align: center;">
-            <div style="font-size: 32px; font-weight: 800; color: var(--ink-primary);">{html.escape(sc.get('prompt_text', sc.get('callout_label', headline)))}</div>
-          </div>
-        </div>
-      </div>"""
-            sc_js = f"""
-  // === {sid.upper()} (legacy fallback) : {st:.2f}s -> {en:.2f}s ===
-  {{
-    const st = {st:.2f};
-    const en = {en:.2f};
-    HFMotion.addHeroFloat(tl, "#{sid}-float", st + 0.3, en - 0.3, 6, 2.4);
-    tl.fromTo("#{sid} .headline-main", {{ autoAlpha: 0, y: 24 }}, {{ autoAlpha: 1, y: 0, duration: 0.38, ease: "power3.out" }}, st + 0.08);
   }}"""
 
         scenes_html.append(sc_html)
