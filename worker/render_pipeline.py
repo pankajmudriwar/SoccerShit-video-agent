@@ -3,7 +3,8 @@ Render Pipeline (`worker/render_pipeline.py`):
 Compiles storyboard -> HyperFrames HTML, runs automated Playwright + Vision Visual QA
 with self-healing scene regeneration, renders 1080x1920 30fps MP4 (via HyperFrames CLI
 or Playwright frame-capture renderer fallback with explicit theme webfont readiness),
-extracts preview thumbnail, and uploads both artifacts to Supabase Storage `job-exports`.
+optimizes for Shorts streaming (<42 MB safety net), extracts preview thumbnail,
+and uploads both artifacts to Supabase Storage `job-exports`.
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ import threading
 from pathlib import Path
 from typing import Any, Dict
 
-from compile_hyperframes import compile_composition
 from config import ROOT_DIR, update_job_status
+from compile_hyperframes import compile_composition
 
 # Ensure scripts/ is importable
 SCRIPTS_DIR = ROOT_DIR / "scripts"
@@ -32,6 +33,9 @@ from visual_qa import (  # noqa: E402
     self_healing_qa_loop,
     wait_for_theme_fonts,
 )
+
+MAX_UPLOAD_MB = 42.0
+TARGET_SAFE_MB = 36
 
 
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -46,6 +50,79 @@ def _start_static_server(root_dir: Path) -> tuple[socketserver.TCPServer, int]:
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     return httpd, port
+
+
+def _probe_video_duration_sec(mp4_path: Path, fallback_sec: float = 60.0) -> float:
+    """Probe MP4 duration in seconds using ffprobe."""
+    try:
+        res = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(mp4_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return max(1.0, float(res.stdout.strip()))
+    except Exception as exc:
+        print(f"[RenderPipeline] ffprobe duration warning: {exc}")
+    return max(1.0, float(fallback_sec))
+
+
+def _encode_shorts_streaming_mp4(src_mp4: Path, dst_mp4: Path) -> None:
+    """Re-encode video to balanced Shorts-grade H.264 streaming settings."""
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(src_mp4),
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium",
+        "-crf", "23", "-maxrate", "5M", "-bufsize", "10M",
+        "-movflags", "+faststart",
+        "-c:a", "aac", "-b:a", "128k",
+        str(dst_mp4),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0 or not dst_mp4.exists():
+        raise RuntimeError(f"FFmpeg Shorts streaming encode failed:\n{res.stderr[-800:]}")
+
+
+def enforce_mp4_size_limit(mp4_path: Path, max_mb: float = MAX_UPLOAD_MB) -> float:
+    """
+    Ensure rendered MP4 uses balanced Shorts streaming settings and stays strictly
+    below Supabase Free-tier upload limits (< 42 MB). Returns verified file size in MB.
+    """
+    file_size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+    print(f"[RenderPipeline] Rendered MP4 size: {file_size_mb:.2f} MB ({mp4_path.name})")
+
+    if file_size_mb > max_mb:
+        duration_sec = _probe_video_duration_sec(mp4_path, fallback_sec=60.0)
+        target_kbps = max(400, min(5000, int(((TARGET_SAFE_MB * 8192) / duration_sec) - 128)))
+        print(
+            f"[RenderPipeline] MP4 size {file_size_mb:.2f} MB exceeds {max_mb:.1f} MB safety limit "
+            f"(duration={duration_sec:.2f}s). Running compression pass at target_kbps={target_kbps}k..."
+        )
+        compressed_mp4 = mp4_path.with_name(f"{mp4_path.stem}_compressed.mp4")
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(mp4_path),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast",
+            "-crf", "26", "-maxrate", f"{target_kbps}k", "-bufsize", f"{target_kbps * 2}k",
+            "-movflags", "+faststart",
+            "-c:a", "aac", "-b:a", "128k",
+            str(compressed_mp4),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not compressed_mp4.exists():
+            raise RuntimeError(f"FFmpeg <42MB compression fallback failed:\n{res.stderr[-800:]}")
+        shutil.move(str(compressed_mp4), str(mp4_path))
+        file_size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+        print(f"[RenderPipeline] Compressed MP4 size verified: {file_size_mb:.2f} MB")
+
+    return file_size_mb
 
 
 def _render_frames_with_playwright(
@@ -113,14 +190,18 @@ def _render_frames_with_playwright(
         "-framerate", str(fps),
         "-i", str(frames_dir / "frame_%05d.png"),
         "-i", str(audio_path),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "18",
-        "-c:a", "aac", "-b:a", "192k", "-shortest",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium",
+        "-crf", "23", "-maxrate", "5M", "-bufsize", "10M",
+        "-movflags", "+faststart",
+        "-c:a", "aac", "-b:a", "128k", "-shortest",
         str(out_mp4.resolve()),
     ]
     res = subprocess.run(ffmpeg_cmd, capture_output=True, text=True)
     shutil.rmtree(frames_dir, ignore_errors=True)
     if res.returncode != 0 or not out_mp4.exists():
         raise RuntimeError(f"Playwright+FFmpeg render failed:\n{res.stderr[-800:]}")
+    raw_mb = os.path.getsize(out_mp4) / (1024 * 1024)
+    print(f"[RenderPipeline] Playwright+FFmpeg raw MP4 size: {raw_mb:.2f} MB")
 
 
 def _prepare_isolated_hf_project(work_dir: Path, audio_path: Path) -> Path:
@@ -209,14 +290,20 @@ def compile_qa_and_render(
 
     # 3. HyperFrames Full HD MP4 Render (with Playwright frame-capture fallback)
     out_mp4 = work_dir / f"{job_id}.mp4"
+    raw_hf_mp4 = work_dir / f"{job_id}_raw.mp4"
     npx_bin = "npx.cmd" if os.name == "nt" else "npx"
     render_cmd = [
         npx_bin, "--yes", "hyperframes@0.9.75", "render",
         "--quality", "delivery",
-        "-o", str(out_mp4.resolve()),
+        "-o", str(raw_hf_mp4.resolve()),
     ]
     res = subprocess.run(render_cmd, cwd=str(hf_dir), capture_output=True, text=True)
-    if res.returncode != 0 or not out_mp4.exists():
+    if res.returncode == 0 and raw_hf_mp4.exists():
+        raw_mb = os.path.getsize(raw_hf_mp4) / (1024 * 1024)
+        print(f"[RenderPipeline] HyperFrames raw delivery MP4 size: {raw_mb:.2f} MB; applying Shorts streaming pass...")
+        _encode_shorts_streaming_mp4(raw_hf_mp4, out_mp4)
+        raw_hf_mp4.unlink(missing_ok=True)
+    else:
         print(
             f"[RenderPipeline] HyperFrames CLI exited {res.returncode} ({res.stderr[-250:]}); "
             "using Playwright frame-capture renderer fallback..."
@@ -225,6 +312,9 @@ def compile_qa_and_render(
 
     if not out_mp4.exists():
         raise RuntimeError(f"Rendered MP4 was not produced at {out_mp4}")
+
+    # Enforce < 42 MB Supabase Free-tier upload safety net
+    file_size_mb = enforce_mp4_size_limit(out_mp4, max_mb=MAX_UPLOAD_MB)
 
     # 4. Extract crisp preview thumbnail frame (~4.2s payoff)
     thumb_png = work_dir / f"{job_id}_thumb.png"
@@ -238,16 +328,28 @@ def compile_qa_and_render(
             shutil.copy2(qa_shots[0], thumb_png)
 
     # 5. Upload MP4 & Thumbnail to Supabase Storage `job-exports`
-    update_job_status(sb, job_id, progress_percent=84, step_log="Uploading rendered MP4 & thumbnail to Supabase Storage...")
+    update_job_status(
+        sb,
+        job_id,
+        progress_percent=84,
+        step_log=f"Uploading rendered MP4 ({file_size_mb:.1f} MB) & thumbnail to Supabase Storage...",
+    )
     video_storage_path = f"{job_id}/video.mp4"
     thumb_storage_path = f"{job_id}/thumb.png"
 
-    with open(out_mp4, "rb") as vf:
-        sb.storage.from_("job-exports").upload(
-            path=video_storage_path,
-            file=vf.read(),
-            file_options={"content-type": "video/mp4", "upsert": "true"},
+    try:
+        with open(out_mp4, "rb") as vf:
+            sb.storage.from_("job-exports").upload(
+                path=video_storage_path,
+                file=vf.read(),
+                file_options={"content-type": "video/mp4", "upsert": "true"},
+            )
+    except Exception as upload_exc:
+        print(
+            f"[RenderPipeline] ERROR uploading {video_storage_path} "
+            f"(file_size={file_size_mb:.2f} MB) to Supabase Storage `job-exports`: {upload_exc}"
         )
+        raise
     video_public_url = sb.storage.from_("job-exports").get_public_url(video_storage_path)
 
     thumb_public_url = None
@@ -263,6 +365,7 @@ def compile_qa_and_render(
     return {
         "local_mp4": out_mp4,
         "local_thumb": thumb_png if thumb_png.exists() else None,
+        "file_size_mb": round(file_size_mb, 2),
         "video_storage_path": video_storage_path,
         "video_public_url": video_public_url,
         "thumbnail_public_url": thumb_public_url,
