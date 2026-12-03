@@ -234,8 +234,8 @@ def pass1_generate_script(
         "Requirements for `spoken_narration`:\n"
         "- Open 0-3s with an immediate contrarian statement, concrete statistic, or pattern interrupt.\n"
         "- Zero greetings ('Hey guys', 'Welcome back'), zero markdown, zero sound-effect brackets.\n"
-        "- Use crisp punctuation so voiceover flows naturally at +2% rate.\n"
-        "- End with a memorable insight + tight closing imperative."
+        "- Use crisp, short 8-14 word sentences (each spoken in ~3.5-5.8 seconds) with clean `. ? !` endings so scene cuts lock onto sentence boundaries.\n"
+        "- End with a memorable insight + tight closing CTA imperative."
     )
 
     return call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)

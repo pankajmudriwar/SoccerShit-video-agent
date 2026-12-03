@@ -65,7 +65,13 @@ class VisualTheme:
         return asdict(self)
 
     def get_mode(self, mode_name: str) -> ThemeColors:
-        return self.modes.get(mode_name, self.colors)
+        if mode_name in self.modes:
+            return self.modes[mode_name]
+        if mode_name == "dramatic_dark" and "high_contrast_light" in self.modes:
+            return self.modes["high_contrast_light"]
+        if mode_name == "high_contrast_light" and "dramatic_dark" in self.modes:
+            return self.modes["dramatic_dark"]
+        return self.colors
 
     def generate_css_variables(self, mode_name: str = "primary") -> str:
         c = self.get_mode(mode_name)
@@ -266,25 +272,25 @@ THEMES: Dict[str, VisualTheme] = {
     "obsidian_kinetic": VisualTheme(
         id="obsidian_kinetic",
         name="Obsidian Kinetic",
-        description="Deep midnight charcoal with electric cyan glow, arctic light contrast, and deep crimson climax.",
+        description="Deep midnight charcoal with electric cyan glow, arctic light shock act, and electric cobalt climax.",
         best_for=["ai", "futuristic", "deep_tech", "cybersecurity", "algorithms", "crypto"],
         colors=ThemeColors(
             canvas_bg="#0B0D12",
-            grid_line="rgba(255, 255, 255, 0.07)",
-            card_bg="rgba(18, 22, 31, 0.88)",
-            card_border="rgba(255, 255, 255, 0.16)",
+            grid_line="rgba(56, 189, 248, 0.08)",
+            card_bg="#161D2C",
+            card_border="rgba(34, 211, 238, 0.34)",
             ink_primary="#F9FAFB",
-            ink_secondary="#9CA3AF",
-            accent_primary="#06B6D4",
+            ink_secondary="#CBD5E1",
+            accent_primary="#22D3EE",
             accent_secondary="#F59E0B",
             accent_highlight="#10B981",
             caption_bg="#FFFFFF",
             caption_border="rgba(6, 182, 212, 0.45)",
             caption_text="#0B0D12",
             caption_highlight="#0284C7",
-            watermark_color="rgba(255, 255, 255, 0.48)",
-            progress_bar_bg="rgba(255, 255, 255, 0.12)",
-            progress_bar_fill="#06B6D4",
+            watermark_color="rgba(255, 255, 255, 0.55)",
+            progress_bar_bg="rgba(255, 255, 255, 0.14)",
+            progress_bar_fill="#22D3EE",
             is_dark=True,
         ),
         typography=ThemeTypography(
@@ -293,74 +299,86 @@ THEMES: Dict[str, VisualTheme] = {
             mono_font="'JetBrains Mono', monospace",
             google_fonts_url="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap",
         ),
-        background_css=_grid_bg("#0B0D12", "rgba(255, 255, 255, 0.07)", 80, "radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.16), transparent 60%)"),
+        background_css=_grid_bg("#0B0D12", "rgba(56, 189, 248, 0.08)", 80, "radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.20), transparent 62%)"),
         card_style_css="""
   background: var(--card-bg);
   border: 1.5px solid var(--card-border);
   border-radius: 32px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 32px rgba(6, 182, 212, 0.12);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 32px rgba(6, 182, 212, 0.16);
 """,
         glow_shadow="0 20px 48px rgba(6, 182, 212, 0.32)",
         modes={
             "primary": ThemeColors(
                 canvas_bg="#0B0D12",
-                grid_line="rgba(255, 255, 255, 0.07)",
-                card_bg="rgba(18, 22, 31, 0.88)",
-                card_border="rgba(255, 255, 255, 0.16)",
+                grid_line="rgba(56, 189, 248, 0.08)",
+                card_bg="#161D2C",
+                card_border="rgba(34, 211, 238, 0.34)",
                 ink_primary="#F9FAFB",
-                ink_secondary="#9CA3AF",
-                accent_primary="#06B6D4",
+                ink_secondary="#CBD5E1",
+                accent_primary="#22D3EE",
                 accent_secondary="#F59E0B",
                 accent_highlight="#10B981",
                 caption_bg="#FFFFFF",
                 caption_border="rgba(6, 182, 212, 0.45)",
                 caption_text="#0B0D12",
                 caption_highlight="#0284C7",
-                watermark_color="rgba(255, 255, 255, 0.48)",
-                progress_bar_bg="rgba(255, 255, 255, 0.12)",
-                progress_bar_fill="#06B6D4",
-                is_dark=True,
-                background_css=_grid_bg("#0B0D12", "rgba(255, 255, 255, 0.07)", 80, "radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.16), transparent 60%)"),
-            ),
-            "dramatic_dark": ThemeColors(
-                canvas_bg="#05070B",
-                grid_line="rgba(6, 182, 212, 0.10)",
-                card_bg="#0E1420",
-                card_border="rgba(6, 182, 212, 0.32)",
-                ink_primary="#FFFFFF",
-                ink_secondary="#94A3B8",
-                accent_primary="#22D3EE",
-                accent_secondary="#FBBF24",
-                accent_highlight="#34D399",
-                caption_bg="#F8FAFC",
-                caption_border="#22D3EE",
-                caption_text="#05070B",
-                caption_highlight="#0284C7",
-                watermark_color="rgba(34, 211, 238, 0.55)",
-                progress_bar_bg="rgba(255, 255, 255, 0.10)",
+                watermark_color="rgba(255, 255, 255, 0.55)",
+                progress_bar_bg="rgba(255, 255, 255, 0.14)",
                 progress_bar_fill="#22D3EE",
                 is_dark=True,
-                background_css=_grid_bg("#05070B", "rgba(6, 182, 212, 0.10)", 80, "radial-gradient(circle at 50% 35%, rgba(34, 211, 238, 0.22), transparent 60%)"),
+                background_css=_grid_bg("#0B0D12", "rgba(56, 189, 248, 0.08)", 80, "radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.20), transparent 62%)"),
+            ),
+            "high_contrast_light": ThemeColors(
+                canvas_bg="#F3F6FA",
+                grid_line="rgba(10, 15, 26, 0.07)",
+                card_bg="#FFFFFF",
+                card_border="rgba(10, 15, 26, 0.14)",
+                ink_primary="#0A0F1A",
+                ink_secondary="#475569",
+                accent_primary="#0284C7",
+                accent_secondary="#EA580C",
+                accent_highlight="#059669",
+                caption_bg="#0A0F1A",
+                caption_border="rgba(34, 211, 238, 0.45)",
+                caption_text="#FFFFFF",
+                caption_highlight="#22D3EE",
+                watermark_color="rgba(10, 15, 26, 0.52)",
+                progress_bar_bg="rgba(10, 15, 26, 0.12)",
+                progress_bar_fill="#0284C7",
+                is_dark=False,
+                background_css=_grid_bg("#F3F6FA", "rgba(10, 15, 26, 0.07)", 80, "radial-gradient(circle at 50% 22%, rgba(2, 132, 199, 0.10), transparent 60%)"),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 1.5px solid var(--card-border);
+  border-radius: 32px;
+  box-shadow: 0 22px 54px rgba(10, 15, 26, 0.10), 0 4px 12px rgba(10, 15, 26, 0.05);
+""",
             ),
             "bold_accent": ThemeColors(
-                canvas_bg="#0B3B59",
-                grid_line="rgba(255, 255, 255, 0.09)",
-                card_bg="#072B42",
-                card_border="rgba(56, 189, 248, 0.40)",
+                canvas_bg="#0D2B52",
+                grid_line="rgba(255, 255, 255, 0.10)",
+                card_bg="#12396B",
+                card_border="rgba(56, 189, 248, 0.48)",
                 ink_primary="#FFFFFF",
                 ink_secondary="#BAE6FD",
-                accent_primary="#FACC15",
+                accent_primary="#FBBF24",
                 accent_secondary="#34D399",
                 accent_highlight="#38BDF8",
                 caption_bg="#FFFFFF",
-                caption_border="#FACC15",
+                caption_border="#FBBF24",
                 caption_text="#0B0D12",
                 caption_highlight="#0369A1",
-                watermark_color="rgba(255, 255, 255, 0.62)",
+                watermark_color="rgba(255, 255, 255, 0.65)",
                 progress_bar_bg="rgba(255, 255, 255, 0.18)",
-                progress_bar_fill="#FACC15",
+                progress_bar_fill="#FBBF24",
                 is_dark=True,
-                background_css=_grid_bg("#0B3B59", "rgba(255, 255, 255, 0.09)", 72, "radial-gradient(circle at 50% 25%, rgba(250, 204, 21, 0.18), transparent 60%)"),
+                background_css=_grid_bg("#0D2B52", "rgba(255, 255, 255, 0.10)", 72, "radial-gradient(circle at 50% 25%, rgba(251, 191, 36, 0.18), transparent 62%)"),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 2px solid var(--card-border);
+  border-radius: 32px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35), 0 0 28px rgba(56, 189, 248, 0.16);
+""",
             ),
         },
     ),
@@ -538,33 +556,39 @@ THEMES: Dict[str, VisualTheme] = {
                 is_dark=True,
                 background_css=_grid_bg("#111827", "rgba(255, 255, 255, 0.05)", 64, "radial-gradient(circle at 50% 15%, rgba(16, 185, 129, 0.18), transparent 60%)"),
             ),
-            "dramatic_dark": ThemeColors(
-                canvas_bg="#070B12",
-                grid_line="rgba(245, 158, 11, 0.08)",
-                card_bg="#111827",
-                card_border="rgba(245, 158, 11, 0.45)",
-                ink_primary="#FFFFFF",
-                ink_secondary="#CBD5E1",
-                accent_primary="#FBBF24",
-                accent_secondary="#34D399",
-                accent_highlight="#F87171",
-                caption_bg="#F8FAFC",
-                caption_border="#FBBF24",
-                caption_text="#070B12",
-                caption_highlight="#B45309",
-                watermark_color="rgba(251, 191, 36, 0.60)",
-                progress_bar_bg="rgba(255, 255, 255, 0.12)",
-                progress_bar_fill="#FBBF24",
-                is_dark=True,
-                background_css=_grid_bg("#070B12", "rgba(245, 158, 11, 0.08)", 64, "radial-gradient(circle at 50% 30%, rgba(245, 158, 11, 0.18), transparent 60%)"),
+            "high_contrast_light": ThemeColors(
+                canvas_bg="#F2F6F4",
+                grid_line="rgba(15, 23, 42, 0.08)",
+                card_bg="#FFFFFF",
+                card_border="rgba(5, 150, 105, 0.28)",
+                ink_primary="#0F172A",
+                ink_secondary="#334155",
+                accent_primary="#059669",
+                accent_secondary="#D97706",
+                accent_highlight="#DC2626",
+                caption_bg="#0F172A",
+                caption_border="#10B981",
+                caption_text="#FFFFFF",
+                caption_highlight="#34D399",
+                watermark_color="rgba(15, 23, 42, 0.55)",
+                progress_bar_bg="rgba(15, 23, 42, 0.12)",
+                progress_bar_fill="#059669",
+                is_dark=False,
+                background_css=_grid_bg("#F2F6F4", "rgba(15, 23, 42, 0.06)", 64, "radial-gradient(circle at 50% 20%, rgba(5, 150, 105, 0.10), transparent 60%)"),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 2px solid var(--card-border);
+  border-radius: 26px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.10);
+""",
             ),
             "bold_accent": ThemeColors(
                 canvas_bg="#064E3B",
-                grid_line="rgba(255, 255, 255, 0.08)",
-                card_bg="#022C22",
-                card_border="rgba(250, 204, 21, 0.45)",
+                grid_line="rgba(255, 255, 255, 0.09)",
+                card_bg="#09664E",
+                card_border="rgba(250, 204, 21, 0.52)",
                 ink_primary="#FFFFFF",
-                ink_secondary="#A7F3D0",
+                ink_secondary="#D1FAE5",
                 accent_primary="#FACC15",
                 accent_secondary="#34D399",
                 accent_highlight="#FFFFFF",
@@ -572,11 +596,11 @@ THEMES: Dict[str, VisualTheme] = {
                 caption_border="#064E3B",
                 caption_text="#022C22",
                 caption_highlight="#047857",
-                watermark_color="rgba(255, 255, 255, 0.62)",
+                watermark_color="rgba(255, 255, 255, 0.65)",
                 progress_bar_bg="rgba(255, 255, 255, 0.18)",
                 progress_bar_fill="#FACC15",
                 is_dark=True,
-                background_css=_grid_bg("#064E3B", "rgba(255, 255, 255, 0.08)", 64, "radial-gradient(circle at 50% 20%, rgba(250, 204, 21, 0.18), transparent 60%)"),
+                background_css=_grid_bg("#064E3B", "rgba(255, 255, 255, 0.09)", 64, "radial-gradient(circle at 50% 20%, rgba(250, 204, 21, 0.20), transparent 60%)"),
             ),
         },
     ),
@@ -622,11 +646,11 @@ THEMES: Dict[str, VisualTheme] = {
         modes={
             "primary": ThemeColors(
                 canvas_bg="#0F1E36",
-                grid_line="rgba(255, 255, 255, 0.08)",
-                card_bg="rgba(15, 30, 54, 0.92)",
-                card_border="rgba(147, 197, 253, 0.34)",
+                grid_line="rgba(147, 197, 253, 0.10)",
+                card_bg="#162A4A",
+                card_border="rgba(56, 189, 248, 0.38)",
                 ink_primary="#F0F6FF",
-                ink_secondary="#93C5FD",
+                ink_secondary="#BAE6FD",
                 accent_primary="#38BDF8",
                 accent_secondary="#FBBF24",
                 accent_highlight="#FFFFFF",
@@ -634,35 +658,15 @@ THEMES: Dict[str, VisualTheme] = {
                 caption_border="#38BDF8",
                 caption_text="#0F1E36",
                 caption_highlight="#0284C7",
-                watermark_color="rgba(147, 197, 253, 0.50)",
-                progress_bar_bg="rgba(255, 255, 255, 0.12)",
+                watermark_color="rgba(147, 197, 253, 0.58)",
+                progress_bar_bg="rgba(255, 255, 255, 0.14)",
                 progress_bar_fill="#38BDF8",
                 is_dark=True,
-                background_css=_grid_bg("#0F1E36", "rgba(255, 255, 255, 0.08)", 48),
+                background_css=_grid_bg("#0F1E36", "rgba(147, 197, 253, 0.10)", 48),
             ),
-            "dramatic_dark": ThemeColors(
-                canvas_bg="#060D1A",
-                grid_line="rgba(56, 189, 248, 0.12)",
-                card_bg="#0C172B",
-                card_border="rgba(56, 189, 248, 0.45)",
-                ink_primary="#FFFFFF",
-                ink_secondary="#7DD3FC",
-                accent_primary="#FBBF24",
-                accent_secondary="#38BDF8",
-                accent_highlight="#34D399",
-                caption_bg="#F0F6FF",
-                caption_border="#FBBF24",
-                caption_text="#060D1A",
-                caption_highlight="#D97706",
-                watermark_color="rgba(56, 189, 248, 0.55)",
-                progress_bar_bg="rgba(255, 255, 255, 0.10)",
-                progress_bar_fill="#FBBF24",
-                is_dark=True,
-                background_css=_grid_bg("#060D1A", "rgba(56, 189, 248, 0.10)", 48),
-            ),
-            "bold_accent": ThemeColors(
+            "high_contrast_light": ThemeColors(
                 canvas_bg="#F0F6FF",
-                grid_line="rgba(15, 30, 54, 0.10)",
+                grid_line="rgba(29, 78, 216, 0.08)",
                 card_bg="#FFFFFF",
                 card_border="#1D4ED8",
                 ink_primary="#0F1E36",
@@ -679,6 +683,32 @@ THEMES: Dict[str, VisualTheme] = {
                 progress_bar_fill="#1D4ED8",
                 is_dark=False,
                 background_css=_grid_bg("#F0F6FF", "rgba(29, 78, 216, 0.08)", 48),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 2px solid var(--card-border);
+  border-radius: 24px;
+  box-shadow: 0 20px 48px rgba(15, 30, 54, 0.10);
+""",
+            ),
+            "bold_accent": ThemeColors(
+                canvas_bg="#143A75",
+                grid_line="rgba(255, 255, 255, 0.11)",
+                card_bg="#1C4B94",
+                card_border="rgba(251, 191, 36, 0.50)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#DBEAFE",
+                accent_primary="#FBBF24",
+                accent_secondary="#38BDF8",
+                accent_highlight="#34D399",
+                caption_bg="#FFFFFF",
+                caption_border="#FBBF24",
+                caption_text="#0F1E36",
+                caption_highlight="#1D4ED8",
+                watermark_color="rgba(255, 255, 255, 0.65)",
+                progress_bar_bg="rgba(255, 255, 255, 0.16)",
+                progress_bar_fill="#FBBF24",
+                is_dark=True,
+                background_css=_grid_bg("#143A75", "rgba(255, 255, 255, 0.10)", 48, "radial-gradient(circle at 50% 25%, rgba(56, 189, 248, 0.20), transparent 60%)"),
             ),
         },
     ),
@@ -822,21 +852,34 @@ def get_theme(theme_id: str) -> VisualTheme:
 def detect_theme_for_topic(title: str, text: str, instructions: str = "") -> str:
     corpus = f"{title} {text} {instructions}".lower()
 
-    if any(k in corpus for k in (
-        "buffett", "berkshire", "billion", "billionaire", "obituary", "fortune",
-        "farmland", "investor", "compounding", "history", "origin", "war",
-        "psychology", "biography", "century", "secret", "story", "legend", "legacy",
-        "1958", "1965", "born", "died", "lost", "omaha", "coca-cola", "cherry coke"
-    )):
-        return "warm_documentary"
-    if any(k in corpus for k in ("football", "soccer", "stadium", "match", "league", "fifa", "score", "goal", "player", "championship", "madrid")):
-        return "broadcast_stadium"
-    if any(k in corpus for k in ("ai", "model", "neural", "gpu", "cyber", "algorithm", "llm", "matrix", "agent", "robot", "automation")):
-        return "obsidian_kinetic"
-    if any(k in corpus for k in ("contrarian", "myth", "worst", "lie", "stop", "never", "scam", "truth", "ranking", "rigged", "mistake")):
-        return "swiss_brutalist"
-    if any(k in corpus for k in ("engine", "architecture", "hardware", "cpu", "compiler", "network", "protocol", "how it works", "infrastructure")):
-        return "blueprint_lab"
+    scores = {
+        "warm_documentary": sum(1 for k in (
+            "buffett", "berkshire", "billionaire", "obituary", "farmland", "investor",
+            "compounding", "biography", "century", "legacy", "1958", "1965", "omaha",
+            "coca-cola", "cherry coke", "textile", "psychology", "empire"
+        ) if k in corpus),
+        "broadcast_stadium": sum(1 for k in (
+            "football", "soccer", "stadium", "match", "league", "fifa", "score",
+            "goal", "player", "championship", "madrid", "premier league", "world cup"
+        ) if k in corpus),
+        "obsidian_kinetic": sum(1 for k in (
+            "ai", "model", "neural", "gpu", "cyber", "algorithm", "llm", "matrix",
+            "agent", "robot", "automation", "ergo", "amazon", "aws", "trainium",
+            "nitro", "weights", "open-weight", "tokens", "inference", "self-host",
+            "parameters", "trillion", "anthropic", "openai", "benchmark"
+        ) if k in corpus),
+        "swiss_brutalist": sum(1 for k in (
+            "contrarian", "myth", "worst", "lie", "stop", "never", "scam",
+            "ranking", "rigged", "mistake", "unpopular"
+        ) if k in corpus),
+        "blueprint_lab": sum(1 for k in (
+            "engine", "architecture", "hardware", "cpu", "compiler", "network",
+            "protocol", "how it works", "infrastructure", "chip", "silicon"
+        ) if k in corpus),
+    }
+    best_theme = max(scores, key=lambda k: scores[k])
+    if scores[best_theme] > 0:
+        return best_theme
     return "editorial_matte"
 
 

@@ -115,9 +115,8 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
         starts = [round(float(sc["start_sec"]), 2) for sc in scenes_data]
         ends = [round(float(sc["end_sec"]), 2) for sc in scenes_data]
         starts[0] = 0.0
-        for idx in range(1, n):
-            starts[idx] = ends[idx - 1]
-        ends[-1] = round(max(ends[-1], total_duration), 2)
+        cut_times = [round(float(sc.get("cut_sec") or (starts[i + 1] if i + 1 < n else ends[i])), 2) for i, sc in enumerate(scenes_data)]
+        cut_times[-1] = round(max(ends[-1], total_duration), 2)
     else:
         starts = [0.0]
         ends = []
@@ -133,27 +132,30 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
             next_start = curr_match[0] if curr_match else round(total_duration * idx / n, 2)
 
             prev_match = find_phrase_match(words, prev_kw, min_t=starts[-1] + 0.5, max_t=next_start + 0.2)
-            prev_end = prev_match[1] if prev_match else max(starts[-1] + 2.0, next_start - 0.25)
+            prev_end = prev_match[1] if prev_match else max(starts[-1] + 2.0, next_start - 0.15)
 
-            if next_start > prev_end + 0.08:
-                cut_t = round((prev_end + next_start) / 2.0, 2)
-            else:
-                cut_t = round(max(starts[-1] + 2.2, next_start - 0.06), 2)
-
-            ends.append(cut_t)
+            cut_t = round(next_start, 2) if next_start > prev_end else round(max(starts[-1] + 2.0, next_start), 2)
+            ends.append(round(prev_end, 2))
             starts.append(cut_t)
             cursor_t = next_start
         ends.append(total_duration)
+        cut_times = starts[1:] + [total_duration]
 
     windows: List[Dict[str, Any]] = []
     for i, sc in enumerate(scenes_data):
         st, en = starts[i], ends[i]
-        mid = round(st + 0.45 * (en - st), 2)
-        entry_check = round(min(en - 0.35, st + 0.50), 2)
-        late_check = round(max(entry_check + 0.40, en - 0.55), 2)
-        inspect = [entry_check]
-        if late_check > entry_check + 0.35:
-            inspect.append(late_check)
+        cut_en = cut_times[i] if i < len(cut_times) else en
+        mid = round(st + 0.48 * max(0.8, en - st), 2)
+        cues = sc.get("cues") or {}
+        c1 = round(float(cues.get("c1", st)), 2)
+        c2 = round(float(cues.get("c2", st + 0.30 * (en - st))), 2)
+        c3 = round(float(cues.get("c3", st + 0.58 * (en - st))), 2)
+        c4 = round(float(cues.get("c4", max(c3 + 0.35, en - 0.85))), 2)
+
+        early_check = round(min(en - 0.35, st + 0.35), 2)
+        mid_check = round(max(early_check + 0.25, mid), 2)
+        late_check = round(max(mid_check + 0.25, en - 0.35), 2)
+        inspect = sorted({early_check, mid_check, late_check})
 
         windows.append({
             "id": sc.get("scene_id") or f"scene{i + 1}",
@@ -166,6 +168,8 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
             "start": st,
             "mid": mid,
             "end": en,
+            "cut_end": cut_en,
+            "cues": {"c1": c1, "c2": c2, "c3": c3, "c4": c4},
             "inspect_times": inspect,
         })
     return windows
@@ -229,14 +233,14 @@ def build_captions(
 
         for wi, w in enumerate(c):
             ws = max(s, round(w["start"], 2))
-            # Spring scale pop + highlight color
+            # Spring scale pop + highlight color (margin + space preserves crisp inter-word gaps)
             js_parts.append(
-                f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_highlight}", opacity: 1, scale: 1.08, fontWeight: "900", duration: 0.06, ease: "back.out(2)" }}, {ws:.2f});'
+                f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_highlight}", opacity: 1, scale: 1.06, fontWeight: "900", duration: 0.06, ease: "back.out(2)" }}, {ws:.2f});'
             )
             if wi < len(c) - 1:
                 nws = max(ws + 0.06, round(c[wi + 1]["start"], 2))
                 js_parts.append(
-                    f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_text}", opacity: 0.80, scale: 1.0, fontWeight: "800", duration: 0.06 }}, {nws:.2f});'
+                    f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_text}", opacity: 0.84, scale: 1.0, fontWeight: "800", duration: 0.06 }}, {nws:.2f});'
                 )
         if k < len(chunks) - 1:
             js_parts.append(f'  tl.to("#chunk_{k}", {{ autoAlpha: 0, y: -6, duration: 0.05, ease: "power2.in" }}, {max(s + 0.05, e - 0.05):.2f});')
@@ -283,6 +287,12 @@ def compile_composition(
         st = windows[i]["start"]
         mid = windows[i]["mid"]
         en = windows[i]["end"]
+        cut_en = windows[i]["cut_end"]
+        cues = windows[i].get("cues", {})
+        c1 = float(cues.get("c1", st))
+        c2 = float(cues.get("c2", st + 0.30 * (en - st)))
+        c3 = float(cues.get("c3", st + 0.58 * (en - st)))
+        c4 = float(cues.get("c4", max(c3 + 0.35, en - 0.85)))
         surface_mode = windows[i].get("surface_mode", "primary")
         mc = theme.get_mode(surface_mode)
         is_first = (i == 0)
@@ -296,16 +306,22 @@ def compile_composition(
 {sc['html_content']}
       </div>"""
 
-        # Invert watermark + progress bar cleanly at scene start when surface_mode switches
+        # Invert watermark, progress bar, ambient EQ, and root accents cleanly at scene cut
         sc_js = f"""
-  // === {sid.upper()} ({sc.get('visual_grammar', 'bespoke')} | {surface_mode}) : {st:.2f}s -> {en:.2f}s ===
+  // === {sid.upper()} ({sc.get('visual_grammar', 'bespoke')} | {surface_mode}) : {st:.2f}s -> {en:.2f}s (cut @ {cut_en:.2f}s) ===
+  tl._hfSceneStart = {st:.2f};
   tl.to("#watermark", {{ color: "{mc.watermark_color}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
   tl.to(".top-progress-bar", {{ backgroundColor: "{mc.progress_bar_bg}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
   tl.to("#progress-fill", {{ backgroundColor: "{mc.progress_bar_fill}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
+  tl.to(".ambient-eq-bar", {{ backgroundColor: "{mc.accent_primary}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
   {{
     const st = {st:.2f};
     const mid = {mid:.2f};
     const en = {en:.2f};
+    const c1 = {c1:.2f};
+    const c2 = {c2:.2f};
+    const c3 = {c3:.2f};
+    const c4 = {c4:.2f};
 {sc['gsap_script']}
   }}"""
 
@@ -313,12 +329,12 @@ def compile_composition(
         scenes_js.append(sc_js)
 
         if is_first:
-            scenes_js.append(f'  tl.set("#{sid}", {{ display: "flex", autoAlpha: 1, zIndex: 20 }}, 0.0);')
+            scenes_js.append(f'  tl.set("#{{sid}}", {{ display: "flex", autoAlpha: 1, zIndex: 20 }}, 0.0);'.replace("{sid}", sid))
 
         if not is_last:
             next_sid = windows[i + 1]["id"]
             trans_type = sc.get("transition_type", "whip_slide")
-            scenes_js.append(f'  HFMotion.addSceneTransition(tl, "#{sid}", "#{next_sid}", {en:.2f}, "{trans_type}");')
+            scenes_js.append(f'  HFMotion.addSceneTransition(tl, "#{sid}", "#{next_sid}", {cut_en:.2f}, "{trans_type}");')
 
     shell_template = (ROOT_DIR / "engine" / "stage_shell.html").read_text(encoding="utf-8")
     motion_lib_js = (ROOT_DIR / "engine" / "motion_lib.js").read_text(encoding="utf-8")

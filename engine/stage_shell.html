@@ -43,6 +43,74 @@
         overflow: hidden;
       }
 
+      /* Global living ambient motion layer (orbs + scanline sweep + bottom telemetry EQ) */
+      #living-ambient-layer {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+        z-index: 28;
+      }
+
+      .ambient-orb {
+        position: absolute;
+        border-radius: 50%;
+        pointer-events: none;
+        will-change: transform;
+      }
+
+      .ambient-orb-1 {
+        width: 580px;
+        height: 580px;
+        top: 180px;
+        left: -120px;
+        background: radial-gradient(circle, var(--accent-primary, #06B6D4) 0%, transparent 70%);
+        opacity: 0.12;
+      }
+
+      .ambient-orb-2 {
+        width: 520px;
+        height: 520px;
+        bottom: 320px;
+        right: -120px;
+        background: radial-gradient(circle, var(--accent-secondary, #F59E0B) 0%, transparent 70%);
+        opacity: 0.11;
+      }
+
+      .ambient-scanline {
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 3px;
+        background: linear-gradient(90deg, transparent 5%, var(--accent-primary, #06B6D4) 50%, transparent 95%);
+        box-shadow: 0 0 24px 6px var(--accent-primary, #06B6D4);
+        opacity: 0.22;
+        will-change: transform, opacity;
+      }
+
+      .ambient-eq-strip {
+        position: fixed;
+        bottom: 64px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: flex-end;
+        gap: 8px;
+        height: 32px;
+        z-index: 9010;
+        opacity: 0.42;
+        pointer-events: none;
+      }
+
+      .ambient-eq-bar {
+        width: 5px;
+        height: 28px;
+        border-radius: 999px;
+        background: var(--accent-primary, #06B6D4);
+        transform-origin: bottom center;
+        will-change: transform;
+      }
+
       /* Global ambient layer (fallback behind scenes) */
       .theme-background-layer {
 {{ THEME_BACKGROUND_CSS }}
@@ -230,23 +298,24 @@
         background: var(--caption-bg, #111317);
         border: 2px solid var(--caption-border, rgba(255, 255, 255, 0.18));
         border-radius: 999px;
-        padding: 18px 38px;
+        padding: 18px 40px;
         font-family: 'Inter', sans-serif;
         font-size: 44px;
         font-weight: 800;
-        line-height: 1.1;
-        letter-spacing: -0.02em;
+        line-height: 1.15;
+        letter-spacing: -0.015em;
         color: var(--caption-text, #FFFFFF);
         box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
-        display: inline-flex;
-        align-items: center;
-        gap: 13px;
-        white-space: nowrap;
+        display: inline-block;
+        max-width: 960px;
+        text-align: center;
+        white-space: normal;
       }
 
       .cap-word {
         display: inline-block;
-        opacity: 0.72;
+        margin: 0 4px;
+        opacity: 0.78;
         transform-origin: center center;
       }
     </style>
@@ -254,6 +323,17 @@
   <body>
     <div id="root" data-composition-id="main" data-width="1080" data-height="1920" data-duration="{{ TOTAL_DURATION }}">
       <div class="theme-background-layer" data-layout-ignore="true"></div>
+      <div id="living-ambient-layer" data-layout-ignore="true">
+        <div class="ambient-orb ambient-orb-1"></div>
+        <div class="ambient-orb ambient-orb-2"></div>
+        <div class="ambient-scanline"></div>
+      </div>
+      <div class="ambient-eq-strip" data-layout-ignore="true">
+        <div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div>
+        <div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div>
+        <div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div>
+        <div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div>
+      </div>
       <div id="watermark" data-layout-ignore="true">{{ WATERMARK }}</div>
       <div class="top-progress-bar" data-layout-ignore="true"><div id="progress-fill"></div></div>
       <audio id="voiceover" src="{{ AUDIO_SRC }}" data-start="0" data-duration="{{ TOTAL_DURATION }}" preload="auto"></audio>
@@ -281,8 +361,9 @@
       // Top progress bar linked to timeline duration
       tl.to("#progress-fill", { width: "100%", duration: {{ TOTAL_DURATION }}, ease: "none" }, 0);
 
-      // Ambient background drift on global & per-scene backdrops
-      HFMotion.addAmbientGridDrift(tl, ".theme-background-layer, .scene-backdrop", {{ TOTAL_DURATION }}, 96, 5.2);
+      // Ambient background drift + deterministic living orbital/scanline/EQ motion
+      HFMotion.addAmbientGridDrift(tl, ".theme-background-layer, .scene-backdrop", {{ TOTAL_DURATION }}, 96, 4.6);
+      HFMotion.addLivingAmbientMotion(tl, {{ TOTAL_DURATION }});
 
 {{ SCENES_JS }}
 

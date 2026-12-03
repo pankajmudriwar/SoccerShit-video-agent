@@ -240,8 +240,8 @@ def compile_qa_and_render(
     # 0. Mix Voiceover + Procedural Micro-SFX + Ambient Bed (-14 LUFS)
     theme_id = getattr(storyboard, "theme_id", sb_dict.get("theme_id", "editorial_matte"))
     scenes_list = sb_dict.get("scenes", [])
-    cut_times = [float(s.get("end_sec", 0.0)) for s in scenes_list[:-1] if s.get("end_sec")]
-    pop_times = [float(s.get("pop_sec") or s.get("mid_sec") or 0.0) for s in scenes_list if s.get("pop_sec") or s.get("mid_sec")]
+    cut_times = [float(s.get("cut_sec") or s.get("end_sec") or 0.0) for s in scenes_list[:-1] if (s.get("cut_sec") or s.get("end_sec"))]
+    pop_times = [float(s.get("cues", {}).get("c2") or s.get("pop_sec") or s.get("mid_sec") or 0.0) for s in scenes_list if (s.get("cues", {}).get("c2") or s.get("pop_sec") or s.get("mid_sec"))]
     master_audio_path = mix_studio_audio(
         voiceover_mp3=audio_path,
         cut_times=cut_times,

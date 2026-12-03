@@ -1,18 +1,26 @@
 /**
- * Viral ReelShort Studio — Top-1% Retention GSAP Motion Library (`engine/motion_lib.js`)
+ * Viral ReelShort Studio — Continuous Word-Synced GSAP Motion Library (`engine/motion_lib.js`)
  *
  * Rules:
- * - GPU-accelerated properties only: x, y, scale, rotation, clipPath, strokeDashoffset, autoAlpha.
- * - ZERO blank gap frames between scenes (seamless 0.18s-0.22s overlapping cut transitions).
- * - Continuous camera drift (`addCameraPush`) so no frame ever looks frozen.
+ * - GPU-accelerated properties only: x, y, scale, scaleX, scaleY, rotation, clipPath, strokeDashoffset, autoAlpha.
+ * - ZERO blank gap frames between scenes (seamless overlapping cut transitions anchored to exact sentence starts).
+ * - Continuous camera push + living SVG loops (`addPulseNodes`, `addDataFlowDash`, `addKineticTicker`, `addBarGrow`) so NO frame freezes.
+ * - Strictly monotonic counters locked from `sceneStart` -> spoken `startTime` -> `toVal` (zero backwards snapping).
  */
 
 (function (global) {
+  function _resolveEl(target) {
+    if (!target || typeof document === "undefined") return null;
+    if (typeof target !== "string") return target;
+    const cleanId = target.startsWith("#") ? target.slice(1) : target;
+    return document.getElementById(cleanId) || document.querySelector(target);
+  }
+
   const HFMotion = {
     /**
      * Continuous subtle ambient background / grid drift
      */
-    addAmbientGridDrift(tl, selector, totalDuration, gridPeriod = 96, cycleDuration = 5.2) {
+    addAmbientGridDrift(tl, selector, totalDuration, gridPeriod = 96, cycleDuration = 4.6) {
       const reps = Math.max(1, Math.ceil(totalDuration / cycleDuration));
       tl.fromTo(
         selector,
@@ -23,28 +31,159 @@
     },
 
     /**
-     * Continuous slow camera push across an active scene so no frame looks static
+     * Deterministic continuous living ambient layer: drifting glow orbs, scanline sweep & bottom equalizer
      */
-    addCameraPush(tl, selector, startTime, endTime, endScale = 1.045) {
+    addLivingAmbientMotion(tl, totalDuration) {
+      if (!tl || typeof tl.fromTo !== "function") return;
+      const orbDur = 6.0;
+      const orbReps = Math.max(1, Math.ceil(totalDuration / orbDur));
+      if (typeof document !== "undefined" && document.querySelector(".ambient-orb-1")) {
+        tl.fromTo(
+          ".ambient-orb-1",
+          { x: -70, y: -40, scale: 0.94 },
+          { x: 90, y: 80, scale: 1.12, duration: orbDur, yoyo: true, repeat: orbReps, ease: "sine.inOut" },
+          0
+        );
+      }
+      if (typeof document !== "undefined" && document.querySelector(".ambient-orb-2")) {
+        tl.fromTo(
+          ".ambient-orb-2",
+          { x: 80, y: 50, scale: 1.08 },
+          { x: -85, y: -70, scale: 0.92, duration: orbDur * 1.15, yoyo: true, repeat: orbReps, ease: "sine.inOut" },
+          0
+        );
+      }
+      if (typeof document !== "undefined" && document.querySelector(".ambient-scanline")) {
+        const scanDur = 4.2;
+        const scanReps = Math.max(1, Math.ceil(totalDuration / scanDur));
+        tl.fromTo(
+          ".ambient-scanline",
+          { y: -120, autoAlpha: 0.0 },
+          { y: 1960, autoAlpha: 0.24, duration: scanDur, repeat: scanReps - 1, ease: "none" },
+          0
+        );
+      }
+      if (typeof document !== "undefined") {
+        const eqBars = document.querySelectorAll(".ambient-eq-bar");
+        for (let i = 0; i < eqBars.length; i++) {
+          const cycle = 0.28 + ((i * 7) % 5) * 0.06;
+          const reps = Math.max(1, Math.ceil(totalDuration / cycle));
+          const minS = 0.25 + ((i * 3) % 4) * 0.08;
+          const maxS = 0.85 + ((i * 5) % 3) * 0.25;
+          tl.fromTo(
+            eqBars[i],
+            { scaleY: minS, transformOrigin: "bottom center" },
+            { scaleY: maxS, transformOrigin: "bottom center", duration: cycle, yoyo: true, repeat: reps, ease: "sine.inOut" },
+            0
+          );
+        }
+      }
+    },
+
+    /**
+     * Energetic continuous camera push + vertical drift across active scene (1.0 -> 1.075, y: 12 -> -12)
+     */
+    addCameraPush(tl, selector, startTime, endTime, endScale = 1.075) {
       const span = Math.max(0.8, endTime - startTime);
       tl.fromTo(
         selector,
-        { scale: 1.0, transformOrigin: "50% 48%" },
-        { scale: endScale, duration: span, ease: "none", transformOrigin: "50% 48%" },
+        { scale: 1.0, y: 12, transformOrigin: "50% 48%" },
+        { scale: endScale, y: -12, duration: span, ease: "none", transformOrigin: "50% 48%" },
         startTime
+      );
+    },
+
+    /**
+     * Rhythmic beat kick synced to key spoken numbers (`scale: 1.0 -> 1.045 -> 1.0`)
+     */
+    addBeatPunch(tl, selector, cueTime, peakScale = 1.045) {
+      if (!tl || typeof tl.to !== "function") return;
+      const t = Math.max(0, Number(cueTime) || 0);
+      tl.to(selector, { scale: peakScale, duration: 0.11, ease: "power2.out", transformOrigin: "center center" }, t);
+      tl.to(selector, { scale: 1.0, duration: 0.16, ease: "power2.inOut", transformOrigin: "center center" }, t + 0.11);
+    },
+
+    /**
+     * Continuous pulsing network / neural / telemetry nodes across `[st, en]`
+     */
+    addPulseNodes(tl, selector, st, en, cycleDuration = 0.85) {
+      if (!tl || typeof tl.fromTo !== "function") return;
+      const span = Math.max(cycleDuration, en - st);
+      const reps = Math.max(1, Math.floor(span / cycleDuration));
+      tl.fromTo(
+        selector,
+        { scale: 0.86, autoAlpha: 0.55, transformOrigin: "center center" },
+        {
+          scale: 1.28,
+          autoAlpha: 1.0,
+          duration: cycleDuration,
+          yoyo: true,
+          repeat: reps,
+          stagger: 0.12,
+          ease: "sine.inOut",
+          transformOrigin: "center center"
+        },
+        st
+      );
+    },
+
+    /**
+     * Continuously flowing dashed SVG signal path across `[st, en]`
+     */
+    addDataFlowDash(tl, selector, st, en, dashCycle = 48) {
+      if (!tl || typeof tl.fromTo !== "function") return;
+      const span = Math.max(0.8, en - st);
+      const flowSpeed = Math.max(2, Math.round(span * 2.2));
+      tl.fromTo(
+        selector,
+        { strokeDashoffset: 0 },
+        { strokeDashoffset: -dashCycle * flowSpeed, duration: span, ease: "none" },
+        st
+      );
+    },
+
+    /**
+     * Continuously scrolling horizontal ticker / marquee strip across `[st, en]`
+     */
+    addKineticTicker(tl, selector, st, en, distance = -280) {
+      if (!tl || typeof tl.fromTo !== "function") return;
+      const span = Math.max(0.8, en - st);
+      tl.fromTo(
+        selector,
+        { x: 0 },
+        { x: distance, duration: span, ease: "none" },
+        st
+      );
+    },
+
+    /**
+     * GPU `scaleX` bar race: stays retracted before `cueTime` and shoots to `targetScaleX` right on cue
+     */
+    addBarGrow(tl, selector, targetScaleX, cueTime, duration = 0.45, sceneStart = null) {
+      if (!tl || typeof tl.fromTo !== "function") return;
+      const t = Math.max(0, Number(cueTime) || 0);
+      const initT = sceneStart !== null ? Number(sceneStart) : (typeof tl._hfSceneStart === "number" ? tl._hfSceneStart : Math.max(0, t - 0.05));
+      if (t > initT + 0.02) {
+        tl.set(selector, { scaleX: 0.02, transformOrigin: "left center", autoAlpha: 0.85 }, initT);
+      }
+      tl.fromTo(
+        selector,
+        { scaleX: 0.02, transformOrigin: "left center", autoAlpha: 0.85 },
+        { scaleX: Number(targetScaleX) || 1.0, transformOrigin: "left center", autoAlpha: 1.0, duration: Math.max(0.2, duration), ease: "power3.out" },
+        t
       );
     },
 
     /**
      * Subtle organic float for foreground hero visual props
      */
-    addHeroFloat(tl, selector, startTime, endTime, amplitude = 8, cycleDuration = 2.6) {
+    addHeroFloat(tl, selector, startTime, endTime, amplitude = 10, cycleDuration = 2.0) {
       const span = Math.max(cycleDuration, endTime - startTime);
       const passes = Math.max(1, Math.floor(span / cycleDuration));
       const reps = Math.max(0, passes - 1);
       tl.fromTo(
         selector,
-        { y: 0 },
+        { y: -amplitude * 0.4 },
         { y: amplitude, duration: cycleDuration, yoyo: true, repeat: reps, ease: "sine.inOut" },
         startTime
       );
@@ -52,7 +191,6 @@
 
     /**
      * 6 DISTINCT ZERO-GAP SCENE TRANSITIONS (never flashes blank frame)
-     * Incoming scene mounts slightly BEFORE outgoing finishes (higher zIndex), eliminating 00:24/00:32 dead screens.
      */
     addSceneTransition(tl, outSelector, inSelector, cutTime, type = "whip_slide", options = {}) {
       const durOut = options.durOut || 0.20;
@@ -161,7 +299,7 @@
     /**
      * Animated SVG line/stroke draw computing exact path length when possible
      */
-    addDrawSVGLine(tl, pathSelector, startTime, duration = 1.1, ease = "power2.out") {
+    addDrawSVGLine(tl, pathSelector, startTime, duration = 0.9, ease = "power2.out", sceneStart = null) {
       let pathLen = 1200;
       try {
         const el = typeof document !== "undefined" ? document.querySelector(pathSelector) : null;
@@ -171,78 +309,154 @@
       } catch {
         pathLen = 1200;
       }
+      const initT = sceneStart !== null ? Number(sceneStart) : (typeof tl._hfSceneStart === "number" ? tl._hfSceneStart : Math.max(0, startTime - 0.05));
+      if (startTime > initT + 0.02) {
+        tl.set(pathSelector, { strokeDashoffset: pathLen, strokeDasharray: pathLen }, initT);
+      }
       tl.fromTo(
         pathSelector,
         { strokeDashoffset: pathLen, strokeDasharray: pathLen },
-        { strokeDashoffset: 0, duration: duration, ease: ease },
+        { strokeDashoffset: 0, duration: duration, ease: ease, immediateRender: false },
         startTime
       );
     },
 
     /**
-     * Smooth animated numeric counter (tolerant of id/selector, prefix strings, or missing timeline)
+     * Monotonic numeric counter locked from `sceneStart` -> spoken `startTime` -> `toVal`.
+     * Primary signature: addNumericCounter(tl, selector, fromVal, toVal, startTime, duration, opts)
+     * Also tolerates legacy signature: addNumericCounter(tl, selector, startTime, duration, fromVal, toVal, formatter, ease)
      */
-    addNumericCounter(tl, elementId, startTime, duration, fromVal, toVal, formatter, ease = "power2.out") {
-      const resolveEl = (target) => {
-        if (!target || typeof document === "undefined") return null;
-        if (typeof target !== "string") return target;
-        const cleanId = target.startsWith("#") ? target.slice(1) : target;
-        return document.getElementById(cleanId) || document.querySelector(target);
-      };
-      const formatValue = (v, fmt) => {
-        if (typeof fmt === "function") return fmt(v);
-        if (typeof fmt === "string") {
-          const rendered = Number.isInteger(toVal) ? Math.round(v).toLocaleString() : Number(v).toFixed(2);
-          return `${fmt}${rendered}`;
-        }
-        return Number.isInteger(toVal) ? Math.round(v).toString() : Number(v).toFixed(2);
-      };
+    addNumericCounter(tl, selector, arg3, arg4, arg5, arg6, arg7, arg8) {
+      if (!tl || typeof tl.to !== "function") return;
 
-      // Guard: if Gemini invoked addNumericCounter without passing `tl` (e.g. inside `.add(() => ...)`),
-      // shift args gracefully and update DOM without throwing TypeError: tl.to is not a function.
-      if (!tl || typeof tl.to !== "function") {
-        const target = typeof tl === "string" ? tl : elementId;
-        const endVal = typeof duration === "number" ? duration : (typeof startTime === "number" ? startTime : null);
-        const fmt = typeof toVal === "string" || typeof toVal === "function" ? toVal : formatter;
-        const el = resolveEl(target);
-        if (el && typeof endVal === "number" && Number.isFinite(endVal)) {
-          if (typeof fmt === "function") el.textContent = fmt(endVal);
-          else if (typeof fmt === "string") el.textContent = `${fmt}${Number.isInteger(endVal) ? Math.round(endVal).toLocaleString() : Number(endVal).toFixed(2)}`;
-        }
-        return;
+      let fromVal, toVal, startTime, duration, opts;
+      if (typeof arg7 === "function" || (typeof arg7 === "string" && typeof arg5 === "number" && typeof arg6 === "number")) {
+        // Legacy arg order: (tl, id, startTime, duration, fromVal, toVal, formatter, ease)
+        startTime = Number(arg3) || 0;
+        duration = Number(arg4) || 0.8;
+        fromVal = Number(arg5) || 0;
+        toVal = Number(arg6) || 0;
+        opts = typeof arg7 === "function" ? { formatter: arg7, ease: arg8 } : { prefix: arg7, ease: arg8 };
+      } else {
+        // Canonical arg order: (tl, selector, fromVal, toVal, startTime, duration, opts)
+        fromVal = Number(arg3);
+        toVal = Number(arg4);
+        startTime = Number(arg5);
+        duration = Number(arg6);
+        opts = arg7;
       }
 
-      const startNum = Number.isFinite(Number(fromVal)) ? Number(fromVal) : 0;
-      const endNum = Number.isFinite(Number(toVal)) ? Number(toVal) : 0;
-      const dur = Number.isFinite(Number(duration)) ? Number(duration) : 0.8;
-      const at = Number.isFinite(Number(startTime)) ? Number(startTime) : 0;
-      const proxy = { val: startNum };
-      tl.to(
-        proxy,
+      const startNum = Number.isFinite(fromVal) ? fromVal : 0;
+      const endNum = Number.isFinite(toVal) ? toVal : 0;
+      const at = Number.isFinite(startTime) ? Math.max(0, startTime) : 0;
+      const dur = Number.isFinite(duration) ? Math.max(0.15, duration) : 0.75;
+
+      const optObj = typeof opts === "object" && opts !== null ? opts : {};
+      const fmtFn = typeof opts === "function" ? opts : optObj.formatter;
+      const prefix = typeof opts === "string" ? opts : (optObj.prefix || "");
+      const suffix = optObj.suffix || "";
+      const ease = optObj.ease || "power2.out";
+      const commas = optObj.commas !== false;
+      const decimals = typeof optObj.decimals === "number"
+        ? optObj.decimals
+        : (Number.isInteger(endNum) && Number.isInteger(startNum) ? 0 : 2);
+
+      const formatValue = (v) => {
+        if (typeof fmtFn === "function") return String(fmtFn(v));
+        let numStr;
+        if (decimals === 0) {
+          const rounded = Math.round(v);
+          numStr = commas ? rounded.toLocaleString("en-US") : String(rounded);
+        } else {
+          const fixed = Number(v).toFixed(decimals);
+          if (commas) {
+            const parts = fixed.split(".");
+            parts[0] = Number(parts[0]).toLocaleString("en-US");
+            numStr = parts.join(".");
+          } else {
+            numStr = fixed;
+          }
+        }
+        return `${prefix}${numStr}${suffix}`;
+      };
+
+      const renderCounter = (rawVal) => {
+        const clamped = startNum <= endNum
+          ? Math.min(endNum, Math.max(startNum, rawVal))
+          : Math.max(endNum, Math.min(startNum, rawVal));
+        const el = _resolveEl(selector);
+        if (el) el.textContent = formatValue(clamped);
+      };
+
+      // Guarantee DOM starts cleanly at `fromVal` and NEVER shows `toVal` early before snapping backwards
+      const elNow = _resolveEl(selector);
+      if (elNow) elNow.textContent = formatValue(startNum);
+
+      const initTime = typeof optObj.sceneStart === "number"
+        ? optObj.sceneStart
+        : (typeof tl._hfSceneStart === "number" ? tl._hfSceneStart : Math.max(0, at - 0.05));
+
+      const preSpan = at - initTime;
+      if (preSpan > 0.02) {
+        const preProxy = { v: startNum };
+        tl.fromTo(
+          preProxy,
+          { v: startNum },
+          {
+            v: startNum,
+            duration: preSpan,
+            ease: "none",
+            immediateRender: false,
+            onUpdate: () => renderCounter(startNum)
+          },
+          initTime
+        );
+      }
+
+      const mainProxy = { v: startNum };
+      tl.fromTo(
+        mainProxy,
+        { v: startNum },
         {
-          val: endNum,
+          v: endNum,
           duration: dur,
           ease: ease,
-          onUpdate: function () {
-            const el = resolveEl(elementId);
-            if (el) el.textContent = formatValue(proxy.val, formatter);
-          }
+          immediateRender: false,
+          onUpdate: () => renderCounter(mainProxy.v),
+          onComplete: () => renderCounter(endNum)
         },
         at
       );
+
+      // Keep final `toVal` locked cleanly after tween ends
+      tl.call(() => renderCounter(endNum), null, at + dur);
     },
 
     /**
-     * Word-by-word spotlight illumination for `cinematic_quote_spotlight`
+     * Persistent word-by-word spotlight illumination for `cinematic_quote_spotlight`.
+     * Phrases turn bright + accent-highlighted right on cue and STAY lit through scene end.
      */
-    addWordSpotlight(tl, selectorPrefix, wordSchedules) {
-      if (!Array.isArray(wordSchedules)) return;
+    addWordSpotlight(tl, selectorOrPrefix, wordSchedules, sceneStart = null) {
+      if (!Array.isArray(wordSchedules) || !tl) return;
+      const initT = sceneStart !== null ? Number(sceneStart) : (typeof tl._hfSceneStart === "number" ? tl._hfSceneStart : 0);
       for (let i = 0; i < wordSchedules.length; i++) {
         const item = wordSchedules[i];
+        const target = item.selector || (selectorOrPrefix.includes(" ") ? selectorOrPrefix : `${selectorOrPrefix}-${i}`);
+        const at = Number(item.time) || initT;
+        if (at > initT + 0.02) {
+          tl.set(target, { opacity: 0.35, color: item.mutedColor || "var(--ink-secondary)" }, initT);
+        }
         tl.to(
-          `${selectorPrefix}-${i}`,
-          { autoAlpha: 1, color: item.accent ? "var(--accent-primary)" : "var(--ink-primary)", scale: 1.03, duration: 0.14, ease: "power2.out" },
-          item.time
+          target,
+          {
+            opacity: 1,
+            autoAlpha: 1,
+            color: item.accent ? (item.accentColor || "var(--accent-primary)") : (item.litColor || "var(--ink-primary)"),
+            scale: item.accent ? 1.04 : 1.0,
+            duration: 0.16,
+            ease: "power2.out"
+          },
+          at
         );
       }
     },

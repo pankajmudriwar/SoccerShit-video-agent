@@ -24,7 +24,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -74,7 +74,8 @@ def _start_static_server(root_dir: Path) -> tuple[socketserver.TCPServer, int]:
 
 
 DOM_AUDIT_JS = """
-() => {
+(opts) => {
+  const isFinalCp = !opts || opts.isFinalCp !== false;
   const failures = [];
   const vw = 1080;
   const vh = 1920;
@@ -119,6 +120,7 @@ DOM_AUDIT_JS = """
   }
 
   const activeSceneIds = visibleScenes.map((s) => s.id);
+  const counters = {};
 
   for (const scene of visibleScenes) {
     const scStyle = getComputedStyle(scene);
@@ -244,14 +246,14 @@ DOM_AUDIT_JS = """
 
     if (minTop < Infinity && maxBottom > -Infinity) {
       const span = maxBottom - minTop;
-      if (span < 860) {
+      if (isFinalCp && span < 860) {
         failures.push({
           code: "insufficient_vertical_fill",
           sceneId: scene.id,
           message: `Scene #${scene.id} vertical span ${Math.round(span)}px < 860px (60% of 1440px safe stage)`
         });
       }
-      if (maxBottom < 1120) {
+      if (isFinalCp && maxBottom < 1120) {
         failures.push({
           code: "blank_lower_half",
           sceneId: scene.id,
@@ -317,10 +319,63 @@ DOM_AUDIT_JS = """
         }
       }
     }
+    // 7b. Numeric counter snapshot inside active scene
+    const counterCandidates = scene.querySelectorAll(
+      "[id*='stat'], [id*='counter'], [id*='odometer'], [class*='stat'], [class*='odometer'], [class*='counter']"
+    );
+    for (const el of counterCandidates) {
+      if (el.closest('[data-layout-ignore="true"]')) continue;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || parseFloat(st.opacity) < 0.1) continue;
+      const rawTxt = (el.innerText || el.textContent || "").trim();
+      if (!rawTxt || rawTxt.length > 24 || el.children.length > 2) continue;
+      const m = rawTxt.match(/-?\d[\d,]*(?:\.\d+)?/);
+      if (m) {
+        const numVal = parseFloat(m[0].replace(/,/g, ""));
+        if (!Number.isNaN(numVal)) {
+          const clsStr = typeof el.className === "string" ? el.className : (el.className?.baseVal || "");
+          const key = el.id || clsStr.split(/\s+/)[0] || "counter";
+          counters[key] = { val: numVal, text: rawTxt };
+        }
+      }
+    }
+  }
+
+  // 7c. Caption whitespace & inter-word visual spacing check
+  const capWrap = document.getElementById("captions-master-container");
+  if (capWrap) {
+    const capSid = activeSceneIds[0] || "caption";
+    const activeChunks = Array.from(capWrap.querySelectorAll(".caption-chunk")).filter((c) => {
+      const st = getComputedStyle(c);
+      return st.display !== "none" && parseFloat(st.opacity) > 0.2;
+    });
+    for (const chunk of activeChunks) {
+      const spans = Array.from(chunk.querySelectorAll(".cap-word"));
+      const expectedJoined = spans.map((s) => (s.textContent || "").trim()).filter(Boolean).join(" ");
+      const renderedJoined = (chunk.innerText || "").replace(/\s+/g, " ").trim();
+      if (expectedJoined && renderedJoined !== expectedJoined) {
+        failures.push({
+          code: "caption_concatenation_bug",
+          sceneId: capSid,
+          message: `Caption text lost word spacing: rendered='${renderedJoined}' vs expected='${expectedJoined}'`
+        });
+      }
+      for (let i = 0; i < spans.length - 1; i++) {
+        const r1 = spans[i].getBoundingClientRect();
+        const r2 = spans[i + 1].getBoundingClientRect();
+        if (Math.abs(r1.top - r2.top) < 20 && r2.left < r1.right - 2) {
+          failures.push({
+            code: "caption_word_overlap",
+            sceneId: capSid,
+            message: `Adjacent caption tokens overlap horizontally ('${spans[i].textContent}' & '${spans[i + 1].textContent}')`
+          });
+        }
+      }
+    }
   }
 
   const sceneText = visibleScenes.map((s) => s.innerText || "").join(" ");
-  return { activeSceneIds, failures, sceneText };
+  return { activeSceneIds, failures, sceneText, counters };
 }
 """
 
@@ -544,6 +599,19 @@ def wait_for_theme_fonts(
     return status
 
 
+def _compute_stage_pixel_diff(img_a: Path, img_b: Path) -> float:
+    """
+    Compute mean RGB pixel difference across the active stage (excluding top HUD y < 110 and bottom captions y > 1520).
+    """
+    crop_box = (0, 110, 1080, 1520)
+    with Image.open(img_a) as im_a, Image.open(img_b) as im_b:
+        rgb_a = im_a.convert("RGB").crop(crop_box)
+        rgb_b = im_b.convert("RGB").crop(crop_box)
+        diff = ImageChops.difference(rgb_a, rgb_b)
+        means = ImageStat.Stat(diff).mean
+        return sum(means) / max(1, len(means))
+
+
 def run_visual_qa(
     html_path: Path,
     out_dir: Optional[Path] = None,
@@ -551,7 +619,7 @@ def run_visual_qa(
     enable_vision_critique: bool = True,
     genai_client: Any = None,
 ) -> Dict[str, Any]:
-    """Execute complete automated visual QA audit (DOM + Playwright + Vision Critique)."""
+    """Execute complete automated visual QA audit (DOM + Pixel Diff Motion + Counter/Caption Sync + Vision Critique)."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -573,6 +641,7 @@ def run_visual_qa(
         "total_checkpoints": 0,
         "checkpoints": [],
         "failures": [],
+        "motion_diffs": {},
         "contact_sheet": None,
         "vision_critique": None,
     }
@@ -606,7 +675,14 @@ def run_visual_qa(
             """)
 
             for w in windows:
-                times = w.get("inspect_times") or [round((w["start"] + w["end"]) / 2.0, 2)]
+                times = w.get("inspect_times") or [
+                    round(w["start"] + 0.35, 2),
+                    round((w["start"] + w["end"]) / 2.0, 2),
+                    round(max(w["start"] + 0.60, w["end"] - 0.35), 2),
+                ]
+                scene_shots: List[Path] = []
+                scene_counter_series: Dict[str, List[Tuple[float, float, str]]] = {}
+
                 for cp_idx, check_t in enumerate(times):
                     is_final_cp = (cp_idx == len(times) - 1)
                     page.evaluate(
@@ -620,13 +696,23 @@ def run_visual_qa(
                         check_t,
                     )
                     page.wait_for_timeout(45)
-                    audit = page.evaluate(DOM_AUDIT_JS)
+                    audit = page.evaluate(DOM_AUDIT_JS, {"isFinalCp": is_final_cp})
 
-                    shot_file_str = None
+                    cp_shot = qa_out / f"cp_{w['id']}_{cp_idx}_t{check_t:.2f}s.png"
+                    page.screenshot(path=str(cp_shot))
+                    scene_shots.append(cp_shot)
+
+                    for cname, cdata in (audit.get("counters") or {}).items():
+                        scene_counter_series.setdefault(cname, []).append(
+                            (check_t, float(cdata["val"]), str(cdata["text"]))
+                        )
+
+                    shot_file_str = str(cp_shot)
                     if is_final_cp:
                         shot_name = f"qa_{w['id']}_{w['archetype']}_t{check_t:.2f}s.png"
                         shot_file = qa_out / shot_name
-                        page.screenshot(path=str(shot_file))
+                        cp_shot.replace(shot_file)
+                        scene_shots[-1] = shot_file
                         shot_paths.append(shot_file)
                         mode_tag = w.get("surface_mode", "primary")
                         shot_labels.append(f"#{w['id']} ({w['archetype']} | {mode_tag}) @ {check_t:.1f}s")
@@ -646,7 +732,6 @@ def run_visual_qa(
                         report["failures"].append({"time": check_t, "scene_id": w["id"], "archetype": w["archetype"], **fail})
 
                     if is_final_cp:
-                        # 8. Topic-Relevance & Placeholder Check
                         scene_text_low = (audit.get("sceneText") or "").lower()
                         banned = (
                             "completely rigged", "soccer-agent", "efficiency delta",
@@ -675,6 +760,60 @@ def run_visual_qa(
                                     "sceneId": w["id"],
                                     "message": f"Scene #{w['id']} missing script-relevant keywords/numbers {expected_kws[:6]}",
                                 })
+
+                # 9. Static-Hold Pixel Diff Check across (early -> mid) and (mid -> late)
+                if len(scene_shots) >= 2:
+                    diffs: List[float] = []
+                    for s_i in range(len(scene_shots) - 1):
+                        d_val = _compute_stage_pixel_diff(scene_shots[s_i], scene_shots[s_i + 1])
+                        diffs.append(round(d_val, 3))
+                    report["motion_diffs"][w["id"]] = {
+                        "early_to_mid": diffs[0],
+                        "mid_to_late": diffs[1] if len(diffs) > 1 else diffs[0],
+                        "min_diff": min(diffs),
+                        "max_diff": max(diffs),
+                    }
+                    # Clean temporary non-final cp images cleanly after diff measurement
+                    for s_p in scene_shots[:-1]:
+                        try:
+                            s_p.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+
+                    if min(diffs) < 0.25 or max(diffs) < 0.45:
+                        report["failures"].append({
+                            "time": times[-1],
+                            "scene_id": w["id"],
+                            "archetype": w["archetype"],
+                            "code": "static_slide_detected",
+                            "sceneId": w["id"],
+                            "message": (
+                                f"Static slide detected in #{w['id']}: stage pixel diffs {diffs} too low "
+                                f"(scene needs continuous SVG motion / progressive c2-c3-c4 reveals)."
+                            ),
+                        })
+
+                # 10. Monotonic Counter Check across checkpoints
+                for cname, series in scene_counter_series.items():
+                    if len(series) >= 2:
+                        vals = [v for (_, v, _) in series]
+                        # Detect backwards snaps (e.g. V-shaped dip like 1.41 -> 0.19 -> 1.41, or drop below opening value)
+                        v0, v_last = vals[0], vals[-1]
+                        is_backwards_snap = False
+                        if v_last >= v0:
+                            for idx_v in range(len(vals) - 1):
+                                if vals[idx_v + 1] < vals[idx_v] - 0.02:
+                                    is_backwards_snap = True
+                                    break
+                        if is_backwards_snap:
+                            report["failures"].append({
+                                "time": times[-1],
+                                "scene_id": w["id"],
+                                "archetype": w["archetype"],
+                                "code": "counter_backwards_glitch",
+                                "sceneId": w["id"],
+                                "message": f"Counter '{cname}' snapped backwards across checkpoints in #{w['id']}: {[s[2] for s in series]}",
+                            })
 
             browser.close()
     finally:
