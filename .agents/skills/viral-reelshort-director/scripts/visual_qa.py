@@ -172,6 +172,7 @@ DOM_AUDIT_JS = """
     const rows = scene.querySelectorAll("[style*='display: flex'], [style*='display: grid'], .hero-float-wrap");
     for (const row of rows) {
       const children = Array.from(row.children).filter((el) => {
+        if (el.getAttribute("data-layout-ignore") === "true") return false;
         const st = getComputedStyle(el);
         return st.display !== "none" && parseFloat(st.opacity) > 0.1 && el.offsetParent !== null;
       });
@@ -214,22 +215,24 @@ DOM_AUDIT_JS = """
     }
 
     // 6. Full-Stage Vertical Fill & No Blank Lower Half (>= 60% of 1440px stage, bottom >= 1120px)
-    // Measure actual rendered cards, SVGs, and text elements (NOT empty wrapper divs).
-    const contentEls = scene.querySelectorAll(
-      ".studio-card, .headline-main, .category-pill, svg, blockquote, p, [id$='-hero'] > div, [id$='-context'] > div > div, [id$='-context'] > div"
+    // Supports all 5 full-frame layout modes (no rigid 3-box wrapper requirement).
+    const camWrap = scene.querySelector(".scene-camera-wrap") || scene;
+    const contentEls = camWrap.querySelectorAll(
+      ".studio-card, .headline-main, .category-pill, svg, blockquote, p, h1, h2, h3, [id$='-camera'] > div, [id$='-camera'] > div > div"
     );
     let minTop = Infinity;
     let maxBottom = -Infinity;
     for (const el of contentEls) {
       if (el.closest('[data-layout-ignore="true"]')) continue;
-      if (el.classList.contains("scene-zone-header") || el.classList.contains("scene-zone-hero") || el.classList.contains("scene-zone-context")) continue;
+      if (el.classList.contains("scene-backdrop") || el.classList.contains("scene-camera-wrap")) continue;
       const st = getComputedStyle(el);
-      if (st.display === "none" || parseFloat(st.opacity) < 0.1 || st.visibility === "hidden") continue;
-      // For grid/flex row wrappers inside context, only count if at least one child is visible
-      if (el.parentElement && el.parentElement.classList.contains("scene-zone-context") && el.children.length > 0) {
+      // Exclude ghost watermark background typography (opacity <= 0.15) or invisible containers
+      if (st.display === "none" || parseFloat(st.opacity) <= 0.15 || st.visibility === "hidden") continue;
+      // If flex/grid row container, require at least one visible child
+      if (el.children.length > 0 && !el.matches("svg, p, h1, h2, h3, blockquote, .headline-main, .category-pill, .studio-card")) {
         const hasVisibleChild = Array.from(el.children).some((ch) => {
           const cst = getComputedStyle(ch);
-          return cst.display !== "none" && parseFloat(cst.opacity) > 0.1 && cst.visibility !== "hidden";
+          return cst.display !== "none" && parseFloat(cst.opacity) > 0.15 && cst.visibility !== "hidden";
         });
         if (!hasVisibleChild) continue;
       }
@@ -255,29 +258,40 @@ DOM_AUDIT_JS = """
           message: `Scene #${scene.id} bottom-most element ends at y=${Math.round(maxBottom)}px (< 1120px), leaving blank lower half`
         });
       }
+    } else {
+      failures.push({
+        code: "empty_scene_content",
+        sceneId: scene.id,
+        message: `Scene #${scene.id} rendered zero visible foreground elements`
+      });
     }
 
-    // 6b. Hero centerpiece & Lower context size floor (prevent tiny unstyled thumbnails)
-    const heroZone = scene.querySelector(".scene-zone-hero");
-    if (heroZone) {
-      const hr = heroZone.firstElementChild ? heroZone.firstElementChild.getBoundingClientRect() : heroZone.getBoundingClientRect();
-      if (hr.height < 420 || hr.width < 650) {
-        failures.push({
-          code: "weak_hero_centerpiece",
-          sceneId: scene.id,
-          message: `Hero centerpiece in #${scene.id} is too small (${Math.round(hr.width)}x${Math.round(hr.height)}px; expected >= 650x420px studio card)`
-        });
-      }
-    }
-    const ctxZone = scene.querySelector(".scene-zone-context");
-    if (ctxZone) {
-      const cr = ctxZone.firstElementChild ? ctxZone.firstElementChild.getBoundingClientRect() : ctxZone.getBoundingClientRect();
-      if (cr.height < 140 || cr.width < 650) {
-        failures.push({
-          code: "weak_context_strip",
-          sceneId: scene.id,
-          message: `Lower context strip in #${scene.id} is too small (${Math.round(cr.width)}x${Math.round(cr.height)}px; expected >= 650x140px)`
-        });
+    // 6b. Decorative Stroke / Line Over Primary Text Check
+    const primaryTexts = Array.from(camWrap.querySelectorAll(".headline-main, h1, h2, p, span, text")).filter((el) => {
+      const st = getComputedStyle(el);
+      const fs = parseFloat(st.fontSize) || 0;
+      return fs >= 42 && parseFloat(st.opacity) > 0.25 && st.display !== "none";
+    });
+    const strokeEls = Array.from(camWrap.querySelectorAll("line, hr")).filter((el) => {
+      const st = getComputedStyle(el);
+      return parseFloat(st.opacity) > 0.2 && st.display !== "none";
+    });
+    for (const sEl of strokeEls) {
+      const sr = sEl.getBoundingClientRect();
+      if (sr.width === 0 && sr.height === 0) continue;
+      for (const tEl of primaryTexts) {
+        if (sEl.contains(tEl) || tEl.contains(sEl)) continue;
+        const tr = tEl.getBoundingClientRect();
+        if (tr.width === 0 || tr.height === 0) continue;
+        const ix = Math.max(0, Math.min(sr.right, tr.right) - Math.max(sr.left, tr.left));
+        const iy = Math.max(0, Math.min(sr.bottom, tr.bottom) - Math.max(sr.top, tr.top));
+        if (ix > 10 && iy > 2) {
+          failures.push({
+            code: "stroke_over_text",
+            sceneId: scene.id,
+            message: `Decorative line/stroke intersects primary text "${(tEl.textContent || "").trim().slice(0, 30)}" in #${scene.id}`
+          });
+        }
       }
     }
 
@@ -383,7 +397,10 @@ def run_vision_critique_pass(
         "2. Clipped, truncated, or illegible text (including cut-off headlines)\n"
         "3. Weak visual hierarchy or low contrast\n"
         "4. Repetitive layout or visual grammar across adjacent scenes\n"
-        "5. Visual elements colliding with top (140px) or bottom (340px) safe margins.\n\n"
+        "5. Scene cards or text colliding with top (140px) or bottom (340px) safe margins.\n"
+        "NOTE: Each frame has an intentional global HUD — a tiny top-left progress bar, a subtle top-right 'SoccerShit' watermark, "
+        "and a single small centered rounded spoken-subtitle caption pill near the bottom (e.g. 'by 14, he' or 'outlast hype'). "
+        "Do NOT flag that centered subtitle caption pill or the top-right watermark as safe-margin collisions or footer defects!\n\n"
         "Return a JSON object with this exact structure:\n"
         "{\n"
         '  "critique_passed": true,\n'
@@ -590,69 +607,74 @@ def run_visual_qa(
 
             for w in windows:
                 times = w.get("inspect_times") or [round((w["start"] + w["end"]) / 2.0, 2)]
-                # Inspect the settled mid/late checkpoint (when entrance + Zone 3 reveal have both landed)
-                mid_t = times[-1] if len(times) > 1 else times[0]
+                for cp_idx, check_t in enumerate(times):
+                    is_final_cp = (cp_idx == len(times) - 1)
+                    page.evaluate(
+                        """
+                        (t) => {
+                          if (window.__timelines && window.__timelines["main"]) {
+                            window.__timelines["main"].seek(t, false);
+                          }
+                        }
+                        """,
+                        check_t,
+                    )
+                    page.wait_for_timeout(45)
+                    audit = page.evaluate(DOM_AUDIT_JS)
 
-                page.evaluate(
-                    """
-                    (t) => {
-                      if (window.__timelines && window.__timelines["main"]) {
-                        window.__timelines["main"].seek(t, false);
-                      }
+                    shot_file_str = None
+                    if is_final_cp:
+                        shot_name = f"qa_{w['id']}_{w['archetype']}_t{check_t:.2f}s.png"
+                        shot_file = qa_out / shot_name
+                        page.screenshot(path=str(shot_file))
+                        shot_paths.append(shot_file)
+                        mode_tag = w.get("surface_mode", "primary")
+                        shot_labels.append(f"#{w['id']} ({w['archetype']} | {mode_tag}) @ {check_t:.1f}s")
+                        shot_file_str = str(shot_file)
+
+                    cp = {
+                        "scene_id": w["id"],
+                        "archetype": w["archetype"],
+                        "surface_mode": w.get("surface_mode", "primary"),
+                        "time": check_t,
+                        "active_scenes": audit["activeSceneIds"],
+                        "failure_count": len(audit["failures"]),
+                        "screenshot": shot_file_str,
                     }
-                    """,
-                    mid_t,
-                )
-                page.wait_for_timeout(50)
-                audit = page.evaluate(DOM_AUDIT_JS)
+                    report["checkpoints"].append(cp)
+                    for fail in audit["failures"]:
+                        report["failures"].append({"time": check_t, "scene_id": w["id"], "archetype": w["archetype"], **fail})
 
-                shot_name = f"qa_{w['id']}_{w['archetype']}_t{mid_t:.2f}s.png"
-                shot_file = qa_out / shot_name
-                page.screenshot(path=str(shot_file))
-                shot_paths.append(shot_file)
-                shot_labels.append(f"#{w['id']} ({w['archetype']}) @ {mid_t:.1f}s")
-
-                cp = {
-                    "scene_id": w["id"],
-                    "archetype": w["archetype"],
-                    "time": mid_t,
-                    "active_scenes": audit["activeSceneIds"],
-                    "failure_count": len(audit["failures"]),
-                    "screenshot": str(shot_file),
-                }
-                report["checkpoints"].append(cp)
-                for fail in audit["failures"]:
-                    report["failures"].append({"time": mid_t, "scene_id": w["id"], "archetype": w["archetype"], **fail})
-
-                # 8. Topic-Relevance & Placeholder Check
-                scene_text_low = (audit.get("sceneText") or "").lower()
-                banned = (
-                    "completely rigged", "soccer-agent", "efficiency delta",
-                    "core thesis 2026", "48 hours", "12 seconds", "1,420,000",
-                    "compile bespoke vector geometry",
-                )
-                for bad in banned:
-                    if bad in scene_text_low:
-                        report["failures"].append({
-                            "time": mid_t,
-                            "scene_id": w["id"],
-                            "archetype": w["archetype"],
-                            "code": "irrelevant_or_placeholder_content",
-                            "sceneId": w["id"],
-                            "message": f"Scene #{w['id']} rendered banned placeholder text '{bad}'",
-                        })
-                expected_kws = w.get("expected_keywords") or []
-                if expected_kws:
-                    has_match = any(kw.lower().strip("$%,.") in scene_text_low for kw in expected_kws if len(kw.strip("$%,.")) >= 2)
-                    if not has_match:
-                        report["failures"].append({
-                            "time": mid_t,
-                            "scene_id": w["id"],
-                            "archetype": w["archetype"],
-                            "code": "irrelevant_or_placeholder_content",
-                            "sceneId": w["id"],
-                            "message": f"Scene #{w['id']} missing script-relevant keywords/numbers {expected_kws[:6]}",
-                        })
+                    if is_final_cp:
+                        # 8. Topic-Relevance & Placeholder Check
+                        scene_text_low = (audit.get("sceneText") or "").lower()
+                        banned = (
+                            "completely rigged", "soccer-agent", "efficiency delta",
+                            "core thesis 2026", "48 hours", "12 seconds", "1,420,000",
+                            "compile bespoke vector geometry",
+                        )
+                        for bad in banned:
+                            if bad in scene_text_low:
+                                report["failures"].append({
+                                    "time": check_t,
+                                    "scene_id": w["id"],
+                                    "archetype": w["archetype"],
+                                    "code": "irrelevant_or_placeholder_content",
+                                    "sceneId": w["id"],
+                                    "message": f"Scene #{w['id']} rendered banned placeholder text '{bad}'",
+                                })
+                        expected_kws = w.get("expected_keywords") or []
+                        if expected_kws:
+                            has_match = any(kw.lower().strip("$%,.¢") in scene_text_low for kw in expected_kws if len(kw.strip("$%,.¢")) >= 2)
+                            if not has_match:
+                                report["failures"].append({
+                                    "time": check_t,
+                                    "scene_id": w["id"],
+                                    "archetype": w["archetype"],
+                                    "code": "irrelevant_or_placeholder_content",
+                                    "sceneId": w["id"],
+                                    "message": f"Scene #{w['id']} missing script-relevant keywords/numbers {expected_kws[:6]}",
+                                })
 
             browser.close()
     finally:
@@ -745,6 +767,10 @@ def self_healing_qa_loop(
             return False, qa_report
 
         scenes = sb_data.get("scenes", [])
+        prior_summary = [
+            {"scene_id": s.get("scene_id", ""), "headline": s.get("headline", ""), "layout_mode": s.get("visual_grammar", "")}
+            for s in scenes
+        ]
         for idx, sc in enumerate(scenes):
             sid = sc.get("scene_id")
             if sid in failures_by_sid:
@@ -755,6 +781,7 @@ def self_healing_qa_loop(
                     theme=theme,
                     full_script=full_script or sb_data.get("title", ""),
                     qa_feedback=feedback_txt,
+                    prior_scenes=prior_summary,
                 )
 
         sb_data["scenes"] = scenes

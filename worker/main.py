@@ -58,10 +58,10 @@ def process_render_job(job_id: str) -> None:
         # 2. Voiceover + Clean Audio
         clean_audio = synthesize_and_clean_audio(script.spoken_narration, work_dir)
 
-        # 3. Word-Level Whisper Alignment
-        update_job_status(sb, job_id, status="syncing", progress_percent=42, step_log="Running faster-whisper word-level timestamp alignment...")
+        # 3. Word-Level Whisper Alignment + Ground-Truth Script Alignment
+        update_job_status(sb, job_id, status="syncing", progress_percent=42, step_log="Running faster-whisper + ground-truth script alignment...")
         ts_path = work_dir / "timestamps.json"
-        timestamps_data = extract_word_timestamps(clean_audio, ts_path)
+        timestamps_data = extract_word_timestamps(clean_audio, ts_path, canonical_script=script.spoken_narration)
 
         # 4. AI Visual Direction
         update_job_status(sb, job_id, status="directing", progress_percent=54, step_log="Directing storyboard archetypes locked to word timestamps...")

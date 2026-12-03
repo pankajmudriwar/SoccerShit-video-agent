@@ -1,8 +1,8 @@
 """
-Deterministic & Bespoke HyperFrames Component Compiler (`engine/compile_hyperframes.py`).
-Compiles validated `storyboard.json` + word-level `timestamps.json` into a complete,
-self-contained 1080x1920 30fps `index.html` using the Art Direction Engine (`engine/themes.py`),
-Locked Outer Stage (`engine/stage_shell.html`), and GPU Motion Library (`engine/motion_lib.js`).
+Deterministic & Bespoke 3-Mode HyperFrames Compiler (`engine/compile_hyperframes.py`).
+Compiles validated `storyboard.json` + ground-truth-aligned `timestamps.json` into a
+self-contained 1080x1920 30fps `index.html` using `engine/themes.py` (3 act-break contrast modes),
+`engine/stage_shell.html`, and `engine/motion_lib.js`.
 """
 
 from __future__ import annotations
@@ -28,46 +28,24 @@ def _norm_token(text: str) -> str:
 
 
 def clean_whisper_words(ts_data: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Extract and clean word-level timestamps from faster-whisper JSON."""
+    """Extract cleaned word-level timestamps from timestamps.json."""
     raw: List[Dict[str, Any]] = []
-    if ts_data.get("segments"):
+    if ts_data.get("words"):
+        for w in ts_data["words"]:
+            raw.append({
+                "word": str(w["word"]).strip(),
+                "start": round(float(w["start"]), 2),
+                "end": round(float(w["end"]), 2),
+            })
+    elif ts_data.get("segments"):
         for seg in ts_data["segments"]:
             for w in seg.get("words", []):
-                raw.append({"word": w["word"].strip(), "start": round(float(w["start"]), 2), "end": round(float(w["end"]), 2)})
-    elif ts_data.get("words"):
-        for w in ts_data["words"]:
-            raw.append({"word": w["word"].strip(), "start": round(float(w["start"]), 2), "end": round(float(w["end"]), 2)})
-
-    cleaned: List[Dict[str, Any]] = []
-    i = 0
-    while i < len(raw):
-        curr_l = raw[i]["word"].lower()
-        if i + 2 < len(raw) and curr_l == "and" and raw[i + 1]["word"].lower() == "the" and raw[i + 2]["word"].lower().startswith("tropic"):
-            cleaned.append({"word": "Anthropic", "start": raw[i]["start"], "end": raw[i + 2]["end"]})
-            i += 3
-            continue
-        if i + 1 < len(raw) and raw[i]["word"] == "OpenAI" and raw[i + 1]["word"].startswith("AI"):
-            cleaned.append({"word": "OpenAI,", "start": raw[i]["start"], "end": raw[i + 1]["end"]})
-            i += 2
-            continue
-        if i + 1 < len(raw) and raw[i]["word"] == "$1" and raw[i + 1]["word"] == ".5":
-            cleaned.append({"word": "$1.5", "start": raw[i]["start"], "end": raw[i + 1]["end"]})
-            i += 2
-            continue
-        if i + 1 < len(raw) and raw[i]["word"] == "$23" and raw[i + 1]["word"] == ",000":
-            cleaned.append({"word": "$23,000", "start": raw[i]["start"], "end": raw[i + 1]["end"]})
-            i += 2
-            continue
-        if i + 1 < len(raw) and raw[i]["word"] == "24" and raw[i + 1]["word"] == "-7":
-            cleaned.append({"word": "24/7", "start": raw[i]["start"], "end": raw[i + 1]["end"]})
-            i += 2
-            continue
-        w = raw[i].copy()
-        if w["word"].lower() == "fat.":
-            w["word"] = "fad."
-        cleaned.append(w)
-        i += 1
-    return cleaned
+                raw.append({
+                    "word": str(w["word"]).strip(),
+                    "start": round(float(w["start"]), 2),
+                    "end": round(float(w["end"]), 2),
+                })
+    return [w for w in raw if w["word"]]
 
 
 def probe_audio_duration(audio_path: Optional[Path], ts_data: Dict[str, Any], words: List[Dict[str, Any]]) -> float:
@@ -82,9 +60,9 @@ def probe_audio_duration(audio_path: Optional[Path], ts_data: Dict[str, Any], wo
         except Exception:
             pass
     if ts_data.get("duration"):
-        return round(float(ts_data["duration"]) + 0.65, 2)
+        return round(float(ts_data["duration"]) + 0.50, 2)
     if words:
-        return round(words[-1]["end"] + 0.70, 2)
+        return round(words[-1]["end"] + 0.50, 2)
     return 60.0
 
 
@@ -94,7 +72,6 @@ def find_phrase_match(
     min_t: float = 0.0,
     max_t: float = 9999.0,
 ) -> Optional[Tuple[float, float, int]]:
-    """Find best (start, end, word_idx) matching phrase inside [min_t, max_t]."""
     if not phrase or not words:
         return None
     tokens = [_norm_token(tok) for tok in phrase.split() if _norm_token(tok)]
@@ -171,16 +148,18 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
     windows: List[Dict[str, Any]] = []
     for i, sc in enumerate(scenes_data):
         st, en = starts[i], ends[i]
-        mid = round((st + en) / 2.0, 2)
-        inspect = [mid]
-        arch = sc.get("visual_grammar") or sc.get("archetype", "custom")
-        late = round(max(mid + 0.4, en - 0.55), 2)
-        if abs(late - mid) >= 0.45 and late < en - 0.20:
-            inspect.append(late)
+        mid = round(st + 0.45 * (en - st), 2)
+        entry_check = round(min(en - 0.35, st + 0.50), 2)
+        late_check = round(max(entry_check + 0.40, en - 0.55), 2)
+        inspect = [entry_check]
+        if late_check > entry_check + 0.35:
+            inspect.append(late_check)
+
         windows.append({
             "id": sc.get("scene_id") or f"scene{i + 1}",
             "index": i + 1,
-            "archetype": arch,
+            "archetype": sc.get("visual_grammar") or sc.get("archetype", "custom"),
+            "surface_mode": sc.get("surface_mode", "primary"),
             "headline": sc.get("headline", ""),
             "spoken_text": sc.get("spoken_text", ""),
             "expected_keywords": sc.get("expected_keywords", []),
@@ -192,17 +171,29 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
     return windows
 
 
-def build_captions(words: List[Dict[str, Any]], total_duration: float) -> Tuple[str, str]:
-    """Generate strict non-overlapping bottom caption HTML chunks + word highlight JS."""
+def _active_mode_for_time(t: float, windows: List[Dict[str, Any]], theme: VisualTheme):
+    for w in windows:
+        if w["start"] <= t <= w["end"]:
+            return theme.get_mode(w.get("surface_mode", "primary"))
+    return theme.get_mode("primary")
+
+
+def build_captions(
+    words: List[Dict[str, Any]],
+    total_duration: float,
+    windows: List[Dict[str, Any]],
+    theme: VisualTheme,
+) -> Tuple[str, str]:
+    """Generate high-contrast mobile-first bottom captions with spring word pops & act-matched pills."""
     chunks: List[List[Dict[str, Any]]] = []
     curr: List[Dict[str, Any]] = []
     for w in words:
         curr.append(w)
-        if len(curr) >= 4 or w["word"].endswith((".", "?", "!", "—", ":")):
+        if len(curr) >= 3 or w["word"].endswith((".", "?", "!", "—", ":")):
             chunks.append(curr)
             curr = []
     if curr:
-        if len(curr) == 1 and chunks and len(chunks[-1]) < 5:
+        if len(curr) == 1 and chunks and len(chunks[-1]) < 4:
             chunks[-1].extend(curr)
         else:
             chunks.append(curr)
@@ -214,30 +205,41 @@ def build_captions(words: List[Dict[str, Any]], total_duration: float) -> Tuple[
         raw_e = c[-1]["end"]
         if k < len(chunks) - 1:
             next_s = chunks[k + 1][0]["start"]
-            e = min(raw_e, next_s - 0.04)
+            e = min(raw_e, next_s - 0.03)
             if e <= s:
-                e = s + 0.18
+                e = s + 0.16
         else:
             e = total_duration
+
+        mc = _active_mode_for_time((s + e) / 2.0, windows, theme)
 
         spans = " ".join(
             f'<span id="w_{k}_{wi}" class="cap-word">{html.escape(w["word"])}</span>'
             for wi, w in enumerate(c)
         )
+        pill_style = (
+            f'style="background: {mc.caption_bg}; border-color: {mc.caption_border}; color: {mc.caption_text};"'
+        )
         html_parts.append(
             f'<div id="chunk_{k}" class="caption-chunk" style="display: none;" data-layout-allow-safe-zone="true">'
-            f'<div class="caption-pill">{spans}</div></div>'
+            f'<div class="caption-pill" {pill_style}>{spans}</div></div>'
         )
         js_parts.append(f'  tl.set("#chunk_{k}", {{ display: "flex" }}, {max(0, s - 0.01):.2f});')
-        js_parts.append(f'  tl.fromTo("#chunk_{k}", {{ autoAlpha: 0, y: 12 }}, {{ autoAlpha: 1, y: 0, duration: 0.10, ease: "power2.out" }}, {s:.2f});')
+        js_parts.append(f'  tl.fromTo("#chunk_{k}", {{ autoAlpha: 0, y: 12, scale: 0.96 }}, {{ autoAlpha: 1, y: 0, scale: 1.0, duration: 0.09, ease: "power2.out" }}, {s:.2f});')
+
         for wi, w in enumerate(c):
             ws = max(s, round(w["start"], 2))
-            js_parts.append(f'  tl.to("#w_{k}_{wi}", {{ color: "var(--caption-highlight, var(--accent-primary))", fontWeight: "900", duration: 0.04 }}, {ws:.2f});')
+            # Spring scale pop + highlight color
+            js_parts.append(
+                f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_highlight}", opacity: 1, scale: 1.08, fontWeight: "900", duration: 0.06, ease: "back.out(2)" }}, {ws:.2f});'
+            )
             if wi < len(c) - 1:
-                nws = max(s, round(c[wi + 1]["start"], 2))
-                js_parts.append(f'  tl.to("#w_{k}_{wi}", {{ color: "var(--ink-secondary)", fontWeight: "600", duration: 0.04 }}, {nws:.2f});')
+                nws = max(ws + 0.06, round(c[wi + 1]["start"], 2))
+                js_parts.append(
+                    f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_text}", opacity: 0.80, scale: 1.0, fontWeight: "800", duration: 0.06 }}, {nws:.2f});'
+                )
         if k < len(chunks) - 1:
-            js_parts.append(f'  tl.to("#chunk_{k}", {{ autoAlpha: 0, y: -8, duration: 0.06, ease: "power2.in" }}, {e - 0.06:.2f});')
+            js_parts.append(f'  tl.to("#chunk_{k}", {{ autoAlpha: 0, y: -6, duration: 0.05, ease: "power2.in" }}, {max(s + 0.05, e - 0.05):.2f});')
             js_parts.append(f'  tl.set("#chunk_{k}", {{ display: "none" }}, {e:.2f});')
 
     return "\n".join(html_parts), "\n".join(js_parts)
@@ -252,34 +254,27 @@ def compile_composition(
     audio_probe_path: Optional[Path] = None,
     theme_override: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Compile storyboard + timestamps into stage_shell.html with active theme."""
+    """Compile 3-mode bespoke storyboard + timestamps into stage_shell.html."""
     sb_raw = json.loads(storyboard_path.read_text(encoding="utf-8"))
     ts_data = json.loads(timestamps_path.read_text(encoding="utf-8"))
     words = clean_whisper_words(ts_data)
     total_duration = probe_audio_duration(audio_probe_path, ts_data, words)
 
-    # 1. Resolve Theme
     theme_id = theme_override or sb_raw.get("theme_id")
     if not theme_id:
-        title = sb_raw.get("title", "")
-        theme_id = detect_theme_for_topic(title, json.dumps(sb_raw))
+        theme_id = detect_theme_for_topic(sb_raw.get("title", ""), json.dumps(sb_raw))
     theme = get_theme(theme_id)
 
-    # 2. Resolve Watermark & Title
     watermark = watermark_override or sb_raw.get("watermark", "SoccerShit")
     title = sb_raw.get("title", "Viral ReelShort Master")
 
-    # 3. Resolve Scenes and Windows
     scenes_data = sb_raw.get("scenes", [])
     if not scenes_data:
         raise ValueError("Storyboard contains no scenes")
 
     windows = resolve_scene_windows_raw(scenes_data, words, total_duration)
+    captions_html, captions_js = build_captions(words, total_duration, windows, theme)
 
-    # 4. Build Captions
-    captions_html, captions_js = build_captions(words, total_duration)
-
-    # 5. Compile Scene HTML and JS
     scenes_html: List[str] = []
     scenes_js: List[str] = []
 
@@ -288,6 +283,8 @@ def compile_composition(
         st = windows[i]["start"]
         mid = windows[i]["mid"]
         en = windows[i]["end"]
+        surface_mode = windows[i].get("surface_mode", "primary")
+        mc = theme.get_mode(surface_mode)
         is_first = (i == 0)
         is_last = (i == len(scenes_data) - 1)
 
@@ -295,11 +292,16 @@ def compile_composition(
             raise ValueError(f"Scene {sid} is missing required bespoke `html_content` or `gsap_script`.")
 
         sc_html = f"""
-      <div id="{sid}" class="scene" data-layout-allow-safe-zone="true">
+      <div id="{sid}" class="scene" data-surface-mode="{html.escape(surface_mode)}" data-layout-allow-safe-zone="true">
 {sc['html_content']}
       </div>"""
+
+        # Invert watermark + progress bar cleanly at scene start when surface_mode switches
         sc_js = f"""
-  // === {sid.upper()} ({sc.get('visual_grammar', 'bespoke')}) : {st:.2f}s -> {en:.2f}s ===
+  // === {sid.upper()} ({sc.get('visual_grammar', 'bespoke')} | {surface_mode}) : {st:.2f}s -> {en:.2f}s ===
+  tl.to("#watermark", {{ color: "{mc.watermark_color}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
+  tl.to(".top-progress-bar", {{ backgroundColor: "{mc.progress_bar_bg}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
+  tl.to("#progress-fill", {{ backgroundColor: "{mc.progress_bar_fill}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
   {{
     const st = {st:.2f};
     const mid = {mid:.2f};
@@ -310,39 +312,33 @@ def compile_composition(
         scenes_html.append(sc_html)
         scenes_js.append(sc_js)
 
-        # Initial show for first scene
         if is_first:
-            scenes_js.append(f'  tl.set("#{sid}", {{ display: "flex", autoAlpha: 1 }}, 0.0);')
+            scenes_js.append(f'  tl.set("#{sid}", {{ display: "flex", autoAlpha: 1, zIndex: 20 }}, 0.0);')
 
-        # Add Scene Transition to next scene
         if not is_last:
             next_sid = windows[i + 1]["id"]
             trans_type = sc.get("transition_type", "whip_slide")
             scenes_js.append(f'  HFMotion.addSceneTransition(tl, "#{sid}", "#{next_sid}", {en:.2f}, "{trans_type}");')
 
-    # 6. Load Master Stage Shell & Motion Lib
-    shell_template_path = ROOT_DIR / "engine" / "stage_shell.html"
-    motion_lib_path = ROOT_DIR / "engine" / "motion_lib.js"
+    shell_template = (ROOT_DIR / "engine" / "stage_shell.html").read_text(encoding="utf-8")
+    motion_lib_js = (ROOT_DIR / "engine" / "motion_lib.js").read_text(encoding="utf-8")
 
-    shell_template = shell_template_path.read_text(encoding="utf-8")
-    motion_lib_js = motion_lib_path.read_text(encoding="utf-8")
+    first_mode = windows[0].get("surface_mode", "primary") if windows else "primary"
+    theme_vars = theme.generate_css_variables(first_mode)
+    mode_scoped_css = theme.generate_mode_scoped_css()
+    first_c = theme.get_mode(first_mode)
 
-    google_fonts_link = ""
-    theme_vars = theme.generate_css_variables()
-    theme_bg_css = theme.background_css
-    theme_card_css = theme.card_style_css
-
-    # 7. Render complete HTML
     full_html = (
         shell_template
         .replace("{{ THEME_ID }}", html.escape(theme.id))
         .replace("{{ DISPLAY_FONT }}", html.escape(theme.typography.display_font))
         .replace("{{ BODY_FONT }}", html.escape(theme.typography.body_font))
         .replace("{{ TITLE }}", html.escape(title))
-        .replace("{{ GOOGLE_FONTS_LINK }}", google_fonts_link)
+        .replace("{{ GOOGLE_FONTS_LINK }}", "")
         .replace("{{ THEME_CSS_VARIABLES }}", theme_vars)
-        .replace("{{ THEME_BACKGROUND_CSS }}", theme_bg_css)
-        .replace("{{ THEME_CARD_STYLE_CSS }}", theme_card_css)
+        .replace("{{ MODE_SCOPED_CSS }}", mode_scoped_css)
+        .replace("{{ THEME_BACKGROUND_CSS }}", first_c.background_css or theme.background_css)
+        .replace("{{ THEME_CARD_STYLE_CSS }}", first_c.card_style_css or theme.card_style_css)
         .replace("{{ WATERMARK }}", html.escape(watermark))
         .replace("{{ TOTAL_DURATION }}", f"{total_duration:.2f}")
         .replace("{{ AUDIO_SRC }}", html.escape(audio_src))
@@ -369,24 +365,23 @@ def compile_composition(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Compile storyboard.json + timestamps.json into self-contained HyperFrames HTML.")
-    parser.add_argument("--storyboard", required=True, help="Path to storyboard.json")
-    parser.add_argument("--timestamps", required=True, help="Path to timestamps.json")
-    parser.add_argument("--audio", default="assets/voiceover_en_clean.mp3", help="Relative audio src path in compiled HTML")
-    parser.add_argument("--audio-file", default=None, help="Optional filesystem audio file for ffprobe duration detection")
-    parser.add_argument("--watermark", default=None, help="Corner watermark override")
-    parser.add_argument("--theme", default=None, help="Theme override (editorial_matte, obsidian_kinetic, etc.)")
-    parser.add_argument("--out", default="hyperframes_project/index.html", help="Output HTML file path")
+    parser = argparse.ArgumentParser(description="Compile 3-mode storyboard + timestamps into HyperFrames HTML.")
+    parser.add_argument("--storyboard", required=True)
+    parser.add_argument("--timestamps", required=True)
+    parser.add_argument("--audio", default="assets/voiceover_en_clean.mp3")
+    parser.add_argument("--audio-file", default=None)
+    parser.add_argument("--watermark", default=None)
+    parser.add_argument("--theme", default=None)
+    parser.add_argument("--out", default="hyperframes_project/index.html")
     args = parser.parse_args()
 
-    audio_probe = Path(args.audio_file) if args.audio_file else None
     result = compile_composition(
         storyboard_path=Path(args.storyboard),
         timestamps_path=Path(args.timestamps),
         audio_src=args.audio,
         out_html_path=Path(args.out),
         watermark_override=args.watermark,
-        audio_probe_path=audio_probe,
+        audio_probe_path=Path(args.audio_file) if args.audio_file else None,
         theme_override=args.theme,
     )
     print(json.dumps(result, indent=2))

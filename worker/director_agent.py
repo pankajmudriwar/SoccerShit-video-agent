@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Type, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
+from audio_sync import align_timestamps_to_script
 from config import ROOT_DIR, SKILL_DIR, get_fast_model, get_primary_model, get_supabase_admin
 from engine.themes import THEMES, detect_theme_for_topic, get_theme
 from scene_artist import BespokeStoryboard, generate_bespoke_scenes
@@ -179,7 +180,7 @@ def call_gemini_structured(
                 errors_summary.append(msg)
                 print(f"[Gemini] {msg}")
                 err_low = str(exc).lower()
-                if any(tok in err_low for tok in ("404", "503", "unavailable", "429", "quota", "timed out", "timeout")):
+                if any(tok in err_low for tok in ("404", "not_found", "429", "resource_exhausted", "quota")):
                     break
             if attempt < max_retries:
                 time.sleep(1.5 * (2 ** attempt))
@@ -278,8 +279,12 @@ def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
     return clean_mp3
 
 
-def extract_word_timestamps(audio_path: Path, out_json: Path) -> Dict[str, Any]:
-    """Run faster-whisper base CPU model with word_timestamps=True."""
+def extract_word_timestamps(
+    audio_path: Path,
+    out_json: Path,
+    canonical_script: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run faster-whisper base CPU model and align timings onto canonical_script if provided."""
     from faster_whisper import WhisperModel
 
     model_size = os.getenv("WHISPER_MODEL", "base")
@@ -307,7 +312,7 @@ def extract_word_timestamps(audio_path: Path, out_json: Path) -> Dict[str, Any]:
             "words": words_list,
         })
 
-    payload = {
+    payload: Dict[str, Any] = {
         "audio_file": str(audio_path),
         "language": "en",
         "duration": round(float(info.duration), 2) if getattr(info, "duration", None) else (all_words[-1]["end"] if all_words else 60.0),
@@ -315,6 +320,8 @@ def extract_word_timestamps(audio_path: Path, out_json: Path) -> Dict[str, Any]:
         "segments": segments_out,
         "words": all_words,
     }
+    if canonical_script:
+        payload = align_timestamps_to_script(payload, canonical_script)
     out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return payload
 

@@ -21,6 +21,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict
 
+from audio_mix import mix_studio_audio
 from config import ROOT_DIR, update_job_status
 from compile_hyperframes import compile_composition
 
@@ -236,6 +237,20 @@ def compile_qa_and_render(
     sb_dict = storyboard.model_dump() if hasattr(storyboard, "model_dump") else storyboard
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
 
+    # 0. Mix Voiceover + Procedural Micro-SFX + Ambient Bed (-14 LUFS)
+    theme_id = getattr(storyboard, "theme_id", sb_dict.get("theme_id", "editorial_matte"))
+    scenes_list = sb_dict.get("scenes", [])
+    cut_times = [float(s.get("end_sec", 0.0)) for s in scenes_list[:-1] if s.get("end_sec")]
+    pop_times = [float(s.get("pop_sec") or s.get("mid_sec") or 0.0) for s in scenes_list if s.get("pop_sec") or s.get("mid_sec")]
+    master_audio_path = mix_studio_audio(
+        voiceover_mp3=audio_path,
+        cut_times=cut_times,
+        pop_times=pop_times,
+        work_dir=work_dir,
+        theme_id=theme_id,
+    )
+    shutil.copy2(master_audio_path, hf_dir / "assets" / "voiceover_en_clean.mp3")
+
     # 1. Deterministic compilation
     compile_composition(
         storyboard_path=sb_path,
@@ -243,7 +258,7 @@ def compile_qa_and_render(
         audio_src="assets/voiceover_en_clean.mp3",
         out_html_path=html_path,
         watermark_override=watermark,
-        audio_probe_path=audio_path,
+        audio_probe_path=master_audio_path,
     )
 
     # 2. Automated Visual QA with Self-Healing Loop (DOM check + Vision Critique)
@@ -257,7 +272,7 @@ def compile_qa_and_render(
         html_path=html_path,
         storyboard_path=sb_path,
         timestamps_path=timestamps_path,
-        audio_path=audio_path,
+        audio_path=master_audio_path,
         watermark=watermark,
         max_retries=2,
         genai_client=genai_client,
@@ -266,7 +281,6 @@ def compile_qa_and_render(
         print(f"[RenderPipeline] Visual QA warnings: {len(qa_report.get('failures', []))}. Proceeding to delivery render.")
 
     # Persist final verified storyboard and anti-repetition metadata to Supabase
-    theme_id = getattr(storyboard, "theme_id", sb_dict.get("theme_id", "editorial_matte"))
     scenes = getattr(storyboard, "scenes", sb_dict.get("scenes", []))
     scene_sigs = [
         getattr(s, "visual_grammar", s.get("visual_grammar", "custom") if isinstance(s, dict) else "custom")
@@ -308,7 +322,7 @@ def compile_qa_and_render(
             f"[RenderPipeline] HyperFrames CLI exited {res.returncode} ({res.stderr[-250:]}); "
             "using Playwright frame-capture renderer fallback..."
         )
-        _render_frames_with_playwright(html_path=html_path, audio_path=audio_path, out_mp4=out_mp4, fps=30)
+        _render_frames_with_playwright(html_path=html_path, audio_path=master_audio_path, out_mp4=out_mp4, fps=30)
 
     if not out_mp4.exists():
         raise RuntimeError(f"Rendered MP4 was not produced at {out_mp4}")

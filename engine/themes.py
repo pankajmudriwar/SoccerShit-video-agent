@@ -1,7 +1,9 @@
 """
 Art Direction Engine (`engine/themes.py`).
-Defines 6 studio-grade visual worlds for 9:16 vertical short-form reels.
-Provides CSS tokens, typography pairings, grid/mesh patterns, and theme selection logic.
+Defines 6 studio-grade visual worlds, each with 3 high-contrast act-break surface modes:
+  - `primary`: Base theme canvas
+  - `dramatic_dark`: High-contrast dark canvas for dramatic shifts & spotlights
+  - `bold_accent`: Rich saturated accent canvas for peak turning-point & climax beats
 """
 
 from __future__ import annotations
@@ -32,6 +34,10 @@ class ThemeColors:
     watermark_color: str
     progress_bar_bg: str
     progress_bar_fill: str
+    is_dark: bool = False
+    background_css: str = ""
+    card_style_css: str = ""
+    glow_shadow: str = "0 20px 50px rgba(0, 0, 0, 0.18)"
 
 
 @dataclass
@@ -53,34 +59,92 @@ class VisualTheme:
     background_css: str
     card_style_css: str
     glow_shadow: str
+    modes: Dict[str, ThemeColors]
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
-    def generate_css_variables(self) -> str:
+    def get_mode(self, mode_name: str) -> ThemeColors:
+        return self.modes.get(mode_name, self.colors)
+
+    def generate_css_variables(self, mode_name: str = "primary") -> str:
+        c = self.get_mode(mode_name)
         return f"""
-  /* Theme: {self.name} ({self.id}) */
+  /* Theme: {self.name} ({self.id}) | Mode: {mode_name} */
   --theme-id: "{self.id}";
-  --canvas-bg: {self.colors.canvas_bg};
-  --grid-line: {self.colors.grid_line};
-  --card-bg: {self.colors.card_bg};
-  --card-border: {self.colors.card_border};
-  --ink-primary: {self.colors.ink_primary};
-  --ink-secondary: {self.colors.ink_secondary};
-  --accent-primary: {self.colors.accent_primary};
-  --accent-secondary: {self.colors.accent_secondary};
-  --accent-highlight: {self.colors.accent_highlight};
-  --caption-bg: {self.colors.caption_bg};
-  --caption-border: {self.colors.caption_border};
-  --caption-text: {self.colors.caption_text};
-  --caption-highlight: {self.colors.caption_highlight};
-  --watermark-color: {self.colors.watermark_color};
-  --progress-bar-bg: {self.colors.progress_bar_bg};
-  --progress-bar-fill: {self.colors.progress_bar_fill};
+  --canvas-bg: {c.canvas_bg};
+  --grid-line: {c.grid_line};
+  --card-bg: {c.card_bg};
+  --card-border: {c.card_border};
+  --ink-primary: {c.ink_primary};
+  --ink-secondary: {c.ink_secondary};
+  --accent-primary: {c.accent_primary};
+  --accent-secondary: {c.accent_secondary};
+  --accent-highlight: {c.accent_highlight};
+  --caption-bg: {c.caption_bg};
+  --caption-border: {c.caption_border};
+  --caption-text: {c.caption_text};
+  --caption-highlight: {c.caption_highlight};
+  --watermark-color: {c.watermark_color};
+  --progress-bar-bg: {c.progress_bar_bg};
+  --progress-bar-fill: {c.progress_bar_fill};
   --font-display: {self.typography.display_font};
   --font-body: {self.typography.body_font};
   --font-mono: {self.typography.mono_font};
-  --theme-glow: {self.glow_shadow};
+  --theme-glow: {c.glow_shadow or self.glow_shadow};
+"""
+
+    def generate_mode_scoped_css(self) -> str:
+        """Emit CSS custom property overrides per surface_mode for full-frame contrast shifts."""
+        blocks: List[str] = []
+        for mode_name, c in self.modes.items():
+            blocks.append(f"""
+.scene[data-surface-mode="{mode_name}"] {{
+  --canvas-bg: {c.canvas_bg};
+  --grid-line: {c.grid_line};
+  --card-bg: {c.card_bg};
+  --card-border: {c.card_border};
+  --ink-primary: {c.ink_primary};
+  --ink-secondary: {c.ink_secondary};
+  --accent-primary: {c.accent_primary};
+  --accent-secondary: {c.accent_secondary};
+  --accent-highlight: {c.accent_highlight};
+  --theme-glow: {c.glow_shadow or self.glow_shadow};
+}}
+.scene[data-surface-mode="{mode_name}"] .scene-backdrop {{
+{c.background_css or self.background_css}
+}}
+.scene[data-surface-mode="{mode_name}"] .studio-card {{
+{c.card_style_css or self.card_style_css}
+}}""")
+        return "\n".join(blocks)
+
+
+def _grid_bg(bg_hex: str, line_css: str, step: int = 80, radial: str = "") -> str:
+    rad_layer = f"{radial},\n    " if radial else ""
+    return f"""
+  position: absolute;
+  inset: -192px;
+  background-color: {bg_hex};
+  background-image:
+    {rad_layer}repeating-linear-gradient(to right, {line_css} 0, {line_css} 1px, transparent 1px, transparent {step}px),
+    repeating-linear-gradient(to bottom, {line_css} 0, {line_css} 1px, transparent 1px, transparent {step}px);
+  pointer-events: none;
+  z-index: 0;
+"""
+
+
+def _dots_bg(bg_hex: str, dot_color: str, glow: str = "") -> str:
+    glow_layer = f",\n    {glow}" if glow else ""
+    return f"""
+  position: absolute;
+  inset: -192px;
+  background-color: {bg_hex};
+  background-image:
+    radial-gradient({dot_color} 1px, transparent 1px){glow_layer};
+  background-size: 28px 28px{", 100% 100%" if glow else ""};
+  pointer-events: none;
+  z-index: 0;
 """
 
 
@@ -88,25 +152,26 @@ THEMES: Dict[str, VisualTheme] = {
     "editorial_matte": VisualTheme(
         id="editorial_matte",
         name="Editorial Matte",
-        description="Off-white architectural canvas with drifting hairline grid, ink-black cards, and signal red/emerald accents.",
-        best_for=["tech", "business", "startups", "finance", "explainers", "ai"],
+        description="Off-white architectural canvas with charcoal dramatic dark and cobalt bold accent acts.",
+        best_for=["tech", "business", "startups", "saas", "explainers"],
         colors=ThemeColors(
             canvas_bg="#EFEFEF",
             grid_line="#D8D8D8",
             card_bg="#FFFFFF",
-            card_border="rgba(0, 0, 0, 0.08)",
+            card_border="rgba(0, 0, 0, 0.10)",
             ink_primary="#111111",
-            ink_secondary="#6B7280",
-            accent_primary="#C2410C",    # Signal orange/red
-            accent_secondary="#047857",  # Emerald green
-            accent_highlight="#4338CA",  # Indigo
-            caption_bg="#FFFFFF",
-            caption_border="rgba(0, 0, 0, 0.12)",
-            caption_text="#111111",
-            caption_highlight="#000000",
-            watermark_color="rgba(20, 20, 20, 0.42)",
-            progress_bar_bg="rgba(0, 0, 0, 0.08)",
+            ink_secondary="#52525B",
+            accent_primary="#C2410C",
+            accent_secondary="#047857",
+            accent_highlight="#4338CA",
+            caption_bg="#111317",
+            caption_border="rgba(255, 255, 255, 0.16)",
+            caption_text="#F9FAFB",
+            caption_highlight="#FB923C",
+            watermark_color="rgba(17, 17, 17, 0.48)",
+            progress_bar_bg="rgba(0, 0, 0, 0.10)",
             progress_bar_fill="#111111",
+            is_dark=False,
         ),
         typography=ThemeTypography(
             display_font="'Inter', sans-serif",
@@ -114,49 +179,113 @@ THEMES: Dict[str, VisualTheme] = {
             mono_font="'JetBrains Mono', monospace",
             google_fonts_url="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap",
         ),
-        background_css="""
-  position: absolute;
-  inset: -192px;
-  background-image:
-    repeating-linear-gradient(to right, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 96px),
-    repeating-linear-gradient(to bottom, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 96px);
-  background-size: 96px 96px;
-  background-position: 0px 0px;
-  pointer-events: none;
-  z-index: 1;
-  opacity: 0.65;
-""",
+        background_css=_grid_bg("#EFEFEF", "rgba(0, 0, 0, 0.06)", 96),
         card_style_css="""
   background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 36px;
+  border: 1.5px solid var(--card-border);
+  border-radius: 32px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.10), 0 4px 14px rgba(0, 0, 0, 0.05);
 """,
         glow_shadow="0 22px 52px rgba(0, 0, 0, 0.18)",
+        modes={
+            "primary": ThemeColors(
+                canvas_bg="#EFEFEF",
+                grid_line="#D8D8D8",
+                card_bg="#FFFFFF",
+                card_border="rgba(0, 0, 0, 0.10)",
+                ink_primary="#111111",
+                ink_secondary="#52525B",
+                accent_primary="#C2410C",
+                accent_secondary="#047857",
+                accent_highlight="#4338CA",
+                caption_bg="#111317",
+                caption_border="rgba(255, 255, 255, 0.16)",
+                caption_text="#F9FAFB",
+                caption_highlight="#FB923C",
+                watermark_color="rgba(17, 17, 17, 0.48)",
+                progress_bar_bg="rgba(0, 0, 0, 0.10)",
+                progress_bar_fill="#111111",
+                is_dark=False,
+                background_css=_grid_bg("#EFEFEF", "rgba(0, 0, 0, 0.06)", 96),
+            ),
+            "dramatic_dark": ThemeColors(
+                canvas_bg="#101318",
+                grid_line="rgba(255, 255, 255, 0.06)",
+                card_bg="#1B2028",
+                card_border="rgba(255, 255, 255, 0.14)",
+                ink_primary="#F9FAFB",
+                ink_secondary="#9CA3AF",
+                accent_primary="#FB923C",
+                accent_secondary="#34D399",
+                accent_highlight="#818CF8",
+                caption_bg="#FFFFFF",
+                caption_border="rgba(0, 0, 0, 0.12)",
+                caption_text="#111317",
+                caption_highlight="#C2410C",
+                watermark_color="rgba(255, 255, 255, 0.55)",
+                progress_bar_bg="rgba(255, 255, 255, 0.14)",
+                progress_bar_fill="#FB923C",
+                is_dark=True,
+                background_css=_grid_bg("#101318", "rgba(255, 255, 255, 0.06)", 96, "radial-gradient(circle at 50% 30%, rgba(251, 146, 60, 0.14), transparent 60%)"),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 1.5px solid var(--card-border);
+  border-radius: 32px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+""",
+            ),
+            "bold_accent": ThemeColors(
+                canvas_bg="#1E2952",
+                grid_line="rgba(255, 255, 255, 0.08)",
+                card_bg="#162044",
+                card_border="rgba(255, 255, 255, 0.22)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#CBD5E1",
+                accent_primary="#FBBF24",
+                accent_secondary="#34D399",
+                accent_highlight="#F87171",
+                caption_bg="#FFFFFF",
+                caption_border="rgba(17, 17, 17, 0.15)",
+                caption_text="#111317",
+                caption_highlight="#1D4ED8",
+                watermark_color="rgba(255, 255, 255, 0.60)",
+                progress_bar_bg="rgba(255, 255, 255, 0.16)",
+                progress_bar_fill="#FBBF24",
+                is_dark=True,
+                background_css=_grid_bg("#1E2952", "rgba(255, 255, 255, 0.08)", 80, "radial-gradient(circle at 50% 25%, rgba(251, 191, 36, 0.16), transparent 62%)"),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 2px solid var(--card-border);
+  border-radius: 32px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+""",
+            ),
+        },
     ),
 
     "obsidian_kinetic": VisualTheme(
         id="obsidian_kinetic",
         name="Obsidian Kinetic",
-        description="Deep charcoal void with subtle radial glow mesh, glassmorphic cards, and electric cyan/amber accents.",
+        description="Deep midnight charcoal with electric cyan glow, arctic light contrast, and deep crimson climax.",
         best_for=["ai", "futuristic", "deep_tech", "cybersecurity", "algorithms", "crypto"],
         colors=ThemeColors(
             canvas_bg="#0B0D12",
             grid_line="rgba(255, 255, 255, 0.07)",
-            card_bg="rgba(18, 22, 31, 0.78)",
-            card_border="rgba(255, 255, 255, 0.14)",
+            card_bg="rgba(18, 22, 31, 0.88)",
+            card_border="rgba(255, 255, 255, 0.16)",
             ink_primary="#F9FAFB",
             ink_secondary="#9CA3AF",
-            accent_primary="#06B6D4",    # Electric Cyan
-            accent_secondary="#F59E0B",  # Amber gold
-            accent_highlight="#10B981",  # Neon Emerald
-            caption_bg="rgba(15, 23, 42, 0.92)",
-            caption_border="rgba(6, 182, 212, 0.35)",
-            caption_text="#F9FAFB",
-            caption_highlight="#38BDF8",
-            watermark_color="rgba(255, 255, 255, 0.38)",
-            progress_bar_bg="rgba(255, 255, 255, 0.10)",
+            accent_primary="#06B6D4",
+            accent_secondary="#F59E0B",
+            accent_highlight="#10B981",
+            caption_bg="#FFFFFF",
+            caption_border="rgba(6, 182, 212, 0.45)",
+            caption_text="#0B0D12",
+            caption_highlight="#0284C7",
+            watermark_color="rgba(255, 255, 255, 0.48)",
+            progress_bar_bg="rgba(255, 255, 255, 0.12)",
             progress_bar_fill="#06B6D4",
+            is_dark=True,
         ),
         typography=ThemeTypography(
             display_font="'Inter', sans-serif",
@@ -164,33 +293,82 @@ THEMES: Dict[str, VisualTheme] = {
             mono_font="'JetBrains Mono', monospace",
             google_fonts_url="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap",
         ),
-        background_css="""
-  position: absolute;
-  inset: -192px;
-  background-color: #0B0D12;
-  background-image:
-    radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.14), transparent 60%),
-    radial-gradient(circle at 80% 75%, rgba(245, 158, 11, 0.09), transparent 50%),
-    repeating-linear-gradient(to right, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 80px),
-    repeating-linear-gradient(to bottom, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 80px);
-  background-size: 100% 100%, 100% 100%, 80px 80px, 80px 80px;
-  pointer-events: none;
-  z-index: 1;
-""",
+        background_css=_grid_bg("#0B0D12", "rgba(255, 255, 255, 0.07)", 80, "radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.16), transparent 60%)"),
         card_style_css="""
   background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  backdrop-filter: blur(24px);
-  border-radius: 36px;
+  border: 1.5px solid var(--card-border);
+  border-radius: 32px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 32px rgba(6, 182, 212, 0.12);
 """,
         glow_shadow="0 20px 48px rgba(6, 182, 212, 0.32)",
+        modes={
+            "primary": ThemeColors(
+                canvas_bg="#0B0D12",
+                grid_line="rgba(255, 255, 255, 0.07)",
+                card_bg="rgba(18, 22, 31, 0.88)",
+                card_border="rgba(255, 255, 255, 0.16)",
+                ink_primary="#F9FAFB",
+                ink_secondary="#9CA3AF",
+                accent_primary="#06B6D4",
+                accent_secondary="#F59E0B",
+                accent_highlight="#10B981",
+                caption_bg="#FFFFFF",
+                caption_border="rgba(6, 182, 212, 0.45)",
+                caption_text="#0B0D12",
+                caption_highlight="#0284C7",
+                watermark_color="rgba(255, 255, 255, 0.48)",
+                progress_bar_bg="rgba(255, 255, 255, 0.12)",
+                progress_bar_fill="#06B6D4",
+                is_dark=True,
+                background_css=_grid_bg("#0B0D12", "rgba(255, 255, 255, 0.07)", 80, "radial-gradient(circle at 50% 25%, rgba(6, 182, 212, 0.16), transparent 60%)"),
+            ),
+            "dramatic_dark": ThemeColors(
+                canvas_bg="#05070B",
+                grid_line="rgba(6, 182, 212, 0.10)",
+                card_bg="#0E1420",
+                card_border="rgba(6, 182, 212, 0.32)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#94A3B8",
+                accent_primary="#22D3EE",
+                accent_secondary="#FBBF24",
+                accent_highlight="#34D399",
+                caption_bg="#F8FAFC",
+                caption_border="#22D3EE",
+                caption_text="#05070B",
+                caption_highlight="#0284C7",
+                watermark_color="rgba(34, 211, 238, 0.55)",
+                progress_bar_bg="rgba(255, 255, 255, 0.10)",
+                progress_bar_fill="#22D3EE",
+                is_dark=True,
+                background_css=_grid_bg("#05070B", "rgba(6, 182, 212, 0.10)", 80, "radial-gradient(circle at 50% 35%, rgba(34, 211, 238, 0.22), transparent 60%)"),
+            ),
+            "bold_accent": ThemeColors(
+                canvas_bg="#0B3B59",
+                grid_line="rgba(255, 255, 255, 0.09)",
+                card_bg="#072B42",
+                card_border="rgba(56, 189, 248, 0.40)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#BAE6FD",
+                accent_primary="#FACC15",
+                accent_secondary="#34D399",
+                accent_highlight="#38BDF8",
+                caption_bg="#FFFFFF",
+                caption_border="#FACC15",
+                caption_text="#0B0D12",
+                caption_highlight="#0369A1",
+                watermark_color="rgba(255, 255, 255, 0.62)",
+                progress_bar_bg="rgba(255, 255, 255, 0.18)",
+                progress_bar_fill="#FACC15",
+                is_dark=True,
+                background_css=_grid_bg("#0B3B59", "rgba(255, 255, 255, 0.09)", 72, "radial-gradient(circle at 50% 25%, rgba(250, 204, 21, 0.18), transparent 60%)"),
+            ),
+        },
     ),
 
     "swiss_brutalist": VisualTheme(
         id="swiss_brutalist",
         name="Swiss Brutalist",
-        description="Warm cream canvas, ultra-heavy 3px black borders, hard offset shadows, and vivid cobalt/vermilion blocks.",
+        description="Warm cream with 3px black borders, inverted ink-black brutalist act, and vermilion climax.",
         best_for=["contrarian", "opinion", "hot_takes", "rankings", "debates", "provocative"],
         colors=ThemeColors(
             canvas_bg="#F7F4EB",
@@ -199,16 +377,17 @@ THEMES: Dict[str, VisualTheme] = {
             card_border="#111111",
             ink_primary="#111111",
             ink_secondary="#374151",
-            accent_primary="#1D4ED8",    # Bold Cobalt
-            accent_secondary="#EA580C",  # Vermilion
-            accent_highlight="#FACC15",  # Canary Yellow
-            caption_bg="#FFFFFF",
+            accent_primary="#1D4ED8",
+            accent_secondary="#EA580C",
+            accent_highlight="#FACC15",
+            caption_bg="#111111",
             caption_border="#111111",
-            caption_text="#111111",
-            caption_highlight="#1D4ED8",
+            caption_text="#FFFFFF",
+            caption_highlight="#FACC15",
             watermark_color="rgba(17, 17, 17, 0.55)",
             progress_bar_bg="rgba(17, 17, 17, 0.14)",
             progress_bar_fill="#111111",
+            is_dark=False,
         ),
         typography=ThemeTypography(
             display_font="'Space Grotesk', 'Inter', sans-serif",
@@ -216,49 +395,113 @@ THEMES: Dict[str, VisualTheme] = {
             mono_font="'JetBrains Mono', monospace",
             google_fonts_url="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap",
         ),
-        background_css="""
-  position: absolute;
-  inset: -192px;
-  background-color: #F7F4EB;
-  background-image:
-    radial-gradient(#111111 1.5px, transparent 1.5px),
-    repeating-linear-gradient(to right, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 64px);
-  background-size: 32px 32px, 64px 64px;
-  opacity: 0.60;
-  pointer-events: none;
-  z-index: 1;
-""",
+        background_css=_dots_bg("#F7F4EB", "rgba(17, 17, 17, 0.25)"),
         card_style_css="""
   background: var(--card-bg);
-  border: 3px solid #111111;
-  border-radius: 20px;
+  border: 3px solid var(--card-border);
+  border-radius: 18px;
   box-shadow: 10px 10px 0px #111111;
 """,
         glow_shadow="8px 8px 0px #111111",
+        modes={
+            "primary": ThemeColors(
+                canvas_bg="#F7F4EB",
+                grid_line="#E5DECB",
+                card_bg="#FFFFFF",
+                card_border="#111111",
+                ink_primary="#111111",
+                ink_secondary="#374151",
+                accent_primary="#1D4ED8",
+                accent_secondary="#EA580C",
+                accent_highlight="#FACC15",
+                caption_bg="#111111",
+                caption_border="#111111",
+                caption_text="#FFFFFF",
+                caption_highlight="#FACC15",
+                watermark_color="rgba(17, 17, 17, 0.55)",
+                progress_bar_bg="rgba(17, 17, 17, 0.14)",
+                progress_bar_fill="#111111",
+                is_dark=False,
+                background_css=_dots_bg("#F7F4EB", "rgba(17, 17, 17, 0.25)"),
+            ),
+            "dramatic_dark": ThemeColors(
+                canvas_bg="#111111",
+                grid_line="rgba(255, 255, 255, 0.10)",
+                card_bg="#1D1D1F",
+                card_border="#FACC15",
+                ink_primary="#F7F4EB",
+                ink_secondary="#D1D5DB",
+                accent_primary="#FACC15",
+                accent_secondary="#FB7185",
+                accent_highlight="#38BDF8",
+                caption_bg="#F7F4EB",
+                caption_border="#111111",
+                caption_text="#111111",
+                caption_highlight="#1D4ED8",
+                watermark_color="rgba(250, 204, 21, 0.65)",
+                progress_bar_bg="rgba(255, 255, 255, 0.15)",
+                progress_bar_fill="#FACC15",
+                is_dark=True,
+                background_css=_dots_bg("#111111", "rgba(255, 255, 255, 0.14)"),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 3px solid #FACC15;
+  border-radius: 18px;
+  box-shadow: 10px 10px 0px #FACC15;
+""",
+            ),
+            "bold_accent": ThemeColors(
+                canvas_bg="#C83E1B",
+                grid_line="rgba(0, 0, 0, 0.15)",
+                card_bg="#111111",
+                card_border="#FFFFFF",
+                ink_primary="#FFFFFF",
+                ink_secondary="#FDE68A",
+                accent_primary="#FACC15",
+                accent_secondary="#FFFFFF",
+                accent_highlight="#60A5FA",
+                caption_bg="#FFFFFF",
+                caption_border="#111111",
+                caption_text="#111111",
+                caption_highlight="#C83E1B",
+                watermark_color="rgba(255, 255, 255, 0.72)",
+                progress_bar_bg="rgba(0, 0, 0, 0.25)",
+                progress_bar_fill="#FFFFFF",
+                is_dark=True,
+                background_css=_dots_bg("#C83E1B", "rgba(0, 0, 0, 0.25)"),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 3px solid #FFFFFF;
+  border-radius: 18px;
+  box-shadow: 10px 10px 0px rgba(0, 0, 0, 0.45);
+""",
+            ),
+        },
     ),
 
     "broadcast_stadium": VisualTheme(
         id="broadcast_stadium",
         name="Broadcast Stadium",
-        description="High-contrast slate sports arena, diagonal kinetic speed-lines, turf-green energy, and championship gold.",
-        best_for=["sports", "football", "soccer", "championship", "rivalry", "countdown", "viral_story"],
+        description="Slate sports arena with turf green, night-floodlight dark, and championship gold climax.",
+        best_for=["sports", "football", "soccer", "championship", "rivalry", "countdown"],
         colors=ThemeColors(
             canvas_bg="#111827",
             grid_line="rgba(255, 255, 255, 0.06)",
             card_bg="#1F2937",
-            card_border="rgba(16, 185, 129, 0.35)",
+            card_border="rgba(16, 185, 129, 0.40)",
             ink_primary="#FFFFFF",
             ink_secondary="#9CA3AF",
-            accent_primary="#10B981",    # Turf Green
-            accent_secondary="#F59E0B",  # Championship Gold
-            accent_highlight="#EF4444",  # Referee / Impact Red
-            caption_bg="#0B0F19",
+            accent_primary="#10B981",
+            accent_secondary="#F59E0B",
+            accent_highlight="#EF4444",
+            caption_bg="#FFFFFF",
             caption_border="#10B981",
-            caption_text="#FFFFFF",
-            caption_highlight="#10B981",
-            watermark_color="rgba(255, 255, 255, 0.45)",
-            progress_bar_bg="rgba(255, 255, 255, 0.12)",
+            caption_text="#111827",
+            caption_highlight="#047857",
+            watermark_color="rgba(255, 255, 255, 0.50)",
+            progress_bar_bg="rgba(255, 255, 255, 0.14)",
             progress_bar_fill="#10B981",
+            is_dark=True,
         ),
         typography=ThemeTypography(
             display_font="'Oswald', 'Inter', sans-serif",
@@ -266,47 +509,101 @@ THEMES: Dict[str, VisualTheme] = {
             mono_font="'JetBrains Mono', monospace",
             google_fonts_url="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Inter:wght@600;700;800;900&family=JetBrains+Mono:wght@600;700&display=swap",
         ),
-        background_css="""
-  position: absolute;
-  inset: -192px;
-  background-color: #111827;
-  background-image:
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.025) 0, rgba(255, 255, 255, 0.025) 2px, transparent 2px, transparent 40px),
-    radial-gradient(circle at 50% 15%, rgba(16, 185, 129, 0.15), transparent 60%);
-  pointer-events: none;
-  z-index: 1;
-""",
+        background_css=_grid_bg("#111827", "rgba(255, 255, 255, 0.05)", 64, "radial-gradient(circle at 50% 15%, rgba(16, 185, 129, 0.18), transparent 60%)"),
         card_style_css="""
   background: var(--card-bg);
   border: 2px solid var(--card-border);
-  border-radius: 28px;
+  border-radius: 26px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.50), 0 0 28px rgba(16, 185, 129, 0.18);
 """,
         glow_shadow="0 18px 44px rgba(16, 185, 129, 0.35)",
+        modes={
+            "primary": ThemeColors(
+                canvas_bg="#111827",
+                grid_line="rgba(255, 255, 255, 0.06)",
+                card_bg="#1F2937",
+                card_border="rgba(16, 185, 129, 0.40)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#9CA3AF",
+                accent_primary="#10B981",
+                accent_secondary="#F59E0B",
+                accent_highlight="#EF4444",
+                caption_bg="#FFFFFF",
+                caption_border="#10B981",
+                caption_text="#111827",
+                caption_highlight="#047857",
+                watermark_color="rgba(255, 255, 255, 0.50)",
+                progress_bar_bg="rgba(255, 255, 255, 0.14)",
+                progress_bar_fill="#10B981",
+                is_dark=True,
+                background_css=_grid_bg("#111827", "rgba(255, 255, 255, 0.05)", 64, "radial-gradient(circle at 50% 15%, rgba(16, 185, 129, 0.18), transparent 60%)"),
+            ),
+            "dramatic_dark": ThemeColors(
+                canvas_bg="#070B12",
+                grid_line="rgba(245, 158, 11, 0.08)",
+                card_bg="#111827",
+                card_border="rgba(245, 158, 11, 0.45)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#CBD5E1",
+                accent_primary="#FBBF24",
+                accent_secondary="#34D399",
+                accent_highlight="#F87171",
+                caption_bg="#F8FAFC",
+                caption_border="#FBBF24",
+                caption_text="#070B12",
+                caption_highlight="#B45309",
+                watermark_color="rgba(251, 191, 36, 0.60)",
+                progress_bar_bg="rgba(255, 255, 255, 0.12)",
+                progress_bar_fill="#FBBF24",
+                is_dark=True,
+                background_css=_grid_bg("#070B12", "rgba(245, 158, 11, 0.08)", 64, "radial-gradient(circle at 50% 30%, rgba(245, 158, 11, 0.18), transparent 60%)"),
+            ),
+            "bold_accent": ThemeColors(
+                canvas_bg="#064E3B",
+                grid_line="rgba(255, 255, 255, 0.08)",
+                card_bg="#022C22",
+                card_border="rgba(250, 204, 21, 0.45)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#A7F3D0",
+                accent_primary="#FACC15",
+                accent_secondary="#34D399",
+                accent_highlight="#FFFFFF",
+                caption_bg="#FFFFFF",
+                caption_border="#064E3B",
+                caption_text="#022C22",
+                caption_highlight="#047857",
+                watermark_color="rgba(255, 255, 255, 0.62)",
+                progress_bar_bg="rgba(255, 255, 255, 0.18)",
+                progress_bar_fill="#FACC15",
+                is_dark=True,
+                background_css=_grid_bg("#064E3B", "rgba(255, 255, 255, 0.08)", 64, "radial-gradient(circle at 50% 20%, rgba(250, 204, 21, 0.18), transparent 60%)"),
+            ),
+        },
     ),
 
     "blueprint_lab": VisualTheme(
         id="blueprint_lab",
         name="Blueprint Lab",
-        description="Deep drafting navy, crisp white wireframe grid, technical leader callouts, and technical cyan ticks.",
+        description="Drafting navy, crisp dark lab mode, and cobalt-paper contrast.",
         best_for=["engineering", "how_it_works", "architecture", "hardware", "infrastructure", "systems"],
         colors=ThemeColors(
             canvas_bg="#0F1E36",
             grid_line="rgba(255, 255, 255, 0.08)",
-            card_bg="rgba(15, 30, 54, 0.90)",
-            card_border="rgba(147, 197, 253, 0.32)",
+            card_bg="rgba(15, 30, 54, 0.92)",
+            card_border="rgba(147, 197, 253, 0.34)",
             ink_primary="#F0F6FF",
             ink_secondary="#93C5FD",
-            accent_primary="#38BDF8",    # Technical Cyan
-            accent_secondary="#FBBF24",  # Warning Amber
-            accent_highlight="#FFFFFF",  # Pure Drafting White
-            caption_bg="#081324",
-            caption_border="rgba(56, 189, 248, 0.40)",
-            caption_text="#F0F6FF",
-            caption_highlight="#38BDF8",
-            watermark_color="rgba(147, 197, 253, 0.40)",
-            progress_bar_bg="rgba(255, 255, 255, 0.10)",
+            accent_primary="#38BDF8",
+            accent_secondary="#FBBF24",
+            accent_highlight="#FFFFFF",
+            caption_bg="#FFFFFF",
+            caption_border="#38BDF8",
+            caption_text="#0F1E36",
+            caption_highlight="#0284C7",
+            watermark_color="rgba(147, 197, 253, 0.50)",
+            progress_bar_bg="rgba(255, 255, 255, 0.12)",
             progress_bar_fill="#38BDF8",
+            is_dark=True,
         ),
         typography=ThemeTypography(
             display_font="'JetBrains Mono', monospace",
@@ -314,18 +611,7 @@ THEMES: Dict[str, VisualTheme] = {
             mono_font="'JetBrains Mono', monospace",
             google_fonts_url="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&family=Inter:wght@600;700;800&display=swap",
         ),
-        background_css="""
-  position: absolute;
-  inset: -192px;
-  background-color: #0F1E36;
-  background-image:
-    repeating-linear-gradient(to right, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 48px),
-    repeating-linear-gradient(to bottom, var(--grid-line) 0, var(--grid-line) 1px, transparent 1px, transparent 48px),
-    repeating-linear-gradient(to right, rgba(56, 189, 248, 0.15) 0, rgba(56, 189, 248, 0.15) 1px, transparent 1px, transparent 240px),
-    repeating-linear-gradient(to bottom, rgba(56, 189, 248, 0.15) 0, rgba(56, 189, 248, 0.15) 1px, transparent 1px, transparent 240px);
-  pointer-events: none;
-  z-index: 1;
-""",
+        background_css=_grid_bg("#0F1E36", "rgba(255, 255, 255, 0.08)", 48),
         card_style_css="""
   background: var(--card-bg);
   border: 1.5px solid var(--card-border);
@@ -333,74 +619,214 @@ THEMES: Dict[str, VisualTheme] = {
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.15);
 """,
         glow_shadow="0 18px 42px rgba(56, 189, 248, 0.28)",
+        modes={
+            "primary": ThemeColors(
+                canvas_bg="#0F1E36",
+                grid_line="rgba(255, 255, 255, 0.08)",
+                card_bg="rgba(15, 30, 54, 0.92)",
+                card_border="rgba(147, 197, 253, 0.34)",
+                ink_primary="#F0F6FF",
+                ink_secondary="#93C5FD",
+                accent_primary="#38BDF8",
+                accent_secondary="#FBBF24",
+                accent_highlight="#FFFFFF",
+                caption_bg="#FFFFFF",
+                caption_border="#38BDF8",
+                caption_text="#0F1E36",
+                caption_highlight="#0284C7",
+                watermark_color="rgba(147, 197, 253, 0.50)",
+                progress_bar_bg="rgba(255, 255, 255, 0.12)",
+                progress_bar_fill="#38BDF8",
+                is_dark=True,
+                background_css=_grid_bg("#0F1E36", "rgba(255, 255, 255, 0.08)", 48),
+            ),
+            "dramatic_dark": ThemeColors(
+                canvas_bg="#060D1A",
+                grid_line="rgba(56, 189, 248, 0.12)",
+                card_bg="#0C172B",
+                card_border="rgba(56, 189, 248, 0.45)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#7DD3FC",
+                accent_primary="#FBBF24",
+                accent_secondary="#38BDF8",
+                accent_highlight="#34D399",
+                caption_bg="#F0F6FF",
+                caption_border="#FBBF24",
+                caption_text="#060D1A",
+                caption_highlight="#D97706",
+                watermark_color="rgba(56, 189, 248, 0.55)",
+                progress_bar_bg="rgba(255, 255, 255, 0.10)",
+                progress_bar_fill="#FBBF24",
+                is_dark=True,
+                background_css=_grid_bg("#060D1A", "rgba(56, 189, 248, 0.10)", 48),
+            ),
+            "bold_accent": ThemeColors(
+                canvas_bg="#F0F6FF",
+                grid_line="rgba(15, 30, 54, 0.10)",
+                card_bg="#FFFFFF",
+                card_border="#1D4ED8",
+                ink_primary="#0F1E36",
+                ink_secondary="#1E40AF",
+                accent_primary="#1D4ED8",
+                accent_secondary="#C2410C",
+                accent_highlight="#047857",
+                caption_bg="#0F1E36",
+                caption_border="#1D4ED8",
+                caption_text="#FFFFFF",
+                caption_highlight="#38BDF8",
+                watermark_color="rgba(15, 30, 54, 0.55)",
+                progress_bar_bg="rgba(15, 30, 54, 0.12)",
+                progress_bar_fill="#1D4ED8",
+                is_dark=False,
+                background_css=_grid_bg("#F0F6FF", "rgba(29, 78, 216, 0.08)", 48),
+            ),
+        },
     ),
 
     "warm_documentary": VisualTheme(
         id="warm_documentary",
         name="Warm Documentary",
-        description="Soft warm parchment, organic serif typography, terracotta and deep forest tones.",
-        best_for=["history", "documentary", "psychology", "biography", "philosophy", "storytelling"],
+        description="Parchment cream primary, deep forest espresso dramatic dark, and rich terracotta bold accent acts.",
+        best_for=["history", "documentary", "psychology", "biography", "philosophy", "storytelling", "buffett", "investing"],
         colors=ThemeColors(
             canvas_bg="#F4EFE6",
             grid_line="rgba(74, 59, 50, 0.08)",
             card_bg="#FCFAF7",
-            card_border="rgba(74, 59, 50, 0.12)",
-            ink_primary="#2D231E",
+            card_border="rgba(74, 59, 50, 0.16)",
+            ink_primary="#231914",
             ink_secondary="#6B5E55",
-            accent_primary="#C2593F",    # Terracotta
-            accent_secondary="#2C5E43",  # Deep Forest
-            accent_highlight="#B48235",  # Antique Gold
-            caption_bg="#FCFAF7",
-            caption_border="rgba(74, 59, 50, 0.18)",
-            caption_text="#2D231E",
-            caption_highlight="#C2593F",
-            watermark_color="rgba(45, 35, 30, 0.38)",
-            progress_bar_bg="rgba(74, 59, 50, 0.10)",
+            accent_primary="#C2593F",
+            accent_secondary="#2C5E43",
+            accent_highlight="#B48235",
+            caption_bg="#111317",
+            caption_border="rgba(255, 255, 255, 0.16)",
+            caption_text="#FFFFFF",
+            caption_highlight="#E5A93C",
+            watermark_color="rgba(35, 25, 20, 0.48)",
+            progress_bar_bg="rgba(74, 59, 50, 0.12)",
             progress_bar_fill="#C2593F",
+            is_dark=False,
         ),
         typography=ThemeTypography(
             display_font="'Playfair Display', serif",
             body_font="'Inter', sans-serif",
             mono_font="'JetBrains Mono', monospace",
-            google_fonts_url="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,600&family=Inter:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap",
+            google_fonts_url="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,600&family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap",
         ),
-        background_css="""
-  position: absolute;
-  inset: -192px;
-  background-color: #F4EFE6;
-  background-image:
-    radial-gradient(#4A3B32 0.75px, transparent 0.75px),
-    radial-gradient(circle at 30% 20%, rgba(194, 89, 63, 0.06), transparent 50%),
-    radial-gradient(circle at 70% 80%, rgba(44, 94, 67, 0.05), transparent 50%);
-  background-size: 28px 28px, 100% 100%, 100% 100%;
-  pointer-events: none;
-  z-index: 1;
-""",
+        background_css=_dots_bg(
+            "#F4EFE6",
+            "rgba(74, 59, 50, 0.25)",
+            "radial-gradient(circle at 30% 20%, rgba(194, 89, 63, 0.07), transparent 50%)",
+        ),
         card_style_css="""
   background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 32px;
+  border: 1.5px solid var(--card-border);
+  border-radius: 28px;
   box-shadow: 0 20px 54px rgba(45, 35, 30, 0.10), 0 4px 12px rgba(45, 35, 30, 0.04);
 """,
-        glow_shadow="0 18px 40px rgba(194, 89, 63, 0.20)",
+        glow_shadow="0 18px 40px rgba(194, 89, 63, 0.24)",
+        modes={
+            "primary": ThemeColors(
+                canvas_bg="#F4EFE6",
+                grid_line="rgba(74, 59, 50, 0.08)",
+                card_bg="#FCFAF7",
+                card_border="rgba(74, 59, 50, 0.16)",
+                ink_primary="#231914",
+                ink_secondary="#6B5E55",
+                accent_primary="#C2593F",
+                accent_secondary="#2C5E43",
+                accent_highlight="#B48235",
+                caption_bg="#111317",
+                caption_border="rgba(255, 255, 255, 0.16)",
+                caption_text="#FFFFFF",
+                caption_highlight="#E5A93C",
+                watermark_color="rgba(35, 25, 20, 0.48)",
+                progress_bar_bg="rgba(74, 59, 50, 0.12)",
+                progress_bar_fill="#C2593F",
+                is_dark=False,
+                background_css=_dots_bg(
+                    "#F4EFE6",
+                    "rgba(74, 59, 50, 0.25)",
+                    "radial-gradient(circle at 30% 20%, rgba(194, 89, 63, 0.07), transparent 50%)",
+                ),
+            ),
+            "dramatic_dark": ThemeColors(
+                canvas_bg="#11221A",
+                grid_line="rgba(229, 169, 60, 0.10)",
+                card_bg="#193025",
+                card_border="rgba(229, 169, 60, 0.35)",
+                ink_primary="#F7F3EA",
+                ink_secondary="#CBD5C0",
+                accent_primary="#E5A93C",
+                accent_secondary="#6EE7B7",
+                accent_highlight="#F87171",
+                caption_bg="#F7F3EA",
+                caption_border="rgba(229, 169, 60, 0.55)",
+                caption_text="#11221A",
+                caption_highlight="#9B3322",
+                watermark_color="rgba(247, 243, 234, 0.55)",
+                progress_bar_bg="rgba(247, 243, 234, 0.15)",
+                progress_bar_fill="#E5A93C",
+                is_dark=True,
+                background_css=_dots_bg(
+                    "#11221A",
+                    "rgba(229, 169, 60, 0.18)",
+                    "radial-gradient(circle at 50% 25%, rgba(229, 169, 60, 0.14), transparent 58%)",
+                ),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 1.5px solid var(--card-border);
+  border-radius: 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+""",
+            ),
+            "bold_accent": ThemeColors(
+                canvas_bg="#8E2D1E",
+                grid_line="rgba(247, 243, 234, 0.10)",
+                card_bg="#6C2014",
+                card_border="rgba(247, 243, 234, 0.30)",
+                ink_primary="#FFFFFF",
+                ink_secondary="#FDE8DC",
+                accent_primary="#FACC15",
+                accent_secondary="#A7F3D0",
+                accent_highlight="#FFFFFF",
+                caption_bg="#FFFFFF",
+                caption_border="#6C2014",
+                caption_text="#231914",
+                caption_highlight="#8E2D1E",
+                watermark_color="rgba(255, 255, 255, 0.60)",
+                progress_bar_bg="rgba(255, 255, 255, 0.18)",
+                progress_bar_fill="#FACC15",
+                is_dark=True,
+                background_css=_dots_bg(
+                    "#8E2D1E",
+                    "rgba(255, 255, 255, 0.20)",
+                    "radial-gradient(circle at 50% 30%, rgba(250, 204, 21, 0.14), transparent 60%)",
+                ),
+                card_style_css="""
+  background: var(--card-bg);
+  border: 2px solid var(--card-border);
+  border-radius: 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.40);
+""",
+            ),
+        },
     ),
 }
 
 
 def get_theme(theme_id: str) -> VisualTheme:
-    """Retrieve theme by id with fallback to editorial_matte."""
     return THEMES.get(theme_id, THEMES["editorial_matte"])
 
 
 def detect_theme_for_topic(title: str, text: str, instructions: str = "") -> str:
-    """Topic classifier to pick the strongest studio-grade visual world."""
     corpus = f"{title} {text} {instructions}".lower()
 
     if any(k in corpus for k in (
         "buffett", "berkshire", "billion", "billionaire", "obituary", "fortune",
         "farmland", "investor", "compounding", "history", "origin", "war",
         "psychology", "biography", "century", "secret", "story", "legend", "legacy",
-        "1958", "1965", "born", "died", "lost", "omaha"
+        "1958", "1965", "born", "died", "lost", "omaha", "coca-cola", "cherry coke"
     )):
         return "warm_documentary"
     if any(k in corpus for k in ("football", "soccer", "stadium", "match", "league", "fifa", "score", "goal", "player", "championship", "madrid")):
@@ -415,7 +841,6 @@ def detect_theme_for_topic(title: str, text: str, instructions: str = "") -> str
 
 
 def export_themes_json(out_path: Optional[Path] = None) -> Path:
-    """Export themes definition to JSON for skills and agents."""
     target = out_path or (ROOT_DIR / ".agents" / "skills" / "viral-reelshort-director" / "resources" / "themes.json")
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -425,6 +850,7 @@ def export_themes_json(out_path: Optional[Path] = None) -> Path:
             "description": t.description,
             "best_for": t.best_for,
             "colors": asdict(t.colors),
+            "modes": {m: asdict(mc) for m, mc in t.modes.items()},
             "fonts": asdict(t.typography),
         }
         for theme_id, t in THEMES.items()
@@ -435,4 +861,4 @@ def export_themes_json(out_path: Optional[Path] = None) -> Path:
 
 if __name__ == "__main__":
     p = export_themes_json()
-    print(f"Exported {len(THEMES)} themes to {p}")
+    print(f"Exported {len(THEMES)} 3-mode themes to {p}")

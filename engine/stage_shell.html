@@ -11,8 +11,9 @@
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
       /* =========================================================================
-       * VIRAL REELSHORT STUDIO — STAGE SHELL MASTER CSS
+       * VIRAL REELSHORT STUDIO — TOP-1% RETENTION 3-MODE STAGE SHELL
        * Safe Area: 1080x1920, Top >= 140px, Bottom <= 1580px (340px margin)
+       * Supports 5 Full-Frame Layouts & 3 Act-Break Color Contrast Modes
        * ========================================================================= */
       * {
         margin: 0;
@@ -42,7 +43,7 @@
         overflow: hidden;
       }
 
-      /* Ambient background layer */
+      /* Global ambient layer (fallback behind scenes) */
       .theme-background-layer {
 {{ THEME_BACKGROUND_CSS }}
         will-change: transform;
@@ -55,9 +56,9 @@
         right: 48px;
         font-family: var(--font-display, 'Inter', sans-serif);
         font-size: 26px;
-        font-weight: 700;
+        font-weight: 800;
         letter-spacing: -0.02em;
-        color: var(--watermark-color, rgba(255, 255, 255, 0.40));
+        color: var(--watermark-color, rgba(255, 255, 255, 0.50));
         z-index: 9999;
         pointer-events: none;
         white-space: nowrap;
@@ -69,8 +70,8 @@
         top: 64px;
         left: 48px;
         width: 440px;
-        height: 6px;
-        background: var(--progress-bar-bg, rgba(0, 0, 0, 0.1));
+        height: 7px;
+        background: var(--progress-bar-bg, rgba(0, 0, 0, 0.12));
         border-radius: 999px;
         overflow: hidden;
         z-index: 9990;
@@ -83,56 +84,50 @@
         border-radius: 999px;
       }
 
-      /* Generic Scene Stage - Full 1440px Vertical 3-Zone Stage (top 140px to bottom 340px) */
+      /* Full-Stage Scene Wrapper */
       .scene {
         position: absolute;
-        top: 140px;
-        bottom: 340px;
-        left: 64px;
-        right: 64px;
-        height: 1440px;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        width: 1080px;
+        height: 1920px;
         display: none;
+        flex-direction: column;
+        align-items: stretch;
+        z-index: 10;
+        opacity: 0;
+        overflow: hidden;
+      }
+
+      /* Per-scene full-bleed backdrop for 3 act-break color modes */
+      .scene-backdrop {
+        position: absolute;
+        inset: -192px;
+        z-index: 0;
+        pointer-events: none;
+        will-change: transform;
+      }
+
+      /* Safe-margin inner stage (top 140px, bottom 340px, sides 64px -> 952x1440 usable stage) */
+      .scene-camera-wrap {
+        position: relative;
+        z-index: 2;
+        margin: 140px 64px 340px 64px;
+        width: 952px;
+        height: 1440px;
+        display: flex;
         flex-direction: column;
         justify-content: space-between;
         align-items: stretch;
-        padding: 16px 0 28px 0;
+        padding: 14px 0 24px 0;
         gap: 24px;
-        z-index: 10;
-        opacity: 0;
-        overflow: visible;
+        will-change: transform;
       }
 
-      /* 3-Zone Vertical Architecture */
-      .scene-zone-header {
-        flex: 0 0 auto;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        text-align: center;
-        width: 100%;
-      }
-
-      .scene-zone-hero {
-        flex: 1 1 auto;
-        min-height: 540px;
-        max-height: 760px;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        align-items: center;
-        width: 100%;
-      }
-
-      .scene-zone-context {
-        flex: 0 0 auto;
-        min-height: 220px;
-        max-height: 310px;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        align-items: stretch;
-        width: 100%;
-      }
+      /* Mode-scoped CSS overrides */
+{{ MODE_SCOPED_CSS }}
 
       /* Universal Studio Card Shell */
       .studio-card {
@@ -145,17 +140,18 @@
         align-items: center;
         gap: 12px;
         background: var(--card-bg);
-        border: 1px solid var(--card-border);
+        border: 1.5px solid var(--card-border);
         border-radius: 999px;
         padding: 10px 24px;
         font-family: var(--font-mono, 'JetBrains Mono', monospace);
         font-size: 18px;
         font-weight: 700;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
         color: var(--ink-secondary);
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
-        margin-bottom: 18px;
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+        margin-bottom: 16px;
+        align-self: center;
       }
 
       .pulse-dot {
@@ -169,35 +165,53 @@
       /* Universal Headline Main */
       .headline-main {
         font-family: var(--font-display, 'Inter', sans-serif);
-        font-size: 56px;
+        font-size: 58px;
         font-weight: 900;
-        line-height: 1.08;
+        line-height: 1.06;
         letter-spacing: -0.03em;
         text-align: center;
         max-width: 920px;
+        align-self: center;
         color: var(--ink-primary);
-        margin-bottom: 8px;
       }
 
-      /* Hero Float Container */
-      .hero-float-wrap {
-        width: 100%;
-        flex: 1 1 auto;
+      /* Shared layout zone helpers (optional for scenes that use zones) */
+      .scene-zone-header {
+        flex: 0 0 auto;
         display: flex;
         flex-direction: column;
-        justify-content: space-between;
-        align-items: stretch;
-        gap: 24px;
-        will-change: transform;
+        align-items: center;
+        text-align: center;
+        width: 100%;
       }
 
-      /* Synchronized Bottom Captions */
+      .scene-zone-hero {
+        flex: 1 1 auto;
+        min-height: 520px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        width: 100%;
+      }
+
+      .scene-zone-context {
+        flex: 0 0 auto;
+        min-height: 180px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        align-items: stretch;
+        width: 100%;
+      }
+
+      /* High-Contrast Mobile-First Captions (Inter 800, 44px, crisp pill + active word pop) */
       #captions-master-container {
         position: absolute;
-        bottom: 190px;
-        left: 64px;
-        right: 64px;
-        height: 110px;
+        bottom: 175px;
+        left: 48px;
+        right: 48px;
+        height: 124px;
         display: flex;
         justify-content: center;
         align-items: center;
@@ -213,29 +227,27 @@
       }
 
       .caption-pill {
-        background: var(--caption-bg, #FFFFFF);
-        border: 1.5px solid var(--caption-border, rgba(0,0,0,0.12));
+        background: var(--caption-bg, #111317);
+        border: 2px solid var(--caption-border, rgba(255, 255, 255, 0.18));
         border-radius: 999px;
-        padding: 18px 40px;
-        font-family: var(--font-display, 'Inter', sans-serif);
-        font-size: 34px;
+        padding: 18px 38px;
+        font-family: 'Inter', sans-serif;
+        font-size: 44px;
         font-weight: 800;
-        letter-spacing: -0.01em;
-        color: var(--caption-text, #111111);
-        box-shadow: 0 16px 36px rgba(0, 0, 0, 0.15);
+        line-height: 1.1;
+        letter-spacing: -0.02em;
+        color: var(--caption-text, #FFFFFF);
+        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
         display: inline-flex;
-        gap: 12px;
+        align-items: center;
+        gap: 13px;
         white-space: nowrap;
       }
 
       .cap-word {
-        color: var(--ink-secondary);
-        transition: color 0.05s ease;
-      }
-
-      .cap-word.highlight {
-        color: var(--caption-highlight, var(--accent-primary));
-        font-weight: 900;
+        display: inline-block;
+        opacity: 0.72;
+        transform-origin: center center;
       }
     </style>
   </head>
@@ -269,8 +281,8 @@
       // Top progress bar linked to timeline duration
       tl.to("#progress-fill", { width: "100%", duration: {{ TOTAL_DURATION }}, ease: "none" }, 0);
 
-      // Ambient background drift
-      HFMotion.addAmbientGridDrift(tl, ".theme-background-layer", {{ TOTAL_DURATION }}, 96, 5.2);
+      // Ambient background drift on global & per-scene backdrops
+      HFMotion.addAmbientGridDrift(tl, ".theme-background-layer, .scene-backdrop", {{ TOTAL_DURATION }}, 96, 5.2);
 
 {{ SCENES_JS }}
 
