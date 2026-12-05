@@ -15,7 +15,7 @@ import time
 import traceback
 from pathlib import Path
 
-from config import ROOT_DIR, get_genai_client, get_supabase_admin, update_job_status
+from config import ROOT_DIR, get_channel_watermark, get_genai_client, get_supabase_admin, update_job_status
 from director_agent import (
     extract_word_timestamps,
     pass1_generate_script,
@@ -39,7 +39,7 @@ def process_render_job(job_id: str) -> None:
         if not job:
             raise RuntimeError(f"Job {job_id} not found.")
 
-        watermark = (job.get("watermark_text") or "SoccerShit").strip()
+        watermark = get_channel_watermark(job.get("watermark_text"))
         instructions = (job.get("instructions") or "").strip()
 
         # 1. Source Ingestion & Scripting

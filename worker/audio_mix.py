@@ -21,14 +21,14 @@ def _synthesize_micro_sfx(sfx_dir: Path) -> dict[str, Path]:
     whoosh_soft = sfx_dir / "whoosh_soft.wav"
     stat_pop = sfx_dir / "stat_pop.wav"
 
-    # 1. Warm sub-bass hook thump (0.32s, -14 dB)
+    # 1. Warm sub-bass hook thump (0.32s, -12 dB)
     if not hook_thump.exists():
         subprocess.run(
             [
                 "ffmpeg", "-y",
                 "-f", "lavfi",
                 "-i", "sine=frequency=62:duration=0.32:sample_rate=48000",
-                "-af", "afade=t=in:st=0:d=0.015,afade=t=out:st=0.06:d=0.26,lowpass=f=130,volume=-14dB,pan=stereo|c0=c0|c1=c0",
+                "-af", "afade=t=in:st=0:d=0.015,afade=t=out:st=0.06:d=0.26,lowpass=f=130,volume=-12dB,pan=stereo|c0=c0|c1=c0",
                 str(hook_thump),
             ],
             check=True,
@@ -36,14 +36,14 @@ def _synthesize_micro_sfx(sfx_dir: Path) -> dict[str, Path]:
             text=True,
         )
 
-    # 2. Filtered pink-noise transition whoosh (0.22s, -18 dB)
+    # 2. Snappy pink-noise transition whoosh (0.22s, -14 dB)
     if not whoosh_soft.exists():
         subprocess.run(
             [
                 "ffmpeg", "-y",
                 "-f", "lavfi",
                 "-i", "anoisesrc=color=pink:duration=0.22:sample_rate=48000",
-                "-af", "highpass=f=280,lowpass=f=2200,afade=t=in:st=0:d=0.07,afade=t=out:st=0.10:d=0.12,volume=-18dB,pan=stereo|c0=c0|c1=c0",
+                "-af", "highpass=f=280,lowpass=f=2400,afade=t=in:st=0:d=0.06,afade=t=out:st=0.09:d=0.13,volume=-14dB,pan=stereo|c0=c0|c1=c0",
                 str(whoosh_soft),
             ],
             check=True,
@@ -51,14 +51,14 @@ def _synthesize_micro_sfx(sfx_dir: Path) -> dict[str, Path]:
             text=True,
         )
 
-    # 3. Crisp muted percussive stat pop (0.09s, -16 dB)
+    # 3. Snappy percussive stat pop (0.09s, -12 dB)
     if not stat_pop.exists():
         subprocess.run(
             [
                 "ffmpeg", "-y",
                 "-f", "lavfi",
-                "-i", "sine=frequency=480:duration=0.09:sample_rate=48000",
-                "-af", "afade=t=in:st=0:d=0.008,afade=t=out:st=0.015:d=0.075,lowpass=f=900,volume=-16dB,pan=stereo|c0=c0|c1=c0",
+                "-i", "sine=frequency=520:duration=0.09:sample_rate=48000",
+                "-af", "afade=t=in:st=0:d=0.008,afade=t=out:st=0.015:d=0.075,lowpass=f=1050,volume=-12dB,pan=stereo|c0=c0|c1=c0",
                 str(stat_pop),
             ],
             check=True,
@@ -116,8 +116,8 @@ def mix_studio_audio(
     total_dur = _probe_duration(voiceover_mp3)
 
     # Deduplicate & cap event counts so filter graph stays clean & fast
-    clean_cuts = sorted({round(t, 2) for t in cut_times if 0.5 < t < total_dur - 0.4})[:18]
-    clean_pops = sorted({round(t, 2) for t in pop_times if 0.6 < t < total_dur - 0.3})[:18]
+    clean_cuts = sorted({round(t, 2) for t in cut_times if 0.5 < t < total_dur - 0.3})[:24]
+    clean_pops = sorted({round(t, 2) for t in pop_times if 0.6 < t < total_dur - 0.25})[:24]
 
     inputs = ["-i", str(voiceover_mp3)]
     filter_parts: List[str] = ["[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[voice]"]

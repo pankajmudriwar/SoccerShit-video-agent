@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -152,10 +153,11 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
         c3 = round(float(cues.get("c3", st + 0.58 * (en - st))), 2)
         c4 = round(float(cues.get("c4", max(c3 + 0.35, en - 0.85))), 2)
 
-        early_check = round(min(en - 0.35, st + 0.35), 2)
-        mid_check = round(max(early_check + 0.25, mid), 2)
-        late_check = round(max(mid_check + 0.25, en - 0.35), 2)
-        inspect = sorted({early_check, mid_check, late_check})
+        early_img_check = round(min(en - 0.25, st + 0.15), 2)
+        early_head_check = round(min(en - 0.25, max(early_img_check + 0.05, st + 0.35)), 2)
+        mid_check = round(max(early_head_check + 0.10, mid), 2)
+        late_check = round(max(mid_check + 0.10, en - 0.25), 2)
+        inspect = [early_img_check, early_head_check, mid_check, late_check]
 
         windows.append({
             "id": sc.get("scene_id") or f"scene{i + 1}",
@@ -188,16 +190,44 @@ def build_captions(
     windows: List[Dict[str, Any]],
     theme: VisualTheme,
 ) -> Tuple[str, str]:
-    """Generate high-contrast mobile-first bottom captions with spring word pops & act-matched pills."""
+    """
+    Generate phrase-aware 3-5 word high-contrast captions (breaking naturally on clauses/punctuation
+    without dangling articles/prepositions or collapsed inter-word spaces).
+    """
+    trailing_connectors = {
+        "a", "an", "the", "to", "of", "in", "on", "at", "by", "for",
+        "with", "from", "into", "and", "or", "but", "isn't", "is", "are", "was", "were",
+    }
+
     chunks: List[List[Dict[str, Any]]] = []
     curr: List[Dict[str, Any]] = []
-    for w in words:
+    for i, w in enumerate(words):
         curr.append(w)
-        if len(curr) >= 3 or w["word"].endswith((".", "?", "!", "—", ":")):
+        wt = w["word"]
+        clean_low = re.sub(r"[^a-z']+", "", wt.lower())
+        is_hard_punct = wt.rstrip("\"'”’)").endswith((".", "?", "!"))
+        is_clause_punct = wt.rstrip("\"'”’)").endswith((",", ";", "—", ":"))
+        has_pause_after = (i + 1 < len(words)) and (words[i + 1]["start"] - w["end"] >= 0.22)
+
+        should_flush = False
+        if is_hard_punct:
+            should_flush = True
+        elif (is_clause_punct or has_pause_after) and len(curr) >= 2:
+            should_flush = True
+        elif len(curr) >= 5:
+            should_flush = True
+        elif len(curr) >= 3 and clean_low not in trailing_connectors:
+            # Peek ahead: if next word finishes a sentence cleanly within 4 words, keep together!
+            if i + 1 < len(words) and words[i + 1]["word"].rstrip("\"'”’)").endswith((".", "?", "!")):
+                should_flush = False
+            else:
+                should_flush = True
+
+        if should_flush:
             chunks.append(curr)
             curr = []
     if curr:
-        if len(curr) == 1 and chunks and len(chunks[-1]) < 4:
+        if len(curr) <= 2 and chunks and len(chunks[-1]) <= 3:
             chunks[-1].extend(curr)
         else:
             chunks.append(curr)
@@ -269,7 +299,9 @@ def compile_composition(
         theme_id = detect_theme_for_topic(sb_raw.get("title", ""), json.dumps(sb_raw))
     theme = get_theme(theme_id)
 
-    watermark = watermark_override or sb_raw.get("watermark", "SoccerShit")
+    raw_wm = watermark_override if watermark_override is not None else sb_raw.get("watermark")
+    watermark = (raw_wm if raw_wm is not None else os.getenv("CHANNEL_WATERMARK", "")).strip()
+    watermark_style = "" if watermark else "display: none;"
     title = sb_raw.get("title", "Viral ReelShort Master")
 
     scenes_data = sb_raw.get("scenes", [])
@@ -322,7 +354,9 @@ def compile_composition(
     const c2 = {c2:.2f};
     const c3 = {c3:.2f};
     const c4 = {c4:.2f};
+    tl.set(["#{sid}", "#{sid} .scene-bg-image"], {{ autoAlpha: 1, opacity: 1 }}, st);
 {sc['gsap_script']}
+    tl.fromTo(["#{sid} .headline-main", ".{sid}-pill", ".{sid}-head"], {{ y: 16 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.22, ease: "power3.out" }}, st + 0.02);
   }}"""
 
         scenes_html.append(sc_html)
@@ -356,6 +390,7 @@ def compile_composition(
         .replace("{{ THEME_BACKGROUND_CSS }}", first_c.background_css or theme.background_css)
         .replace("{{ THEME_CARD_STYLE_CSS }}", first_c.card_style_css or theme.card_style_css)
         .replace("{{ WATERMARK }}", html.escape(watermark))
+        .replace("{{ WATERMARK_STYLE }}", watermark_style)
         .replace("{{ TOTAL_DURATION }}", f"{total_duration:.2f}")
         .replace("{{ AUDIO_SRC }}", html.escape(audio_src))
         .replace("{{ SCENES_HTML }}", "\n".join(scenes_html))

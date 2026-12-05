@@ -11,9 +11,10 @@
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
       /* =========================================================================
-       * VIRAL REELSHORT STUDIO — TOP-1% RETENTION 3-MODE STAGE SHELL
-       * Safe Area: 1080x1920, Top >= 140px, Bottom <= 1580px (340px margin)
-       * Supports 5 Full-Frame Layouts & 3 Act-Break Color Contrast Modes
+       * VIRAL REELSHORT STUDIO — MEDIA-FIRST CINEMATIC 3-LAYER COMPOSITOR
+       * Layer 1: Full-Bleed 1080x1920 AI Visual Backdrop + Camera Motion + Scrim
+       * Layer 2: Kinetic Vox/MagnatesMedia Typography & Context Stat HUD Overlays
+       * Layer 3: Film Grain, Light-Leak Sheen, Exposure Flash & Phrase Captions
        * ========================================================================= */
       * {
         margin: 0;
@@ -29,9 +30,9 @@
         width: 1080px;
         height: 1920px;
         overflow: hidden;
-        background-color: var(--canvas-bg);
+        background-color: var(--canvas-bg, #0B0D12);
         font-family: var(--font-body, 'Inter', sans-serif);
-        color: var(--ink-primary);
+        color: #F9FAFB;
         -webkit-font-smoothing: antialiased;
       }
 
@@ -39,53 +40,46 @@
         position: relative;
         width: 1080px;
         height: 1920px;
-        background-color: var(--canvas-bg);
+        background-color: var(--canvas-bg, #0B0D12);
         overflow: hidden;
       }
 
-      /* Global living ambient motion layer (orbs + scanline sweep + bottom telemetry EQ) */
-      #living-ambient-layer {
-        position: absolute;
-        inset: 0;
-        pointer-events: none;
-        overflow: hidden;
-        z-index: 28;
-      }
-
-      .ambient-orb {
-        position: absolute;
-        border-radius: 50%;
-        pointer-events: none;
+      .theme-background-layer {
+{{ THEME_BACKGROUND_CSS }}
         will-change: transform;
       }
 
-      .ambient-orb-1 {
-        width: 580px;
-        height: 580px;
-        top: 180px;
-        left: -120px;
-        background: radial-gradient(circle, var(--accent-primary, #06B6D4) 0%, transparent 70%);
-        opacity: 0.12;
-      }
-
-      .ambient-orb-2 {
-        width: 520px;
-        height: 520px;
-        bottom: 320px;
-        right: -120px;
-        background: radial-gradient(circle, var(--accent-secondary, #F59E0B) 0%, transparent 70%);
-        opacity: 0.11;
-      }
-
-      .ambient-scanline {
+      /* Layer 3 Global Film Polish (non-blocking, data-layout-ignore) */
+      .film-grain-overlay {
         position: absolute;
-        left: 0;
-        right: 0;
-        height: 3px;
-        background: linear-gradient(90deg, transparent 5%, var(--accent-primary, #06B6D4) 50%, transparent 95%);
-        box-shadow: 0 0 24px 6px var(--accent-primary, #06B6D4);
-        opacity: 0.22;
+        inset: -120px;
+        z-index: 29;
+        pointer-events: none;
+        opacity: 0.055;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.55) 1px, transparent 0);
+        background-size: 4px 4px;
+        mix-blend-mode: overlay;
+        will-change: transform;
+      }
+
+      #cinematic-light-leak {
+        position: absolute;
+        inset: 0;
+        z-index: 27;
+        pointer-events: none;
+        opacity: 0;
+        background: radial-gradient(circle at 22% 20%, var(--accent-primary, #06B6D4) 0%, transparent 55%);
+        mix-blend-mode: screen;
         will-change: transform, opacity;
+      }
+
+      #editorial-flash-overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 9500;
+        pointer-events: none;
+        opacity: 0;
+        background: #FFFFFF;
       }
 
       .ambient-eq-strip {
@@ -96,28 +90,22 @@
         display: flex;
         align-items: flex-end;
         gap: 8px;
-        height: 32px;
+        height: 30px;
         z-index: 9010;
-        opacity: 0.42;
+        opacity: 0.45;
         pointer-events: none;
       }
 
       .ambient-eq-bar {
         width: 5px;
-        height: 28px;
+        height: 26px;
         border-radius: 999px;
-        background: var(--accent-primary, #06B6D4);
+        background: var(--accent-primary, #22D3EE);
         transform-origin: bottom center;
         will-change: transform;
       }
 
-      /* Global ambient layer (fallback behind scenes) */
-      .theme-background-layer {
-{{ THEME_BACKGROUND_CSS }}
-        will-change: transform;
-      }
-
-      /* Permanent Corner Watermark */
+      /* Optional Corner Channel Watermark (hidden cleanly when unset) */
       #watermark {
         position: fixed;
         top: 64px;
@@ -126,7 +114,8 @@
         font-size: 26px;
         font-weight: 800;
         letter-spacing: -0.02em;
-        color: var(--watermark-color, rgba(255, 255, 255, 0.50));
+        color: var(--watermark-color, rgba(255, 255, 255, 0.55));
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
         z-index: 9999;
         pointer-events: none;
         white-space: nowrap;
@@ -139,7 +128,7 @@
         left: 48px;
         width: 440px;
         height: 7px;
-        background: var(--progress-bar-bg, rgba(0, 0, 0, 0.12));
+        background: rgba(255, 255, 255, 0.18);
         border-radius: 999px;
         overflow: hidden;
         z-index: 9990;
@@ -155,10 +144,7 @@
       /* Full-Stage Scene Wrapper */
       .scene {
         position: absolute;
-        top: 0;
-        bottom: 0;
-        left: 0;
-        right: 0;
+        inset: 0;
         width: 1080px;
         height: 1920px;
         display: none;
@@ -169,19 +155,62 @@
         overflow: hidden;
       }
 
-      /* Per-scene full-bleed backdrop for 3 act-break color modes */
-      .scene-backdrop {
+      /* Layer 1: Full-bleed generated image backdrop (always opacity 1 at st) */
+      .scene-bg-image-wrap {
         position: absolute;
-        inset: -192px;
+        inset: -36px;
         z-index: 0;
+        overflow: hidden;
         pointer-events: none;
+      }
+
+      .scene-bg-image {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+        opacity: 1;
         will-change: transform;
       }
 
-      /* Safe-margin inner stage (top 140px, bottom 340px, sides 64px -> 952x1440 usable stage) */
+      .scene-scrim {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        background: linear-gradient(
+          to bottom,
+          rgba(7, 10, 16, 0.78) 0%,
+          rgba(7, 10, 16, 0.24) 36%,
+          rgba(7, 10, 16, 0.34) 64%,
+          rgba(7, 10, 16, 0.88) 100%
+        );
+      }
+
+      .scene[data-surface-mode="high_contrast_light"] .scene-scrim {
+        background: linear-gradient(
+          to bottom,
+          rgba(10, 15, 28, 0.70) 0%,
+          rgba(15, 23, 42, 0.14) 36%,
+          rgba(15, 23, 42, 0.24) 64%,
+          rgba(10, 15, 28, 0.84) 100%
+        );
+      }
+
+      .scene[data-surface-mode="bold_accent"] .scene-scrim {
+        background: linear-gradient(
+          to bottom,
+          rgba(9, 28, 62, 0.76) 0%,
+          rgba(9, 28, 62, 0.20) 38%,
+          rgba(9, 28, 62, 0.34) 64%,
+          rgba(6, 18, 44, 0.88) 100%
+        );
+      }
+
+      /* Layer 2: Safe-margin inner stage (top 140px, bottom 340px, sides 64px -> 952x1440) */
       .scene-camera-wrap {
         position: relative;
-        z-index: 2;
+        z-index: 3;
         margin: 140px 64px 340px 64px;
         width: 952px;
         height: 1440px;
@@ -189,97 +218,77 @@
         flex-direction: column;
         justify-content: space-between;
         align-items: stretch;
-        padding: 14px 0 24px 0;
-        gap: 24px;
+        padding: 12px 0 20px 0;
+        gap: 20px;
         will-change: transform;
       }
 
-      /* Mode-scoped CSS overrides */
 {{ MODE_SCOPED_CSS }}
 
-      /* Universal Studio Card Shell */
+      /* Universal Studio Glass/Editorial HUD Overlays */
       .studio-card {
-{{ THEME_CARD_STYLE_CSS }}
+        background: rgba(11, 15, 25, 0.78);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border: 2px solid rgba(255, 255, 255, 0.20);
+        border-radius: 24px;
+        box-shadow: 0 20px 54px rgba(0, 0, 0, 0.55);
       }
 
-      /* Universal Category / Eyebrow Pill */
+      .scene[data-surface-mode="high_contrast_light"] .studio-card {
+        background: rgba(248, 250, 252, 0.90);
+        border: 2px solid rgba(15, 23, 42, 0.22);
+        color: #0F172A;
+      }
+
       .category-pill {
         display: inline-flex;
         align-items: center;
-        gap: 12px;
-        background: var(--card-bg);
-        border: 1.5px solid var(--card-border);
+        gap: 10px;
+        background: rgba(10, 14, 24, 0.84);
+        border: 1.5px solid var(--accent-primary, #22D3EE);
         border-radius: 999px;
-        padding: 10px 24px;
+        padding: 10px 22px;
         font-family: var(--font-mono, 'JetBrains Mono', monospace);
         font-size: 18px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
+        font-weight: 800;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: var(--ink-secondary);
-        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
-        margin-bottom: 16px;
+        color: #F9FAFB;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
         align-self: center;
       }
 
-      .pulse-dot {
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        background: var(--accent-primary);
-        display: inline-block;
-      }
-
-      /* Universal Headline Main */
       .headline-main {
         font-family: var(--font-display, 'Inter', sans-serif);
-        font-size: 58px;
+        font-size: 70px;
         font-weight: 900;
-        line-height: 1.06;
+        line-height: 1.04;
         letter-spacing: -0.03em;
         text-align: center;
         max-width: 920px;
         align-self: center;
-        color: var(--ink-primary);
+        color: #FFFFFF !important;
+        text-shadow: 0 6px 28px rgba(0, 0, 0, 0.92), 0 2px 8px rgba(0, 0, 0, 0.95);
       }
 
-      /* Shared layout zone helpers (optional for scenes that use zones) */
-      .scene-zone-header {
-        flex: 0 0 auto;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        text-align: center;
-        width: 100%;
+      .highlight-tape {
+        display: inline-block;
+        background: var(--accent-primary, #22D3EE);
+        color: #060911;
+        padding: 4px 16px;
+        border-radius: 10px;
+        text-shadow: none;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
       }
 
-      .scene-zone-hero {
-        flex: 1 1 auto;
-        min-height: 520px;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        align-items: center;
-        width: 100%;
-      }
-
-      .scene-zone-context {
-        flex: 0 0 auto;
-        min-height: 180px;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        align-items: stretch;
-        width: 100%;
-      }
-
-      /* High-Contrast Mobile-First Captions (Inter 800, 44px, crisp pill + active word pop) */
+      /* Phrase-Aware High-Contrast Mobile Captions */
       #captions-master-container {
         position: absolute;
         bottom: 175px;
-        left: 48px;
-        right: 48px;
-        height: 124px;
+        left: 44px;
+        right: 44px;
+        height: 132px;
         display: flex;
         justify-content: center;
         align-items: center;
@@ -295,17 +304,17 @@
       }
 
       .caption-pill {
-        background: var(--caption-bg, #111317);
-        border: 2px solid var(--caption-border, rgba(255, 255, 255, 0.18));
-        border-radius: 999px;
-        padding: 18px 40px;
+        background: var(--caption-bg, #0B0D12);
+        border: 2px solid var(--caption-border, rgba(255, 255, 255, 0.24));
+        border-radius: 26px;
+        padding: 16px 34px;
         font-family: 'Inter', sans-serif;
-        font-size: 44px;
+        font-size: 42px;
         font-weight: 800;
-        line-height: 1.15;
+        line-height: 1.18;
         letter-spacing: -0.015em;
         color: var(--caption-text, #FFFFFF);
-        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.50);
         display: inline-block;
         max-width: 960px;
         text-align: center;
@@ -314,8 +323,8 @@
 
       .cap-word {
         display: inline-block;
-        margin: 0 4px;
-        opacity: 0.78;
+        margin: 0 5px;
+        opacity: 0.80;
         transform-origin: center center;
       }
     </style>
@@ -323,18 +332,16 @@
   <body>
     <div id="root" data-composition-id="main" data-width="1080" data-height="1920" data-duration="{{ TOTAL_DURATION }}">
       <div class="theme-background-layer" data-layout-ignore="true"></div>
-      <div id="living-ambient-layer" data-layout-ignore="true">
-        <div class="ambient-orb ambient-orb-1"></div>
-        <div class="ambient-orb ambient-orb-2"></div>
-        <div class="ambient-scanline"></div>
-      </div>
+      <div class="film-grain-overlay" data-layout-ignore="true"></div>
+      <div id="cinematic-light-leak" data-layout-ignore="true"></div>
+      <div id="editorial-flash-overlay" data-layout-ignore="true"></div>
       <div class="ambient-eq-strip" data-layout-ignore="true">
         <div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div>
         <div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div>
         <div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div>
         <div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div><div class="ambient-eq-bar"></div>
       </div>
-      <div id="watermark" data-layout-ignore="true">{{ WATERMARK }}</div>
+      <div id="watermark" data-layout-ignore="true" style="{{ WATERMARK_STYLE }}">{{ WATERMARK }}</div>
       <div class="top-progress-bar" data-layout-ignore="true"><div id="progress-fill"></div></div>
       <audio id="voiceover" src="{{ AUDIO_SRC }}" data-start="0" data-duration="{{ TOTAL_DURATION }}" preload="auto"></audio>
 
@@ -352,7 +359,6 @@
 {{ MOTION_LIB_JS }}
 
       const tl = gsap.timeline({ paused: true });
-      // Guarantee seek() always evaluates onUpdate numeric counters deterministically
       const __origSeek = tl.seek.bind(tl);
       tl.seek = function(t, suppressEvents) {
         return __origSeek(t, suppressEvents === undefined ? false : suppressEvents);
@@ -361,8 +367,7 @@
       // Top progress bar linked to timeline duration
       tl.to("#progress-fill", { width: "100%", duration: {{ TOTAL_DURATION }}, ease: "none" }, 0);
 
-      // Ambient background drift + deterministic living orbital/scanline/EQ motion
-      HFMotion.addAmbientGridDrift(tl, ".theme-background-layer, .scene-backdrop", {{ TOTAL_DURATION }}, 96, 4.6);
+      // Ambient layer & film sheen
       HFMotion.addLivingAmbientMotion(tl, {{ TOTAL_DURATION }});
 
 {{ SCENES_JS }}

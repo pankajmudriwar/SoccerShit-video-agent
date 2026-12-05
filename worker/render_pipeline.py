@@ -22,8 +22,9 @@ from pathlib import Path
 from typing import Any, Dict
 
 from audio_mix import mix_studio_audio
-from config import ROOT_DIR, update_job_status
+from config import ROOT_DIR, get_channel_watermark, update_job_status
 from compile_hyperframes import compile_composition
+from visual_assets import generate_scene_images
 
 # Ensure scripts/ is importable
 SCRIPTS_DIR = ROOT_DIR / "scripts"
@@ -161,6 +162,12 @@ def _render_frames_with_playwright(
             page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
             page.goto(url, wait_until="networkidle")
             wait_for_theme_fonts(page, timeout_ms=5000)
+            page.evaluate("""
+                async () => {
+                  const imgs = Array.from(document.querySelectorAll("img.scene-bg-image"));
+                  await Promise.allSettled(imgs.map((img) => (typeof img.decode === "function" ? img.decode() : Promise.resolve())));
+                }
+            """)
 
             duration = float(
                 page.evaluate('() => parseFloat(document.getElementById("root")?.getAttribute("data-duration") || "30")')
@@ -229,17 +236,34 @@ def compile_qa_and_render(
     watermark: str,
     work_dir: Path,
 ) -> Dict[str, Any]:
+    watermark = get_channel_watermark(watermark)
     hf_dir = _prepare_isolated_hf_project(work_dir, audio_path)
     sb_path = work_dir / "storyboard.json"
     html_path = hf_dir / "index.html"
     qa_dir = work_dir / "qa_frames"
 
     sb_dict = storyboard.model_dump() if hasattr(storyboard, "model_dump") else storyboard
+    sb_dict["watermark"] = watermark
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
 
-    # 0. Mix Voiceover + Procedural Micro-SFX + Ambient Bed (-14 LUFS)
-    theme_id = getattr(storyboard, "theme_id", sb_dict.get("theme_id", "editorial_matte"))
+    # 0a. Generate bespoke 9:16 editorial artwork for every scene via Cloudflare FLUX
+    theme_id = getattr(storyboard, "theme_id", sb_dict.get("theme_id", "obsidian_kinetic"))
     scenes_list = sb_dict.get("scenes", [])
+    update_job_status(
+        sb, job_id,
+        status="directing",
+        progress_percent=56,
+        step_log=f"Generating {len(scenes_list)} bespoke 9:16 editorial visuals via Cloudflare FLUX...",
+    )
+    asset_report = generate_scene_images(
+        scenes=scenes_list,
+        assets_dir=hf_dir / "assets",
+        theme_id=theme_id,
+        max_workers=3,
+    )
+    print(f"[RenderPipeline] Generated {asset_report['count']} scene images (avg {asset_report['avg_sec_per_image']}s/img, models={asset_report['models_used']}).")
+
+    # 0b. Mix Voiceover + Procedural Micro-SFX + Ambient Bed (-14 LUFS)
     cut_times = [float(s.get("cut_sec") or s.get("end_sec") or 0.0) for s in scenes_list[:-1] if (s.get("cut_sec") or s.get("end_sec"))]
     pop_times = [float(s.get("cues", {}).get("c2") or s.get("pop_sec") or s.get("mid_sec") or 0.0) for s in scenes_list if (s.get("cues", {}).get("c2") or s.get("pop_sec") or s.get("mid_sec"))]
     master_audio_path = mix_studio_audio(

@@ -1,45 +1,53 @@
 """
-Bespoke Word-Synced Motion Scene Generator (`worker/scene_artist.py`).
-Acts as a Senior Motion Designer calling Gemini per sentence-locked beat to generate
-5 genuinely distinct full-stage 1080x1920 compositions across 3 contrast surface modes:
-- Light-primary themes: `primary`, `dramatic_dark`, `bold_accent`
-- Dark-primary themes:  `primary`, `high_contrast_light`, `bold_accent`
+Media-First Cinematic Shorts Scene Director & Compositor (`worker/scene_artist.py`).
 
-Zero mid-sentence cuts, word-synced sub-beat cues (`c1..c4`), monotonic counters,
-continuous inline SVG telemetry/circuit motion (`addPulseNodes`, `addDataFlowDash`,
-`addBarGrow`, `addKineticTicker`), and persistent quote/CTA highlights.
+Generates 3-layer full-bleed 1080x1920 compositions per beat:
+- Layer 1: Bespoke Cloudflare FLUX `1080x1920` artwork visible from frame 1 (`st + 0.00s`)
+           driven by alternating aggressive GSAP cameras (`crash_zoom_in`, `ken_burns_pan`,
+           `tilted_pullback`, `split_image_slide`) + editorial scrim.
+- Layer 2: Bold Vox/MagnatesMedia kinetic overlays (highlight tape headlines visible at c1 <= st+0.12s,
+           glass HUD stat badges with mandatory 3-5 word context labels, GPU bar races, zero wavy dot SVGs).
+- Layer 3: Punchy 0.20s transitions (`whip_pan_left`, `whip_pan_up`, `zoom_punch_cut`, `flash_exposure_cut`, `iris_wipe`)
+           synced to 2.8s-4.5s sentence-locked audio cuts.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field, ValidationError
 
-from config import get_fast_model, get_primary_model
+from config import get_channel_watermark, get_fast_model, get_primary_model
 from engine.themes import VisualTheme
 
 CURRENT_YEAR = 2026
 
-# 6 distinct zero-gap GPU scene transitions
+# 5 punchy 0.20s editorial cut transitions
 TRANSITION_TYPES = [
-    "whip_slide",
-    "clip_wipe",
-    "zoom_portal",
-    "card_toss",
-    "split_curtain",
-    "snap_pop",
+    "whip_pan_left",
+    "zoom_punch_cut",
+    "whip_pan_up",
+    "flash_exposure_cut",
+    "iris_wipe",
 ]
 
-# 5 genuinely distinct full-stage 1080x1920 layout compositions (NO back-to-back repeats)
+# Aggressive camera presets rotated per scene (never repeated back-to-back)
+CAMERA_PRESETS = [
+    "crash_zoom_in",
+    "ken_burns_pan",
+    "tilted_pullback",
+]
+
+# 5 genuinely distinct full-bleed media-first overlay compositions (NO back-to-back repeats)
 LAYOUT_MODES = [
-    "full_bleed_monument",
-    "split_screen_clash",
-    "editorial_artifact_stage",
-    "kinetic_data_canvas",
-    "cinematic_quote_spotlight",
+    "hero_image_headline",
+    "story_cut_banner",
+    "kinetic_hud_callout",
+    "split_image_clash",
+    "closing_cta_spotlight",
 ]
 
 DANGLING_HEADLINE_WORDS = {
@@ -73,21 +81,27 @@ STOPWORDS = {
 
 class BespokeScene(BaseModel):
     scene_id: str = Field(..., description="Unique ID, e.g. scene1, scene2")
-    headline: str = Field(..., max_length=90, description="Punchy 2-6 word editorial title")
-    eyebrow: str = Field(..., max_length=45, description="Short uppercase category or metric eyebrow")
-    visual_grammar: str = Field(..., description="Full-frame composition mode used for this scene")
-    surface_mode: str = Field(default="primary", description="Act-break contrast mode: primary | dramatic_dark | high_contrast_light | bold_accent")
+    headline: str = Field(..., max_length=90, description="Punchy 2-6 word editorial headline")
+    eyebrow: str = Field(..., max_length=45, description="Short uppercase category tag")
+    visual_grammar: str = Field(..., description="Full-bleed overlay composition mode")
+    surface_mode: str = Field(default="primary", description="Act-break contrast mode")
+    camera_preset: str = Field(default="crash_zoom_in", description="Camera motion preset")
+    visual_prompt: str = Field(default="", description="Concrete image-generation prompt (9:16 editorial art, zero text)")
+    visual_prompt_b: str = Field(default="", description="Optional 2nd visual prompt for split_image_clash")
+    image_filename: str = Field(default="", description="Relative JPEG asset name inside assets/")
+    image_filename_b: str = Field(default="", description="Optional 2nd JPEG asset name for split_image_clash")
+    stat_context_label: str = Field(default="", description="Mandatory 3-5 word plain-English metric descriptor")
     start_keyword: str = Field(..., description="Verbatim opening phrase from aligned timestamps")
     end_keyword: str = Field(..., description="Verbatim closing phrase from aligned timestamps")
     start_sec: float = Field(default=0.0)
-    end_sec: float = Field(default=5.0)
-    cut_sec: float = Field(default=5.0)
-    mid_sec: float = Field(default=2.5)
-    pop_sec: float = Field(default=2.5)
+    end_sec: float = Field(default=3.8)
+    cut_sec: float = Field(default=3.8)
+    mid_sec: float = Field(default=1.9)
+    pop_sec: float = Field(default=1.4)
     cues: Dict[str, float] = Field(default_factory=dict)
     spoken_text: str = Field(default="")
     expected_keywords: List[str] = Field(default_factory=list)
-    transition_type: str = Field(default="whip_slide")
+    transition_type: str = Field(default="whip_pan_left")
     html_content: str = Field(..., description="Full-stage inner HTML inside #scene-N")
     gsap_script: str = Field(..., description="GSAP animation lines for #scene-N")
 
@@ -95,28 +109,45 @@ class BespokeScene(BaseModel):
 class BespokeStoryboard(BaseModel):
     title: str = Field(..., max_length=120)
     theme_id: str
-    watermark: str = Field(default="SoccerShit")
-    scenes: List[BespokeScene] = Field(..., min_length=3, max_length=22)
+    watermark: str = Field(default="")
+    scenes: List[BespokeScene] = Field(..., min_length=3, max_length=28)
 
 
 class _SingleSceneGeminiPayload(BaseModel):
-    eyebrow: str = Field(..., description="2-4 word uppercase eyebrow tag relevant to this exact beat")
-    headline: str = Field(..., description="2-6 word punchy complete editorial headline (never a truncated sentence)")
-    visual_concept: str = Field(..., description="Brief 1-line summary of the bespoke animated SVG metaphor depicted")
+    eyebrow: str = Field(..., description="2-4 word uppercase category eyebrow tag")
+    headline: str = Field(..., description="2-6 word punchy complete editorial headline (NEVER duplicate closing sentence verbatim)")
+    visual_prompt: str = Field(
+        ...,
+        description=(
+            "Concrete 18-35 word image generation prompt literally depicting this scene's physical visual metaphor "
+            "(e.g., gleaming dark Trojan horse wrapped in cyan fiber cables before a silicon fortress; robotic surgical "
+            "arm placing an adhesive band-aid over glowing code; chrome razor blade next to a glowing server blade). "
+            "Must describe scenery/lighting/objects ONLY — strictly NO text, NO numbers, NO watermarks in the prompt!"
+        ),
+    )
+    visual_prompt_b: str = Field(
+        default="",
+        description="Second contrasting 15-25 word image prompt ONLY when layout_mode is split_image_clash (empty string otherwise).",
+    )
+    stat_context_label: str = Field(
+        default="",
+        description="Mandatory 3-5 word label explaining what the primary stat/fact represents (e.g. 'Nvidia AI Chip Moat', 'Amazon Open Weight Size').",
+    )
     stage_html: str = Field(
         ...,
         description=(
-            "Complete full-stage HTML (width 100%, height 100%, display flex column justify-content space-between) "
-            "with bespoke animated inline SVG visual geometry (neural/chip/gauge/bars/shield/etc.) cleanly filling 952x1440px. "
-            "Counter elements MUST show starting `fromVal` (e.g. '0', '$0.00', '0%'), NEVER final `toVal`. Prefix ALL IDs/classes with scene_id."
+            "Foreground Layer-2 overlay HTML ONLY (no outer opaque dark boxes blocking the background image, NO <svg> charts "
+            "or wavy dot diagrams, NO empty HW/SW squares!). Must include bold kinetic typography headline (`{sid}-head` / `.headline-main`), "
+            "compact translucent HUD badge / animated bar with 3-5 word context label, filling top/lower thirds cleanly inside 952x1440px. "
+            "Counters MUST initialize to `fromVal` (e.g. '0', '$0.00', '0%'). NEVER put doubled suffixes like '100% %'."
         ),
     )
     gsap_script: str = Field(
         ...,
         description=(
-            "Word-synced GSAP timeline lines using `tl`, `HFMotion`, `st`, `c1`, `c2`, `c3`, `c4`, `mid`, `en`. "
-            "Progressive 4-beat reveals synchronized to c1->c2->c3->c4 plus continuous living SVG loops "
-            "(`addPulseNodes`/`addDataFlowDash`/`addKineticTicker`). Never use global gsap.set/from/to/fromTo, `.add(fn)`, or `tl.selector()`."
+            "Timeline-bound GSAP lines using `tl`, `HFMotion`, `st`, `c1`, `c2`, `c3`, `c4`, `mid`, `en`. "
+            "Headline/eyebrow MUST become visible (`autoAlpha: 1`) by `st + 0.12` (so frame 1 at `st + 0.15s` NEVER renders empty!). "
+            "Secondary badges/bars/counters enter progressively at `c2`, `c3`, `c4`. NEVER call global gsap.*, `.add(fn)`, or `tl.selector()`."
         ),
     )
 
@@ -153,13 +184,13 @@ def _is_clause_terminal(word_str: str) -> bool:
 
 def _split_long_sentence_at_clause(
     sent_words: List[Dict[str, Any]],
-    max_sec: float = 6.5,
+    max_sec: float = 4.6,
 ) -> List[List[Dict[str, Any]]]:
-    """Split only oversized sentences exceeding `max_sec` strictly at punctuated clause breaks (`. ? ! ; — : ,`)."""
+    """Split oversized sentences exceeding `max_sec` strictly at punctuated clause breaks (`. ? ! ; — : ,`)."""
     if not sent_words:
         return []
     dur = sent_words[-1]["end"] - sent_words[0]["start"]
-    if dur <= max_sec or len(sent_words) < 8:
+    if dur <= max_sec or len(sent_words) < 7:
         return [sent_words]
 
     midpoint_t = sent_words[0]["start"] + dur * 0.5
@@ -170,7 +201,7 @@ def _split_long_sentence_at_clause(
         w = sent_words[i]["word"]
         left_dur = sent_words[i]["end"] - sent_words[0]["start"]
         right_dur = sent_words[-1]["end"] - sent_words[i + 1]["start"]
-        if left_dur < 2.2 or right_dur < 2.2:
+        if left_dur < 1.7 or right_dur < 1.7:
             continue
         if _is_clause_terminal(w):
             weight = 0.0 if w.rstrip("\"'”’)").endswith((";", "—", ":")) else 0.25
@@ -189,11 +220,11 @@ def _split_long_sentence_at_clause(
 def _compute_beat_cues(buf: List[Dict[str, Any]], st: float, en: float, is_first: bool) -> Dict[str, float]:
     """
     Compute 4 strictly monotonic spoken word-anchored micro-beat cues (`c1`, `c2`, `c3`, `c4`)
-    spaced ~1.0s-1.8s apart so visuals reveal progressively WITH spoken phrases (never early spoilers).
+    fitting fast 2.8s-4.5s scenes cleanly without delayed openings.
     """
     first_spoken = round(buf[0]["start"], 2)
     c1 = round(0.0 if is_first else first_spoken, 2)
-    span = max(1.6, en - c1)
+    span = max(1.4, en - c1)
 
     def _pick_salient_time(lo_frac: float, hi_frac: float, fallback_frac: float, min_after: float) -> float:
         lo_idx = max(1, int(len(buf) * lo_frac))
@@ -218,28 +249,26 @@ def _compute_beat_cues(buf: List[Dict[str, Any]], st: float, en: float, is_first
         fb_idx = min(len(buf) - 1, max(0, int(len(buf) * fallback_frac)))
         return round(max(min_after, buf[fb_idx]["start"]), 2)
 
-    c2 = _pick_salient_time(0.20, 0.45, 0.30, c1 + max(0.55, span * 0.22))
-    c2 = min(c2, round(en - 1.35, 2)) if en - c1 > 2.2 else min(c2, round(c1 + span * 0.32, 2))
-    c2 = round(max(c1 + 0.45, c2), 2)
+    c2 = _pick_salient_time(0.18, 0.42, 0.28, c1 + min(0.75, span * 0.22))
+    c2 = round(max(c1 + 0.35, min(c2, en - 0.95)), 2)
 
-    c3 = _pick_salient_time(0.48, 0.72, 0.60, c2 + max(0.55, span * 0.24))
-    c3 = min(c3, round(en - 0.85, 2)) if en - c2 > 1.5 else min(c3, round(c2 + span * 0.30, 2))
-    c3 = round(max(c2 + 0.45, c3), 2)
+    c3 = _pick_salient_time(0.45, 0.72, 0.58, c2 + min(0.75, span * 0.22))
+    c3 = round(max(c2 + 0.35, min(c3, en - 0.60)), 2)
 
-    c4 = _pick_salient_time(0.74, 0.94, 0.84, c3 + max(0.45, span * 0.20))
-    c4 = round(min(max(c3 + 0.40, c4), max(c3 + 0.40, en - 0.38)), 2)
+    c4 = _pick_salient_time(0.74, 0.94, 0.84, c3 + min(0.65, span * 0.20))
+    c4 = round(min(max(c3 + 0.30, c4), max(c3 + 0.30, en - 0.28)), 2)
 
     return {"c1": c1, "c2": c2, "c3": c3, "c4": c4}
 
 
 def segment_narration_into_beats(
     timestamps_data: Dict[str, Any],
-    min_sec: float = 3.5,
-    max_sec: float = 6.4,
+    min_sec: float = 2.6,
+    max_sec: float = 4.6,
 ) -> List[Dict[str, Any]]:
     """
-    Strictly lock scene boundaries onto sentence terminals (`. ? !`), never cutting mid-sentence
-    or mid-clause unless a single giant sentence exceeds `max_sec` (in which case it splits at `;` / `,`).
+    Fast 2.8s-4.5s sentence-locked scene segmentation (~12-16 dynamic visual cuts per Short).
+    Splits long sentences strictly at punctuated clause breaks, packs ultra-short fragments up to `max_sec`.
     """
     words: List[Dict[str, Any]] = []
     if timestamps_data.get("words"):
@@ -267,7 +296,7 @@ def segment_narration_into_beats(
 
     total_duration = round(float(timestamps_data.get("duration") or words[-1]["end"]), 2)
 
-    # 1. Group words cleanly into raw sentences
+    # 1. Group into raw sentence / punctuated clause units within 2.6s-4.6s target
     raw_sentences: List[List[Dict[str, Any]]] = []
     curr_sent: List[Dict[str, Any]] = []
     for w in words:
@@ -278,7 +307,7 @@ def segment_narration_into_beats(
     if curr_sent:
         raw_sentences.extend(_split_long_sentence_at_clause(curr_sent, max_sec=max_sec))
 
-    # 2. Pack short adjacent sentences into crisp 3.5s - 6.2s scenes without breaking sentences
+    # 2. Pack ultra-short <2.2s fragments cleanly up to 4.5s without cutting sentences
     packed_groups: List[List[Dict[str, Any]]] = []
     acc: List[Dict[str, Any]] = []
     cta_tokens = ("comment", "subscribe", "drop your", "thoughts", "follow", "below")
@@ -294,32 +323,29 @@ def segment_narration_into_beats(
         curr_dur = acc[-1]["end"] - acc[0]["start"]
         combined_dur = sent[-1]["end"] - acc[0]["start"]
 
-        # Give CTA outro its own dramatic spotlight when preceding scene already >= 2.8s
-        if is_cta_outro and curr_dur >= 2.8:
+        if is_cta_outro and curr_dur >= 2.2:
             packed_groups.append(acc)
             acc = list(sent)
             continue
 
-        if curr_dur < min_sec and combined_dur <= max_sec + 0.3:
-            acc.extend(sent)
-        elif combined_dur <= 5.6:
+        if (curr_dur < 1.9 and combined_dur <= 5.4) or (curr_dur < min_sec and combined_dur <= max_sec):
             acc.extend(sent)
         else:
             packed_groups.append(acc)
             acc = list(sent)
 
     if acc:
-        if packed_groups and (acc[-1]["end"] - acc[0]["start"]) < 2.2:
+        if packed_groups and (acc[-1]["end"] - acc[0]["start"]) < 1.9:
             last_combined = acc[-1]["end"] - packed_groups[-1][0]["start"]
             acc_low = " ".join(w["word"] for w in acc).lower()
-            if last_combined <= 6.8 and not any(k in acc_low for k in cta_tokens):
+            if last_combined <= 5.2 and not any(k in acc_low for k in cta_tokens):
                 packed_groups[-1].extend(acc)
             else:
                 packed_groups.append(acc)
         else:
             packed_groups.append(acc)
 
-    # 3. Build beat metadata anchored to exact first/last word timestamps + next sentence `cut_sec`
+    # 3. Build beats anchored onto exact first/last spoken tokens + seamless `cut_sec`
     beats: List[Dict[str, Any]] = []
     for idx, buf in enumerate(packed_groups):
         is_first = (idx == 0)
@@ -327,7 +353,7 @@ def segment_narration_into_beats(
 
         beat_start = 0.0 if is_first else round(buf[0]["start"], 2)
         spoken_end = round(buf[-1]["end"], 2)
-        beat_end = round(max(total_duration, spoken_end + 0.35), 2) if is_last else spoken_end
+        beat_end = round(max(total_duration, spoken_end + 0.30), 2) if is_last else spoken_end
         cut_sec = beat_end if is_last else round(max(spoken_end, packed_groups[idx + 1][0]["start"]), 2)
 
         text = " ".join(x["word"] for x in buf)
@@ -338,7 +364,7 @@ def segment_narration_into_beats(
             "start": beat_start,
             "end": beat_end,
             "cut_sec": cut_sec,
-            "mid": round(beat_start + 0.48 * max(0.8, beat_end - beat_start), 2),
+            "mid": round(beat_start + 0.50 * max(0.8, beat_end - beat_start), 2),
             "text": text,
             "words": word_cues,
             "cues": cues,
@@ -358,30 +384,22 @@ def _choose_act_surface_mode(
     prev_modes: List[str],
     theme_is_dark: bool = False,
 ) -> str:
-    """
-    Assign contrasting full-bleed surface modes:
-    - For light themes: `primary` / `dramatic_dark` / `bold_accent`
-    - For dark themes:  `primary` (obsidian/navy) / `high_contrast_light` (arctic paper) / `bold_accent` (cobalt/emerald)
-    Guarantees pattern-interrupt contrast shifts across every video (never all-dark or all-light).
-    """
     low = beat_text.lower()
     contrast_shift_mode = "high_contrast_light" if theme_is_dark else "dramatic_dark"
 
-    is_quote_close = (layout_mode == "cinematic_quote_spotlight") or (beat_idx == total_beats)
+    is_quote_close = (layout_mode == "closing_cta_spotlight") or (beat_idx == total_beats)
     is_shock_or_contrast = any(k in low for k in (
-        "vs", "closed", "hoard", "instead", "self-host", "cost", "cents", "1.41",
-        "cheaper", "furious", "took over", "mistake", "crash", "lost", "secret",
-        "626", "100%", "0%", "12.5"
+        "vs", "closed", "hoard", "instead", "band-aid", "neurosurgeon", "razor",
+        "cost", "1.41", "0.19", "100%", "0%", "95%", "80%"
     ))
     is_climax_payoff = any(k in low for k in (
-        "$160", "6,000,000", "2,200", "1.1 trillion", "trillion", "trainium",
-        "nitro", "$450", "empire", "compounded", "titan"
+        "trojan", "trillion", "trainium", "nitro", "2,200", "626", "$1.00t", "moat", "lock-in"
     ))
 
     if beat_idx == 1:
         desired = "primary"
     elif is_quote_close:
-        desired = "bold_accent" if (prev_modes and prev_modes[-1] == contrast_shift_mode) else contrast_shift_mode
+        desired = contrast_shift_mode
     elif is_shock_or_contrast:
         desired = contrast_shift_mode
     elif is_climax_payoff:
@@ -390,7 +408,6 @@ def _choose_act_surface_mode(
         cycle = ["primary", contrast_shift_mode, "bold_accent"]
         desired = cycle[(beat_idx - 1) % len(cycle)]
 
-    # Never repeat the exact same mode back-to-back on contrast/accent acts, and NEVER > 2 consecutive same modes
     if prev_modes and prev_modes[-1] == desired:
         for alt in (contrast_shift_mode, "bold_accent", "primary"):
             if alt != prev_modes[-1]:
@@ -400,30 +417,39 @@ def _choose_act_surface_mode(
     return desired
 
 
-def _select_layout_schedule(beats: List[Dict[str, Any]]) -> List[str]:
-    """Assign 1 of 5 distinct full-stage compositions per beat with zero back-to-back repeats."""
-    chosen: List[str] = []
+def _select_layout_and_camera_schedule(beats: List[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
+    layouts: List[str] = []
+    cameras: List[str] = []
     n = len(beats)
+
     for i, b in enumerate(beats):
         low = b["text"].lower()
-        prev = chosen[-1] if chosen else None
+        prev_l = layouts[-1] if layouts else None
+        prev_c = cameras[-1] if cameras else None
 
-        if i == n - 1 and prev != "cinematic_quote_spotlight":
-            pick = "cinematic_quote_spotlight"
-        elif any(k in low for k in ("tokens", "speed", "faster", "compounded", "percent", "%", "cost", "$1.41", "$0.19", "curve", "benchmark", "growth", "$450")) and prev != "kinetic_data_canvas":
-            pick = "kinetic_data_canvas"
-        elif any(k in low for k in ("vs", "instead", "while", "yet ", "compared", "100%", "0%", "closed", "open", "super yacht", "cherry coke")) and prev != "split_screen_clash":
-            pick = "split_screen_clash"
-        elif any(k in low for k in ("chip", "nitro", "trainium", "hardware", "download", "626", "1958", "1965", "certificate", "house", "textile", "12.5")) and prev != "editorial_artifact_stage":
-            pick = "editorial_artifact_stage"
-        elif any(k in low for k in ("1.1", "trillion", "$160", "billion", "2,200", "ergo", "model")) and prev != "full_bleed_monument":
-            pick = "full_bleed_monument"
+        if i == n - 1 and prev_l != "closing_cta_spotlight":
+            pick_l = "closing_cta_spotlight"
+        elif any(k in low for k in ("vs", "instead", "while", "hoard", "100%", "0%", "nvidia", "band-aid", "razor")) and prev_l != "split_image_clash":
+            pick_l = "split_image_clash"
+        elif any(k in low for k in ("%", "$", "2,200", "626", "1.1", "trillion", "billion", "tokens", "cost", "faster")) and prev_l != "kinetic_hud_callout":
+            pick_l = "kinetic_hud_callout"
+        elif i % 2 == 0 and prev_l != "hero_image_headline":
+            pick_l = "hero_image_headline"
+        elif prev_l != "story_cut_banner":
+            pick_l = "story_cut_banner"
         else:
-            non_quote = [m for m in LAYOUT_MODES if m != prev and m != "cinematic_quote_spotlight"]
-            pick = non_quote[i % len(non_quote)]
+            pick_l = "hero_image_headline"
 
-        chosen.append(pick)
-    return chosen
+        if pick_l == "split_image_clash":
+            pick_c = "split_image_slide"
+        else:
+            avail = [c for c in CAMERA_PRESETS if c != prev_c]
+            pick_c = avail[i % len(avail)]
+
+        layouts.append(pick_l)
+        cameras.append(pick_c)
+
+    return layouts, cameras
 
 
 def _strip_json_fences(raw: str) -> str:
@@ -458,14 +484,13 @@ def _simplify_schema(node: Any, is_properties_map: bool = False) -> Any:
 
 
 def _check_numeric_unit_fidelity(spoken_text: str, html_text: str) -> None:
-    """Catch decimal/cents conversion bugs like 12.5 cents -> $12.50."""
     low_sp = spoken_text.lower()
     low_html = html_text.lower()
     for m in re.finditer(r"\b(\d+(?:\.\d+)?)\s*cents?\b", low_sp):
         val = m.group(1)
         if f"${val}" in low_html or f"${val}0" in low_html:
             raise ValueError(
-                f"Numeric unit error: spoken '{val} cents' was corrupted into '${val}' in HTML. Use '{val}¢' or '$0.{val.replace('.', '')}'."
+                f"Numeric unit error: spoken '{val} cents' was corrupted into '${val}' in HTML."
             )
 
 
@@ -474,16 +499,34 @@ def _validate_generated_scene(
     payload: _SingleSceneGeminiPayload,
     beat: Dict[str, Any],
     prior_headlines: List[str],
-    layout_mode: str = "full_bleed_monument",
+    layout_mode: str,
 ) -> None:
-    headline = payload.headline.strip()
-    words = [w for w in re.split(r"\s+", headline) if w]
-    if len(words) < 2 or len(words) > 7:
-        raise ValueError(f"Headline '{headline}' must be 2-7 punchy words (got {len(words)}).")
+    plain_headline = re.sub(r"<[^>]+>", " ", payload.headline).strip()
+    words = [w for w in re.split(r"\s+", plain_headline) if w]
+    if len(words) < 2 or len(words) > 8:
+        raise ValueError(f"Headline '{plain_headline}' must be 2-8 punchy words (got {len(words)}).")
 
     last_word = re.sub(r"[^a-zA-Z0-9]+", "", words[-1]).lower()
-    if last_word in DANGLING_HEADLINE_WORDS or headline.endswith((",", "-", "—", ":")):
-        raise ValueError(f"Headline '{headline}' ends in dangling word '{words[-1]}'.")
+    if last_word in DANGLING_HEADLINE_WORDS or plain_headline.endswith((",", "-", "—", ":")):
+        raise ValueError(f"Headline '{plain_headline}' ends in dangling word '{words[-1]}'.")
+
+    if len(payload.visual_prompt.strip().split()) < 8:
+        raise ValueError("visual_prompt must be a rich 18-35 word image description depicting a concrete physical visual.")
+
+    if layout_mode == "split_image_clash" and len(payload.visual_prompt_b.strip().split()) < 6:
+        raise ValueError("split_image_clash scenes MUST provide visual_prompt_b for the contrasting second image.")
+
+    # Enforce mandatory metric context label whenever the beat mentions digits/metrics
+    spoken_has_num = bool(re.search(r"[\d$%¢]", beat.get("text", "")))
+    if spoken_has_num and len(payload.stat_context_label.strip().split()) < 2:
+        raise ValueError("Beat contains metrics/stats and MUST provide a 3-5 word stat_context_label (e.g. 'Nvidia AI Chip Moat').")
+
+    # Prevent duplicate closing text in final scene
+    if layout_mode == "closing_cta_spotlight":
+        spoken_norm = re.sub(r"[^a-z0-9]+", " ", beat.get("text", "").lower()).strip()
+        head_norm = re.sub(r"[^a-z0-9]+", " ", plain_headline.lower()).strip()
+        if head_norm and head_norm == spoken_norm:
+            raise ValueError("Closing scene must NOT print the exact closing sentence twice in headline + body.")
 
     # Anti-duplication check against prior scene headlines
     curr_tokens = {re.sub(r"[^a-z0-9]+", "", w.lower()) for w in words} - STOPWORDS - DANGLING_HEADLINE_WORDS
@@ -491,12 +534,12 @@ def _validate_generated_scene(
         prev_tokens = {re.sub(r"[^a-z0-9]+", "", w.lower()) for w in prev_h.split()} - STOPWORDS - DANGLING_HEADLINE_WORDS
         if curr_tokens and prev_tokens:
             overlap = len(curr_tokens & prev_tokens) / min(len(curr_tokens), len(prev_tokens))
-            if overlap >= 0.65:
+            if overlap >= 0.72:
                 raise ValueError(
-                    f"Duplicate scene concept: headline '{headline}' duplicates prior scene '{prev_h}'."
+                    f"Duplicate scene concept: headline '{plain_headline}' duplicates prior scene '{prev_h}'."
                 )
 
-    combined_html = f"{payload.eyebrow} {headline} {payload.stage_html}"
+    combined_html = f"{payload.eyebrow} {payload.headline} {payload.stage_html}"
     combined_low = combined_html.lower()
     spoken_low = beat.get("text", "").lower()
 
@@ -507,21 +550,30 @@ def _validate_generated_scene(
         if bad in combined_low:
             raise ValueError(f"Generated scene contains banned placeholder string: '{bad}'.")
 
-    # Reject hallucinated outdated years (e.g. 2023/2024) not in narration
-    for old_yr in ("2022", "2023", "2024"):
-        if old_yr in combined_low and old_yr not in spoken_low:
+    # Reject large hand-drawn SVG charts/doodles (real artwork comes from FLUX!)
+    if "<svg" in combined_low:
+        large_svg = re.search(r"<svg[^>]*(?:viewbox=['\"]0\s+0\s+[3-9]\d{2}|width=['\"]?[3-9]\d{2})", combined_low)
+        if large_svg or "dashed" in combined_low:
             raise ValueError(
-                f"Hallucinated stale year '{old_yr}' in scene text; current year is {CURRENT_YEAR}."
+                "Large hand-coded SVG charts/wavy doodles are banned — real visuals come from the background FLUX image; use CSS bars/badges for stats."
             )
 
-    if len(payload.stage_html.strip()) < 180:
-        raise ValueError("stage_html is too short to form a complete bespoke composition.")
+    # Enforce class="headline-main" on main heading so frame-1 opening gate and safe-margin checks always match
+    if "headline-main" not in payload.stage_html:
+        raise ValueError("stage_html MUST include `class='headline-main'` on the opening headline element.")
 
-    # Require inline SVG telemetry/illustration on all non-quote scenes (prevents bare dark number voids)
-    if layout_mode != "cinematic_quote_spotlight" and "<svg" not in combined_low:
-        raise ValueError(
-            f"Scene '{sid}' ({layout_mode}) MUST contain an animated bespoke inline <svg> graphic (never a bare number inside an empty box)."
-        )
+    # Reject doubled percentage/unit suffixes in HTML/JS (including cross-tag `<span>0%</span>%`)
+    plain_with_tags = f"{combined_html} {payload.gsap_script}"
+    plain_no_tags = re.sub(r"<[^>]+>", "", combined_html)
+    if re.search(r"%\s*%|(GB|TB|MB|TPS)\s+\1", f"{plain_with_tags} {plain_no_tags}", re.IGNORECASE):
+        raise ValueError("Duplicate unit suffix detected (e.g. '100% %' or '0%%'). Output only one unit symbol.")
+
+    for old_yr in ("2022", "2023", "2024"):
+        if old_yr in combined_low and old_yr not in spoken_low:
+            raise ValueError(f"Hallucinated stale year '{old_yr}' in scene text; current year is {CURRENT_YEAR}.")
+
+    if len(payload.stage_html.strip()) < 140:
+        raise ValueError("stage_html is too short to form a complete kinetic overlay.")
 
     _check_numeric_unit_fidelity(beat.get("text", ""), combined_html)
 
@@ -535,111 +587,104 @@ def _validate_generated_scene(
                 f"Scene '{sid}' lacks script-specific keywords. Expected one of {expected[:6]} in stage_html."
             )
 
-    # Strict GSAP rules
+    # Strict GSAP rules (timeline-bound, GPU-only)
     js = payload.gsap_script
     js_low = js.lower()
     if "tl." not in js_low and "hfmotion." not in js_low:
         raise ValueError("gsap_script must animate via `tl.` or `HFMotion.`")
     if re.search(r"\bgsap\.(set|from|to|fromTo)\s*\(", js):
-        raise ValueError(
-            "gsap_script must NEVER call global gsap.set/from/to/fromTo(...) — always schedule animations on `tl`."
-        )
+        raise ValueError("gsap_script must NEVER call global gsap.set/from/to/fromTo(...) — always schedule animations on `tl`.")
     if re.search(r"\.add\s*\(\s*(?:function|\()", js) or ".call(" in js:
-        raise ValueError(
-            "gsap_script must NEVER nest tweens or HFMotion inside `.add(function(){...})` or `.call(...)` — call `HFMotion.*(tl, ...)` directly!"
-        )
+        raise ValueError("gsap_script must NEVER nest tweens inside `.add(function(){...})` or `.call(...)` — call `HFMotion.*(tl, ...)` directly.")
     if "tl.selector(" in js:
         raise ValueError("gsap_script must NEVER call `tl.selector(...)`.")
     if re.search(r"\{\s*[^}]*\b(width|height|top|left)\s*:", js):
         raise ValueError("gsap_script must animate GPU-only properties (no width/height/top/left).")
 
-    # Enforce multi-beat cue synchronization (`c2`/`c3`/`c4` progressive motion)
-    has_progressive_cues = any(tok in js for tok in ("c2", "c3", "c4", "mid"))
-    if not has_progressive_cues:
-        raise ValueError("gsap_script must progressively animate elements at sub-beat cues (`c2`, `c3`, `c4`).")
-
-    has_living_motion = any(
-        fn in js
-        for fn in (
-            "addPulseNodes",
-            "addDataFlowDash",
-            "addKineticTicker",
-            "addBarGrow",
-            "addHeroFloat",
-            "addDrawSVGLine",
-            "addWordSpotlight",
-            "addBeatPunch",
-            "addRadarPulse",
-        )
-    )
-    if not has_living_motion:
-        raise ValueError(
-            "gsap_script must use at least one continuous/kinetic HFMotion helper (`addPulseNodes`, `addDataFlowDash`, `addBarGrow`, `addDrawSVGLine`, `addWordSpotlight`, etc.)."
-        )
-
 
 def _wrap_full_stage_html(
     sid: str,
-    surface_mode: str,
+    layout_mode: str,
+    image_filename: str,
+    image_filename_b: str,
     payload: _SingleSceneGeminiPayload,
 ) -> str:
-    """Wrap generated full-frame composition inside per-scene backdrop + camera push container."""
-    return f"""
-        <div class="scene-backdrop" data-layout-ignore="true"></div>
+    """
+    Wrap Layer-2 overlays on top of Layer-1 full-bleed Cloudflare FLUX imagery (`opacity: 1` from st + 0.00s).
+    Guarantees <img class='scene-bg-image'> exists & renders instantaneously on frame 1!
+    """
+    if layout_mode == "split_image_clash" and image_filename_b:
+        bg_layer = f"""
+        <div class="scene-bg-image-wrap" data-layout-ignore="true" style="inset: 0; display: flex; flex-direction: column; gap: 6px; background: #05070B;">
+          <div id="{sid}-split-top" class="scene-split-top" style="flex: 1; position: relative; overflow: hidden;">
+            <img id="{sid}-bg" class="scene-bg-image" src="./assets/{image_filename}" alt="" />
+          </div>
+          <div id="{sid}-split-bottom" class="scene-split-bottom" style="flex: 1; position: relative; overflow: hidden;">
+            <img id="{sid}-bg-b" class="scene-bg-image" src="./assets/{image_filename_b}" alt="" />
+          </div>
+        </div>
+        <div class="scene-scrim" data-layout-ignore="true"></div>"""
+    else:
+        bg_layer = f"""
+        <div class="scene-bg-image-wrap" data-layout-ignore="true">
+          <img id="{sid}-bg" class="scene-bg-image" src="./assets/{image_filename}" alt="" />
+        </div>
+        <div class="scene-scrim" data-layout-ignore="true"></div>"""
+
+    return f"""{bg_layer}
         <div id="{sid}-camera" class="scene-camera-wrap">
 {payload.stage_html.strip()}
         </div>"""
 
 
-def _wrap_gsap_safety(sid: str, raw_gsap: str) -> str:
+def _wrap_gsap_safety(sid: str, camera_preset: str, raw_gsap: str) -> str:
     """
-    Guarantee continuous camera push (1.0 -> 1.075, y: 12 -> -12), crisp entry, and word-synced sub-beat motion.
+    Drive aggressive full-bleed background camera (`crash_zoom_in`, `ken_burns_pan`, `tilted_pullback`, `split_image_slide`),
+    keep frame 1 visible cleanly by `st + 0.12s`, and execute overlay micro-beats.
     """
     return f"""
-    HFMotion.addCameraPush(tl, "#{sid}-camera", st, en, 1.075);
-    tl.fromTo("#{{sid}}-camera", {{ autoAlpha: 0, y: 20 }}, {{ autoAlpha: 1, y: 0, duration: 0.22, ease: "power3.out" }}, st);
+    HFMotion.addCinematicCamera(tl, "#{sid}-bg", st, en, "{camera_preset}");
+    HFMotion.addCameraPush(tl, "#{sid}-camera", st, en, 1.045);
+    tl.set("#{sid}-camera", {{ autoAlpha: 1 }}, st);
     try {{
 {raw_gsap.strip()}
     }} catch (sceneAnimErr) {{
       console.warn("[SceneAnimWarning:{sid}]", sceneAnimErr);
     }}
-""".replace("{sid}", sid)
+"""
 
 
 _LAYOUT_SPECS = {
-    "full_bleed_monument": (
-        "FULL-BLEED MONUMENT WITH BESPOKE ANIMATED SVG VISUAL (NO bare number floating alone!).\n"
-        "- Top (`c1`): `.category-pill` + crisp 2-6 word `.headline-main`.\n"
-        "- Center (`flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px;`): "
-        "Include an animated bespoke inline `<svg viewBox='0 0 840 340'>` technical diagram (e.g., neural cluster nodes + signal traces with classes `{sid}-node` and `{sid}-flow`, pulsing silicon chip traces, or concentric power rings) paired directly above/with an oversized hero metric (`110px-160px`, `id='{sid}-stat'`, initially set to `fromVal` e.g. `0` and counted monotonically at `c2`!). Underline bar goes cleanly BELOW text.\n"
-        "- Bottom (`c4`): Full-width high-contrast takeaway banner (`width: 100%; background: var(--accent-primary); color: #fff; border-radius: 20px; padding: 22px 30px;`) revealed with recoil at `c4`!"
+    "hero_image_headline": (
+        "FULL-BLEED HERO VISUAL + KINETIC WORD-PUNCH HEADLINE + LOWER-THIRD HUD BADGE.\n"
+        "- The background 1080x1920 image fills the frame cleanly—keep the CENTER focal area (~y=500..1100) open so viewers admire the artwork!\n"
+        "- Top (`c1`, visible by st + 0.12s!): `.category-pill` + giant bold `.headline-main` wrapping key 1-2 words in `<span class='highlight-tape'>KEY PHRASE</span>`.\n"
+        "- Bottom (`c2`/`c3` -> `c4`): Compact translucent glass `.studio-card` metric/takeaway bar (`padding: 24px 30px;`) with giant stat counter (`id='{sid}-stat'`, initialized at `0`) + mandatory 3-5 word `{stat_context_label}` caption below it."
     ),
-    "split_screen_clash": (
-        "FULL-BLEED 50/50 VERTICAL SPLIT CLASH.\n"
-        "- Top zone (`c1`): `.category-pill` + `.headline-main`.\n"
-        "- Main area (`flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; margin: 14px 0;` — NO negative margins!):\n"
-        "  * Top Panel (`class='{sid}-panel-top'`, revealed at `c2`): Elevated surface card (`background: var(--card-bg); border: 2px solid var(--card-border); border-radius: 24px; padding: 28px;`) showing Subject A + bold metric (`id='{sid}-stat-a'`) + animated custom inline `<svg>` icon/gauge/lock + GPU progress bar (`scaleX`).\n"
-        "  * Center Divider Pill (`class='{sid}-vs'`, popped at `c3`): Vibrant `VS` or `→` badge (`align-self: center;`).\n"
-        "  * Bottom Panel (`class='{sid}-panel-bottom'`, hidden `autoAlpha: 0` before `c3`, slamming in right on `c3`!): Contrasting panel showing Subject B + metric (`id='{sid}-stat-b'`) + contrasting animated SVG & bar.\n"
-        "- Footer strip (`c4`): Punchy 1-line bottom conclusion pill revealed at `c4`."
+    "story_cut_banner": (
+        "DRAMATIC STORYTELLING METAPHOR FRAME (TOP HEADLINE + OPEN CENTER + LOWER CALLOUT STRIP).\n"
+        "- Top (`c1`, visible by st + 0.12s!): `.category-pill` + sharp 2-5 word `.headline-main`.\n"
+        "- Center (`flex: 1`): KEEP CLEAR & OPEN (`<div></div>`) so the bespoke generated metaphor (Trojan horse / robotic neurosurgeon / razor blade / server vault) shines cleanly!\n"
+        "- Bottom (`c2`..`c4`): Bold translucent contrast strip (`display: flex; align-items: center; justify-content: space-between; padding: 24px 30px;` inside `.studio-card`) showing key proof stat + 3-5 word context label + animated accent pill."
     ),
-    "editorial_artifact_stage": (
-        "BESPOKE ILLUSTRATED HARDWARE / DOCUMENT ARTIFACT STAGE.\n"
-        "- Top (`c1`): `.category-pill` + `.headline-main`.\n"
-        "- Center (`flex: 1; display: flex; align-items: center; justify-content: center;`): A richly illustrated physical object or schematic rendered cleanly in HTML + multi-path custom `<svg>` (e.g., glowing AWS silicon processor/chip die with `{sid}-flow` trace buses & `{sid}-node` cores, 626 GB weight package download card with GPU progress fill bar, vintage stock certificate, or hardware rack module) on an elevated card with depth shadow — NEVER an empty frame!\n"
-        "- Bottom (`c3`/`c4`): Full-width spec strip with stamp/badge impact at `c3` and bottom KPI readout at `c4`."
+    "kinetic_hud_callout": (
+        "KINETIC STAT HUD & GPU COMPARISON BAR RACE OVER CINEMATIC BACKDROP.\n"
+        "- Top (`c1`, visible by st + 0.12s!): `.category-pill` + bold `.headline-main`.\n"
+        "- Center (`flex: 1`): Open breathing room over background image.\n"
+        "- Bottom (`c2`/`c3` -> `c4`): Sleek `.studio-card` (`padding: 28px 32px; display: flex; flex-direction: column; gap: 16px;`) displaying giant rolled counter (`id='{sid}-stat'`, initialized at `0` / `$0.00`), explicit 3-5 word context label (`stat_context_label`), and 1-2 crisp GPU `scaleX` comparison bars (`height: 16px; border-radius: 999px; background: var(--accent-primary);` animated via `HFMotion.addBarGrow`)."
     ),
-    "kinetic_data_canvas": (
-        "FULL-WIDTH KINETIC DATA CANVAS (live racing chart / gauges + flowing traces).\n"
-        "- Top (`c1`): `.category-pill` + `.headline-main`.\n"
-        "- Center (`flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 20px;`): Full-width SVG chart or horizontal GPU bar comparison (`viewBox='0 0 880 420'`, thick animated spline/path via `HFMotion.addDrawSVGLine` OR side-by-side bars via `HFMotion.addBarGrow` at `c2` & `c3` + pulsing endpoints `{sid}-node` + flowing dashed grid `{sid}-flow`).\n"
-        "- Bottom (`c4`): High-contrast readout bar (`width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 24px 32px; background: var(--card-bg); border-radius: 22px; border: 2px solid var(--card-border);`) with metric counter `id='{sid}-odometer'` counting monotonically from `fromVal` at `c2`/`c3` + delta badge punching in at `c4`."
+    "split_image_clash": (
+        "DUAL STACKED IMAGE CLASH (TOP ARTWORK VS BOTTOM ARTWORK WITH CENTER `VS` IMPACT).\n"
+        "- Background already renders Top Image + Bottom Image sliding in cleanly—DO NOT add large opaque cards hiding the two images!\n"
+        "- Top Zone (`c1`, visible by st + 0.12s!): Compact `.headline-main` (`font-size: 56px;`) + small upper corner stat badge (`c2`) with context label.\n"
+        "- Dead Center (`c2`/`c3`): Sleek electric `VS` pill (`background: var(--accent-highlight); color: #05070B; padding: 10px 30px; font-weight: 900; border-radius: 999px; align-self: center;`).\n"
+        "- Bottom Zone (`c3`/`c4`): Compact contrasting `.studio-card` stat pill (`padding: 18px 26px;`) showing Subject B stat + 3-5 word context label + accent takeaway strip."
     ),
-    "cinematic_quote_spotlight": (
-        "CINEMATIC EDITORIAL QUOTE & CLOSING CTA SPOTLIGHT.\n"
-        "- Top (`c1`): `.category-pill` + crisp `.headline-main`.\n"
-        "- Center (`flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 24px; padding: 20px;`): Large quotation glyph (`font-size: 120px; line-height: 0.6; color: var(--accent-primary);`) + thesis quote broken into 3-4 progressive `<span>` phrases (`id='{sid}-q-0'`, `id='{sid}-q-1'`, `id='{sid}-q-2'`, `id='{sid}-q-3'`, initially `opacity: 0.40`). Animate via `HFMotion.addWordSpotlight(tl, '#{sid}-q', [{time: c1 + 0.15}, {time: c2, accent: true}, {time: c3}, {time: c4, accent: true}], st)` — illuminated phrases MUST STAY lit at opacity 1 through `en` (never revert to white/dim)!\n"
-        "- Bottom (`c4`): If narration asks viewers to comment/subscribe/drop thoughts, render an interactive bottom CTA bar (`💬 Comment Your Take` pill + pulsing `SUBSCRIBE` button punched in at `c4` with `addBeatPunch`); otherwise render a sleek editorial rule + source tag."
+    "closing_cta_spotlight": (
+        "FINAL CLIMAX SPOTLIGHT + COMMENT/SUBSCRIBE CTA (NEVER DUPLICATE CLOSING TEXT!).\n"
+        "- Top (`c1`, visible by st + 0.12s!): `.category-pill` + ultra-short 2-3 word `.headline-main` kicker (e.g. `OWN YOUR STACK` or `THE NEW RULE` — NEVER repeat the full closing sentence here!).\n"
+        "- Center (`flex: 1; display: flex; align-items: center; justify-content: center;`): ONE giant crisp highlighted thesis sentence (`font-size: 52px; font-weight: 900; text-align: center; line-height: 1.18;`) made of 3-4 `<span id='{sid}-q-0..3'>` segments illuminated via `HFMotion.addWordSpotlight` (staying bright through `en`!).\n"
+        "- Bottom (`c3`/`c4`): Interactive-style CTA bar (`.studio-card` `padding: 20px 28px; display: flex; justify-content: space-between; align-items: center;`) featuring `💬 Drop Your Thoughts` + vibrant glowing `SUBSCRIBE` pill punched with `HFMotion.addBeatPunch`."
     ),
 }
 
@@ -651,67 +696,62 @@ def _build_scene_prompt(
     beat: Dict[str, Any],
     layout_mode: str,
     surface_mode: str,
+    camera_preset: str,
     theme: VisualTheme,
     full_script: str,
     prior_scenes: List[Dict[str, str]],
     qa_feedback: Optional[str] = None,
 ) -> Tuple[str, str]:
     c = theme.get_mode(surface_mode)
-    layout_guide = _LAYOUT_SPECS.get(layout_mode, _LAYOUT_SPECS["full_bleed_monument"])
+    layout_guide = _LAYOUT_SPECS.get(layout_mode, _LAYOUT_SPECS["hero_image_headline"])
     cues = beat.get("cues", {})
     c1 = cues.get("c1", beat["start"])
-    c2 = cues.get("c2", beat["start"] + 0.30 * (beat["end"] - beat["start"]))
+    c2 = cues.get("c2", beat["start"] + 0.28 * (beat["end"] - beat["start"]))
     c3 = cues.get("c3", beat["start"] + 0.58 * (beat["end"] - beat["start"]))
-    c4 = cues.get("c4", max(c3 + 0.35, beat["end"] - 0.85))
+    c4 = cues.get("c4", max(c3 + 0.30, beat["end"] - 0.55))
     word_cues = beat.get("words", [])
 
     system_prompt = (
-        f"You are an elite YouTube Shorts Motion Art Director (Vox / Johnny Harris / MagnatesMedia level). Current year: {CURRENT_YEAR}.\n"
-        "You build CONTINUOUSLY LIVING, WORD-SYNCED MOTION GRAPHICS — NEVER static 6-second slides, NEVER empty boxes with floating single numbers, NEVER outdated years like 2024.\n"
-        "Strict non-negotiable rules:\n"
-        "1. PROGRESSIVE WORD-SYNCED REVEALS (`c1`, `c2`, `c3`, `c4`): Something meaningful MUST animate every 1.2s-1.6s synced to spoken cues (`c1` enters scene/eyebrow/headline/SVG prop; hide secondary reveal groups with `autoAlpha: 0` before their spoken cue `c2`/`c3`/`c4` so stats/punchlines NEVER spoil early!).\n"
-        "2. CONTINUOUS LIVING MOTION (`st` -> `en`): Every scene MUST run at least one continuous ambient SVG loop across `[st, en]` (`HFMotion.addDataFlowDash(tl, '.{sid}-flow', st, en)` and/or `HFMotion.addPulseNodes(tl, '.{sid}-node', st, en)` / `HFMotion.addKineticTicker(tl, ...)`), PLUS `HFMotion.addBeatPunch(tl, ...)` or `HFMotion.addBarGrow(tl, ...)` on key numbers.\n"
-        "3. MONOTONIC COUNTERS ONLY (ZERO BACKWARDS SNAPS): Whenever animating any number with `HFMotion.addNumericCounter`, use canonical signature:\n"
-        "   `HFMotion.addNumericCounter(tl, '#id', 0, targetVal, c2, 0.85, { prefix: '$', suffix: '', decimals: 2, sceneStart: st })`\n"
-        "   and set the HTML element's initial text strictly to `fromVal` (e.g. `0`, `$0.00`, `0%`, `0.0T`) — NEVER initialize it with `toVal`!\n"
-        "4. COLOR CONTRAST DISCIPLINE: Use the active `surface_mode` palette cleanly (`var(--canvas-bg)`, `var(--card-bg)`, `var(--ink-primary)`, `var(--accent-primary)`). Never draw black cards on a black canvas or enclose the entire 952x1440 stage inside one giant dark outer border.\n"
-        "5. EXACT NUMERIC FIDELITY & YEAR: Keep exact spoken values (`12.5 cents` = `12.5¢`, `1.1 trillion` = `1.1T`, `2,200`, `$1.41`, `$0.19`, `626 GB`, `100%`, `0%`). Current year is 2026.\n"
-        "6. TIMELINE-BOUND GPU-ONLY GSAP: Animate ONLY `x`, `y`, `scale`, `scaleX`, `scaleY`, `rotation`, `clipPath`, `strokeDashoffset`, `autoAlpha` directly on `tl` / `HFMotion`. NEVER call global `gsap.*`, `.add(function(){...})`, `.call(...)`, or `tl.selector(...)`. Prefix ALL custom IDs/classes with `" + sid + "-`.\n"
-        "7. EXACT 1-SHOT `gsap_script` PATTERN (follow this exact style using `tl.set(..., st)`, `tl.fromTo(..., c1/c2/c3/c4)`, and direct `HFMotion.*` calls!):\n"
-        "   HFMotion.addDataFlowDash(tl, '." + sid + "-flow', st, en);\n"
-        "   HFMotion.addPulseNodes(tl, '." + sid + "-node', st, en);\n"
-        "   tl.set('." + sid + "-hero, ." + sid + "-sub, ." + sid + "-footer', { autoAlpha: 0 }, st);\n"
-        "   tl.fromTo('." + sid + "-pill, ." + sid + "-head', { y: -18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.25 }, c1);\n"
-        "   tl.fromTo('." + sid + "-hero', { scale: 0.9, autoAlpha: 0 }, { scale: 1, autoAlpha: 1, duration: 0.30 }, c2);\n"
-        "   HFMotion.addNumericCounter(tl, '#" + sid + "-stat', 0, 100, c2, 0.80, { suffix: '%', sceneStart: st });\n"
-        "   tl.fromTo('." + sid + "-sub', { y: 24, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.28 }, c3);\n"
-        "   tl.fromTo('." + sid + "-footer', { y: 20, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.28 }, c4);\n"
-        "8. Return ONLY raw valid JSON matching the schema."
+        f"You are a World-Class YouTube Shorts Director (Vox / MagnatesMedia aesthetic). Current year: {CURRENT_YEAR}.\n"
+        "The full-bleed 9:16 artwork is generated separately by Cloudflare FLUX from your `visual_prompt` and renders behind your typography!\n"
+        "Therefore your HTML is ONLY sleek Layer-2 foreground kinetic typography & compact HUD stat overlays.\n"
+        "Strict rules:\n"
+        "1. LAYER-2 OVERLAYS ONLY (NO EMPTY WIREFRAMES / NO SVG DOODLES): NEVER draw wavy 3-dot `<svg>` lines, fake charts, empty `HW`/`SW` squares, or big opaque boxes hiding the image. Let the center artwork breathe! Always give the main heading class `headline-main` with crisp `#FFFFFF` text (NEVER dark navy text floating bare over the dark image!).\n"
+        "2. INSTANT OPENING PRESENCE (`st`..`st+0.12s`): `.category-pill` and `.headline-main` MUST animate to `autoAlpha: 1` at `c1` within `st .. st + 0.12s`! Never delay `.headline-main` until `c2` or leave opening frames blank!\n"
+        "3. MANDATORY STAT CONTEXT LABELS: Every number (`$1.00T`, `100%`, `626 GB`, `2,200`) MUST have a crisp 3-5 word label explaining what it is (`Nvidia's AI Chip Moat`), NEVER a floating unlabeled number. Never double suffixes like `100% %`.\n"
+        "4. RICH VISUAL METAPHOR PROMPTS: In `visual_prompt`, describe concrete cinematic imagery for FLUX (Trojan horse, robotic surgical arm holding tiny band-aid over glowing code, razor & server blade, Silicon wafer, etc.) with ZERO text/words inside the image.\n"
+        "5. MONOTONIC COUNTERS: Always initialize counter HTML text to `0` / `fromVal` and animate via:\n"
+        "   `HFMotion.addNumericCounter(tl, '#" + sid + "-stat', 0, targetVal, c2, 0.65, { prefix: '', suffix: '%', decimals: 0, sceneStart: st })`\n"
+        "6. TIMELINE-BOUND GPU GSAP (1-SHOT PATTERN):\n"
+        "   tl.set('." + sid + "-hud, ." + sid + "-bar', { autoAlpha: 0 }, st);\n"
+        "   tl.fromTo('." + sid + "-pill, ." + sid + "-head', { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.12, ease: 'power3.out' }, c1);\n"
+        "   tl.fromTo('." + sid + "-hud', { y: 24, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.25, ease: 'power3.out' }, c2);\n"
+        "   HFMotion.addBarGrow(tl, '." + sid + "-bar', 0.9, c3, 0.38, st);\n"
+        "   HFMotion.addBeatPunch(tl, '." + sid + "-hud', c4);\n"
+        "   NEVER call global `gsap.*`, `.add(fn)`, `.call()`, or `tl.selector()`."
     )
 
-    prior_txt = json.dumps(prior_scenes, indent=2) if prior_scenes else "[]"
-    word_cues_txt = json.dumps(word_cues[:40])
+    prior_txt = json.dumps(prior_scenes[-5:], indent=2) if prior_scenes else "[]"
+    word_cues_txt = json.dumps(word_cues[:32])
     repair_txt = f"\nQA ISSUES TO FIX IMMEDIATELY:\n{qa_feedback}\n" if qa_feedback else ""
 
     user_prompt = (
-        f"Direct Scene {beat_idx}/{total_beats} (`{sid}`)\n"
-        f"Theme: {theme.name} ({theme.id}) | Surface Mode: `{surface_mode}` | Current Year: {CURRENT_YEAR}\n"
-        f"Palette for `{surface_mode}`: bg={c.canvas_bg}, card={c.card_bg}, ink={c.ink_primary}, muted={c.ink_secondary}, accent1={c.accent_primary}, accent2={c.accent_secondary}, highlight={c.accent_highlight}\n"
-        f"MANDATORY LAYOUT MODE: `{layout_mode}`\n"
+        f"Direct Scene {beat_idx}/{total_beats} (`{sid}`) | Camera preset: `{camera_preset}` | Act mode: `{surface_mode}`\n"
+        f"Accents for overlays: primary={c.accent_primary}, secondary={c.accent_secondary}, highlight={c.accent_highlight}\n"
+        f"MANDATORY OVERLAY LAYOUT: `{layout_mode}`\n"
         f"{layout_guide}\n\n"
-        f"PRE-BOUND TIMING VARIABLES AVAILABLE IN `gsap_script`:\n"
-        f"`st={beat['start']:.2f}`, `c1={c1:.2f}`, `c2={c2:.2f}`, `c3={c3:.2f}`, `c4={c4:.2f}`, `mid={beat['mid']:.2f}`, `en={beat['end']:.2f}`\n\n"
+        f"PRE-BOUND TIMING VARIABLES: `st={beat['start']:.2f}`, `c1={c1:.2f}`, `c2={c2:.2f}`, `c3={c3:.2f}`, `c4={c4:.2f}`, `mid={beat['mid']:.2f}`, `en={beat['end']:.2f}`\n\n"
         f"EXACT SPOKEN BEAT:\n\"{beat['text']}\"\n\n"
-        f"WORD-LEVEL TIMESTAMP CUES (sync animations to when each phrase is actually spoken!):\n{word_cues_txt}\n\n"
-        f"KEY ENTITIES & NUMBERS TO VISUALIZE:\n{json.dumps(beat.get('expected_keywords', []))}\n\n"
-        f"PRIOR SCENES (DO NOT DUPLICATE HEADLINES OR METAPHORS):\n{prior_txt}\n\n"
+        f"WORD CUES:\n{word_cues_txt}\n\n"
+        f"KEY ENTITIES TO VISUALIZE:\n{json.dumps(beat.get('expected_keywords', []))}\n\n"
+        f"PRIOR SCENES (NO DUPLICATE HEADLINES OR METAPHORS):\n{prior_txt}\n\n"
         f"FULL SCRIPT CONTEXT:\n{full_script}\n"
         f"{repair_txt}\n"
-        "Checklist before outputting:\n"
-        f"- `stage_html` root fills `width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box;`.\n"
-        "- Include rich animated inline `<svg>` geometry matched to the topic + counter elements initialized to `0`/`fromVal`.\n"
-        "- Schedule animations progressively at `st`/`c1`, `c2`, `c3`, and `c4` so visuals never spoil early or freeze mid-scene.\n"
-        "- Include `HFMotion.addPulseNodes` and/or `HFMotion.addDataFlowDash` across `st -> en` so telemetry/traces keep moving every single frame."
+        "Checklist:\n"
+        f"- `stage_html` wrapper uses `width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box;`.\n"
+        "- Eyebrow + `.headline-main` become visible immediately by `c1 + 0.12s`.\n"
+        "- Include 3-5 word `stat_context_label` inside the HUD overlay beside any statistic.\n"
+        "- Output valid JSON only."
     )
     return system_prompt, user_prompt
 
@@ -725,7 +765,7 @@ def _call_gemini_for_scene(
     beat: Dict[str, Any],
     prior_headlines: List[str],
     preferred_model_box: Dict[str, Optional[str]],
-    layout_mode: str = "full_bleed_monument",
+    layout_mode: str,
 ) -> _SingleSceneGeminiPayload:
     schema_dict = _SingleSceneGeminiPayload.model_json_schema()
     gemini_schema = _simplify_schema(schema_dict)
@@ -738,35 +778,38 @@ def _call_gemini_for_scene(
             ordered_models.append(m)
 
     errors_log: List[str] = []
-    max_attempts_per_model = 3
+    max_validation_retries = 2
 
     for candidate in ordered_models:
-        for attempt in range(max_attempts_per_model + 1):
+        for attempt in range(max_validation_retries + 1):
             prompt_to_send = user_prompt
             if attempt > 0 and errors_log:
                 prompt_to_send = (
                     f"{user_prompt}\n\nPREVIOUS ATTEMPT FAILED VALIDATION:\n{errors_log[-1]}\n"
-                    f"Return ONLY valid JSON matching keys: eyebrow, headline, visual_concept, stage_html, gsap_script."
+                    f"Return ONLY valid JSON strictly matching schema keys: eyebrow, headline, visual_prompt, visual_prompt_b, stat_context_label, stage_html, gsap_script."
                 )
             try:
+                from google.genai import types
                 raw_text = ""
                 try:
                     interaction = client.interactions.create(
                         model=candidate,
-                        system_instruction=system_prompt,
+                        system_instruction=system_instruction_var if False else system_prompt,
                         input=prompt_to_send,
                         response_format=gemini_schema,
-                        timeout=26.0,
+                        timeout=16.0,
                     )
                     raw_text = _strip_json_fences(interaction.output_text or "")
                 except Exception as inter_exc:
-                    if "404" in str(inter_exc) or "NOT_FOUND" in str(inter_exc):
+                    err_low_i = str(inter_exc).lower()
+                    if any(tok in err_low_i for tok in ("404", "not_found", "429", "resource_exhausted", "quota", "503", "504", "unavailable", "deadline")):
                         raise
                     resp = client.models.generate_content(
                         model=candidate,
-                        contents=(
-                            f"{system_prompt}\n\n{prompt_to_send}\n\n"
-                            "Respond with ONLY raw valid JSON matching keys: eyebrow, headline, visual_concept, stage_html, gsap_script."
+                        contents=f"{system_prompt}\n\n{prompt_to_send}",
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=_SingleSceneGeminiPayload,
                         ),
                     )
                     raw_text = _strip_json_fences(resp.text or "")
@@ -777,21 +820,23 @@ def _call_gemini_for_scene(
                 return parsed
 
             except (ValidationError, ValueError, json.JSONDecodeError) as val_err:
-                msg = f"[{candidate} attempt {attempt + 1}] Validation/JSON error: {type(val_err).__name__}: {str(val_err)[:260]}"
+                msg = f"[{candidate} attempt {attempt + 1}] Validation/JSON error: {type(val_err).__name__}: {str(val_err)[:240]}"
                 errors_log.append(msg)
                 print(f"[SceneArtist:{sid}] {msg}")
-                if attempt < max_attempts_per_model:
-                    time.sleep(1.0 * (2 ** attempt))
+                if attempt < max_validation_retries:
+                    time.sleep(0.8 * (2 ** attempt))
             except Exception as api_exc:
                 status_code = getattr(api_exc, "status_code", None) or getattr(api_exc, "code", None)
-                msg = f"[{candidate} attempt {attempt + 1}] API error (status={status_code}): {type(api_exc).__name__}: {str(api_exc)[:220]}"
+                msg = f"[{candidate} attempt {attempt + 1}] API error (status={status_code}): {type(api_exc).__name__}: {str(api_exc)[:200]}"
                 errors_log.append(msg)
                 print(f"[SceneArtist:{sid}] {msg}")
                 err_low = str(api_exc).lower()
-                if any(tok in err_low for tok in ("404", "not_found", "429", "resource_exhausted", "quota")):
+                # Immediate switch on permanent 404/429 quota; retry transient 503/504 up to 2 times
+                if any(tok in err_low for tok in ("404", "not_found", "429", "resource_exhausted", "quota")) or attempt >= 2:
+                    if preferred_model_box.get("healthy") == candidate:
+                        preferred_model_box["healthy"] = None
                     break
-                if attempt < max_attempts_per_model:
-                    time.sleep(2.0 * (2 ** attempt))
+                time.sleep(2.0 * (attempt + 1))
 
     raise RuntimeError(
         f"Gemini scene generation failed for '{sid}' across models {ordered_models}. "
@@ -811,14 +856,15 @@ def regenerate_single_scene_with_gemini(
         raise RuntimeError("Cannot repair scene without an active Gemini client.")
 
     sid = scene_dict["scene_id"]
+    idx_num = int(re.sub(r"\D+", "", sid) or "1")
     st = float(scene_dict.get("start_sec", 0.0))
-    en = float(scene_dict.get("end_sec", 5.0))
+    en = float(scene_dict.get("end_sec", 4.0))
     mid = float(scene_dict.get("mid_sec", (st + en) / 2.0))
     cues = scene_dict.get("cues") or {
         "c1": st,
-        "c2": round(st + 0.30 * (en - st), 2),
+        "c2": round(st + 0.28 * (en - st), 2),
         "c3": round(st + 0.58 * (en - st), 2),
-        "c4": round(max(st + 0.70 * (en - st), en - 0.85), 2),
+        "c4": round(max(st + 0.70 * (en - st), en - 0.55), 2),
     }
     beat = {
         "start": st,
@@ -830,20 +876,24 @@ def regenerate_single_scene_with_gemini(
         "text": scene_dict.get("spoken_text", scene_dict.get("headline", "")),
         "expected_keywords": scene_dict.get("expected_keywords", []),
     }
-    layout_mode = scene_dict.get("visual_grammar", "full_bleed_monument")
+    layout_mode = scene_dict.get("visual_grammar", "hero_image_headline")
     surface_mode = scene_dict.get("surface_mode", "primary")
-    model_candidates = [get_primary_model(), "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", get_fast_model()]
+    camera_preset = scene_dict.get("camera_preset", "crash_zoom_in")
+    image_filename = scene_dict.get("image_filename") or f"scene_{idx_num}.jpg"
+    image_filename_b = scene_dict.get("image_filename_b") or ""
 
+    model_candidates = [get_fast_model(), "gemini-3.1-flash-lite", "gemini-3.5-flash", get_primary_model()]
     prior_list = prior_scenes or []
     prior_headlines = [p["headline"] for p in prior_list if p.get("scene_id") != sid and p.get("headline")]
 
     sys_p, usr_p = _build_scene_prompt(
         sid=sid,
-        beat_idx=int(re.sub(r"\D+", "", sid) or "1"),
+        beat_idx=idx_num,
         total_beats=1,
         beat=beat,
         layout_mode=layout_mode,
         surface_mode=surface_mode,
+        camera_preset=camera_preset,
         theme=theme,
         full_script=full_script,
         prior_scenes=prior_list,
@@ -863,10 +913,13 @@ def regenerate_single_scene_with_gemini(
 
     repaired = dict(scene_dict)
     repaired["eyebrow"] = payload.eyebrow.strip()
-    repaired["headline"] = payload.headline.strip()
+    repaired["headline"] = re.sub(r"<[^>]+>", " ", payload.headline).strip()
+    repaired["visual_prompt"] = payload.visual_prompt.strip()
+    repaired["visual_prompt_b"] = payload.visual_prompt_b.strip()
+    repaired["stat_context_label"] = payload.stat_context_label.strip()
     repaired["cues"] = cues
-    repaired["html_content"] = _wrap_full_stage_html(sid, surface_mode, payload)
-    repaired["gsap_script"] = _wrap_gsap_safety(sid, payload.gsap_script)
+    repaired["html_content"] = _wrap_full_stage_html(sid, layout_mode, image_filename, image_filename_b, payload)
+    repaired["gsap_script"] = _wrap_gsap_safety(sid, camera_preset, payload.gsap_script)
     return repaired
 
 
@@ -875,16 +928,17 @@ def generate_bespoke_scenes(
     script_text: str,
     timestamps_data: Dict[str, Any],
     theme: VisualTheme,
-    watermark: str = "SoccerShit",
+    watermark: Optional[str] = None,
     recent_signatures: Optional[List[Dict[str, Any]]] = None,
     title: str = "",
 ) -> BespokeStoryboard:
     if client is None:
         raise RuntimeError("Gemini client is required for bespoke scene generation.")
 
-    beats = segment_narration_into_beats(timestamps_data, min_sec=3.5, max_sec=6.4)
-    layout_schedule = _select_layout_schedule(beats)
-    model_candidates = [get_primary_model(), "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", get_fast_model()]
+    resolved_watermark = get_channel_watermark(watermark)
+    beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
+    layout_schedule, camera_schedule = _select_layout_and_camera_schedule(beats)
+    model_candidates = [get_fast_model(), "gemini-3.1-flash-lite", "gemini-3.5-flash", get_primary_model()]
 
     scenes: List[BespokeScene] = []
     prior_scenes_summary: List[Dict[str, str]] = []
@@ -892,7 +946,7 @@ def generate_bespoke_scenes(
     prev_surface_modes: List[str] = []
     theme_is_dark = bool(theme.colors.is_dark)
 
-    for idx, (beat, layout_mode) in enumerate(zip(beats, layout_schedule), start=1):
+    for idx, (beat, layout_mode, camera_preset) in enumerate(zip(beats, layout_schedule, camera_schedule), start=1):
         sid = f"scene{idx}"
         surface_mode = _choose_act_surface_mode(
             beat_idx=idx,
@@ -904,6 +958,8 @@ def generate_bespoke_scenes(
         )
         prev_surface_modes.append(surface_mode)
         trans_type = TRANSITION_TYPES[(idx - 1) % len(TRANSITION_TYPES)]
+        img_name = f"scene_{idx}.jpg"
+        img_name_b = f"scene_{idx}_b.jpg" if layout_mode == "split_image_clash" else ""
 
         sys_p, usr_p = _build_scene_prompt(
             sid=sid,
@@ -912,14 +968,15 @@ def generate_bespoke_scenes(
             beat=beat,
             layout_mode=layout_mode,
             surface_mode=surface_mode,
+            camera_preset=camera_preset,
             theme=theme,
             full_script=script_text,
             prior_scenes=prior_scenes_summary,
         )
 
         print(
-            f"[SceneArtist] Generating {idx}/{len(beats)} ({layout_mode} | mode={surface_mode} | "
-            f"{beat['start']:.2f}s->{beat['end']:.2f}s cut@{beat['cut_sec']:.2f}s)..."
+            f"[SceneArtist] Generating {idx}/{len(beats)} ({layout_mode} | cam={camera_preset} | "
+            f"mode={surface_mode} | {beat['start']:.2f}s->{beat['end']:.2f}s cut@{beat['cut_sec']:.2f}s)..."
         )
         payload = _call_gemini_for_scene(
             client=client,
@@ -933,21 +990,28 @@ def generate_bespoke_scenes(
             layout_mode=layout_mode,
         )
 
-        prior_headlines.append(payload.headline.strip())
+        clean_hl = re.sub(r"<[^>]+>", " ", payload.headline).strip()
+        prior_headlines.append(clean_hl)
         prior_scenes_summary.append({
             "scene_id": sid,
-            "headline": payload.headline.strip(),
+            "headline": clean_hl,
             "layout_mode": layout_mode,
-            "visual_concept": payload.visual_concept.strip(),
+            "visual_metaphor": payload.visual_prompt.strip()[:120],
         })
 
         scenes.append(
             BespokeScene(
                 scene_id=sid,
-                headline=payload.headline.strip(),
+                headline=clean_hl,
                 eyebrow=payload.eyebrow.strip(),
                 visual_grammar=layout_mode,
                 surface_mode=surface_mode,
+                camera_preset=camera_preset,
+                visual_prompt=payload.visual_prompt.strip(),
+                visual_prompt_b=payload.visual_prompt_b.strip(),
+                image_filename=img_name,
+                image_filename_b=img_name_b,
+                stat_context_label=payload.stat_context_label.strip(),
                 start_keyword=beat["start_kw"],
                 end_keyword=beat["end_kw"],
                 start_sec=beat["start"],
@@ -959,14 +1023,14 @@ def generate_bespoke_scenes(
                 spoken_text=beat["text"],
                 expected_keywords=beat.get("expected_keywords", []),
                 transition_type=trans_type,
-                html_content=_wrap_full_stage_html(sid, surface_mode, payload),
-                gsap_script=_wrap_gsap_safety(sid, payload.gsap_script),
+                html_content=_wrap_full_stage_html(sid, layout_mode, img_name, img_name_b, payload),
+                gsap_script=_wrap_gsap_safety(sid, camera_preset, payload.gsap_script),
             )
         )
 
     return BespokeStoryboard(
         title=title or f"Viral Storyboard ({theme.name})",
         theme_id=theme.id,
-        watermark=watermark,
+        watermark=resolved_watermark,
         scenes=scenes,
     )

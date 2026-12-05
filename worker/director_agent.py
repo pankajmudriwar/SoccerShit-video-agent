@@ -30,9 +30,17 @@ T = TypeVar("T", bound=BaseModel)
 
 class ViralScriptOutput(BaseModel):
     title: str = Field(..., max_length=100, description="Working video title")
+    hook_candidates: List[str] = Field(
+        default_factory=list,
+        description="3 distinct 0-3s conflict/curiosity-gap hooks (each answering What happened + Who is threatened).",
+    )
+    selected_hook_reason: str = Field(
+        default="",
+        description="1-line explanation of why the strongest hook wins on retention.",
+    )
     spoken_narration: str = Field(
         ...,
-        description="Clean spoken English narration ONLY (no stage directions, no markdown bullets, 125-175 words).",
+        description="Clean spoken English narration ONLY (no stage directions, no markdown bullets, strictly 115-145 words).",
     )
     theme_recommendation: str = Field(
         default="editorial_matte",
@@ -40,7 +48,7 @@ class ViralScriptOutput(BaseModel):
     )
     visual_notes: str = Field(
         default="",
-        description="Brief 3-5 line director notes summarizing visual tone and visual metaphors.",
+        description="Brief 3-5 line director notes summarizing visual metaphors to illustrate.",
     )
 
 
@@ -218,24 +226,27 @@ def pass1_generate_script(
         )
 
     user_prompt = (
-        f"Create a punchy, authoritative, auto-dub-friendly English short-form script (45-65 seconds, ~125-170 spoken words).\n"
-        f"Brand Watermark: {watermark}\n"
-        f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers.'}\n"
+        f"Create a punchy, high-stakes English short-form script strictly 115-145 spoken words (~45-58 seconds).\n"
+        f"Channel Watermark: {watermark or 'None'}\n"
+        f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers & vivid visual metaphors.'}\n"
         f"{anti_repetition_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
+        "3-Hook Selector & Narrative Arc:\n"
+        "1. First draft 3 sharp 0-3s curiosity-gap hooks in `hook_candidates` (each explicitly answering: What happened + Who is threatened).\n"
+        "2. Open `spoken_narration` directly with the strongest hook, then follow a causal story arc: Conflict -> Stakes -> Twist/Evidence -> Winners vs. Losers -> Payoff/CTA.\n\n"
         "Requirements for `theme_recommendation`:\n"
         "- Choose the exact matching theme_id:\n"
-        "  * `warm_documentary` for biography, history, legendary investors (e.g. Warren Buffett), psychology, storytelling.\n"
-        "  * `obsidian_kinetic` for AI, cyber, algorithms, futuristic tech.\n"
+        "  * `warm_documentary` for biography, history, legendary investors, psychology, storytelling.\n"
+        "  * `obsidian_kinetic` for AI, cyber, algorithms, futuristic tech, cloud economics.\n"
         "  * `broadcast_stadium` for sports, soccer, football, athletic records.\n"
         "  * `swiss_brutalist` for contrarian takes, debates, rankings, bold critiques.\n"
-        "  * `blueprint_lab` for engineering, architecture, how-it-works breakdowns.\n"
+        "  * `blueprint_lab` for engineering, hardware architecture, silicon, how-it-works breakdowns.\n"
         "  * `editorial_matte` for modern SaaS/startup business metrics.\n\n"
         "Requirements for `spoken_narration`:\n"
-        "- Open 0-3s with an immediate contrarian statement, concrete statistic, or pattern interrupt.\n"
+        "- Strictly 115-145 words total (tight ~45-58s retention pacing—never ramble past 60s!).\n"
+        "- Use crisp 8-12 word sentences with clean `. ? !` endings so visual cuts fire every 2.8s-4.5s.\n"
         "- Zero greetings ('Hey guys', 'Welcome back'), zero markdown, zero sound-effect brackets.\n"
-        "- Use crisp, short 8-14 word sentences (each spoken in ~3.5-5.8 seconds) with clean `. ? !` endings so scene cuts lock onto sentence boundaries.\n"
-        "- End with a memorable insight + tight closing CTA imperative."
+        "- End with one punchy insight plus a quick CTA ('Drop your thoughts below and subscribe')."
     )
 
     return call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)

@@ -44,6 +44,13 @@ def get_fast_model() -> str:
     return raw or DEFAULT_FAST_MODEL
 
 
+def get_channel_watermark(explicit_value: Optional[str] = None) -> str:
+    """Resolve optional channel watermark dynamically from job metadata or CHANNEL_WATERMARK env."""
+    if explicit_value is not None and explicit_value.strip():
+        return explicit_value.strip()
+    return os.getenv("CHANNEL_WATERMARK", "").strip()
+
+
 def get_supabase_admin():
     from supabase import create_client
 

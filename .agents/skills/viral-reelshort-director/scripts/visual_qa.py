@@ -76,6 +76,9 @@ def _start_static_server(root_dir: Path) -> tuple[socketserver.TCPServer, int]:
 DOM_AUDIT_JS = """
 (opts) => {
   const isFinalCp = !opts || opts.isFinalCp !== false;
+  const isOpeningCp = Boolean(opts && opts.isOpeningCp);
+  const isOpeningHeadCp = Boolean(opts && opts.isOpeningHeadCp);
+  const isSports = Boolean(opts && opts.isSports);
   const failures = [];
   const vw = 1080;
   const vh = 1920;
@@ -86,18 +89,27 @@ DOM_AUDIT_JS = """
   const SAFE_LEFT = 64;
   const SAFE_RIGHT = 1016;
 
-  // 1. Watermark check
+  // 1. Optional Watermark + Brand Validation Gate
   const wm = document.getElementById("watermark");
   if (!wm) {
     failures.push({ code: "missing_watermark", message: "#watermark element not found" });
   } else {
     const ws = getComputedStyle(wm);
-    const wr = wm.getBoundingClientRect();
-    if (parseFloat(ws.opacity) < 0.2 || wr.width === 0 || wr.right > vw || wr.top < 0) {
-      failures.push({
-        code: "invalid_watermark",
-        message: `Watermark invisible or out-of-bounds: opacity=${ws.opacity}`
-      });
+    const wmText = (wm.innerText || wm.textContent || "").trim();
+    if (ws.display !== "none" && wmText.length > 0) {
+      if (!isSports && wmText.toLowerCase().includes("soccershit")) {
+        failures.push({
+          code: "brand_watermark_mismatch",
+          message: `Hardcoded 'SoccerShit' watermark leaked onto non-sports video`
+        });
+      }
+      const wr = wm.getBoundingClientRect();
+      if (parseFloat(ws.opacity) < 0.2 || wr.width === 0 || wr.right > vw || wr.top < 0) {
+        failures.push({
+          code: "invalid_watermark",
+          message: `Watermark invisible or out-of-bounds: opacity=${ws.opacity}`
+        });
+      }
     }
   }
 
@@ -170,9 +182,10 @@ DOM_AUDIT_JS = """
       }
     }
 
-    // 4. Sibling bounding box collisions between text/badge elements
+    // 4. Sibling bounding box collisions between foreground text/badge elements
     const rows = scene.querySelectorAll("[style*='display: flex'], [style*='display: grid'], .hero-float-wrap");
     for (const row of rows) {
+      if (row.closest('[data-layout-ignore="true"]')) continue;
       const children = Array.from(row.children).filter((el) => {
         if (el.getAttribute("data-layout-ignore") === "true") return false;
         const st = getComputedStyle(el);
@@ -297,9 +310,47 @@ DOM_AUDIT_JS = """
       }
     }
 
-    // 7. Dangling / Truncated Headline Check
-    const headlineEl = scene.querySelector(".headline-main");
+    // 7. Dangling / Truncated Headline Check + Opening Frame Gate (t = st + 0.15s)
+    const bgImages = Array.from(scene.querySelectorAll("img.scene-bg-image"));
+    if (bgImages.length === 0) {
+      failures.push({
+        code: isOpeningCp ? "blank_opening_frame" : "missing_scene_image",
+        sceneId: scene.id,
+        message: `Scene #${scene.id} missing required full-bleed <img class="scene-bg-image">`
+      });
+    } else {
+      for (const bgImg of bgImages) {
+        const bStyle = getComputedStyle(bgImg);
+        if (!bgImg.complete || (bgImg.naturalWidth || 0) <= 400 || parseFloat(bStyle.opacity) < 0.85) {
+          failures.push({
+            code: isOpeningCp ? "blank_opening_frame" : "broken_scene_image",
+            sceneId: scene.id,
+            message: `Background image not loaded/visible in #${scene.id} (complete=${bgImg.complete}, naturalWidth=${bgImg.naturalWidth}, opacity=${bStyle.opacity})`
+          });
+        }
+      }
+    }
+
+    const headlineEl = scene.querySelector(".headline-main, h1, h2, [class*='-head'], [class*='headline']");
     if (headlineEl) {
+      if (isOpeningHeadCp) {
+        let minAncOp = 1.0;
+        let cur = headlineEl;
+        while (cur && cur !== scene) {
+          const cst = getComputedStyle(cur);
+          if (cst.visibility === "hidden" || cst.display === "none") minAncOp = 0;
+          else minAncOp = Math.min(minAncOp, parseFloat(cst.opacity));
+          cur = cur.parentElement;
+        }
+        const hRect = headlineEl.getBoundingClientRect();
+        if (minAncOp < 0.80 || hRect.height < 10) {
+          failures.push({
+            code: "blank_opening_frame",
+            sceneId: scene.id,
+            message: `Opening headline in #${scene.id} is not visible at st+0.35s (effectiveOpacity=${minAncOp})`
+          });
+        }
+      }
       const hText = (headlineEl.innerText || "").trim();
       const hWords = hText.split(/\s+/).filter(Boolean);
       const danglingSet = new Set([
@@ -318,6 +369,22 @@ DOM_AUDIT_JS = """
           });
         }
       }
+    } else if (isOpeningHeadCp) {
+      failures.push({
+        code: "blank_opening_frame",
+        sceneId: scene.id,
+        message: `Scene #${scene.id} missing .headline-main on opening headline checkpoint (st+0.35s)`
+      });
+    }
+
+    // 7a. Double Unit Suffix Gate (e.g. "100% %")
+    const fullVisibleText = (scene.innerText || "").trim();
+    if (/%\s*%|\b(GB|TB|MB|TPS)\s+\1\b/i.test(fullVisibleText)) {
+      failures.push({
+        code: "double_unit_suffix",
+        sceneId: scene.id,
+        message: `Scene #${scene.id} rendered duplicate unit suffix in '${fullVisibleText.slice(0, 120)}'`
+      });
     }
     // 7b. Numeric counter snapshot inside active scene
     const counterCandidates = scene.querySelectorAll(
@@ -442,20 +509,19 @@ def run_vision_critique_pass(
     except Exception:
         fast_m = "gemini-3.5-flash-lite"
 
-    model_candidates = [fast_m, "gemini-3.5-flash-lite", "gemini-3.6-flash"]
+    model_candidates = [fast_m, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
 
     prompt = (
         "You are a World-Class Art Director & Motion Design Quality Inspector for 9:16 vertical short-form reels.\n"
         "Inspect this contact sheet of rendered scene keyframes.\n"
-        "Check each scene for:\n"
-        "1. Ugly spacing, awkward line breaks, or large blank lower half below the centerpiece\n"
-        "2. Clipped, truncated, or illegible text (including cut-off headlines)\n"
-        "3. Weak visual hierarchy or low contrast\n"
-        "4. Repetitive layout or visual grammar across adjacent scenes\n"
-        "5. Scene cards or text colliding with top (140px) or bottom (340px) safe margins.\n"
-        "NOTE: Each frame has an intentional global HUD — a tiny top-left progress bar, a subtle top-right 'SoccerShit' watermark, "
-        "and a single small centered rounded spoken-subtitle caption pill near the bottom (e.g. 'by 14, he' or 'outlast hype'). "
-        "Do NOT flag that centered subtitle caption pill or the top-right watermark as safe-margin collisions or footer defects!\n\n"
+        "Check EVERY scene strictly for:\n"
+        "1. Visual-to-narration match: crisp, full-bleed background imagery matching concrete visual metaphors without gibberish text baked into the artwork\n"
+        "2. 0-3s hook clarity (`scene1`): bold readable hook headline + strong focal subject above the fold\n"
+        "3. Stat context labels: every large metric MUST display a 3-5 word plain-English label explaining what it measures (never floating unlabeled numbers or '100% %' double suffixes)\n"
+        "4. No text clipping, blank voids, or duplicate closing sentence text printed twice on the final frame\n"
+        "5. Brand watermark check: zero 'SoccerShit' watermark on tech/finance/non-sports content, and no elements colliding with top (140px) or bottom (340px) safe margins.\n"
+        "NOTE: Each frame intentionally has a tiny top-left progress bar and a small centered spoken-subtitle caption pill near the bottom (y ~ 1650). "
+        "Do NOT flag the centered bottom subtitle pill as a safe-margin defect!\n\n"
         "Return a JSON object with this exact structure:\n"
         "{\n"
         '  "critique_passed": true,\n'
@@ -601,9 +667,10 @@ def wait_for_theme_fonts(
 
 def _compute_stage_pixel_diff(img_a: Path, img_b: Path) -> float:
     """
-    Compute mean RGB pixel difference across the active stage (excluding top HUD y < 110 and bottom captions y > 1520).
+    Compute mean RGB pixel difference across the main hero stage region (`y = 140..1480`),
+    completely excluding bottom equalizer (`y > 1800`), bottom captions (`y > 1520`), and top progress bar (`y < 140`).
     """
-    crop_box = (0, 110, 1080, 1520)
+    crop_box = (0, 140, 1080, 1480)
     with Image.open(img_a) as im_a, Image.open(img_b) as im_b:
         rgb_a = im_a.convert("RGB").crop(crop_box)
         rgb_b = im_b.convert("RGB").crop(crop_box)
@@ -664,6 +731,12 @@ def run_visual_qa(
             page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
             page.goto(url, wait_until="networkidle")
             font_status = wait_for_theme_fonts(page, timeout_ms=5000)
+            page.evaluate("""
+                async () => {
+                  const imgs = Array.from(document.querySelectorAll("img.scene-bg-image"));
+                  await Promise.allSettled(imgs.map((img) => (typeof img.decode === "function" ? img.decode() : Promise.resolve())));
+                }
+            """)
             report["font_status"] = font_status
 
             windows = page.evaluate("""
@@ -674,16 +747,27 @@ def run_visual_qa(
                 }
             """)
 
+            theme_id = page.evaluate('() => document.documentElement.dataset.themeId || ""')
+            title_txt = page.evaluate('() => document.title || ""')
+            is_sports_reel = ("broadcast_stadium" in theme_id) or any(
+                k in title_txt.lower() for k in ("soccer", "football", "fifa", "stadium", "goal", "premier league")
+            )
+
             for w in windows:
                 times = w.get("inspect_times") or [
-                    round(w["start"] + 0.35, 2),
+                    round(w["start"] + 0.15, 2),
+                    round(min(w["end"] - 0.25, w["start"] + 0.35), 2),
                     round((w["start"] + w["end"]) / 2.0, 2),
-                    round(max(w["start"] + 0.60, w["end"] - 0.35), 2),
+                    round(max(w["start"] + 0.45, w["end"] - 0.25), 2),
                 ]
+                has_split_head_cp = len(times) >= 4
                 scene_shots: List[Path] = []
                 scene_counter_series: Dict[str, List[Tuple[float, float, str]]] = {}
 
                 for cp_idx, check_t in enumerate(times):
+                    is_opening_cp = (cp_idx == 0)
+                    is_opening_head_cp = (cp_idx == 1) if has_split_head_cp else (cp_idx == 0)
+                    is_diff_shot = (not has_split_head_cp) or (cp_idx in (0, 2, 3))
                     is_final_cp = (cp_idx == len(times) - 1)
                     page.evaluate(
                         """
@@ -696,27 +780,36 @@ def run_visual_qa(
                         check_t,
                     )
                     page.wait_for_timeout(45)
-                    audit = page.evaluate(DOM_AUDIT_JS, {"isFinalCp": is_final_cp})
+                    audit = page.evaluate(
+                        DOM_AUDIT_JS,
+                        {
+                            "isFinalCp": is_final_cp,
+                            "isOpeningCp": is_opening_cp,
+                            "isOpeningHeadCp": is_opening_head_cp,
+                            "isSports": is_sports_reel,
+                        },
+                    )
 
-                    cp_shot = qa_out / f"cp_{w['id']}_{cp_idx}_t{check_t:.2f}s.png"
-                    page.screenshot(path=str(cp_shot))
-                    scene_shots.append(cp_shot)
+                    shot_file_str = None
+                    if is_diff_shot or is_final_cp:
+                        cp_shot = qa_out / f"cp_{w['id']}_{cp_idx}_t{check_t:.2f}s.png"
+                        page.screenshot(path=str(cp_shot))
+                        scene_shots.append(cp_shot)
+                        shot_file_str = str(cp_shot)
+                        if is_final_cp:
+                            shot_name = f"qa_{w['id']}_{w['archetype']}_t{check_t:.2f}s.png"
+                            shot_file = qa_out / shot_name
+                            cp_shot.replace(shot_file)
+                            scene_shots[-1] = shot_file
+                            shot_paths.append(shot_file)
+                            mode_tag = w.get("surface_mode", "primary")
+                            shot_labels.append(f"#{w['id']} ({w['archetype']} | {mode_tag}) @ {check_t:.1f}s")
+                            shot_file_str = str(shot_file)
 
                     for cname, cdata in (audit.get("counters") or {}).items():
                         scene_counter_series.setdefault(cname, []).append(
                             (check_t, float(cdata["val"]), str(cdata["text"]))
                         )
-
-                    shot_file_str = str(cp_shot)
-                    if is_final_cp:
-                        shot_name = f"qa_{w['id']}_{w['archetype']}_t{check_t:.2f}s.png"
-                        shot_file = qa_out / shot_name
-                        cp_shot.replace(shot_file)
-                        scene_shots[-1] = shot_file
-                        shot_paths.append(shot_file)
-                        mode_tag = w.get("surface_mode", "primary")
-                        shot_labels.append(f"#{w['id']} ({w['archetype']} | {mode_tag}) @ {check_t:.1f}s")
-                        shot_file_str = str(shot_file)
 
                     cp = {
                         "scene_id": w["id"],
