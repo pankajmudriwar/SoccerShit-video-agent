@@ -20,7 +20,7 @@ This master style document defines the reverse-engineered visual, editorial, and
 ---
 
 ## 2. Watermark Signature
-- **Watermark Text:** `SoccerShit`
+- **Watermark Text:** Optional dynamic `CHANNEL_WATERMARK` (empty string `""` when unset)
 - **Position:** Top-Right corner (`position: absolute; top: 64px; right: 48px;`)
 - **Typography:** `Inter`, `font-size: 26px`, `font-weight: 600`, `letter-spacing: -0.02em`
 - **Color:** Semi-transparent charcoal `rgba(20, 20, 20, 0.42)`

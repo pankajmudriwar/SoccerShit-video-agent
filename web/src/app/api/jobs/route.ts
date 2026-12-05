@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
     let rawText: string | null = null;
     let sourceFilePath: string | null = null;
     let instructions: string | null = null;
-    let watermarkText = "SoccerShit";
+    let watermarkText = "";
     let publishMode: PublishMode = "review_before_upload";
 
     if (contentType.includes("multipart/form-data")) {
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
       sourceType = modeField === "file" ? "file" : "text";
       rawText = String(formData.get("raw_text") || "").trim() || null;
       instructions = String(formData.get("instructions") || "").trim() || null;
-      watermarkText = String(formData.get("watermark_text") || "SoccerShit").trim() || "SoccerShit";
+      watermarkText = String(formData.get("watermark_text") || "").trim();
 
       const pubRaw = String(formData.get("publish_mode") || "review_before_upload");
       if (pubRaw === "auto_unlisted" || pubRaw === "auto_public") {
@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
       rawText = body.raw_text?.trim() || null;
       sourceFilePath = body.source_file_path?.trim() || null;
       instructions = body.instructions?.trim() || null;
-      watermarkText = body.watermark_text?.trim() || "SoccerShit";
+      watermarkText = body.watermark_text?.trim() || "";
       if (body.publish_mode === "auto_unlisted" || body.publish_mode === "auto_public") {
         publishMode = body.publish_mode;
       }

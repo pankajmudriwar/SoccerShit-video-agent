@@ -11,7 +11,7 @@ export default function CreatePage() {
   const [rawText, setRawText] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [instructions, setInstructions] = useState("");
-  const [watermark, setWatermark] = useState("SoccerShit");
+  const [watermark, setWatermark] = useState("");
   const [publishMode, setPublishMode] = useState<PublishMode>("review_before_upload");
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -46,7 +46,7 @@ export default function CreatePage() {
         if (rawText.trim()) formData.set("raw_text", rawText.trim());
       }
       formData.set("instructions", instructions.trim());
-      formData.set("watermark_text", watermark.trim() || "SoccerShit");
+      formData.set("watermark_text", watermark.trim());
       formData.set("publish_mode", publishMode);
 
       const createRes = await fetch("/api/jobs", {
@@ -236,6 +236,7 @@ export default function CreatePage() {
               maxLength={32}
               value={watermark}
               onChange={(e) => setWatermark(e.target.value)}
+              placeholder="Optional corner handle (leave blank for clean frame)"
               className="studio-input"
             />
           </div>

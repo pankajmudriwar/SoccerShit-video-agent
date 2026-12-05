@@ -182,7 +182,7 @@ SceneUnion = Annotated[
 
 class ViralStoryboard(BaseModel):
     title: str = Field(..., max_length=100)
-    watermark_text: str = Field(default="SoccerShit", max_length=32)
+    watermark_text: str = Field(default="", max_length=32)
     scenes: List[SceneUnion] = Field(..., min_length=4, max_length=12)
 
     @model_validator(mode="after")

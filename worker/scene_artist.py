@@ -17,7 +17,7 @@ import json
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field, ValidationError
 
 from config import get_channel_watermark, get_fast_model, get_primary_model
@@ -170,6 +170,159 @@ def extract_expected_keywords(spoken_text: str) -> List[str]:
                 if clean not in keywords:
                     keywords.append(clean)
     return keywords[:12]
+
+
+_NUMBER_WORDS: Dict[str, float] = {
+    "zero": 0.0, "one": 1.0, "two": 2.0, "three": 3.0, "four": 4.0, "five": 5.0,
+    "six": 6.0, "seven": 7.0, "eight": 8.0, "nine": 9.0, "ten": 10.0, "eleven": 11.0,
+    "twelve": 12.0, "thirteen": 13.0, "fourteen": 14.0, "fifteen": 15.0, "sixteen": 16.0,
+    "seventeen": 17.0, "eighteen": 18.0, "nineteen": 19.0, "twenty": 20.0, "thirty": 30.0,
+    "forty": 40.0, "fifty": 50.0, "sixty": 60.0, "seventy": 70.0, "eighty": 80.0,
+    "ninety": 90.0, "hundred": 100.0, "thousand": 1000.0, "lakh": 100000.0,
+    "million": 1000000.0, "crore": 10000000.0, "billion": 1000000000.0,
+    "trillion": 1000000000000.0, "half": 0.5, "quarter": 25.0, "double": 2.0,
+    "twice": 2.0, "triple": 3.0, "threefold": 3.0, "tenfold": 10.0,
+}
+
+_UNIT_MULTIPLIERS: Dict[str, float] = {
+    "k": 1e3, "m": 1e6, "b": 1e9, "t": 1e12,
+    "lakh": 1e5, "cr": 1e7, "crore": 1e7,
+}
+
+_MAP_REQUEST_RE = re.compile(
+    r"\b(?:map of|country map|world map|india map|outline map|map outline|border map|cartography|geopolitical map)\b",
+    re.IGNORECASE,
+)
+_NO_MAP_NEGATION_RE = re.compile(
+    r"\b(?:no|without|zero|avoid|never)\s+(?:geographic\s+|country\s+|world\s+|india\s+)?maps?\b",
+    re.IGNORECASE,
+)
+
+
+def extract_spoken_numbers(spoken_text: str) -> Set[float]:
+    """Extract normalized numeric values (digits, fractions, bps/%, number words) spoken in a beat."""
+    nums: Set[float] = set()
+    low = spoken_text.lower()
+
+    for m in re.finditer(r"(\d[\d,]*(?:\.\d+)?)\s*(%|percent|bps|basis points|k|m|b|t|lakh|crore|cr|x)?\b", low):
+        raw_num = m.group(1).replace(",", "")
+        try:
+            val = float(raw_num)
+        except ValueError:
+            continue
+        unit = (m.group(2) or "").strip()
+        nums.add(val)
+        if unit in ("bps", "basis points"):
+            nums.add(round(val / 100.0, 4))
+        elif unit in ("%", "percent"):
+            nums.add(round(val * 100.0, 4))
+        elif unit in _UNIT_MULTIPLIERS:
+            nums.add(val * _UNIT_MULTIPLIERS[unit])
+
+    # Handle simple hyphenated / spoken words (e.g., "twenty-five", "fifty basis points", "two-thirds")
+    tokens = re.findall(r"[a-z]+", low)
+    i = 0
+    while i < len(tokens):
+        w = tokens[i]
+        if w in _NUMBER_WORDS:
+            val = _NUMBER_WORDS[w]
+            if i + 1 < len(tokens) and tokens[i + 1] in _NUMBER_WORDS and val in (20, 30, 40, 50, 60, 70, 80, 90) and _NUMBER_WORDS[tokens[i + 1]] < 10:
+                val = val + _NUMBER_WORDS[tokens[i + 1]]
+                i += 1
+            nums.add(val)
+            if i + 2 < len(tokens) and tokens[i + 1] == "basis" and tokens[i + 2] == "points":
+                nums.add(round(val / 100.0, 4))
+        i += 1
+
+    if "two-thirds" in low or "two thirds" in low:
+        nums.update({2.0, 3.0, 66.7, 67.0})
+    if "three-quarters" in low or "three quarters" in low:
+        nums.update({3.0, 4.0, 75.0})
+    if "one-third" in low or "one third" in low:
+        nums.update({1.0, 3.0, 33.0, 33.3})
+    # Handle word-transcribed decimals like "five point five" -> 5.5
+    for pm in re.finditer(r"\b([a-z]+)\s+point\s+([a-z]+)\b", low):
+        a = _NUMBER_WORDS.get(pm.group(1))
+        b = _NUMBER_WORDS.get(pm.group(2))
+        if a is not None and b is not None and 0 <= b < 10:
+            nums.add(a + b / 10.0)
+    return nums
+
+
+def _number_matches_spoken(val: float, is_metric_unit: bool, spoken_nums: Set[float]) -> bool:
+    if not spoken_nums:
+        return False
+    for sp in spoken_nums:
+        tol = max(0.05, abs(sp) * 0.015)
+        if abs(val - sp) <= tol:
+            return True
+        if is_metric_unit and abs(val * 1000.0 - sp) <= max(0.5, abs(sp) * 0.015):
+            return True
+        if is_metric_unit and abs(val / 1000.0 - sp) <= 0.05:
+            return True
+    return False
+
+
+def find_hallucinated_hud_numbers(html_text: str, gsap_script: str, spoken_text: str) -> List[str]:
+    """
+    Identify numbers, percentages, bps, multipliers, or currency stats in HUD HTML / counters
+    that are NOT grounded in `spoken_text`.
+    """
+    spoken_nums = extract_spoken_numbers(spoken_text)
+    hallucinated: List[str] = []
+
+    # Strip tags (removes inline style CSS px/rgba values and attributes cleanly)
+    visible = re.sub(r"<style[^>]*>.*?</style>", " ", html_text, flags=re.IGNORECASE | re.DOTALL)
+    visible = re.sub(r"<[^>]+>", " ", visible)
+    visible = re.sub(r"\b(?:scene|beat|act|part|step)\s*#?\s*\d{1,2}\b", " ", visible, flags=re.IGNORECASE)
+
+    metric_pattern = re.compile(
+        r"(?:(?<=\s)|^|[+-])([$₹€£]\s*\d[\d,]*(?:\.\d+)?(?:\s*[kmbtKMBT]|cr|crore|lakh)?|"
+        r"[+-]?\d[\d,]*(?:\.\d+)?\s*(?:%|bps|[xX]|[kmbtKMBT]\b|cr\b|crore\b|lakh\b)|"
+        r"\d[\d,]*(?:\.\d+)?)",
+        re.IGNORECASE,
+    )
+    for m in metric_pattern.finditer(visible):
+        tok = m.group(0).strip()
+        num_m = re.search(r"\d[\d,]*(?:\.\d+)?", tok)
+        if not num_m:
+            continue
+        try:
+            val = float(num_m.group(0).replace(",", ""))
+        except ValueError:
+            continue
+        has_unit = bool(re.search(r"[$₹€£%xX]|bps|k\b|m\b|b\b|t\b|cr\b|crore|lakh", tok, re.IGNORECASE))
+        # Allow zero initial state before GSAP counter roll and current year reference
+        if val == 0.0 and "%" not in tok and "bps" not in tok.lower():
+            continue
+        if not has_unit and val in {float(CURRENT_YEAR), float(CURRENT_YEAR - 1), float(CURRENT_YEAR + 1)}:
+            continue
+        # Apply unit scaling when checking % vs decimal/billion etc.
+        scaled = val
+        unit_m = re.search(r"([kmbt]|cr|crore|lakh)$", tok, re.IGNORECASE)
+        if unit_m:
+            scaled = val * _UNIT_MULTIPLIERS.get(unit_m.group(1).lower(), 1.0)
+        if not (_number_matches_spoken(val, has_unit, spoken_nums) or _number_matches_spoken(scaled, has_unit, spoken_nums)):
+            if tok not in hallucinated:
+                hallucinated.append(tok)
+
+    # Also check GSAP HFMotion.addNumericCounter(..., fromVal, toVal, ...) target values!
+    for cm in re.finditer(
+        r"addNumericCounter\s*\(\s*[^,]+,\s*[^,]+,\s*[-+]?\d+(?:\.\d+)?\s*,\s*([-+]?\d+(?:\.\d+)?)",
+        gsap_script,
+    ):
+        try:
+            to_val = float(cm.group(1))
+        except ValueError:
+            continue
+        if to_val == 0.0:
+            continue
+        if not _number_matches_spoken(to_val, True, spoken_nums):
+            tag = f"counter->{cm.group(1)}"
+            if tag not in hallucinated:
+                hallucinated.append(tag)
+
+    return hallucinated
 
 
 def _is_sentence_terminal(word_str: str) -> bool:
@@ -359,6 +512,10 @@ def segment_narration_into_beats(
         text = " ".join(x["word"] for x in buf)
         word_cues = [{"w": x["word"], "t": x["start"], "e": x["end"]} for x in buf]
         cues = _compute_beat_cues(buf, beat_start, beat_end, is_first)
+        if is_last and (beat_end - beat_start) >= 1.7:
+            cues["c2"] = round(max(cues["c1"] + 0.25, min(cues["c2"], beat_end - 1.35)), 2)
+            cues["c3"] = round(max(cues["c2"] + 0.30, min(cues["c3"], beat_end - 0.70)), 2)
+            cues["c4"] = round(max(cues["c3"] + 0.25, min(cues["c4"], beat_end - 0.28)), 2)
 
         beats.append({
             "start": beat_start,
@@ -513,20 +670,36 @@ def _validate_generated_scene(
     if len(payload.visual_prompt.strip().split()) < 8:
         raise ValueError("visual_prompt must be a rich 18-35 word image description depicting a concrete physical visual.")
 
+    for vp_name, vp_val in (("visual_prompt", payload.visual_prompt), ("visual_prompt_b", payload.visual_prompt_b)):
+        if vp_val:
+            cleaned_vp = _NO_MAP_NEGATION_RE.sub(" ", vp_val)
+            if _MAP_REQUEST_RE.search(cleaned_vp):
+                raise ValueError(
+                    f"{vp_name} must NOT request geographic/country maps or borders (AI image models distort borders). "
+                    "Use institutional architecture, physical currency, or concrete symbolic objects instead."
+                )
+
     if layout_mode == "split_image_clash" and len(payload.visual_prompt_b.strip().split()) < 6:
         raise ValueError("split_image_clash scenes MUST provide visual_prompt_b for the contrasting second image.")
 
     # Enforce mandatory metric context label whenever the beat mentions digits/metrics
-    spoken_has_num = bool(re.search(r"[\d$%¢]", beat.get("text", "")))
+    spoken_has_num = bool(re.search(r"[\d$%¢₹]", beat.get("text", "")))
     if spoken_has_num and len(payload.stat_context_label.strip().split()) < 2:
         raise ValueError("Beat contains metrics/stats and MUST provide a 3-5 word stat_context_label (e.g. 'Nvidia AI Chip Moat').")
 
-    # Prevent duplicate closing text in final scene
+    # Prevent duplicate closing text & hardcoded unrelated CTA phrases in final scene
     if layout_mode == "closing_cta_spotlight":
         spoken_norm = re.sub(r"[^a-z0-9]+", " ", beat.get("text", "").lower()).strip()
         head_norm = re.sub(r"[^a-z0-9]+", " ", plain_headline.lower()).strip()
         if head_norm and head_norm == spoken_norm:
             raise ValueError("Closing scene must NOT print the exact closing sentence twice in headline + body.")
+        combined_cta_low = f"{plain_headline} {payload.stage_html} {payload.visual_prompt}".lower()
+        for stale_phrase in ("own your stack", "the new rule", "server room", "server rack"):
+            if stale_phrase in combined_cta_low and stale_phrase not in beat.get("text", "").lower():
+                raise ValueError(
+                    f"Closing CTA contains unrelated boilerplate '{stale_phrase}'. "
+                    "Match the kicker, artwork, and CTA strictly to the actual script topic!"
+                )
 
     # Anti-duplication check against prior scene headlines
     curr_tokens = {re.sub(r"[^a-z0-9]+", "", w.lower()) for w in words} - STOPWORDS - DANGLING_HEADLINE_WORDS
@@ -549,6 +722,24 @@ def _validate_generated_scene(
     for bad in BANNED_PLACEHOLDERS:
         if bad in combined_low:
             raise ValueError(f"Generated scene contains banned placeholder string: '{bad}'.")
+
+    # Reject Unicode emojis in HTML overlays (Linux Chromium renders them as missing tofu boxes)
+    for emoji_ch in ("💬", "🔥", "👇", "🚀", "💰", "📈", "📉", "⚡"):
+        if emoji_ch in combined_html:
+            raise ValueError(
+                f"Generated HTML contains Unicode emoji '{emoji_ch}' which renders as tofu ■ on Linux Chromium. "
+                "Use an inline crisp 24x24 <svg> icon instead."
+            )
+
+    # Strict Factual Grounding: every HUD number / % / bps / X / counter must appear in spoken beat text
+    hallucinated_nums = find_hallucinated_hud_numbers(combined_html, payload.gsap_script, beat.get("text", ""))
+    if hallucinated_nums:
+        raise ValueError(
+            f"Strict Factual Grounding Violation in scene '{sid}': HUD contains ungrounded numbers/stats "
+            f"{hallucinated_nums} NOT spoken in beat \"{beat.get('text', '')}\". "
+            "If the beat states zero numbers, NEVER invent percentages like '+85%' — render a qualitative "
+            "impact strip (e.g. 'SQUEEZED: SMEs • Autos' or 'LOANS ↑ FASTER vs DEPOSITS') with zero numbers!"
+        )
 
     # Reject large hand-drawn SVG charts/doodles (real artwork comes from FLUX!)
     if "<svg" in combined_low:
@@ -681,10 +872,18 @@ _LAYOUT_SPECS = {
         "- Bottom Zone (`c3`/`c4`): Compact contrasting `.studio-card` stat pill (`padding: 18px 26px;`) showing Subject B stat + 3-5 word context label + accent takeaway strip."
     ),
     "closing_cta_spotlight": (
-        "FINAL CLIMAX SPOTLIGHT + COMMENT/SUBSCRIBE CTA (NEVER DUPLICATE CLOSING TEXT!).\n"
-        "- Top (`c1`, visible by st + 0.12s!): `.category-pill` + ultra-short 2-3 word `.headline-main` kicker (e.g. `OWN YOUR STACK` or `THE NEW RULE` — NEVER repeat the full closing sentence here!).\n"
-        "- Center (`flex: 1; display: flex; align-items: center; justify-content: center;`): ONE giant crisp highlighted thesis sentence (`font-size: 52px; font-weight: 900; text-align: center; line-height: 1.18;`) made of 3-4 `<span id='{sid}-q-0..3'>` segments illuminated via `HFMotion.addWordSpotlight` (staying bright through `en`!).\n"
-        "- Bottom (`c3`/`c4`): Interactive-style CTA bar (`.studio-card` `padding: 20px 28px; display: flex; justify-content: space-between; align-items: center;`) featuring `💬 Drop Your Thoughts` + vibrant glowing `SUBSCRIBE` pill punched with `HFMotion.addBeatPunch`."
+        "FINAL CLIMAX SPOTLIGHT + COMMENT/SUBSCRIBE CTA (NEVER DUPLICATE CLOSING TEXT! MATCH THE TOPIC!).\n"
+        "- Top (`c1`, visible by st + 0.12s!): `.category-pill` + ultra-short 2-4 word topic-relevant `.headline-main` kicker "
+        "(e.g., `RATE CUT REALITY`, `YOUR EMI CHECK`, `WHAT HAPPENS NEXT?` — NEVER repeat the full closing sentence or generic tech phrases like `OWN YOUR STACK`).\n"
+        "- Center (`flex: 1; display: flex; align-items: center; justify-content: center;`): Dark high-contrast scrim box "
+        "(`background: rgba(0, 0, 0, 0.68); border: 1px solid rgba(255,255,255,0.18); border-radius: 24px; padding: 28px 34px; backdrop-filter: blur(8px);`) "
+        "holding ONE crisp white `#FFFFFF` highlighted thesis sentence (`font-size: 50px; font-weight: 900; color: #FFFFFF; text-align: center; line-height: 1.18;`) "
+        "made of 3-4 `<span id='{sid}-q-0..3'>` segments illuminated via `HFMotion.addWordSpotlight` (staying bright through `en`!).\n"
+        "- Bottom (`c2`, guaranteed >= 1.2s before `en`!): Interactive-style CTA bar (`padding: 20px 26px; background: rgba(0, 0, 0, 0.78); border: 1px solid rgba(255,255,255,0.22); border-radius: 22px; display: flex; justify-content: space-between; align-items: center; gap: 16px;`) "
+        "featuring an inline crisp 24x24 white `<svg>` speech-bubble icon (NEVER Unicode emojis like 💬!) + "
+        "`<span style='color:#FFFFFF;font-size:28px;font-weight:800;'>DROP YOUR THOUGHTS</span>` + "
+        "a glowing `SUBSCRIBE` pill (`background: #FF2D55; color: #FFFFFF; padding: 12px 26px; border-radius: 999px; font-size: 28px; font-weight: 900;`). "
+        "Animate BOTH the CTA bar AND the `SUBSCRIBE` pill cleanly to `autoAlpha: 1` at `c2` (so both stay visible for >= 1.2s before video end), then pulse `SUBSCRIBE` with `HFMotion.addBeatPunch` at `c3`."
     ),
 }
 
@@ -707,7 +906,10 @@ def _build_scene_prompt(
     cues = beat.get("cues", {})
     c1 = cues.get("c1", beat["start"])
     c2 = cues.get("c2", beat["start"] + 0.28 * (beat["end"] - beat["start"]))
-    c3 = cues.get("c3", beat["start"] + 0.58 * (beat["end"] - beat["start"]))
+    if layout_mode == "closing_cta_spotlight":
+        # Guarantee CTA elements enter at least ~1.3s before en so comment badge & SUBSCRIBE finish entering
+        c2 = round(min(c2, max(beat["start"] + 0.25, beat["end"] - 1.35)), 2)
+    c3 = cues.get("c3", max(c2 + 0.25, beat["start"] + 0.58 * (beat["end"] - beat["start"])))
     c4 = cues.get("c4", max(c3 + 0.30, beat["end"] - 0.55))
     word_cues = beat.get("words", [])
 
@@ -716,10 +918,10 @@ def _build_scene_prompt(
         "The full-bleed 9:16 artwork is generated separately by Cloudflare FLUX from your `visual_prompt` and renders behind your typography!\n"
         "Therefore your HTML is ONLY sleek Layer-2 foreground kinetic typography & compact HUD stat overlays.\n"
         "Strict rules:\n"
-        "1. LAYER-2 OVERLAYS ONLY (NO EMPTY WIREFRAMES / NO SVG DOODLES): NEVER draw wavy 3-dot `<svg>` lines, fake charts, empty `HW`/`SW` squares, or big opaque boxes hiding the image. Let the center artwork breathe! Always give the main heading class `headline-main` with crisp `#FFFFFF` text (NEVER dark navy text floating bare over the dark image!).\n"
+        "1. LAYER-2 OVERLAYS ONLY (NO EMPTY WIREFRAMES / NO SVG DOODLES / NO EMOJIS): NEVER draw wavy 3-dot `<svg>` lines, fake charts, empty `HW`/`SW` squares, or big opaque boxes hiding the image. NEVER use Unicode emojis (`💬`, `🔥`, `🚀`, `👇`) — use inline 24x24 `<svg>` icons instead. Always give the main heading class `headline-main` with crisp `#FFFFFF` text (NEVER dark navy text floating bare over the dark image!).\n"
         "2. INSTANT OPENING PRESENCE (`st`..`st+0.12s`): `.category-pill` and `.headline-main` MUST animate to `autoAlpha: 1` at `c1` within `st .. st + 0.12s`! Never delay `.headline-main` until `c2` or leave opening frames blank!\n"
-        "3. MANDATORY STAT CONTEXT LABELS: Every number (`$1.00T`, `100%`, `626 GB`, `2,200`) MUST have a crisp 3-5 word label explaining what it is (`Nvidia's AI Chip Moat`), NEVER a floating unlabeled number. Never double suffixes like `100% %`.\n"
-        "4. RICH VISUAL METAPHOR PROMPTS: In `visual_prompt`, describe concrete cinematic imagery for FLUX (Trojan horse, robotic surgical arm holding tiny band-aid over glowing code, razor & server blade, Silicon wafer, etc.) with ZERO text/words inside the image.\n"
+        "3. STRICT FACTUAL GROUNDING (ZERO HALLUCINATED STATS): Every number, `%`, `bps`, `X`, `$`, or `₹` in headlines, HUD badges, or `addNumericCounter` MUST appear verbatim in `EXACT SPOKEN BEAT`! If the spoken beat contains NO numbers, NEVER invent percentages like `+85%` or `$10M` — render 2-3 qualitative impact pills (`SQUEEZED: SMEs • Autos` or `LOANS ↑ FASTER vs DEPOSITS`) instead! Every spoken statistic MUST include a crisp 3-5 word `stat_context_label`. Never double suffixes like `100% %`.\n"
+        "4. RICH TOPIC-MATCHED VISUAL METAPHORS (NO GEOGRAPHIC MAPS): In `visual_prompt`, describe concrete physical cinematic imagery matching the topic (`RBI Reserve Bank facade`, `Indian Rupee paper banknotes`, `smooth unengraved metallic coins`, `surgical arm`, etc.). NEVER request maps, country borders, or coin text/numbers! When Indian finance/RBI/rupee/EMI/Sensex is mentioned, strictly specify Indian Rupee bills + smooth blank unengraved metal coins (zero George Washington/US dollar bills!).\n"
         "5. MONOTONIC COUNTERS: Always initialize counter HTML text to `0` / `fromVal` and animate via:\n"
         "   `HFMotion.addNumericCounter(tl, '#" + sid + "-stat', 0, targetVal, c2, 0.65, { prefix: '', suffix: '%', decimals: 0, sceneStart: st })`\n"
         "6. TIMELINE-BOUND GPU GSAP (1-SHOT PATTERN):\n"

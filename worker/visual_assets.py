@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import io
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -36,8 +37,14 @@ JPEG_QUALITY = 85
 
 STRICT_NO_TEXT_SUFFIX = (
     "cinematic editorial photography and hyper-detailed 3D visualization, dramatic rim lighting, "
-    "high contrast, rich vertical 9:16 composition, strictly no text, no letters, no numbers, "
+    "high contrast, rich vertical 9:16 composition, smooth blank metallic and matte surfaces with NO engraved letters, "
+    "NO geographic maps or country outlines, strictly no text, no letters, no numbers, "
     "no logos with text, no watermarks, no UI overlays"
+)
+
+INDIA_REGION_PATTERN = re.compile(
+    r"\b(india|indian|rbi|rupee|rupees|inr|lakh|lakhs|crore|crores|emi|emis|mumbai|delhi|sensex|nifty|upi|malhotra)\b",
+    re.IGNORECASE,
 )
 
 THEME_ART_STYLES: Dict[str, str] = {
@@ -79,12 +86,19 @@ def _get_cf_credentials() -> Tuple[str, str]:
     return account_id, api_token
 
 
-def build_styled_image_prompt(raw_prompt: str, theme_id: str) -> str:
+def build_styled_image_prompt(raw_prompt: str, theme_id: str, script_context: str = "") -> str:
     style_clause = THEME_ART_STYLES.get(theme_id, THEME_ART_STYLES["obsidian_kinetic"])
     clean_raw = " ".join(str(raw_prompt or "").strip().split())
     if not clean_raw:
-        clean_raw = "Dramatic dark macro visualization of advanced glowing AI computing cores"
-    full = f"{clean_raw}, {style_clause}, {STRICT_NO_TEXT_SUFFIX}"
+        clean_raw = "Dramatic dark macro visualization of modern financial and industrial architecture"
+    combined_ctx = f"{clean_raw} {script_context}"
+    region_guard = ""
+    if INDIA_REGION_PATTERN.search(combined_ctx):
+        region_guard = (
+            ", Indian context: if showing banknotes or coins use crisp Indian Rupee notes and smooth unengraved gold coins, "
+            "strictly NO US dollars, NO George Washington bills, NO India map or distorted country borders"
+        )
+    full = f"{clean_raw}, {style_clause}{region_guard}, {STRICT_NO_TEXT_SUFFIX}"
     return full[:1950]
 
 
@@ -166,6 +180,7 @@ def generate_single_scene_image(
     theme_id: str = "obsidian_kinetic",
     max_retries_per_model: int = 2,
     reuse_existing: bool = True,
+    script_context: str = "",
 ) -> Dict[str, Any]:
     """Generate one bespoke 1080x1920 image via Cloudflare FLUX.2 Klein 4B -> FLUX.1 Schnell cascade."""
     if reuse_existing and out_path.exists() and out_path.stat().st_size > 20 * 1024:
@@ -186,7 +201,7 @@ def generate_single_scene_image(
             pass
 
     account_id, api_token = _get_cf_credentials()
-    styled_prompt = build_styled_image_prompt(prompt, theme_id)
+    styled_prompt = build_styled_image_prompt(prompt, theme_id, script_context=script_context)
     errors: List[str] = []
 
     models_chain = [
@@ -228,6 +243,7 @@ def generate_scene_images(
     theme_id: str = "obsidian_kinetic",
     max_workers: int = 3,
     reuse_existing: bool = True,
+    script_context: str = "",
 ) -> Dict[str, Any]:
     """
     Generate bespoke `assets/scene_{N}.jpg` visuals for every scene in parallel.
@@ -235,6 +251,7 @@ def generate_scene_images(
     Fails loudly if any required scene image fails across all models.
     """
     assets_dir.mkdir(parents=True, exist_ok=True)
+    derived_ctx = script_context or " ".join(str(sc.get("spoken_text", "")) for sc in scenes)
     jobs: List[Tuple[str, str, Path, str]] = []
 
     for idx, sc in enumerate(scenes, start=1):
@@ -254,7 +271,9 @@ def generate_scene_images(
     print(f"[VisualAssets] Generating {len(jobs)} bespoke 9:16 images via Cloudflare FLUX (workers={max_workers})...")
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         future_map = {
-            pool.submit(generate_single_scene_image, prompt, out_path, theme_id, 2, reuse_existing): (sid, role, out_path)
+            pool.submit(
+                generate_single_scene_image, prompt, out_path, theme_id, 2, reuse_existing, derived_ctx
+            ): (sid, role, out_path)
             for sid, role, out_path, prompt in jobs
         }
         for fut in as_completed(future_map):

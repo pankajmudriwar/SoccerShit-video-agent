@@ -300,7 +300,10 @@ def compile_composition(
     theme = get_theme(theme_id)
 
     raw_wm = watermark_override if watermark_override is not None else sb_raw.get("watermark")
-    watermark = (raw_wm if raw_wm is not None else os.getenv("CHANNEL_WATERMARK", "")).strip()
+    candidate_wm = (raw_wm if raw_wm is not None else os.getenv("CHANNEL_WATERMARK", "")).strip()
+    if candidate_wm.lower() == "soccershit" and os.getenv("ALLOW_SOCCERSHIT_BRAND", "").strip().lower() != "true":
+        candidate_wm = ""
+    watermark = candidate_wm
     watermark_style = "" if watermark else "display: none;"
     title = sb_raw.get("title", "Viral ReelShort Master")
 

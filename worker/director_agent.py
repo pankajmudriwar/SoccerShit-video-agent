@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -259,19 +260,35 @@ async def _run_edge_tts(text: str, out_mp3: Path, voice: str, rate: str) -> None
     await communicate.save(str(out_mp3))
 
 
+def select_tts_voice_and_rate(narration: str) -> tuple[str, str]:
+    """Auto-select authoritative Indian English Edge-TTS voice for India/RBI/rupee topics."""
+    explicit_voice = os.getenv("TTS_VOICE", "").strip()
+    explicit_rate = os.getenv("TTS_RATE", "").strip()
+    india_pattern = re.compile(
+        r"\b(india|indian|rbi|rupee|rupees|inr|lakh|lakhs|crore|crores|emi|emis|mumbai|delhi|sensex|nifty|sebi|upi|malhotra)\b",
+        re.IGNORECASE,
+    )
+    if explicit_voice:
+        return explicit_voice, explicit_rate or "+2%"
+    if india_pattern.search(narration or ""):
+        return "en-IN-PrabhatNeural", explicit_rate or "+6%"
+    return "en-US-AndrewMultilingualNeural", explicit_rate or "+2%"
+
+
 def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
     """Generate clean normalized voiceover preserving natural ~150ms pauses for auto-dubbing."""
     work_dir.mkdir(parents=True, exist_ok=True)
     raw_mp3 = work_dir / "voiceover_raw.mp3"
     clean_mp3 = work_dir / "voiceover_en_clean.mp3"
 
-    voice = os.getenv("TTS_VOICE", "en-US-AndrewMultilingualNeural")
-    rate = os.getenv("TTS_RATE", "+2%")
+    voice, rate = select_tts_voice_and_rate(narration)
+    print(f"[AudioTTS] Selected voice={voice} rate={rate}")
 
     try:
         asyncio.run(_run_edge_tts(narration, raw_mp3, voice, rate))
     except Exception:
-        asyncio.run(_run_edge_tts(narration, raw_mp3, "en-US-AndrewNeural", rate))
+        fallback_voice = "en-IN-NeerjaNeural" if "en-IN" in voice else "en-US-AndrewNeural"
+        asyncio.run(_run_edge_tts(narration, raw_mp3, fallback_voice, rate))
 
     filter_chain = (
         "silenceremove=start_periods=1:start_threshold=-45dB:"

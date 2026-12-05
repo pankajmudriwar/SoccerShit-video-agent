@@ -44,11 +44,21 @@ def get_fast_model() -> str:
     return raw or DEFAULT_FAST_MODEL
 
 
+def sanitize_watermark(raw: Optional[str]) -> str:
+    """Ignore legacy 'SoccerShit' default watermarks unless ALLOW_SOCCERSHIT_BRAND=true."""
+    val = (raw or "").strip()
+    if val.lower() == "soccershit" and os.getenv("ALLOW_SOCCERSHIT_BRAND", "").strip().lower() != "true":
+        return ""
+    return val
+
+
 def get_channel_watermark(explicit_value: Optional[str] = None) -> str:
     """Resolve optional channel watermark dynamically from job metadata or CHANNEL_WATERMARK env."""
-    if explicit_value is not None and explicit_value.strip():
-        return explicit_value.strip()
-    return os.getenv("CHANNEL_WATERMARK", "").strip()
+    if explicit_value is not None:
+        cleaned = sanitize_watermark(explicit_value)
+        if cleaned:
+            return cleaned
+    return sanitize_watermark(os.getenv("CHANNEL_WATERMARK", ""))
 
 
 def get_supabase_admin():

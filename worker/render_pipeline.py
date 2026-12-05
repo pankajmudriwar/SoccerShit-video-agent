@@ -260,6 +260,7 @@ def compile_qa_and_render(
         assets_dir=hf_dir / "assets",
         theme_id=theme_id,
         max_workers=3,
+        script_context=" ".join(str(s.get("spoken_text", "")) for s in scenes_list),
     )
     print(f"[RenderPipeline] Generated {asset_report['count']} scene images (avg {asset_report['avg_sec_per_image']}s/img, models={asset_report['models_used']}).")
 

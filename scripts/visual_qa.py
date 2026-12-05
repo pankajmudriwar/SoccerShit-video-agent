@@ -22,13 +22,116 @@ import socketserver
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.append(str(ROOT_DIR))
+
+_QA_NUMBER_WORDS: Dict[str, float] = {
+    "zero": 0.0, "one": 1.0, "two": 2.0, "three": 3.0, "four": 4.0, "five": 5.0,
+    "six": 6.0, "seven": 7.0, "eight": 8.0, "nine": 9.0, "ten": 10.0, "eleven": 11.0,
+    "twelve": 12.0, "fifteen": 15.0, "twenty": 20.0, "thirty": 30.0, "forty": 40.0,
+    "fifty": 50.0, "sixty": 60.0, "seventy": 70.0, "eighty": 80.0, "ninety": 90.0,
+    "hundred": 100.0, "thousand": 1000.0, "lakh": 100000.0, "million": 1000000.0,
+    "crore": 10000000.0, "billion": 1000000000.0, "trillion": 1000000000000.0,
+    "half": 0.5, "quarter": 25.0, "double": 2.0, "twice": 2.0, "triple": 3.0,
+}
+_QA_UNIT_MULTIPLIERS: Dict[str, float] = {
+    "k": 1e3, "m": 1e6, "b": 1e9, "t": 1e12, "lakh": 1e5, "cr": 1e7, "crore": 1e7,
+}
+
+
+def extract_spoken_numbers(spoken_text: str) -> Set[float]:
+    """Extract normalized numbers (digits, bps/%, units, number words) spoken in a scene's narration."""
+    nums: Set[float] = set()
+    low = (spoken_text or "").lower()
+    for m in re.finditer(r"(\d[\d,]*(?:\.\d+)?)\s*(%|percent|bps|basis points|k|m|b|t|lakh|crore|cr|x)?\b", low):
+        try:
+            val = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        unit = (m.group(2) or "").strip()
+        nums.add(val)
+        if unit in ("bps", "basis points"):
+            nums.add(round(val / 100.0, 4))
+        elif unit in ("%", "percent"):
+            nums.add(round(val * 100.0, 4))
+        elif unit in _QA_UNIT_MULTIPLIERS:
+            nums.add(val * _QA_UNIT_MULTIPLIERS[unit])
+    tokens = re.findall(r"[a-z]+", low)
+    i = 0
+    while i < len(tokens):
+        w = tokens[i]
+        if w in _QA_NUMBER_WORDS:
+            val = _QA_NUMBER_WORDS[w]
+            if i + 1 < len(tokens) and tokens[i + 1] in _QA_NUMBER_WORDS and val in (20, 30, 40, 50, 60, 70, 80, 90) and _QA_NUMBER_WORDS[tokens[i + 1]] < 10:
+                val = val + _QA_NUMBER_WORDS[tokens[i + 1]]
+                i += 1
+            nums.add(val)
+            if i + 2 < len(tokens) and tokens[i + 1] == "basis" and tokens[i + 2] == "points":
+                nums.add(round(val / 100.0, 4))
+        i += 1
+    if "two-thirds" in low or "two thirds" in low:
+        nums.update({2.0, 3.0, 66.7, 67.0})
+    if "three-quarters" in low or "three quarters" in low:
+        nums.update({3.0, 4.0, 75.0})
+    return nums
+
+
+def check_hud_number_grounding(hud_items: List[Dict[str, Any]], spoken_text: str) -> List[str]:
+    """
+    Compare visible HUD stats/cards/counters (`[{raw, val}, ...]`) against spoken beat numbers.
+    Returns list of ungrounded metric strings (e.g. `['+85% Yield']`).
+    """
+    spoken_nums = extract_spoken_numbers(spoken_text)
+    ungrounded: List[str] = []
+    skip_years = {2025.0, 2026.0, 2027.0}
+    metric_re = re.compile(
+        r"(?:(?<=\s)|^|[+-])([$₹€£]\s*\d[\d,]*(?:\.\d+)?(?:\s*[kmbtKMBT]|cr|crore|lakh)?|"
+        r"[+-]?\d[\d,]*(?:\.\d+)?\s*(?:%|bps|[xX]|[kmbtKMBT]\b|cr\b|crore\b|lakh\b)|"
+        r"\d[\d,]*(?:\.\d+)?)",
+        re.IGNORECASE,
+    )
+
+    for item in hud_items or []:
+        raw = str(item.get("raw", "")).strip()
+        if not raw:
+            continue
+        cleaned = re.sub(r"\b(?:scene|beat|act|part|step)\s*#?\s*\d{1,2}\b", " ", raw, flags=re.IGNORECASE)
+        for m in metric_re.finditer(cleaned):
+            tok = m.group(0).strip()
+            num_m = re.search(r"\d[\d,]*(?:\.\d+)?", tok)
+            if not num_m:
+                continue
+            try:
+                val = float(num_m.group(0).replace(",", ""))
+            except ValueError:
+                continue
+            has_unit = bool(re.search(r"[$₹€£%xX]|bps|k\b|m\b|b\b|t\b|cr\b|crore|lakh", tok, re.IGNORECASE))
+            if val == 0.0 and "%" not in tok and "bps" not in tok.lower():
+                continue
+            if not has_unit and val in skip_years:
+                continue
+            scaled = val
+            unit_m = re.search(r"([kmbt]|cr|crore|lakh)$", tok, re.IGNORECASE)
+            if unit_m:
+                scaled = val * _QA_UNIT_MULTIPLIERS.get(unit_m.group(1).lower(), 1.0)
+
+            matched = False
+            for sp in spoken_nums:
+                tol = max(0.05, abs(sp) * 0.015)
+                if abs(val - sp) <= tol or abs(scaled - sp) <= tol:
+                    matched = True
+                    break
+                if has_unit and (abs(val * 1000.0 - sp) <= max(0.5, abs(sp) * 0.015) or abs(val / 1000.0 - sp) <= 0.05):
+                    matched = True
+                    break
+            if not matched and tok not in ungrounded:
+                ungrounded.append(tok)
+    return ungrounded
 
 
 def find_fallback_chromium() -> Optional[str]:
@@ -96,13 +199,14 @@ DOM_AUDIT_JS = """
   } else {
     const ws = getComputedStyle(wm);
     const wmText = (wm.innerText || wm.textContent || "").trim();
+    const bodyTextLow = (document.body?.innerText || "").toLowerCase();
+    if (bodyTextLow.includes("soccershit") || wmText.toLowerCase().includes("soccershit")) {
+      failures.push({
+        code: "brand_watermark_mismatch",
+        message: `Forbidden 'SoccerShit' brand text leaked into rendered DOM`
+      });
+    }
     if (ws.display !== "none" && wmText.length > 0) {
-      if (!isSports && wmText.toLowerCase().includes("soccershit")) {
-        failures.push({
-          code: "brand_watermark_mismatch",
-          message: `Hardcoded 'SoccerShit' watermark leaked onto non-sports video`
-        });
-      }
       const wr = wm.getBoundingClientRect();
       if (parseFloat(ws.opacity) < 0.2 || wr.width === 0 || wr.right > vw || wr.top < 0) {
         failures.push({
@@ -441,8 +545,26 @@ DOM_AUDIT_JS = """
     }
   }
 
+  const hudNumbers = [];
+  for (const scene of visibleScenes) {
+    const hudEls = scene.querySelectorAll(
+      ".studio-card, .headline-main, .category-pill, [id*='stat'], [id*='counter'], [id*='odometer'], [class*='stat'], [class*='counter'], [class*='hud'], [class*='badge']"
+    );
+    for (const el of hudEls) {
+      if (el.closest('[data-layout-ignore="true"]')) continue;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || parseFloat(st.opacity) < 0.1) continue;
+      const rawTxt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+      if (!rawTxt || rawTxt.length > 160) continue;
+      const m = rawTxt.match(/-?\d[\d,]*(?:\.\d+)?/);
+      if (m) {
+        hudNumbers.push({ raw: rawTxt, val: parseFloat(m[0].replace(/,/g, "")) });
+      }
+    }
+  }
+
   const sceneText = visibleScenes.map((s) => s.innerText || "").join(" ");
-  return { activeSceneIds, failures, sceneText, counters };
+  return { activeSceneIds, failures, sceneText, counters, hudNumbers };
 }
 """
 
@@ -853,6 +975,22 @@ def run_visual_qa(
                                     "sceneId": w["id"],
                                     "message": f"Scene #{w['id']} missing script-relevant keywords/numbers {expected_kws[:6]}",
                                 })
+                        ungrounded_hud = check_hud_number_grounding(
+                            audit.get("hudNumbers") or [],
+                            w.get("spoken_text", ""),
+                        )
+                        if ungrounded_hud:
+                            report["failures"].append({
+                                "time": check_t,
+                                "scene_id": w["id"],
+                                "archetype": w["archetype"],
+                                "code": "hallucinated_hud_number",
+                                "sceneId": w["id"],
+                                "message": (
+                                    f"Scene #{w['id']} displayed ungrounded HUD stats {ungrounded_hud} "
+                                    f"not spoken in beat: '{w.get('spoken_text', '')}'"
+                                ),
+                            })
 
                 # 9. Static-Hold Pixel Diff Check across (early -> mid) and (mid -> late)
                 if len(scene_shots) >= 2:

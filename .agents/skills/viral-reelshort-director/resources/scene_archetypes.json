@@ -11,7 +11,7 @@
     },
     "watermark_text": {
       "type": "string",
-      "default": "SoccerShit",
+      "default": "",
       "maxLength": 32
     },
     "scenes": {

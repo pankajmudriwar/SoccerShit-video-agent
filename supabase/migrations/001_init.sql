@@ -28,7 +28,7 @@ create table if not exists public.video_jobs (
   raw_text text,
   source_file_path text,
   instructions text,
-  watermark_text text not null default 'SoccerShit',
+  watermark_text text not null default '',
 
   publish_mode text not null default 'review_before_upload'
     check (publish_mode in ('review_before_upload', 'auto_unlisted', 'auto_public')),
