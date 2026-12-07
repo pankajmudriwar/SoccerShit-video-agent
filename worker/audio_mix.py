@@ -183,9 +183,9 @@ def mix_studio_audio(
         mix_labels = ["[voice_main]", "[bgm_ducked]"]
         input_idx += 1
     else:
-        # Clean subtle minimal bed (-26 dB for swiss_studio rhythmic clarity, -32 dB room pad for documentary)
+        # Clean subtle minimal bed (-21 dB for swiss_studio rhythmic punch, -32 dB room pad for documentary)
         bed_freq = 130 if is_swiss else 110
-        bed_vol = "-26dB" if is_swiss else "-32dB"
+        bed_vol = "-21dB" if is_swiss else "-32dB"
         inputs.extend([
             "-f", "lavfi",
             "-i", f"sine=frequency={bed_freq}:duration={total_dur:.2f}:sample_rate=48000",

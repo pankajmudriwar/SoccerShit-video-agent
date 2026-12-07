@@ -1311,39 +1311,48 @@ def generate_bespoke_scenes(
     )
 
 
+_PRICING_BEAT_PATTERN = re.compile(
+    r"(\$|dollar|dollars|price|pricing|cost|subscription|subscriptions|monthly|yearly|annual|free tier|paid plan|per seat|\bbill\b|\bbills\b)",
+    re.IGNORECASE,
+)
+
+
 def _fallback_swiss_scene_plan(beat_idx: int, total_beats: int, beat: Dict[str, Any]) -> Any:
-    """Clean deterministic fallback if a single Swiss beat fails Gemini JSON generation."""
+    """Clean topic-derived fallback if a single Swiss beat fails Gemini JSON generation (ZERO hardcoded GitHub/free defaults)."""
     from engine.swiss_components import (
         Swiss3DCtaSpec,
-        SwissChecklistRow,
         SwissScenePlan,
+        derive_topic_checklist_rows,
     )
 
     text = beat.get("text", "")
     words = [w for w in re.split(r"\s+", text) if w]
-    hl = " ".join(words[:5]).strip(".,!?;:") or f"Point {beat_idx:02d}"
+    kws = [k.strip(".,!?;:") for k in (beat.get("expected_keywords") or []) if len(k.strip(".,!?;:")) >= 3]
+    short_hl = " ".join(kws[:2]).title() if kws else f"Step {beat_idx:02d}"
+
     if beat_idx == 1:
         return SwissScenePlan(
             component_type="hub_spoke_intro",
             surface_mode="primary",
-            kicker="TOOLKIT OVERVIEW",
-            headline=hl,
+            kicker="OVERVIEW",
+            headline=short_hl,
             highlight_words=words[:3],
-            center_icon="github",
+            center_icon="sparkle",
             orbit_icons=["windows", "apple", "linux", "android", "lock", "zap"],
         )
     if beat_idx == total_beats:
+        pts = [f"{k.title()} Insights" for k in kws[:3]] or ["Core Workflow Steps", "Real-World Examples", "Action Checklist"]
         return SwissScenePlan(
             component_type="artifact_3d_cta",
             surface_mode="elevated_white",
-            kicker="FREE GUIDE",
-            headline="SAVE EVERY TOOL",
+            kicker="PLAYBOOK",
+            headline=short_hl,
             highlight_words=words[-3:],
             cta_3d=Swiss3DCtaSpec(
-                book_title="FREE TOOLKIT",
-                book_subtitle="OPEN SOURCE GUIDE",
-                inside_heading="Links Ready Below",
-                inside_points=["100% Free & Open Source", "Zero Subscriptions", "Cross-Platform"],
+                book_title="WORKFLOW GUIDE",
+                book_subtitle="2026 EDITION",
+                inside_heading="Inside This Guide",
+                inside_points=pts,
                 cta_pill='Comment "GUIDE"',
                 icon="book",
             ),
@@ -1351,15 +1360,11 @@ def _fallback_swiss_scene_plan(beat_idx: int, total_beats: int, beat: Dict[str, 
     return SwissScenePlan(
         component_type="kinetic_checklist_stage",
         surface_mode="primary" if beat_idx % 2 == 1 else "contrast_slate",
-        kicker=f"Number {beat_idx:02d}",
-        headline=hl,
+        kicker=f"STEP {beat_idx:02d}",
+        headline=short_hl,
         highlight_words=words[:3],
         center_icon="sparkle",
-        checklist_rows=[
-            SwissChecklistRow(label="Open-Source & Free", icon="sparkle", tone="positive"),
-            SwissChecklistRow(label="Local Privacy First", icon="lock", tone="positive"),
-            SwissChecklistRow(label="No Monthly Bill", icon="x_circle", tone="negative"),
-        ],
+        checklist_rows=derive_topic_checklist_rows(text, kws),
     )
 
 
@@ -1384,15 +1389,15 @@ def _call_gemini_swiss_scene(
         f"Available `component_type`: {list(SWISS_COMPONENT_TYPES)}\n"
         f"Available monochrome `icon` keys: {ALL_ICON_KEYS}\n\n"
         "STRICT RULES:\n"
-        "1. Zero text duplication: The spoken beat itself animates as borderless word-synced kinetic typography. So `headline` MUST be a ultra-short 2-4 word entity/step title (`OpenAI Dot`, `Inbox Triage`, `GitHub PR Fix`), NEVER a repeat of the full spoken sentence! Keep `kicker` 1-3 words (`STEP 01`, `DEVOPS`, `PRIVACY`).\n"
+        "1. Zero text duplication: The spoken beat itself animates as borderless word-synced kinetic typography. So `headline` MUST be a crisp 2-3 word Title-Case noun phrase (`OpenAI Dot`, `Persistent Memory`, `Inbox Triage`) — NEVER a single lowercase verb (like `maintains`) and NEVER a repeat of the full spoken sentence! Keep `kicker` 1-3 words (`STEP 01`, `DEVOPS`, `PRIVACY`).\n"
         "2. Component variety: NEVER repeat the exact same `component_type` back-to-back!\n"
         "   - Opening scene (`1`): strongly prefer `hub_spoke_intro`.\n"
-        "   - Intro to Item #1 / #2 / #3: `hub_connector_transition` (short 2-3 word entity card only).\n"
-        "   - Cost / subscription / savings / pricing disruption: `shatter_pricing_card` (`shatter_break` or `zoom_punch`).\n"
+        "   - Intro to Item #1 / #2 / #3: `hub_connector_transition` (short 2-3 word Title-Case noun phrase only).\n"
+        "   - Cost / subscription / savings / pricing disruption: `shatter_pricing_card` (`shatter_break` or `zoom_punch`) — ONLY when the spoken beat actually mentions price, cost, dollars, or monthly/yearly bills!\n"
         "   - Multi-app / cross-platform workflow (`mobile`, `desktop`, `apps`): `multi_phone_showcase`.\n"
         "   - Before/after comparison (`old vs new`, `blurry vs sharp`): `before_after_wipe_slider` (use `after_mode='ui_comparison'` for software/workflow tables or `after_mode='image'` for photo enhancement).\n"
-        "   - Software / inbox / code / PR / CRM / approval UI workflow: `macos_app_window_demo` with a matching `window_demo.mockup_type` (`inbox_triage`, `github_pr_diff`, `comparison_table`, `crm_pipeline`, `approval_modal`). Leave `url` empty `""` unless it is a verified public tool homepage/repo (NEVER invent `github.com/issues`, `github.com/pulls`, `openai.com/dot`, or login URLs!).\n"
-        "   - Feature checklist (`3-4` items, max `5` words each): `kinetic_checklist_stage`.\n"
+        "   - Software / inbox / code / PR / CRM / approval / security UI workflow: `macos_app_window_demo` with a matching `window_demo.mockup_type` (`ambient_workspace_hud`, `inbox_triage`, `github_pr_diff`, `comparison_table`, `crm_pipeline`, `approval_modal`). Leave `url` empty `""` unless it is a verified public tool homepage/repo (NEVER invent `github.com/issues`, `github.com/pulls`, `openai.com/dot`, or login URLs!). For `comparison_table`, always provide 3-4 concrete topic-specific `mock_metrics` rows.\n"
+        "   - Feature checklist (`3-4` items, max `5` words each, strictly derived from this beat's narration): `kinetic_checklist_stage`.\n"
         "   - Final closing beat ONLY (`beat_idx == total_beats`): ALWAYS use `artifact_3d_cta`. NEVER use `artifact_3d_cta` on any earlier scene!\n"
         "3. Factual grounding: NEVER invent ungrounded statistics or percentages in checklist/cards not supported by the script."
     )
@@ -1500,6 +1505,21 @@ def generate_swiss_storyboard(
         else:
             plan = _fallback_swiss_scene_plan(idx, len(beats), beat)
 
+        # Restrict shatter_pricing_card strictly to beats that actually mention pricing/cost/bills
+        if plan.component_type == "shatter_pricing_card" and not _PRICING_BEAT_PATTERN.search(beat.get("text", "")):
+            from engine.swiss_components import SwissWindowSpec
+            low_b = beat.get("text", "").lower()
+            if any(k in low_b for k in ("approve", "approval", "permission", "security", "guardrail", "confirm", "tap", "pause")):
+                plan = plan.model_copy(update={
+                    "component_type": "macos_app_window_demo",
+                    "window_demo": SwissWindowSpec(mockup_type="approval_modal", mock_heading="Security Verification"),
+                })
+            else:
+                plan = plan.model_copy(update={
+                    "component_type": "macos_app_window_demo",
+                    "window_demo": SwissWindowSpec(mockup_type="auto", mock_heading=plan.headline or "System Overview"),
+                })
+
         # Enforce strictly ONE closing CTA exclusively on the final scene
         is_final_beat = (idx == len(beats))
         if is_final_beat and plan.component_type != "artifact_3d_cta":
@@ -1507,7 +1527,7 @@ def generate_swiss_storyboard(
             plan = plan.model_copy(update={"component_type": "artifact_3d_cta", "cta_3d": fb_cta.cta_3d})
         elif not is_final_beat and plan.component_type == "artifact_3d_cta":
             low_b = beat.get("text", "").lower()
-            if any(k in low_b for k in ("price", "cost", "subscription", "$", "dollar", "free", "bill", "paid")):
+            if _PRICING_BEAT_PATTERN.search(low_b):
                 plan = plan.model_copy(update={
                     "component_type": "shatter_pricing_card",
                     "pricing": SwissPricingSpec(plan_name="Paid Tier", price="$20/mo", effect_mode="shatter_break"),
@@ -1549,13 +1569,8 @@ def generate_swiss_storyboard(
                         web_img_name = f"web_scene_{idx}.jpg"
                     else:
                         print(f"[SwissArtist:{sid}] Web capture skipped ({cap.get('error')}); rendering native UI mockup.")
-                else:
-                    web_url = ""
-                    web_img_name = ""
-            if not web_img_name and plan.window_demo and plan.window_demo.image_prompt:
-                needs_img = True
-                img_name = f"scene_{idx}.jpg"
-                img_prompt = plan.window_demo.image_prompt
+            # NEVER drop a tall 9:16 dark FLUX photo into a landscape macOS window!
+            # When web_img_name is empty, compile_swiss_scene renders our crisp native GSAP HTML UI mockup.
         elif plan.component_type == "multi_phone_showcase" and plan.phones and plan.phones.image_prompt:
             needs_img = True
             img_name = f"scene_{idx}.jpg"

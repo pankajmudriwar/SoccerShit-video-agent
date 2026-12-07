@@ -164,36 +164,30 @@
 
     /**
      * Tactile Before/After Wipe Slider synced cleanly between clipped layer and vertical divider handle
+     * Sweeps smoothly 82% -> 14% so both BEFORE (left) and AFTER (right) cards are fully readable.
      */
     addWipeSlider(tl, afterSelector, handleSelector, startTime, endTime) {
       if (!tl || typeof tl.fromTo !== "function") return;
       const st = Math.max(0, Number(startTime) || 0);
       const span = Math.max(0.9, (Number(endTime) || st + 2.0) - st);
-      const t1 = st + span * 0.42;
-      const t2 = st + span * 0.82;
-      const d1 = Math.max(0.25, t1 - st);
-      const d2 = Math.max(0.25, t2 - t1);
+      const t1 = st + span * 0.78;
+      const d1 = Math.max(0.45, t1 - st);
 
-      const proxy = { pct: 78 };
+      const proxy = { pct: 82 };
       const applyPct = (pct) => {
-        const clamped = Math.max(8, Math.min(92, Number(pct) || 50));
+        const clamped = Math.max(10, Math.min(88, Number(pct) || 14));
         const afterEl = _resolveEl(afterSelector);
         if (afterEl) afterEl.style.clipPath = `inset(0 0 0 ${clamped.toFixed(1)}%)`;
         const hEl = _resolveEl(handleSelector);
         if (hEl) hEl.style.left = `${clamped.toFixed(1)}%`;
       };
-      applyPct(78);
+      applyPct(82);
 
       tl.fromTo(
         proxy,
-        { pct: 78 },
-        { pct: 18, duration: d1, ease: "power2.inOut", immediateRender: false, onUpdate: () => applyPct(proxy.pct) },
+        { pct: 82 },
+        { pct: 14, duration: d1, ease: "power2.inOut", immediateRender: false, onUpdate: () => applyPct(proxy.pct) },
         st
-      );
-      tl.to(
-        proxy,
-        { pct: 48, duration: d2, ease: "power3.out", immediateRender: false, onUpdate: () => applyPct(proxy.pct) },
-        t1
       );
     },
 

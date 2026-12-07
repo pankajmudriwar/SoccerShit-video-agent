@@ -39,6 +39,7 @@ MOCKUP_TYPES = (
     "comparison_table",
     "crm_pipeline",
     "approval_modal",
+    "ambient_workspace_hud",
 )
 
 
@@ -72,11 +73,17 @@ class SwissSliderSpec(BaseModel):
 class SwissWindowSpec(BaseModel):
     url: str = Field(default="", description="Optional verified public HTTPS URL (never invent login/issues/404 URLs)")
     window_title: str = Field(default="Workspace")
-    mockup_type: Literal["auto", "inbox_triage", "github_pr_diff", "comparison_table", "crm_pipeline", "approval_modal"] = Field(
-        default="auto"
-    )
+    mockup_type: Literal[
+        "auto",
+        "inbox_triage",
+        "github_pr_diff",
+        "comparison_table",
+        "crm_pipeline",
+        "approval_modal",
+        "ambient_workspace_hud",
+    ] = Field(default="auto")
     mock_heading: str = Field(default="Autonomous Workflow")
-    mock_metrics: List[str] = Field(default_factory=lambda: ["Inbox Triaged", "Tests Passed", "Zero Cloud Lock-in"])
+    mock_metrics: List[str] = Field(default_factory=lambda: ["Cross-App Context", "Automated Triage", "Verified Output", "Instant Sync"])
     image_prompt: str = Field(default="")
 
 
@@ -86,10 +93,10 @@ class SwissPhonesSpec(BaseModel):
 
 
 class Swiss3DCtaSpec(BaseModel):
-    book_title: str = Field(default="FREE TOOLKIT")
+    book_title: str = Field(default="WORKFLOW GUIDE")
     book_subtitle: str = Field(default="2026 EDITION")
-    inside_heading: str = Field(default="Every step unlocked")
-    inside_points: List[str] = Field(default_factory=lambda: ["Open-source links", "Zero-cost setup", "All platforms covered"])
+    inside_heading: str = Field(default="Key Takeaways")
+    inside_points: List[str] = Field(default_factory=lambda: ["Core workflow steps", "Practical examples", "Ready to apply"])
     cta_pill: str = Field(default='Comment "GUIDE"')
     icon: str = Field(default="book")
 
@@ -133,16 +140,80 @@ def _token_overlap(a: str, b: str) -> float:
     return len(ta & tb) / min(len(ta), len(tb))
 
 
+_WEAK_CONNECTOR_WORDS = {
+    "maintains", "observes", "executes", "replaces", "runs", "turns", "uses", "works",
+    "creates", "builds", "makes", "takes", "gives", "shows", "keeps", "moves", "stops",
+    "starts", "becomes", "seems", "looks", "feels", "needs", "wants", "helps", "lets",
+}
+
+
 def _short_entity_title(plan: SwissScenePlan, beat: Dict[str, Any], max_words: int = 3) -> str:
-    """Guarantee concise 2-4 word entity/step title inside middle nodes so sentences NEVER duplicate."""
+    """Guarantee concise 2-3 word Title-Case noun phrase inside middle nodes (rejects single lowercase verbs)."""
     spoken = beat.get("text", "")
-    cand = " ".join(plan.headline.strip().split()[:max_words])
-    if cand and _token_overlap(cand, spoken) < 0.75 and len(cand.split()) <= max_words:
-        return cand
-    for kw in (beat.get("expected_keywords") or []):
-        if len(kw) >= 3 and not re.fullmatch(r"\d+", kw):
-            return kw
-    return (plan.kicker or f"Step {plan.item_number or '01'}").strip()
+    raw_hl = plan.headline.strip()
+    words = [w for w in raw_hl.split() if w]
+
+    is_weak_single = (
+        len(words) == 1 and (words[0].islower() or words[0].lower() in _WEAK_CONNECTOR_WORDS)
+    )
+    if not is_weak_single and 2 <= len(words) <= max_words and _token_overlap(raw_hl, spoken) < 0.75:
+        return raw_hl.title() if raw_hl.islower() else raw_hl
+
+    # Extract crisp 2-word noun phrases from beat text / expected keywords
+    kws = [
+        kw.strip(".,!?;:")
+        for kw in (beat.get("expected_keywords") or [])
+        if len(kw.strip(".,!?;:")) >= 3
+        and not re.fullmatch(r"\d+", kw.strip(".,!?;:"))
+        and kw.strip(".,!?;:").lower() not in _WEAK_CONNECTOR_WORDS
+    ]
+    if len(kws) >= 2:
+        return f"{kws[0].title()} {kws[1].title()}"
+    if len(kws) == 1:
+        kicker_clean = (plan.kicker or "").strip()
+        if kicker_clean and kicker_clean.lower() != kws[0].lower():
+            return f"{kws[0].title()} Mode"
+        return f"Core {kws[0].title()}"
+
+    # Fallback: take non-verb words from headline or kicker
+    good_words = [w.strip(".,!?;:") for w in words if w.lower() not in _WEAK_CONNECTOR_WORDS][:max_words]
+    if len(good_words) >= 2:
+        return " ".join(w.title() for w in good_words)
+    return (plan.kicker or f"Step {plan.item_number or '01'}").strip().title()
+
+
+def derive_topic_checklist_rows(spoken_text: str, keywords: Optional[List[str]] = None) -> List[SwissChecklistRow]:
+    """Generate topic-specific checklist rows directly from beat narration (ZERO hardcoded GitHub/free defaults)."""
+    rows: List[SwissChecklistRow] = []
+    # Split clauses cleanly
+    parts = [p.strip(" .,!?;:-") for p in re.split(r"[,;—]+|\band\b|\bor\b", spoken_text or "") if p.strip()]
+    for part in parts:
+        toks = [w for w in part.split() if len(w) >= 2]
+        if len(toks) >= 2:
+            label = " ".join(toks[:4]).strip(".,!?;:").title()
+            is_neg = any(n in part.lower() for n in ("no ", "never ", "without ", "zero ", "stop "))
+            rows.append(
+                SwissChecklistRow(
+                    label=label,
+                    icon="x_circle" if is_neg else "sparkle",
+                    tone="negative" if is_neg else "positive",
+                )
+            )
+        if len(rows) >= 3:
+            break
+
+    # Pad cleanly from expected_keywords if needed (never hardcoded unrelated phrases)
+    for kw in (keywords or []):
+        if len(rows) >= 3:
+            break
+        clean_kw = kw.strip(".,!?;:").title()
+        if len(clean_kw) >= 3 and not any(clean_kw.lower() in r.label.lower() for r in rows):
+            rows.append(SwissChecklistRow(label=f"{clean_kw} Ready", icon="check_circle", tone="positive"))
+
+    while len(rows) < 3:
+        idx_n = len(rows) + 1
+        rows.append(SwissChecklistRow(label=f"Key Step 0{idx_n}", icon="sparkle", tone="positive"))
+    return rows[:4]
 
 
 def _find_word_cue_time(
@@ -320,16 +391,16 @@ def _render_hub_connector_transition(
 
 
 def _render_kinetic_checklist_stage(
-    sid: str, plan: SwissScenePlan, st: float, en: float, cues: Dict[str, float]
+    sid: str, plan: SwissScenePlan, beat: Dict[str, Any], st: float, en: float, cues: Dict[str, float]
 ) -> Tuple[str, str, List[float]]:
     raw_rows = list(plan.checklist_rows[:4])
-    defaults = [
-        SwissChecklistRow(label="Zero Setup Friction", icon="zap", tone="positive"),
-        SwissChecklistRow(label="Local Privacy First", icon="lock", tone="positive"),
-        SwissChecklistRow(label="No Monthly Bill", icon="x_circle", tone="negative"),
-    ]
-    while len(raw_rows) < 3:
-        raw_rows.append(defaults[len(raw_rows) % len(defaults)])
+    if len(raw_rows) < 3:
+        topic_rows = derive_topic_checklist_rows(beat.get("text", ""), beat.get("expected_keywords"))
+        for tr in topic_rows:
+            if len(raw_rows) >= 3:
+                break
+            if not any(tr.label.lower() == r.label.lower() for r in raw_rows):
+                raw_rows.append(tr)
 
     cue_times = [
         round(max(st + 0.08, float(cues.get("c1", st)) + 0.08), 2),
@@ -551,14 +622,16 @@ def _infer_mockup_type(wd: SwissWindowSpec, spoken_text: str) -> str:
     if wd.mockup_type and wd.mockup_type != "auto":
         return wd.mockup_type
     low = f"{wd.window_title} {wd.mock_heading} {spoken_text}".lower()
+    if any(k in low for k in ("approve", "approval", "permission", "security", "guardrail", "confirm", "tap", "pause", "verify")):
+        return "approval_modal"
+    if any(k in low for k in ("ambient", "always-on", "always on", "every app", "across apps", "engine", "dot ")):
+        return "ambient_workspace_hud"
     if any(k in low for k in ("github", "pull request", "pr ", "bug", "test", "code", "devops", "merge")):
         return "github_pr_diff"
     if any(k in low for k in ("email", "inbox", "calendar", "meeting", "triage", "schedule")):
         return "inbox_triage"
     if any(k in low for k in ("crm", "ticket", "salesforce", "support", "escalat", "customer", "pipeline")):
         return "crm_pipeline"
-    if any(k in low for k in ("approve", "approval", "permission", "deploy", "guardrail", "confirm")):
-        return "approval_modal"
     return "comparison_table"
 
 
@@ -685,9 +758,52 @@ def _render_native_macos_mockup(
         ]
         return url_label, inner, "\n".join(js), clicks
 
-    # comparison_table default
+    if mtype == "ambient_workspace_hud":
+        url_label = "ambient.workspace.local/active"
+        tiles = [
+            ("Mail", "3 Drafted", "document", "#DBEAFE", "#1D4ED8"),
+            ("Calendar", "2 Booked", "zap", "#DCFCE7", "#15803D"),
+            ("Code", "Tests Green", "github", "#F3E8FF", "#6D28D9"),
+            ("Browser", "Tabs Synced", "globe", "#FEF3C7", "#B45309"),
+        ]
+        tiles_html = "".join(
+            f'<div id="{sid}-tile-{ti}" style="padding:22px 24px;border-radius:20px;background:#FFFFFF;'
+            f'border:1px solid rgba(17,17,20,0.08);box-shadow:0 12px 28px rgba(0,0,0,0.05);'
+            f'display:flex;align-items:center;justify-content:space-between;">'
+            f'<div style="display:flex;align-items:center;gap:14px;">{get_swiss_icon(ico, 28, "#111114")}'
+            f'<span style="font-size:25px;font-weight:800;color:#111114;">{name}</span></div>'
+            f'<span style="background:{bg};color:{fg};padding:7px 14px;border-radius:999px;font-size:17px;font-weight:800;">{status}</span></div>'
+            for ti, (name, status, ico, bg, fg) in enumerate(tiles)
+        )
+        inner = f"""
+        <div style="padding:30px 34px;display:flex;flex-direction:column;justify-content:space-between;height:100%;background:linear-gradient(160deg,#F8FAFC,#EEF2FF);">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:28px;font-weight:900;color:#111114;">{html.escape(wd.mock_heading or "Ambient Workspace")}</span>
+            <div id="{sid}-dot-orb" style="display:flex;align-items:center;gap:10px;background:#111114;color:#FFFFFF;padding:8px 18px;border-radius:999px;font-size:17px;font-weight:800;">
+              <span style="width:12px;height:12px;border-radius:999px;background:#34D399;box-shadow:0 0 12px #34D399;display:inline-block;"></span>
+              <span>ACTIVE ENGINE</span>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:auto 0;">
+            {tiles_html}
+          </div>
+        </div>"""
+        js = [
+            f'    tl.fromTo("#{sid}-tile-0, #{sid}-tile-1, #{sid}-tile-2, #{sid}-tile-3", {{ y: 20, autoAlpha: 0, scale: 0.94 }}, {{ y: 0, autoAlpha: 1, scale: 1.0, stagger: 0.14, duration: 0.28, ease: "back.out(1.5)" }}, st + 0.10);',
+            f'    tl.fromTo("#{sid}-dot-orb", {{ scale: 0.92 }}, {{ scale: 1.06, duration: 0.45, yoyo: true, repeat: 2, ease: "sine.inOut" }}, {c2:.2f});',
+        ]
+        return url_label, inner, "\n".join(js), clicks
+
+    # comparison_table default — always 4 concrete topic-specific rows (never sparse 2-row gap)
     url_label = "compare.workspace.local/matrix"
-    metrics = (wd.mock_metrics or ["Cross-App Context", "Zero SaaS Lock-in", "Sub-Second Actions"])[:3]
+    fallback_rows = ["Cross-App Context", "Automated Triage", "Verified Guardrails", "Zero Manual Copy-Paste"]
+    metrics = list(wd.mock_metrics or [])
+    for fb in fallback_rows:
+        if len(metrics) >= 4:
+            break
+        if fb not in metrics:
+            metrics.append(fb)
+    metrics = metrics[:4]
     rows_html = "".join(
         f'<div id="{sid}-cmp-{ri}" style="display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:12px;align-items:center;'
         f'padding:20px 24px;border-radius:16px;background:#F9FAFB;border:1px solid rgba(17,17,20,0.06);">'
@@ -697,14 +813,14 @@ def _render_native_macos_mockup(
         for ri, m in enumerate(metrics)
     )
     inner = f"""
-    <div style="padding:32px;display:flex;flex-direction:column;gap:18px;height:100%;background:#FFFFFF;">
+    <div style="padding:30px 32px;display:flex;flex-direction:column;justify-content:center;gap:16px;height:100%;background:#FFFFFF;">
       <div style="display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:12px;padding:0 24px;font-size:18px;font-weight:800;color:#6B7280;text-transform:uppercase;">
         <span>Capability</span><span style="text-align:center;">Old Way</span><span style="text-align:center;color:#111114;">Active Tool</span>
       </div>
       {rows_html}
     </div>"""
     js = [
-        f'    tl.fromTo("#{sid}-cmp-0, #{sid}-cmp-1, #{sid}-cmp-2", {{ y: 20, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, stagger: 0.16, duration: 0.26, ease: "power3.out" }}, st + 0.12);',
+        f'    tl.fromTo("#{sid}-cmp-0, #{sid}-cmp-1, #{sid}-cmp-2, #{sid}-cmp-3", {{ y: 20, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, stagger: 0.14, duration: 0.25, ease: "power3.out" }}, st + 0.12);',
     ]
     return url_label, inner, "\n".join(js), clicks
 
@@ -884,7 +1000,7 @@ def compile_swiss_scene(
     elif comp == "hub_connector_transition":
         comp_html, comp_js, clicks = _render_hub_connector_transition(sid, plan, beat, st, en, cues)
     elif comp == "kinetic_checklist_stage":
-        comp_html, comp_js, clicks = _render_kinetic_checklist_stage(sid, plan, st, en, cues)
+        comp_html, comp_js, clicks = _render_kinetic_checklist_stage(sid, plan, beat, st, en, cues)
     elif comp == "before_after_wipe_slider":
         comp_html, comp_js, clicks = _render_before_after_wipe_slider(sid, plan, img_filename, st, en, cues)
     elif comp == "shatter_pricing_card":
