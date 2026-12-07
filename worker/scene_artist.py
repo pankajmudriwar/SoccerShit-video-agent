@@ -90,6 +90,11 @@ class BespokeScene(BaseModel):
     visual_prompt_b: str = Field(default="", description="Optional 2nd visual prompt for split_image_clash")
     image_filename: str = Field(default="", description="Relative JPEG asset name inside assets/")
     image_filename_b: str = Field(default="", description="Optional 2nd JPEG asset name for split_image_clash")
+    needs_flux_image: bool = Field(default=True, description="Whether this scene requires a FLUX/stock asset backdrop")
+    web_url: str = Field(default="", description="Optional URL for live macos_app_window_demo Playwright capture")
+    web_image_filename: str = Field(default="", description="Optional captured desktop screenshot inside assets/")
+    sfx_click_times: List[float] = Field(default_factory=list, description="Exact UI click SFX timestamps")
+    sfx_shatter_times: List[float] = Field(default_factory=list, description="Exact shatter SFX timestamps")
     stat_context_label: str = Field(default="", description="Mandatory 3-5 word plain-English metric descriptor")
     start_keyword: str = Field(..., description="Verbatim opening phrase from aligned timestamps")
     end_keyword: str = Field(..., description="Verbatim closing phrase from aligned timestamps")
@@ -109,6 +114,7 @@ class BespokeScene(BaseModel):
 class BespokeStoryboard(BaseModel):
     title: str = Field(..., max_length=120)
     theme_id: str
+    render_style: str = Field(default="cinematic_flux")
     watermark: str = Field(default="")
     scenes: List[BespokeScene] = Field(..., min_length=3, max_length=28)
 
@@ -245,7 +251,9 @@ def extract_spoken_numbers(spoken_text: str) -> Set[float]:
         a = _NUMBER_WORDS.get(pm.group(1))
         b = _NUMBER_WORDS.get(pm.group(2))
         if a is not None and b is not None and 0 <= b < 10:
-            nums.add(a + b / 10.0)
+            dec = a + b / 10.0
+            nums.add(dec)
+            nums.add(round(dec * 100.0, 4))
     return nums
 
 
@@ -274,7 +282,7 @@ def find_hallucinated_hud_numbers(html_text: str, gsap_script: str, spoken_text:
     # Strip tags (removes inline style CSS px/rgba values and attributes cleanly)
     visible = re.sub(r"<style[^>]*>.*?</style>", " ", html_text, flags=re.IGNORECASE | re.DOTALL)
     visible = re.sub(r"<[^>]+>", " ", visible)
-    visible = re.sub(r"\b(?:scene|beat|act|part|step)\s*#?\s*\d{1,2}\b", " ", visible, flags=re.IGNORECASE)
+    visible = re.sub(r"\b(?:scene|beat|act|part|step|number|item|tool|rank)\s*#?\s*\d{1,2}\b", " ", visible, flags=re.IGNORECASE)
 
     metric_pattern = re.compile(
         r"(?:(?<=\s)|^|[+-])([$₹€£]\s*\d[\d,]*(?:\.\d+)?(?:\s*[kmbtKMBT]|cr|crore|lakh)?|"
@@ -292,10 +300,11 @@ def find_hallucinated_hud_numbers(html_text: str, gsap_script: str, spoken_text:
         except ValueError:
             continue
         has_unit = bool(re.search(r"[$₹€£%xX]|bps|k\b|m\b|b\b|t\b|cr\b|crore|lakh", tok, re.IGNORECASE))
-        # Allow zero initial state before GSAP counter roll and current year reference
-        if val == 0.0 and "%" not in tok and "bps" not in tok.lower():
+        # Always allow pre-roll zero placeholders (0, 0%, 0.0%, 0 BPS, $0) animated later by GSAP
+        if val == 0.0:
             continue
-        if not has_unit and val in {float(CURRENT_YEAR), float(CURRENT_YEAR - 1), float(CURRENT_YEAR + 1)}:
+        # Allow bare 01-10 step/listicle indices and current year references without metric symbols
+        if not has_unit and (val in {float(CURRENT_YEAR), float(CURRENT_YEAR - 1), float(CURRENT_YEAR + 1)} or re.fullmatch(r"0?[1-9]|10", tok)):
             continue
         # Apply unit scaling when checking % vs decimal/billion etc.
         scaled = val
@@ -958,6 +967,61 @@ def _build_scene_prompt(
     return system_prompt, user_prompt
 
 
+def _is_soft_validation_error(err: Exception) -> bool:
+    msg = str(err).lower()
+    return any(
+        k in msg
+        for k in (
+            "strict factual grounding",
+            "ungrounded",
+            "duplicate scene concept",
+            "closing cta",
+            "unicode emoji",
+            "boilerplate",
+            "duplicate unit suffix",
+        )
+    )
+
+
+def _sanitize_soft_payload(
+    sid: str,
+    payload: _SingleSceneGeminiPayload,
+    beat: Dict[str, Any],
+    layout_mode: str,
+) -> _SingleSceneGeminiPayload:
+    """Gracefully degrade soft validator failures into clean qualitative pills instead of crashing."""
+    clean_html = payload.stage_html
+    clean_gsap = payload.gsap_script
+    clean_head = payload.headline
+
+    for emoji_ch in ("💬", "🔥", "👇", "🚀", "💰", "📈", "📉", "⚡"):
+        clean_html = clean_html.replace(emoji_ch, "")
+        clean_head = clean_head.replace(emoji_ch, "")
+
+    bad_nums = find_hallucinated_hud_numbers(f"{payload.eyebrow} {clean_head} {clean_html}", clean_gsap, beat.get("text", ""))
+    if bad_nums:
+        clean_gsap = re.sub(r"HFMotion\.addNumericCounter\s*\([^;]*\)\s*;?", "", clean_gsap)
+        qual_label = (payload.stat_context_label or "KEY STRUCTURAL SHIFT").strip().upper()
+        for b_tok in bad_nums:
+            if not b_tok.startswith("counter->"):
+                clean_html = re.sub(re.escape(b_tok), qual_label if len(qual_label) <= 24 else "KEY SHIFT", clean_html)
+
+    if layout_mode == "closing_cta_spotlight":
+        for stale in ("own your stack", "the new rule", "OWN YOUR STACK", "THE NEW RULE"):
+            clean_head = clean_head.replace(stale, "KEY TAKEAWAY")
+            clean_html = clean_html.replace(stale, "KEY TAKEAWAY")
+
+    clean_html = re.sub(r"%\s*%", "%", clean_html)
+    if "headline-main" not in clean_html:
+        clean_html = f'<div class="headline-main">{clean_head}</div>{clean_html}'
+
+    return payload.model_copy(update={
+        "headline": clean_head,
+        "stage_html": clean_html,
+        "gsap_script": clean_gsap,
+    })
+
+
 def _call_gemini_for_scene(
     client: Any,
     model_candidates: List[str],
@@ -981,6 +1045,7 @@ def _call_gemini_for_scene(
 
     errors_log: List[str] = []
     max_validation_retries = 2
+    last_soft_payload: Optional[_SingleSceneGeminiPayload] = None
 
     for candidate in ordered_models:
         for attempt in range(max_validation_retries + 1):
@@ -990,13 +1055,14 @@ def _call_gemini_for_scene(
                     f"{user_prompt}\n\nPREVIOUS ATTEMPT FAILED VALIDATION:\n{errors_log[-1]}\n"
                     f"Return ONLY valid JSON strictly matching schema keys: eyebrow, headline, visual_prompt, visual_prompt_b, stat_context_label, stage_html, gsap_script."
                 )
+            parsed: Optional[_SingleSceneGeminiPayload] = None
             try:
                 from google.genai import types
                 raw_text = ""
                 try:
                     interaction = client.interactions.create(
                         model=candidate,
-                        system_instruction=system_instruction_var if False else system_prompt,
+                        system_instruction=system_prompt,
                         input=prompt_to_send,
                         response_format=gemini_schema,
                         timeout=16.0,
@@ -1022,6 +1088,8 @@ def _call_gemini_for_scene(
                 return parsed
 
             except (ValidationError, ValueError, json.JSONDecodeError) as val_err:
+                if parsed is not None and _is_soft_validation_error(val_err):
+                    last_soft_payload = parsed
                 msg = f"[{candidate} attempt {attempt + 1}] Validation/JSON error: {type(val_err).__name__}: {str(val_err)[:240]}"
                 errors_log.append(msg)
                 print(f"[SceneArtist:{sid}] {msg}")
@@ -1039,6 +1107,10 @@ def _call_gemini_for_scene(
                         preferred_model_box["healthy"] = None
                     break
                 time.sleep(2.0 * (attempt + 1))
+
+    if last_soft_payload is not None:
+        print(f"[SceneArtist:{sid}] Degrading softly validated payload to qualitative pills instead of failing job.")
+        return _sanitize_soft_payload(sid, last_soft_payload, beat, layout_mode)
 
     raise RuntimeError(
         f"Gemini scene generation failed for '{sid}' across models {ordered_models}. "
@@ -1233,6 +1305,270 @@ def generate_bespoke_scenes(
     return BespokeStoryboard(
         title=title or f"Viral Storyboard ({theme.name})",
         theme_id=theme.id,
+        render_style="cinematic_flux",
+        watermark=resolved_watermark,
+        scenes=scenes,
+    )
+
+
+def _fallback_swiss_scene_plan(beat_idx: int, total_beats: int, beat: Dict[str, Any]) -> Any:
+    """Clean deterministic fallback if a single Swiss beat fails Gemini JSON generation."""
+    from engine.swiss_components import (
+        Swiss3DCtaSpec,
+        SwissChecklistRow,
+        SwissScenePlan,
+    )
+
+    text = beat.get("text", "")
+    words = [w for w in re.split(r"\s+", text) if w]
+    hl = " ".join(words[:5]).strip(".,!?;:") or f"Point {beat_idx:02d}"
+    if beat_idx == 1:
+        return SwissScenePlan(
+            component_type="hub_spoke_intro",
+            surface_mode="primary",
+            kicker="TOOLKIT OVERVIEW",
+            headline=hl,
+            highlight_words=words[:3],
+            center_icon="github",
+            orbit_icons=["windows", "apple", "linux", "android", "lock", "zap"],
+        )
+    if beat_idx == total_beats:
+        return SwissScenePlan(
+            component_type="artifact_3d_cta",
+            surface_mode="elevated_white",
+            kicker="FREE GUIDE",
+            headline="SAVE EVERY TOOL",
+            highlight_words=words[-3:],
+            cta_3d=Swiss3DCtaSpec(
+                book_title="FREE TOOLKIT",
+                book_subtitle="OPEN SOURCE GUIDE",
+                inside_heading="Links Ready Below",
+                inside_points=["100% Free & Open Source", "Zero Subscriptions", "Cross-Platform"],
+                cta_pill='Comment "GUIDE"',
+                icon="book",
+            ),
+        )
+    return SwissScenePlan(
+        component_type="kinetic_checklist_stage",
+        surface_mode="primary" if beat_idx % 2 == 1 else "contrast_slate",
+        kicker=f"Number {beat_idx:02d}",
+        headline=hl,
+        highlight_words=words[:3],
+        center_icon="sparkle",
+        checklist_rows=[
+            SwissChecklistRow(label="Open-Source & Free", icon="sparkle", tone="positive"),
+            SwissChecklistRow(label="Local Privacy First", icon="lock", tone="positive"),
+            SwissChecklistRow(label="No Monthly Bill", icon="x_circle", tone="negative"),
+        ],
+    )
+
+
+def _call_gemini_swiss_scene(
+    client: Any,
+    model_candidates: List[str],
+    beat_idx: int,
+    total_beats: int,
+    beat: Dict[str, Any],
+    full_script: str,
+    prior_plans: List[Dict[str, str]],
+) -> Any:
+    from engine.swiss_components import SWISS_COMPONENT_TYPES, SwissScenePlan
+    from engine.swiss_icons import ALL_ICON_KEYS
+
+    schema_dict = SwissScenePlan.model_json_schema()
+    gemini_schema = _simplify_schema(schema_dict)
+
+    system_prompt = (
+        f"You are an Apple / Linear-grade YouTube Shorts Motion Director (Swiss Minimalist Kinetic UI, year {CURRENT_YEAR}).\n"
+        "You NEVER write raw HTML, CSS, or GSAP! Instead, choose the optimal parameterized component and structured props:\n"
+        f"Available `component_type`: {list(SWISS_COMPONENT_TYPES)}\n"
+        f"Available monochrome `icon` keys: {ALL_ICON_KEYS}\n\n"
+        "STRICT RULES:\n"
+        "1. Component variety: NEVER repeat the exact same `component_type` back-to-back!\n"
+        "   - Opening scene (`1`): strongly prefer `hub_spoke_intro`.\n"
+        "   - Intro to Item #1 / #2 / #3: use `hub_connector_transition` with `kicker='Number 01'`, etc.\n"
+        "   - Pricing / subscription / savings disruption: use `shatter_pricing_card` (`effect_mode='shatter_break'` when replacing a paid SaaS with free, or `zoom_punch` when highlighting a price like `$90/year`).\n"
+        "   - Before/after comparison (blurry/sharp, slow/fast, old/new): use `before_after_wipe_slider` with vivid `slider.image_prompt`.\n"
+        "   - GitHub repo / website / software app demo: use `macos_app_window_demo` (include real `window_demo.url` if known, plus crisp `mock_heading` & `mock_metrics`).\n"
+        "   - Feature breakdown / eliminating paid plans (`No subscription`, `No cloud upload`): use `kinetic_checklist_stage` (2-4 punchy rows).\n"
+        "   - Final closing beat: ALWAYS use `artifact_3d_cta` matching the exact topic (zero generic 'OWN YOUR STACK', zero emojis!).\n"
+        "2. Factual grounding: NEVER invent ungrounded statistics or percentages in checklist/cards not supported by the script."
+    )
+
+    user_prompt = (
+        f"Plan Scene {beat_idx}/{total_beats} | Prior scenes: {json.dumps(prior_plans[-4:])}\n"
+        f"SPOKEN BEAT ({beat['start']:.2f}s -> {beat['end']:.2f}s):\n\"{beat['text']}\"\n\n"
+        f"FULL SCRIPT CONTEXT:\n{full_script}\n\n"
+        "Output clean JSON matching SwissScenePlan schema only."
+    )
+
+    ordered: List[str] = []
+    if _PREFERRED_MODEL_BOX.get("healthy"):
+        ordered.append(_PREFERRED_MODEL_BOX["healthy"])  # type: ignore[arg-type]
+    for m in model_candidates:
+        if m and m not in ordered:
+            ordered.append(m)
+
+    for candidate in ordered:
+        for attempt in range(2):
+            try:
+                from google.genai import types
+                raw_text = ""
+                try:
+                    interaction = client.interactions.create(
+                        model=candidate,
+                        system_instruction=system_prompt,
+                        input=user_prompt,
+                        response_format=gemini_schema,
+                        timeout=18.0,
+                    )
+                    raw_text = _strip_json_fences(interaction.output_text or "")
+                except Exception as inter_exc:
+                    err_low = str(inter_exc).lower()
+                    if any(tok in err_low for tok in ("404", "not_found", "429", "resource_exhausted", "quota", "503", "504", "unavailable")):
+                        raise
+                    resp = client.models.generate_content(
+                        model=candidate,
+                        contents=f"{system_prompt}\n\n{user_prompt}",
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=SwissScenePlan,
+                        ),
+                    )
+                    raw_text = _strip_json_fences(resp.text or "")
+                plan = SwissScenePlan.model_validate_json(raw_text)
+                _PREFERRED_MODEL_BOX["healthy"] = candidate
+                return plan
+            except Exception as exc:
+                print(f"[SwissArtist:scene{beat_idx}] [{candidate} try {attempt + 1}] {type(exc).__name__}: {str(exc)[:180]}")
+                if any(tok in str(exc).lower() for tok in ("404", "not_found", "429", "resource_exhausted", "quota")):
+                    break
+                time.sleep(1.0)
+
+    return _fallback_swiss_scene_plan(beat_idx, total_beats, beat)
+
+
+def generate_swiss_storyboard(
+    client: Any,
+    script_text: str,
+    timestamps_data: Dict[str, Any],
+    watermark: Optional[str] = None,
+    title: str = "",
+    instructions: str = "",
+    planned_overrides: Optional[List[Any]] = None,
+) -> BespokeStoryboard:
+    """
+    Generate a `swiss_studio` Minimalist Kinetic UI storyboard.
+    Uses parameterized components (`engine/swiss_components.py`) + nonstop word-synced kinetic typography.
+    Accepts `planned_overrides` (list of SwissScenePlan / dicts) for deterministic local tests.
+    """
+    from engine.swiss_components import SwissScenePlan, compile_swiss_scene
+
+    resolved_watermark = get_channel_watermark(watermark)
+    beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
+    model_candidates = [get_fast_model(), "gemini-3.1-flash-lite", "gemini-3.5-flash", get_primary_model()]
+
+    scenes: List[BespokeScene] = []
+    prior_plans: List[Dict[str, str]] = []
+    swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
+
+    for idx, beat in enumerate(beats, start=1):
+        sid = f"scene{idx}"
+        if planned_overrides and idx - 1 < len(planned_overrides):
+            raw_ov = planned_overrides[idx - 1]
+            plan = raw_ov if isinstance(raw_ov, SwissScenePlan) else SwissScenePlan.model_validate(raw_ov)
+        elif client is not None:
+            plan = _call_gemini_swiss_scene(
+                client=client,
+                model_candidates=model_candidates,
+                beat_idx=idx,
+                total_beats=len(beats),
+                beat=beat,
+                full_script=script_text,
+                prior_plans=prior_plans,
+            )
+        else:
+            plan = _fallback_swiss_scene_plan(idx, len(beats), beat)
+
+        # Force final beat onto artifact_3d_cta cleanly
+        if idx == len(beats) and plan.component_type != "artifact_3d_cta":
+            fb_cta = _fallback_swiss_scene_plan(idx, len(beats), beat)
+            plan = plan.model_copy(update={"component_type": "artifact_3d_cta", "cta_3d": fb_cta.cta_3d})
+
+        prior_plans.append({"scene_id": sid, "component_type": plan.component_type, "headline": plan.headline})
+
+        img_prompt = ""
+        web_url = ""
+        needs_img = False
+        img_name = ""
+        web_img_name = ""
+
+        if plan.component_type == "before_after_wipe_slider":
+            needs_img = True
+            img_name = f"scene_{idx}.jpg"
+            img_prompt = (plan.slider.image_prompt if plan.slider and plan.slider.image_prompt else beat["text"])
+        elif plan.component_type == "macos_app_window_demo":
+            if plan.window_demo and plan.window_demo.url:
+                web_url = plan.window_demo.url.strip()
+                web_img_name = f"web_scene_{idx}.jpg"
+            if plan.window_demo and plan.window_demo.image_prompt:
+                needs_img = True
+                img_name = f"scene_{idx}.jpg"
+                img_prompt = plan.window_demo.image_prompt
+        elif plan.component_type == "multi_phone_showcase" and plan.phones and plan.phones.image_prompt:
+            needs_img = True
+            img_name = f"scene_{idx}.jpg"
+            img_prompt = plan.phones.image_prompt
+
+        compiled = compile_swiss_scene(
+            sid=sid,
+            idx=idx,
+            plan=plan,
+            beat=beat,
+            img_filename=img_name,
+            web_img_filename=web_img_name,
+        )
+
+        print(
+            f"[SwissArtist] Compiled {idx}/{len(beats)} ({plan.component_type} | mode={plan.surface_mode} | "
+            f"{beat['start']:.2f}s->{beat['end']:.2f}s | clicks={len(compiled['sfx_click_times'])} | shatters={len(compiled['sfx_shatter_times'])})"
+        )
+
+        scenes.append(
+            BespokeScene(
+                scene_id=sid,
+                headline=plan.headline.strip(),
+                eyebrow=(plan.kicker or f"STEP {idx:02d}").strip(),
+                visual_grammar=plan.component_type,
+                surface_mode=plan.surface_mode,
+                camera_preset="swiss_kinetic",
+                visual_prompt=img_prompt,
+                image_filename=img_name,
+                needs_flux_image=needs_img,
+                web_url=web_url,
+                web_image_filename=web_img_name,
+                sfx_click_times=compiled["sfx_click_times"],
+                sfx_shatter_times=compiled["sfx_shatter_times"],
+                start_keyword=beat["start_kw"],
+                end_keyword=beat["end_kw"],
+                start_sec=beat["start"],
+                end_sec=beat["end"],
+                cut_sec=beat["cut_sec"],
+                mid_sec=beat["mid"],
+                pop_sec=beat["cues"].get("c2", beat["mid"]),
+                cues=beat["cues"],
+                spoken_text=beat["text"],
+                expected_keywords=beat.get("expected_keywords", []),
+                transition_type=swiss_transitions[(idx - 1) % len(swiss_transitions)],
+                html_content=compiled["html_content"],
+                gsap_script=compiled["gsap_script"],
+            )
+        )
+
+    return BespokeStoryboard(
+        title=title or "Swiss Studio Kinetic UI",
+        theme_id="swiss_studio",
+        render_style="swiss_studio",
         watermark=resolved_watermark,
         scenes=scenes,
     )

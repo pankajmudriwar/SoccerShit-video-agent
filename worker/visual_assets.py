@@ -166,12 +166,165 @@ def _call_flux_1_schnell(account_id: str, api_token: str, prompt: str, timeout: 
     }
     payload = {
         "prompt": prompt[:2040],
-        "steps": 6,
+        "steps": 4,
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=timeout)
     if resp.status_code >= 400:
         raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:320]}")
     return _decode_cf_response_image(resp)
+
+
+def _extract_stock_query(raw_prompt: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]+", " ", raw_prompt or "")
+    stop = {
+        "cinematic", "editorial", "photography", "vertical", "lighting", "high",
+        "contrast", "dramatic", "rim", "smooth", "matte", "with", "over", "into",
+        "the", "and", "for", "from", "strictly", "studio", "shot", "macro",
+    }
+    tokens = [w for w in cleaned.split() if len(w) >= 3 and w.lower() not in stop]
+    return " ".join(tokens[:5]) or "modern workspace technology"
+
+
+def _call_pexels_portrait(prompt: str, timeout: int = 25) -> bytes:
+    api_key = (os.getenv("PEXELS_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("PEXELS_API_KEY not configured")
+    query = _extract_stock_query(prompt)
+    resp = requests.get(
+        "https://api.pexels.com/v1/search",
+        params={"query": query, "orientation": "portrait", "per_page": 3},
+        headers={"Authorization": api_key, "User-Agent": "ViralReelShortStudio/1.0"},
+        timeout=timeout,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Pexels HTTP {resp.status_code}")
+    photos = resp.json().get("photos") or []
+    if not photos:
+        raise RuntimeError(f"Pexels returned 0 photos for '{query}'")
+    img_url = photos[0].get("src", {}).get("large2x") or photos[0].get("src", {}).get("portrait") or photos[0].get("src", {}).get("large")
+    if not img_url:
+        raise RuntimeError("Pexels photo missing src url")
+    img_resp = requests.get(img_url, timeout=timeout)
+    if img_resp.status_code >= 400 or len(img_resp.content) < 4096:
+        raise RuntimeError("Pexels image download failed")
+    return img_resp.content
+
+
+def _call_wikimedia_portrait(prompt: str, timeout: int = 25) -> bytes:
+    query = _extract_stock_query(prompt)
+    ua = {"User-Agent": "ViralReelShortStudio/1.0 (https://github.com/pankajmudriwar/SoccerShit-video-agent)"}
+    resp = requests.get(
+        "https://commons.wikimedia.org/w/api.php",
+        params={
+            "action": "query",
+            "generator": "search",
+            "gsrnamespace": "6",
+            "gsrsearch": f"{query} filetype:bitmap",
+            "gsrlimit": "6",
+            "prop": "imageinfo",
+            "iiprop": "url|mime|size",
+            "format": "json",
+        },
+        headers=ua,
+        timeout=timeout,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Wikimedia HTTP {resp.status_code}")
+    pages = (resp.json().get("query") or {}).get("pages") or {}
+    candidates = []
+    for p in pages.values():
+        infos = p.get("imageinfo") or []
+        if not infos:
+            continue
+        info = infos[0]
+        if info.get("mime") in ("image/jpeg", "image/png") and info.get("url"):
+            candidates.append((int(info.get("size") or 0), info["url"]))
+    candidates.sort(reverse=True)
+    for _, img_url in candidates[:3]:
+        img_resp = requests.get(img_url, headers=ua, timeout=timeout)
+        if img_resp.status_code < 400 and len(img_resp.content) > 8192:
+            return img_resp.content
+    raise RuntimeError(f"Wikimedia Commons found no suitable JPEG/PNG for '{query}'")
+
+
+def _create_graded_backdrop(out_path: Path, theme_id: str) -> Tuple[int, int]:
+    """Last-resort atmospheric multi-stop gradient JPEG so visual pipeline never hard-crashes."""
+    from PIL import ImageDraw, ImageFilter
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    is_light = theme_id in ("swiss_studio", "editorial_matte")
+    top_rgb = (242, 244, 248) if is_light else (11, 16, 28)
+    bot_rgb = (218, 224, 236) if is_light else (28, 38, 62)
+    accent = (37, 99, 235) if is_light else (6, 182, 212)
+
+    im = Image.new("RGB", (TARGET_WIDTH, TARGET_HEIGHT), top_rgb)
+    draw = ImageDraw.Draw(im)
+    for y in range(0, TARGET_HEIGHT, 4):
+        frac = y / float(TARGET_HEIGHT)
+        r = int(top_rgb[0] + (bot_rgb[0] - top_rgb[0]) * frac)
+        g = int(top_rgb[1] + (bot_rgb[1] - top_rgb[1]) * frac)
+        b = int(top_rgb[2] + (bot_rgb[2] - top_rgb[2]) * frac)
+        draw.rectangle([0, y, TARGET_WIDTH, y + 4], fill=(r, g, b))
+    draw.ellipse([140, 420, 940, 1220], fill=accent)
+    im = im.filter(ImageFilter.GaussianBlur(radius=95))
+    im.save(out_path, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    return im.size
+
+
+def capture_webpage_screenshot(
+    url: str,
+    out_path: Path,
+    timeout_ms: int = 8000,
+    reuse_existing: bool = True,
+) -> Dict[str, Any]:
+    """
+    Lightweight Playwright webpage capture for `macos_app_window_demo` (`swiss_studio`).
+    Captures crisp 1280x900 desktop viewport JPEG (hiding common cookie banners). Never crashes pipeline on failure.
+    """
+    if reuse_existing and out_path.exists() and out_path.stat().st_size > 12 * 1024:
+        return {"ok": True, "source": "cached_web", "path": str(out_path)}
+
+    clean_url = (url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        return {"ok": False, "error": "invalid_url"}
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from playwright.sync_api import sync_playwright
+        from scripts.visual_qa import find_fallback_chromium
+
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(headless=True)
+            except Exception:
+                exe = find_fallback_chromium()
+                if not exe:
+                    raise
+                browser = p.chromium.launch(headless=True, executable_path=exe)
+            page = browser.new_page(viewport={"width": 1280, "height": 900}, device_scale_factor=1)
+            page.goto(clean_url, wait_until="domcontentloaded", timeout=timeout_ms)
+            try:
+                page.wait_for_load_state("networkidle", timeout=min(3500, timeout_ms))
+            except Exception:
+                pass
+            page.evaluate("""
+                () => {
+                  const sels = [
+                    '[id*="cookie"]', '[class*="cookie"]', '[id*="consent"]',
+                    '[class*="consent"]', '[aria-label*="cookie" i]', '.modal-backdrop'
+                  ];
+                  for (const s of sels) {
+                    document.querySelectorAll(s).forEach((el) => { el.style.display = 'none'; });
+                  }
+                }
+            """)
+            page.screenshot(path=str(out_path), type="jpeg", quality=86, full_page=False)
+            browser.close()
+        if out_path.exists() and out_path.stat().st_size > 8 * 1024:
+            return {"ok": True, "source": "playwright_web", "path": str(out_path)}
+    except Exception as exc:
+        print(f"[VisualAssets] Webpage capture fallback for {clean_url}: {type(exc).__name__}: {str(exc)[:140]}")
+    return {"ok": False, "error": "capture_failed"}
 
 
 def generate_single_scene_image(
@@ -182,7 +335,7 @@ def generate_single_scene_image(
     reuse_existing: bool = True,
     script_context: str = "",
 ) -> Dict[str, Any]:
-    """Generate one bespoke 1080x1920 image via Cloudflare FLUX.2 Klein 4B -> FLUX.1 Schnell cascade."""
+    """Generate one bespoke 1080x1920 image: FLUX.2 Klein 4B -> FLUX.1 Schnell -> Pexels -> Wikimedia -> graded backdrop."""
     if reuse_existing and out_path.exists() and out_path.stat().st_size > 20 * 1024:
         try:
             with Image.open(out_path) as existing_im:
@@ -200,41 +353,77 @@ def generate_single_scene_image(
         except Exception:
             pass
 
-    account_id, api_token = _get_cf_credentials()
     styled_prompt = build_styled_image_prompt(prompt, theme_id, script_context=script_context)
     errors: List[str] = []
 
-    models_chain = [
-        (CF_MODEL_PRIMARY, _call_flux_2_klein),
-        (CF_MODEL_FALLBACK, _call_flux_1_schnell),
-    ]
+    try:
+        account_id, api_token = _get_cf_credentials()
+        models_chain = [
+            (CF_MODEL_PRIMARY, _call_flux_2_klein),
+            (CF_MODEL_FALLBACK, _call_flux_1_schnell),
+        ]
 
-    for model_name, caller in models_chain:
-        for attempt in range(max_retries_per_model + 1):
-            t0 = time.time()
-            try:
-                raw_bytes = caller(account_id, api_token, styled_prompt)
-                w, h = _save_portrait_jpeg(raw_bytes, out_path)
-                elapsed = round(time.time() - t0, 2)
-                return {
-                    "ok": True,
-                    "model": model_name,
-                    "path": str(out_path),
-                    "width": w,
-                    "height": h,
-                    "size_kb": round(out_path.stat().st_size / 1024, 1),
-                    "elapsed_sec": elapsed,
-                }
-            except Exception as exc:
-                msg = f"[{model_name} attempt {attempt + 1}] {type(exc).__name__}: {str(exc)[:220]}"
-                errors.append(msg)
-                print(f"[VisualAssets] {msg}")
-                if attempt < max_retries_per_model:
-                    time.sleep(1.5 * (2 ** attempt))
+        for model_name, caller in models_chain:
+            for attempt in range(max_retries_per_model + 1):
+                t0 = time.time()
+                try:
+                    raw_bytes = caller(account_id, api_token, styled_prompt)
+                    w, h = _save_portrait_jpeg(raw_bytes, out_path)
+                    elapsed = round(time.time() - t0, 2)
+                    return {
+                        "ok": True,
+                        "model": model_name,
+                        "path": str(out_path),
+                        "width": w,
+                        "height": h,
+                        "size_kb": round(out_path.stat().st_size / 1024, 1),
+                        "elapsed_sec": elapsed,
+                    }
+                except Exception as exc:
+                    msg = f"[{model_name} attempt {attempt + 1}] {type(exc).__name__}: {str(exc)[:220]}"
+                    errors.append(msg)
+                    print(f"[VisualAssets] {msg}")
+                    err_low = str(exc).lower()
+                    # Fast-break immediately on daily limit / 429 to cascade to schnell / Pexels / Wikimedia
+                    if "429" in err_low or "limit" in err_low or "neuron" in err_low:
+                        break
+                    if attempt < max_retries_per_model:
+                        time.sleep(1.5 * (2 ** attempt))
+    except Exception as cred_exc:
+        errors.append(str(cred_exc))
 
-    raise RuntimeError(
-        f"All Cloudflare image models failed for prompt '{prompt[:80]}...': {' | '.join(errors[-4:])}"
-    )
+    # Cloudflare exhausted -> Pexels -> Wikimedia Commons -> Graded studio backdrop
+    for stock_name, stock_fn in (
+        ("pexels_portrait", _call_pexels_portrait),
+        ("wikimedia_commons", _call_wikimedia_portrait),
+    ):
+        t0 = time.time()
+        try:
+            raw_bytes = stock_fn(prompt)
+            w, h = _save_portrait_jpeg(raw_bytes, out_path)
+            return {
+                "ok": True,
+                "model": stock_name,
+                "path": str(out_path),
+                "width": w,
+                "height": h,
+                "size_kb": round(out_path.stat().st_size / 1024, 1),
+                "elapsed_sec": round(time.time() - t0, 2),
+            }
+        except Exception as stock_exc:
+            print(f"[VisualAssets] {stock_name} fallback skipped: {stock_exc}")
+
+    w, h = _create_graded_backdrop(out_path, theme_id)
+    print(f"[VisualAssets] Using graded studio backdrop fallback for {out_path.name} ({errors[-1] if errors else 'no cf'})")
+    return {
+        "ok": True,
+        "model": "graded_studio_backdrop",
+        "path": str(out_path),
+        "width": w,
+        "height": h,
+        "size_kb": round(out_path.stat().st_size / 1024, 1),
+        "elapsed_sec": 0.1,
+    }
 
 
 def generate_scene_images(
@@ -256,13 +445,33 @@ def generate_scene_images(
 
     for idx, sc in enumerate(scenes, start=1):
         sid = sc.get("scene_id") or f"scene{idx}"
-        prompt_a = sc.get("visual_prompt") or sc.get("visual_concept") or sc.get("spoken_text") or sc.get("headline", "")
-        fname_a = sc.get("image_filename") or f"scene_{idx}.jpg"
-        jobs.append((sid, "primary", assets_dir / fname_a, prompt_a))
+        if sc.get("web_url") and sc.get("web_image_filename"):
+            web_path = assets_dir / str(sc["web_image_filename"])
+            cap = capture_webpage_screenshot(str(sc["web_url"]), web_path, reuse_existing=reuse_existing)
+            if not cap.get("ok"):
+                fallback_prompt = sc.get("visual_prompt") or f"Minimalist clean SaaS app dashboard interface for {sc.get('headline', 'software')}"
+                jobs.append((f"{sid}:web_fallback", "web", web_path, fallback_prompt))
+            else:
+                print(f"[VisualAssets] OK {web_path.name} ({cap['source']})")
+
+        if sc.get("needs_flux_image", True):
+            prompt_a = sc.get("visual_prompt") or sc.get("visual_concept") or sc.get("spoken_text") or sc.get("headline", "")
+            fname_a = sc.get("image_filename") or f"scene_{idx}.jpg"
+            jobs.append((sid, "primary", assets_dir / fname_a, prompt_a))
 
         prompt_b = sc.get("visual_prompt_b")
         if prompt_b and sc.get("image_filename_b"):
             jobs.append((sid, "secondary", assets_dir / str(sc["image_filename_b"]), str(prompt_b)))
+
+    if not jobs:
+        return {
+            "ok": True,
+            "count": 0,
+            "models_used": {},
+            "total_sec": 0.0,
+            "avg_sec_per_image": 0.0,
+            "assets": {},
+        }
 
     t_all = time.time()
     results: Dict[str, Dict[str, Any]] = {}

@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, Sparkles, Upload } from "lucide-react";
-import type { PublishMode, SourceType } from "@/lib/types";
+import type { PublishMode, RenderStyle, SourceType } from "@/lib/types";
 
 export default function CreatePage() {
   const router = useRouter();
@@ -12,6 +12,7 @@ export default function CreatePage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [instructions, setInstructions] = useState("");
   const [watermark, setWatermark] = useState("");
+  const [renderStyle, setRenderStyle] = useState<RenderStyle>("auto");
   const [publishMode, setPublishMode] = useState<PublishMode>("review_before_upload");
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export default function CreatePage() {
       }
       formData.set("instructions", instructions.trim());
       formData.set("watermark_text", watermark.trim());
+      formData.set("render_style", renderStyle);
       formData.set("publish_mode", publishMode);
 
       const createRes = await fetch("/api/jobs", {
@@ -68,7 +70,7 @@ export default function CreatePage() {
       const triggerRes = await fetch("/api/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobId, eventType: "render_video" }),
+        body: JSON.stringify({ jobId, eventType: "render_video", renderStyle }),
       });
       const triggerData = (await triggerRes.json()) as { error?: string };
       if (!triggerRes.ok) {
@@ -240,6 +242,63 @@ export default function CreatePage() {
               className="studio-input"
             />
           </div>
+
+          {/* Visual Engine Style Segmented Selector */}
+          <fieldset>
+            <legend className="mb-2 text-sm font-bold text-[#111111]">
+              Visual Engine Style
+            </legend>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                {
+                  value: "auto" as RenderStyle,
+                  label: "Auto",
+                  sub: "Smart route",
+                },
+                {
+                  value: "swiss_studio" as RenderStyle,
+                  label: "Kinetic UI",
+                  sub: "Apple / Swiss",
+                },
+                {
+                  value: "cinematic_flux" as RenderStyle,
+                  label: "Cinematic",
+                  sub: "Full FLUX",
+                },
+              ].map((opt) => (
+                <label
+                  key={opt.value}
+                  htmlFor={`style-${opt.value}`}
+                  className={`flex min-h-[54px] cursor-pointer flex-col items-center justify-center rounded-2xl border px-2 py-2 text-center transition ${
+                    renderStyle === opt.value
+                      ? "border-[#111111] bg-[#111111] text-white shadow-sm"
+                      : "border-black/10 bg-[#FAFAFA] text-[#4B5563]"
+                  }`}
+                >
+                  <input
+                    id={`style-${opt.value}`}
+                    type="radio"
+                    name="render_style"
+                    value={opt.value}
+                    checked={renderStyle === opt.value}
+                    onChange={() => setRenderStyle(opt.value)}
+                    className="visually-hidden"
+                  />
+                  <span className="text-xs font-extrabold leading-tight">{opt.label}</span>
+                  <span
+                    className={`mt-0.5 text-[10px] font-semibold ${
+                      renderStyle === opt.value ? "text-white/75" : "text-[#9CA3AF]"
+                    }`}
+                  >
+                    {opt.sub}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] font-medium text-[#6B7280]">
+              Kinetic UI excels for SaaS, AI workflows, GitHub tools, comparisons &amp; finance explainers.
+            </p>
+          </fieldset>
 
           {/* Publish Mode Radio Group (2-5 visible options per forms guide) */}
           <fieldset>

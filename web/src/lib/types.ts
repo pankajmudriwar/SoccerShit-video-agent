@@ -1,5 +1,7 @@
 export type SourceType = "text" | "file";
 
+export type RenderStyle = "auto" | "swiss_studio" | "cinematic_flux";
+
 export type PublishMode =
   | "review_before_upload"
   | "auto_unlisted"
@@ -28,6 +30,7 @@ export interface VideoJob {
   source_file_path: string | null;
   instructions: string | null;
   watermark_text: string;
+  render_style?: RenderStyle;
   publish_mode: PublishMode;
   status: JobStatus;
   progress_percent: number;

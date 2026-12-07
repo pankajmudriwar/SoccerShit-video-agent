@@ -26,8 +26,8 @@ load_dotenv(ROOT_DIR / ".env")
 DEFAULT_PRIMARY_MODEL = "gemini-4-hydrogen"
 DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite"
 
-# Optional schema columns introduced in 002_anti_repetition_memory.sql
-_OPTIONAL_MEMORY_COLUMNS = ("theme_id", "transition_pack", "scene_signature")
+# Optional schema columns introduced in 002_anti_repetition_memory.sql / 003_render_style.sql
+_OPTIONAL_MEMORY_COLUMNS = ("theme_id", "transition_pack", "scene_signature", "render_style")
 
 
 def get_primary_model() -> str:

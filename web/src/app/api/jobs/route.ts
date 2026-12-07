@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import type { PublishMode, SourceType } from "@/lib/types";
+import type { PublishMode, RenderStyle, SourceType } from "@/lib/types";
 
 const ALLOWED_EXTS = new Set([".txt", ".md", ".pdf", ".docx"]);
+const VALID_RENDER_STYLES = new Set<RenderStyle>(["auto", "swiss_studio", "cinematic_flux"]);
 
 export async function GET() {
   try {
@@ -35,6 +36,7 @@ export async function POST(request: NextRequest) {
     let sourceFilePath: string | null = null;
     let instructions: string | null = null;
     let watermarkText = "";
+    let renderStyle: RenderStyle = "auto";
     let publishMode: PublishMode = "review_before_upload";
 
     if (contentType.includes("multipart/form-data")) {
@@ -44,6 +46,11 @@ export async function POST(request: NextRequest) {
       rawText = String(formData.get("raw_text") || "").trim() || null;
       instructions = String(formData.get("instructions") || "").trim() || null;
       watermarkText = String(formData.get("watermark_text") || "").trim();
+
+      const styleRaw = String(formData.get("render_style") || "auto").trim() as RenderStyle;
+      if (VALID_RENDER_STYLES.has(styleRaw)) {
+        renderStyle = styleRaw;
+      }
 
       const pubRaw = String(formData.get("publish_mode") || "review_before_upload");
       if (pubRaw === "auto_unlisted" || pubRaw === "auto_public") {
@@ -89,6 +96,7 @@ export async function POST(request: NextRequest) {
         source_file_path?: string;
         instructions?: string;
         watermark_text?: string;
+        render_style?: RenderStyle;
         publish_mode?: PublishMode;
       };
       sourceType = body.source_type === "file" ? "file" : "text";
@@ -96,6 +104,9 @@ export async function POST(request: NextRequest) {
       sourceFilePath = body.source_file_path?.trim() || null;
       instructions = body.instructions?.trim() || null;
       watermarkText = body.watermark_text?.trim() || "";
+      if (body.render_style && VALID_RENDER_STYLES.has(body.render_style)) {
+        renderStyle = body.render_style;
+      }
       if (body.publish_mode === "auto_unlisted" || body.publish_mode === "auto_public") {
         publishMode = body.publish_mode;
       }
@@ -108,21 +119,38 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Please attach a source file." }, { status: 400 });
     }
 
-    const { data: job, error: insertErr } = await sb
+    const basePayload = {
+      source_type: sourceType,
+      raw_text: rawText,
+      source_file_path: sourceFilePath,
+      instructions,
+      watermark_text: watermarkText,
+      publish_mode: publishMode,
+      status: "queued" as const,
+      progress_percent: 2,
+      current_step_log: "Queued cleanly. Waiting for Cloud Worker trigger...",
+    };
+
+    let { data: job, error: insertErr } = await sb
       .from("video_jobs")
-      .insert({
-        source_type: sourceType,
-        raw_text: rawText,
-        source_file_path: sourceFilePath,
-        instructions,
-        watermark_text: watermarkText,
-        publish_mode: publishMode,
-        status: "queued",
-        progress_percent: 2,
-        current_step_log: "Queued cleanly. Waiting for Cloud Worker trigger...",
-      })
+      .insert({ ...basePayload, render_style: renderStyle })
       .select("*")
       .single();
+
+    if (
+      insertErr &&
+      (insertErr.message?.includes("render_style") ||
+        insertErr.message?.includes("PGRST204") ||
+        insertErr.code === "42703")
+    ) {
+      const retryRes = await sb
+        .from("video_jobs")
+        .insert(basePayload)
+        .select("*")
+        .single();
+      job = retryRes.data;
+      insertErr = retryRes.error;
+    }
 
     if (insertErr || !job) {
       return NextResponse.json(

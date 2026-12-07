@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, ValidationError
 from audio_sync import align_timestamps_to_script
 from config import ROOT_DIR, SKILL_DIR, get_fast_model, get_primary_model, get_supabase_admin
 from engine.themes import THEMES, detect_theme_for_topic, get_theme
-from scene_artist import BespokeStoryboard, generate_bespoke_scenes
+from scene_artist import BespokeStoryboard, generate_bespoke_scenes, generate_swiss_storyboard
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -354,16 +354,72 @@ def extract_word_timestamps(
     return payload
 
 
+def resolve_render_style(
+    explicit_style: Optional[str],
+    title: str,
+    narration: str,
+    instructions: str = "",
+) -> str:
+    """
+    Resolve `render_style` ('swiss_studio' vs 'cinematic_flux').
+    - Respects explicit user override (`swiss_studio` or `cinematic_flux`).
+    - When `auto`: routes listicles, top-N tools, GitHub/software/AI apps, productivity,
+      SaaS/pricing comparisons, and how-to explainers to `swiss_studio`; routes dramatic news,
+      biographies, history, and macro stories to `cinematic_flux`.
+    """
+    clean_exp = (explicit_style or "auto").strip().lower()
+    if clean_exp in ("swiss_studio", "cinematic_flux"):
+        return clean_exp
+
+    corpus = f"{title} {narration} {instructions}".lower()
+    swiss_hits = sum(
+        1
+        for kw in (
+            "github", "open source", "open-source", "tool", "tools", "free", "software",
+            "app", "apps", "saas", "pricing", "subscription", "monthly", "workflow",
+            "productivity", "replace", "alternative", "notion", "mac", "windows", "linux",
+            "top 3", "top 5", "top 10", "how to", "tutorial", "extension", "ui", "dot",
+            "upscayl", "appflowy", "recordly", "vs ", "comparison", "framework", "developer",
+        )
+        if kw in corpus
+    )
+    cinematic_hits = sum(
+        1
+        for kw in (
+            "buffett", "obituary", "century", "biography", "empire", "history", "war",
+            "crisis", "crash", "mystery", "tragedy", "geopolitics", "president", "king",
+            "breaking news", "assassination", "earthquake", "ancient", "legend", "rbi",
+        )
+        if kw in corpus
+    )
+    return "swiss_studio" if swiss_hits > cinematic_hits else "cinematic_flux"
+
+
 def pass2_direct_storyboard(
     client: Any,
     script: ViralScriptOutput,
     timestamps_data: Dict[str, Any],
     instructions: str,
     watermark: str,
+    render_style: str = "auto",
 ) -> BespokeStoryboard:
     """
-    Direct bespoke storyboard with topic-matched visual theme and alternating visual grammars.
+    Direct bespoke storyboard routed cleanly to either `swiss_studio` Minimalist Kinetic UI
+    or `cinematic_flux` Full-Bleed Storytelling.
     """
+    chosen_style = resolve_render_style(render_style, script.title, script.spoken_narration, instructions)
+    print(f"[Director] Resolved render_style='{chosen_style}' (requested='{render_style}')")
+
+    if chosen_style == "swiss_studio":
+        return generate_swiss_storyboard(
+            client=client,
+            script_text=script.spoken_narration,
+            timestamps_data=timestamps_data,
+            watermark=watermark,
+            title=script.title,
+            instructions=instructions,
+        )
+
     recent_jobs = fetch_recent_video_styles(limit=5)
     recent_themes = [j.get("theme_id") for j in recent_jobs if j.get("theme_id")]
 
@@ -371,19 +427,20 @@ def pass2_direct_storyboard(
     detected_theme = detect_theme_for_topic(script.title, script.spoken_narration, instructions)
     recommended = getattr(script, "theme_recommendation", None)
 
-    if recommended and recommended in THEMES and recommended != "editorial_matte":
+    if recommended and recommended in THEMES and recommended != "editorial_matte" and recommended != "swiss_studio":
         chosen_theme_id = recommended
     elif detected_theme != "editorial_matte":
         chosen_theme_id = detected_theme
-    elif recommended and recommended in THEMES:
+    elif recommended and recommended in THEMES and recommended != "swiss_studio":
         chosen_theme_id = recommended
     else:
         chosen_theme_id = detected_theme
 
     # Enforce anti-repetition against last 2 completed reels (unless explicitly forced by user instructions)
-    explicitly_requested = any(tid in (instructions or "").lower() for tid in THEMES.keys())
+    cinematic_ids = [tid for tid in THEMES.keys() if tid != "swiss_studio"]
+    explicitly_requested = any(tid in (instructions or "").lower() for tid in cinematic_ids)
     if not explicitly_requested and chosen_theme_id in recent_themes[:2]:
-        for t_candidate in THEMES.keys():
+        for t_candidate in cinematic_ids:
             if t_candidate not in recent_themes[:3]:
                 chosen_theme_id = t_candidate
                 break

@@ -7,8 +7,10 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as {
       jobId?: string;
       eventType?: DispatchEventType;
+      renderStyle?: string;
     };
     const jobId = body?.jobId?.trim();
+    const renderStyle = body?.renderStyle?.trim();
     const eventType: DispatchEventType =
       body?.eventType === "upload_video" ? "upload_video" : "render_video";
 
@@ -51,7 +53,7 @@ export async function POST(request: NextRequest) {
 
     await sb.from("video_jobs").update(preUpdate).eq("id", jobId);
 
-    const dispatch = await dispatchGitHubWorkflow(eventType, jobId);
+    const dispatch = await dispatchGitHubWorkflow(eventType, jobId, renderStyle);
     if (!dispatch.ok) {
       await sb
         .from("video_jobs")

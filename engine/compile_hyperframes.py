@@ -164,6 +164,7 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
             "index": i + 1,
             "archetype": sc.get("visual_grammar") or sc.get("archetype", "custom"),
             "surface_mode": sc.get("surface_mode", "primary"),
+            "needs_flux_image": bool(sc.get("needs_flux_image", True)),
             "headline": sc.get("headline", ""),
             "spoken_text": sc.get("spoken_text", ""),
             "expected_keywords": sc.get("expected_keywords", []),
@@ -298,6 +299,9 @@ def compile_composition(
     if not theme_id:
         theme_id = detect_theme_for_topic(sb_raw.get("title", ""), json.dumps(sb_raw))
     theme = get_theme(theme_id)
+    is_swiss = (theme.id == "swiss_studio" or sb_raw.get("render_style") == "swiss_studio")
+    if is_swiss and theme.id != "swiss_studio":
+        theme = get_theme("swiss_studio")
 
     raw_wm = watermark_override if watermark_override is not None else sb_raw.get("watermark")
     candidate_wm = (raw_wm if raw_wm is not None else os.getenv("CHANNEL_WATERMARK", "")).strip()
@@ -312,7 +316,14 @@ def compile_composition(
         raise ValueError("Storyboard contains no scenes")
 
     windows = resolve_scene_windows_raw(scenes_data, words, total_duration)
-    captions_html, captions_js = build_captions(words, total_duration, windows, theme)
+    for w in windows:
+        w["render_style"] = "swiss_studio" if is_swiss else "cinematic_flux"
+
+    if is_swiss:
+        # In-frame word-synced kinetic typography replaces the separate bottom caption pill bar
+        captions_html, captions_js = "", ""
+    else:
+        captions_html, captions_js = build_captions(words, total_duration, windows, theme)
 
     scenes_html: List[str] = []
     scenes_js: List[str] = []
@@ -337,7 +348,7 @@ def compile_composition(
             raise ValueError(f"Scene {sid} is missing required bespoke `html_content` or `gsap_script`.")
 
         sc_html = f"""
-      <div id="{sid}" class="scene" data-surface-mode="{html.escape(surface_mode)}" data-layout-allow-safe-zone="true">
+      <div id="{sid}" class="scene" data-surface-mode="{html.escape(surface_mode)}" data-render-style="{"swiss_studio" if is_swiss else "cinematic_flux"}" data-layout-allow-safe-zone="true">
 {sc['html_content']}
       </div>"""
 
@@ -409,6 +420,7 @@ def compile_composition(
 
     return {
         "ok": True,
+        "render_style": "swiss_studio" if is_swiss else "cinematic_flux",
         "theme_id": theme.id,
         "theme_name": theme.name,
         "output": str(out_html_path),

@@ -39,6 +39,7 @@ jobs:
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       PRODUCER_LOW_MEMORY_MODE: "false"
+      JOB_RENDER_STYLE: ${{ github.event.client_payload.render_style || '' }}
 
     steps:
       - name: Checkout repository

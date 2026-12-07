@@ -15,11 +15,13 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
 def _synthesize_micro_sfx(sfx_dir: Path) -> dict[str, Path]:
-    """Generate 3 crisp, subtle SFX WAVs into `sfx_dir` using FFmpeg lavfi filters."""
+    """Generate crisp, subtle SFX WAVs into `sfx_dir` using FFmpeg lavfi filters."""
     sfx_dir.mkdir(parents=True, exist_ok=True)
     hook_thump = sfx_dir / "hook_thump.wav"
     whoosh_soft = sfx_dir / "whoosh_soft.wav"
     stat_pop = sfx_dir / "stat_pop.wav"
+    ui_click = sfx_dir / "ui_click.wav"
+    glass_shatter = sfx_dir / "glass_shatter.wav"
 
     # 1. Warm sub-bass hook thump (0.32s, -12 dB)
     if not hook_thump.exists():
@@ -66,10 +68,48 @@ def _synthesize_micro_sfx(sfx_dir: Path) -> dict[str, Path]:
             text=True,
         )
 
+    # 4. Tactile Apple/wooden Swiss UI click (0.045s, -16 dB)
+    if not ui_click.exists():
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi",
+                "-i", "sine=frequency=1420:duration=0.045:sample_rate=48000",
+                "-af", "afade=t=in:st=0:d=0.003,afade=t=out:st=0.008:d=0.037,highpass=f=600,lowpass=f=3200,volume=-16dB,pan=stereo|c0=c0|c1=c0",
+                str(ui_click),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    # 5. Layered glass-shatter burst + bright metallic ping cascade (0.42s, -11 dB)
+    if not glass_shatter.exists():
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "anoisesrc=color=white:duration=0.42:sample_rate=48000",
+                "-f", "lavfi", "-i", "sine=frequency=2680:duration=0.42:sample_rate=48000",
+                "-f", "lavfi", "-i", "sine=frequency=3540:duration=0.35:sample_rate=48000",
+                "-filter_complex",
+                "[0:a]highpass=f=2200,afade=t=in:st=0:d=0.004,afade=t=out:st=0.05:d=0.37,volume=0.8[n];"
+                "[1:a]afade=t=in:st=0.01:d=0.004,afade=t=out:st=0.06:d=0.34,volume=0.4[p1];"
+                "[2:a]adelay=55|55,afade=t=in:st=0:d=0.004,afade=t=out:st=0.04:d=0.30,volume=0.35[p2];"
+                "[n][p1][p2]amix=inputs=3:duration=first:normalize=0,volume=-11dB,pan=stereo|c0=c0|c1=c0[out]",
+                "-map", "[out]",
+                str(glass_shatter),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
     return {
         "hook_thump": hook_thump,
         "whoosh_soft": whoosh_soft,
         "stat_pop": stat_pop,
+        "ui_click": ui_click,
+        "glass_shatter": glass_shatter,
     }
 
 
@@ -105,26 +145,32 @@ def mix_studio_audio(
     work_dir: Path,
     theme_id: str = "warm_documentary",
     out_path: Optional[Path] = None,
+    render_style: str = "cinematic_flux",
+    click_times: Optional[List[float]] = None,
+    shatter_times: Optional[List[float]] = None,
 ) -> Path:
     """
-    Mix studio voiceover + subtle micro-SFX (hook thump at 0.0s/0.35s, whoosh at scene cuts,
-    stat pop at Beat 2 reveals) + optional ducked ambient bed, mastered to -14 LUFS.
+    Mix studio voiceover + micro-SFX (hook thumps, scene whooshes, stat pops, plus Swiss `ui_click` &
+    `glass_shatter` SFX when `render_style == 'swiss_studio'`) + ambient pad, mastered to -14 LUFS.
     """
     target_out = out_path or (work_dir / "voiceover_master.mp3")
     sfx_dir = work_dir / "sfx"
     sfx = _synthesize_micro_sfx(sfx_dir)
     total_dur = _probe_duration(voiceover_mp3)
+    is_swiss = (render_style == "swiss_studio" or theme_id == "swiss_studio")
 
     # Deduplicate & cap event counts so filter graph stays clean & fast
     clean_cuts = sorted({round(t, 2) for t in cut_times if 0.5 < t < total_dur - 0.3})[:24]
     clean_pops = sorted({round(t, 2) for t in pop_times if 0.6 < t < total_dur - 0.25})[:24]
+    clean_clicks = sorted({round(t, 2) for t in (click_times or []) if 0.1 < t < total_dur - 0.1})[:28]
+    clean_shatters = sorted({round(t, 2) for t in (shatter_times or []) if 0.2 < t < total_dur - 0.25})[:6]
 
     inputs = ["-i", str(voiceover_mp3)]
     filter_parts: List[str] = ["[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[voice]"]
     mix_labels: List[str] = ["[voice]"]
     input_idx = 1
 
-    # Add optional ambient music bed (from assets/bgm/ or subtle warm synthesized pad)
+    # Add optional ambient music bed (from assets/bgm/ or subtle warm/minimalist pad)
     bgm_track = _find_bgm_track(theme_id)
     if bgm_track:
         inputs.extend(["-stream_loop", "-1", "-i", str(bgm_track)])
@@ -137,14 +183,16 @@ def mix_studio_audio(
         mix_labels = ["[voice_main]", "[bgm_ducked]"]
         input_idx += 1
     else:
-        # Very subtle warm low-frequency documentary room pad (-32 dB)
+        # Clean subtle minimal bed (-26 dB for swiss_studio rhythmic clarity, -32 dB room pad for documentary)
+        bed_freq = 130 if is_swiss else 110
+        bed_vol = "-26dB" if is_swiss else "-32dB"
         inputs.extend([
             "-f", "lavfi",
-            "-i", f"sine=frequency=110:duration={total_dur:.2f}:sample_rate=48000",
+            "-i", f"sine=frequency={bed_freq}:duration={total_dur:.2f}:sample_rate=48000",
         ])
         filter_parts.append(
             f"[{input_idx}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"lowpass=f=220,afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.5, total_dur - 0.8):.2f}:d=0.8,volume=-32dB[pad]"
+            f"lowpass=f=240,afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.5, total_dur - 0.8):.2f}:d=0.8,volume={bed_vol}[pad]"
         )
         mix_labels.append("[pad]")
         input_idx += 1
@@ -167,14 +215,30 @@ def mix_studio_audio(
         mix_labels.append(lbl)
         input_idx += 1
 
-    # 3. Stat / Beat 2 pops
-    for pt in clean_pops:
-        delay_ms = max(0, int(round(pt * 1000)))
-        inputs.extend(["-i", str(sfx["stat_pop"])])
-        lbl = f"[sfx_{input_idx}]"
-        filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
-        mix_labels.append(lbl)
-        input_idx += 1
+    # 3. Stat / Beat 2 pops (or Swiss UI clicks)
+    if is_swiss:
+        for clk_t in clean_clicks:
+            delay_ms = max(0, int(round(clk_t * 1000)))
+            inputs.extend(["-i", str(sfx["ui_click"])])
+            lbl = f"[sfx_{input_idx}]"
+            filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
+            mix_labels.append(lbl)
+            input_idx += 1
+        for sh_t in clean_shatters:
+            delay_ms = max(0, int(round(sh_t * 1000)))
+            inputs.extend(["-i", str(sfx["glass_shatter"])])
+            lbl = f"[sfx_{input_idx}]"
+            filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
+            mix_labels.append(lbl)
+            input_idx += 1
+    else:
+        for pt in clean_pops:
+            delay_ms = max(0, int(round(pt * 1000)))
+            inputs.extend(["-i", str(sfx["stat_pop"])])
+            lbl = f"[sfx_{input_idx}]"
+            filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
+            mix_labels.append(lbl)
+            input_idx += 1
 
     n_mix = len(mix_labels)
     filter_parts.append(
@@ -195,7 +259,8 @@ def mix_studio_audio(
         raise RuntimeError(f"Audio mix failed:\n{res.stderr[-700:]}")
 
     print(
-        f"[AudioMix] Mastered {target_out.name} (-14 LUFS) with 2 hook thumps, "
-        f"{len(clean_cuts)} cut whooshes, {len(clean_pops)} beat pops."
+        f"[AudioMix] Mastered {target_out.name} (-14 LUFS, style={render_style}) with 2 hook thumps, "
+        f"{len(clean_cuts)} cut whooshes, {len(clean_clicks) if is_swiss else len(clean_pops)} {'ui_clicks' if is_swiss else 'beat pops'}, "
+        f"{len(clean_shatters)} glass shatters."
     )
     return target_out

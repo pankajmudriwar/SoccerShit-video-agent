@@ -842,6 +842,125 @@ THEMES: Dict[str, VisualTheme] = {
             ),
         },
     ),
+    "swiss_studio": VisualTheme(
+        id="swiss_studio",
+        name="Minimalist Kinetic UI (Swiss Studio)",
+        description="Apple/Linear-grade off-white #F5F5F7 studio surface with radial dot-grid, deep charcoal ink, and extruded 3D black pills.",
+        best_for=["tech", "github", "saas", "ai tools", "productivity", "listicles", "comparisons", "finance explainers"],
+        colors=ThemeColors(
+            canvas_bg="#F5F5F7",
+            grid_line="#D1D5DB",
+            card_bg="#FFFFFF",
+            card_border="rgba(17, 17, 20, 0.08)",
+            ink_primary="#111114",
+            ink_secondary="#8E929B",
+            accent_primary="#111114",
+            accent_secondary="#2563EB",
+            accent_highlight="#EF4444",
+            caption_bg="#111114",
+            caption_border="rgba(17, 17, 20, 0.14)",
+            caption_text="#FFFFFF",
+            caption_highlight="#60A5FA",
+            watermark_color="rgba(17, 17, 20, 0.42)",
+            progress_bar_bg="rgba(17, 17, 20, 0.10)",
+            progress_bar_fill="#111114",
+            is_dark=False,
+        ),
+        typography=ThemeTypography(
+            display_font="'Plus Jakarta Sans', 'Inter', sans-serif",
+            body_font="'Plus Jakarta Sans', 'Inter', sans-serif",
+            mono_font="'JetBrains Mono', monospace",
+            google_fonts_url="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap",
+        ),
+        background_css="""
+  position: absolute;
+  inset: -192px;
+  background-color: #F5F5F7;
+  background-image: radial-gradient(#D1D5DB 1.5px, transparent 1.5px);
+  background-size: 28px 28px;
+  -webkit-mask-image: radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 1) 42%, rgba(0, 0, 0, 0.25) 86%);
+  mask-image: radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 1) 42%, rgba(0, 0, 0, 0.25) 86%);
+  pointer-events: none;
+  z-index: 0;
+""",
+        card_style_css="""
+  background: #FFFFFF;
+  border: 1px solid rgba(17, 17, 20, 0.08);
+  border-radius: 26px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.04);
+""",
+        glow_shadow="0 24px 60px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.04)",
+        modes={
+            "primary": ThemeColors(
+                canvas_bg="#F5F5F7",
+                grid_line="#D1D5DB",
+                card_bg="#FFFFFF",
+                card_border="rgba(17, 17, 20, 0.08)",
+                ink_primary="#111114",
+                ink_secondary="#8E929B",
+                accent_primary="#111114",
+                accent_secondary="#2563EB",
+                accent_highlight="#EF4444",
+                caption_bg="#111114",
+                caption_border="rgba(17, 17, 20, 0.14)",
+                caption_text="#FFFFFF",
+                caption_highlight="#60A5FA",
+                watermark_color="rgba(17, 17, 20, 0.42)",
+                progress_bar_bg="rgba(17, 17, 20, 0.10)",
+                progress_bar_fill="#111114",
+                is_dark=False,
+                background_css="""
+  position: absolute;
+  inset: -192px;
+  background-color: #F5F5F7;
+  background-image: radial-gradient(#D1D5DB 1.5px, transparent 1.5px);
+  background-size: 28px 28px;
+  pointer-events: none;
+  z-index: 0;
+""",
+            ),
+            "elevated_white": ThemeColors(
+                canvas_bg="#FFFFFF",
+                grid_line="#E5E7EB",
+                card_bg="#F9FAFB",
+                card_border="rgba(17, 17, 20, 0.08)",
+                ink_primary="#111114",
+                ink_secondary="#6B7280",
+                accent_primary="#111114",
+                accent_secondary="#2563EB",
+                accent_highlight="#EF4444",
+                caption_bg="#111114",
+                caption_border="rgba(17, 17, 20, 0.14)",
+                caption_text="#FFFFFF",
+                caption_highlight="#60A5FA",
+                watermark_color="rgba(17, 17, 20, 0.42)",
+                progress_bar_bg="rgba(17, 17, 20, 0.10)",
+                progress_bar_fill="#111114",
+                is_dark=False,
+                background_css=_dots_bg("#FFFFFF", "#E2E8F0", "radial-gradient(circle at 50% 35%, rgba(37, 99, 235, 0.06), transparent 60%)"),
+            ),
+            "contrast_slate": ThemeColors(
+                canvas_bg="#ECEEF2",
+                grid_line="#CBD5E1",
+                card_bg="#FFFFFF",
+                card_border="rgba(17, 17, 20, 0.10)",
+                ink_primary="#111114",
+                ink_secondary="#64748B",
+                accent_primary="#111114",
+                accent_secondary="#2563EB",
+                accent_highlight="#EF4444",
+                caption_bg="#111114",
+                caption_border="rgba(17, 17, 20, 0.14)",
+                caption_text="#FFFFFF",
+                caption_highlight="#60A5FA",
+                watermark_color="rgba(17, 17, 20, 0.45)",
+                progress_bar_bg="rgba(17, 17, 20, 0.12)",
+                progress_bar_fill="#111114",
+                is_dark=False,
+                background_css=_dots_bg("#ECEEF2", "#CBD5E1", "radial-gradient(circle at 50% 45%, rgba(17, 17, 20, 0.04), transparent 58%)"),
+            ),
+        },
+    ),
 }
 
 

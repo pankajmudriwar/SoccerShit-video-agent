@@ -169,7 +169,7 @@ export default function JobDetailPage({
       const res = await fetch("/api/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobId: job.id, eventType }),
+        body: JSON.stringify({ jobId: job.id, eventType, renderStyle: job.render_style }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
       if (!res.ok) {

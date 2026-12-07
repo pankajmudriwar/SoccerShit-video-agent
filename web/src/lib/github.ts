@@ -8,7 +8,8 @@ export interface DispatchResult {
 
 export async function dispatchGitHubWorkflow(
   eventType: DispatchEventType,
-  jobId: string
+  jobId: string,
+  renderStyle?: string
 ): Promise<DispatchResult> {
   const owner = process.env.GITHUB_OWNER;
   const repo = process.env.GITHUB_REPO;
@@ -34,7 +35,10 @@ export async function dispatchGitHubWorkflow(
     },
     body: JSON.stringify({
       event_type: eventType,
-      client_payload: { job_id: jobId },
+      client_payload: {
+        job_id: jobId,
+        ...(renderStyle ? { render_style: renderStyle } : {}),
+      },
     }),
   });
 

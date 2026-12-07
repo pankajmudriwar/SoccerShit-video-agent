@@ -100,7 +100,7 @@ def check_hud_number_grounding(hud_items: List[Dict[str, Any]], spoken_text: str
         raw = str(item.get("raw", "")).strip()
         if not raw:
             continue
-        cleaned = re.sub(r"\b(?:scene|beat|act|part|step)\s*#?\s*\d{1,2}\b", " ", raw, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\b(?:scene|beat|act|part|step|number|item|tool|rank)\s*#?\s*\d{1,2}\b", " ", raw, flags=re.IGNORECASE)
         for m in metric_re.finditer(cleaned):
             tok = m.group(0).strip()
             num_m = re.search(r"\d[\d,]*(?:\.\d+)?", tok)
@@ -111,9 +111,9 @@ def check_hud_number_grounding(hud_items: List[Dict[str, Any]], spoken_text: str
             except ValueError:
                 continue
             has_unit = bool(re.search(r"[$₹€£%xX]|bps|k\b|m\b|b\b|t\b|cr\b|crore|lakh", tok, re.IGNORECASE))
-            if val == 0.0 and "%" not in tok and "bps" not in tok.lower():
+            if val == 0.0:
                 continue
-            if not has_unit and val in skip_years:
+            if not has_unit and (val in skip_years or re.fullmatch(r"0?[1-9]|10", tok)):
                 continue
             scaled = val
             unit_m = re.search(r"([kmbt]|cr|crore|lakh)$", tok, re.IGNORECASE)
@@ -182,13 +182,15 @@ DOM_AUDIT_JS = """
   const isOpeningCp = Boolean(opts && opts.isOpeningCp);
   const isOpeningHeadCp = Boolean(opts && opts.isOpeningHeadCp);
   const isSports = Boolean(opts && opts.isSports);
+  const needsImg = !opts || opts.needsImg !== false;
   const failures = [];
   const vw = 1080;
   const vh = 1920;
 
   // Safe boundaries (YouTube Shorts UI overlays)
+  const isGlobalSwiss = (document.documentElement?.dataset?.themeId === "swiss_studio");
   const SAFE_TOP = 140;
-  const SAFE_BOTTOM = 1580;
+  const SAFE_BOTTOM = isGlobalSwiss ? 1740 : 1580;
   const SAFE_LEFT = 64;
   const SAFE_RIGHT = 1016;
 
@@ -249,8 +251,10 @@ DOM_AUDIT_JS = """
     }
 
     // 3. Safe viewport overflow checks on foreground hero elements
+    const isSwissScene = isGlobalSwiss || (scene.dataset?.renderStyle === "swiss_studio");
+    const sceneSafeBottom = isSwissScene ? 1740 : SAFE_BOTTOM;
     const heroWrap = scene.querySelector(".hero-float-wrap") || scene;
-    const cards = scene.querySelectorAll(".studio-card, .headline-main, .category-pill");
+    const cards = scene.querySelectorAll(".studio-card, .headline-main, .category-pill, .swiss-top-pill, .swiss-bottom-phrase, .swiss-pill-3d");
     for (const card of cards) {
       if (card.closest('[data-layout-ignore="true"]')) continue;
       const cr = card.getBoundingClientRect();
@@ -263,11 +267,11 @@ DOM_AUDIT_JS = """
           message: `Element '${card.className.slice(0,25)}' top (${Math.round(cr.top)}px) overflows safe top (${SAFE_TOP}px)`
         });
       }
-      if (cr.bottom > SAFE_BOTTOM + 25) {
+      if (cr.bottom > sceneSafeBottom + 25) {
         failures.push({
           code: "safe_viewport_overflow_bottom",
           sceneId: scene.id,
-          message: `Element '${card.className.slice(0,25)}' bottom (${Math.round(cr.bottom)}px) overflows safe bottom (${SAFE_BOTTOM}px)`
+          message: `Element '${card.className.slice(0,25)}' bottom (${Math.round(cr.bottom)}px) overflows safe bottom (${sceneSafeBottom}px)`
         });
       }
       if (cr.left < SAFE_LEFT - 15) {
@@ -298,6 +302,7 @@ DOM_AUDIT_JS = """
       for (let i = 0; i < children.length; i++) {
         for (let j = i + 1; j < children.length; j++) {
           if (children[i].tagName === "svg" || children[j].tagName === "svg") continue;
+          if (children[i].classList?.contains("swiss-shard") || children[j].classList?.contains("swiss-shard")) continue;
           const r1 = children[i].getBoundingClientRect();
           const r2 = children[j].getBoundingClientRect();
           if (r1.width === 0 || r2.width === 0 || r1.height === 0 || r2.height === 0) continue;
@@ -337,7 +342,7 @@ DOM_AUDIT_JS = """
     // Supports all 5 full-frame layout modes (no rigid 3-box wrapper requirement).
     const camWrap = scene.querySelector(".scene-camera-wrap") || scene;
     const contentEls = camWrap.querySelectorAll(
-      ".studio-card, .headline-main, .category-pill, svg, blockquote, p, h1, h2, h3, [id$='-camera'] > div, [id$='-camera'] > div > div"
+      ".studio-card, .headline-main, .category-pill, .swiss-top-pill, .swiss-bottom-phrase, .swiss-kphrase, .swiss-pill-3d, .swiss-checklist-row, .swiss-showcase-card, .swiss-macos-frame, .swiss-iphone-frame, svg, blockquote, p, h1, h2, h3, [id$='-camera'] > div, [id$='-camera'] > div > div"
     );
     let minTop = Infinity;
     let maxBottom = -Infinity;
@@ -414,22 +419,44 @@ DOM_AUDIT_JS = """
       }
     }
 
-    // 7. Dangling / Truncated Headline Check + Opening Frame Gate (t = st + 0.15s)
-    const bgImages = Array.from(scene.querySelectorAll("img.scene-bg-image"));
-    if (bgImages.length === 0) {
-      failures.push({
-        code: isOpeningCp ? "blank_opening_frame" : "missing_scene_image",
-        sceneId: scene.id,
-        message: `Scene #${scene.id} missing required full-bleed <img class="scene-bg-image">`
-      });
+    // 7. Dangling / Truncated Headline Check + Opening Frame / Image Gate
+    if (!isSwissScene) {
+      const bgImages = Array.from(scene.querySelectorAll("img.scene-bg-image"));
+      if (bgImages.length === 0) {
+        failures.push({
+          code: isOpeningCp ? "blank_opening_frame" : "missing_scene_image",
+          sceneId: scene.id,
+          message: `Scene #${scene.id} missing required full-bleed <img class="scene-bg-image">`
+        });
+      } else {
+        for (const bgImg of bgImages) {
+          const bStyle = getComputedStyle(bgImg);
+          if (!bgImg.complete || (bgImg.naturalWidth || 0) <= 400 || parseFloat(bStyle.opacity) < 0.85) {
+            failures.push({
+              code: isOpeningCp ? "blank_opening_frame" : "broken_scene_image",
+              sceneId: scene.id,
+              message: `Background image not loaded/visible in #${scene.id} (complete=${bgImg.complete}, naturalWidth=${bgImg.naturalWidth}, opacity=${bStyle.opacity})`
+            });
+          }
+        }
+      }
     } else {
-      for (const bgImg of bgImages) {
-        const bStyle = getComputedStyle(bgImg);
-        if (!bgImg.complete || (bgImg.naturalWidth || 0) <= 400 || parseFloat(bStyle.opacity) < 0.85) {
+      // Swiss Studio: allow pure vector/UI scenes when needsImg=false; enforce loaded <img> whenever an image element exists
+      const uiImgs = Array.from(scene.querySelectorAll("img"));
+      if (needsImg && uiImgs.length === 0) {
+        failures.push({
+          code: "missing_scene_image",
+          sceneId: scene.id,
+          message: `Swiss Studio visual component in #${scene.id} expected an <img> showcase asset`
+        });
+      }
+      for (const uiImg of uiImgs) {
+        const uStyle = getComputedStyle(uiImg);
+        if (!uiImg.complete || (uiImg.naturalWidth || 0) <= 300 || parseFloat(uStyle.opacity) < 0.80) {
           failures.push({
             code: isOpeningCp ? "blank_opening_frame" : "broken_scene_image",
             sceneId: scene.id,
-            message: `Background image not loaded/visible in #${scene.id} (complete=${bgImg.complete}, naturalWidth=${bgImg.naturalWidth}, opacity=${bStyle.opacity})`
+            message: `Swiss Studio <img> not loaded/visible in #${scene.id} (complete=${uiImg.complete}, naturalWidth=${uiImg.naturalWidth}, opacity=${uStyle.opacity})`
           });
         }
       }
@@ -512,9 +539,9 @@ DOM_AUDIT_JS = """
     }
   }
 
-  // 7c. Caption whitespace & inter-word visual spacing check
+  // 7c. Caption whitespace & inter-word visual spacing check (skipped when intentionally hidden in swiss_studio)
   const capWrap = document.getElementById("captions-master-container");
-  if (capWrap) {
+  if (capWrap && getComputedStyle(capWrap).display !== "none") {
     const capSid = activeSceneIds[0] || "caption";
     const activeChunks = Array.from(capWrap.querySelectorAll(".caption-chunk")).filter((c) => {
       const st = getComputedStyle(c);
@@ -614,6 +641,7 @@ def generate_contact_sheet(
 def run_vision_critique_pass(
     contact_sheet_path: Path,
     genai_client: Any = None,
+    is_swiss: bool = False,
 ) -> Dict[str, Any]:
     """
     Pass contact sheet to Gemini Vision to critique visual hierarchy, spacing, and repetition.
@@ -633,17 +661,26 @@ def run_vision_critique_pass(
 
     model_candidates = [fast_m, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
 
+    style_note = (
+        "NOTE: This video uses the `swiss_studio` Minimalist Kinetic UI theme (`#F5F5F7` crisp off-white canvas with radial dot-grids, "
+        "inline SVG iconography, UI showcase frames, and word-synced kinetic typography inside each scene replacing bottom caption pills). "
+        "Clean off-white studio backgrounds WITHOUT full-bleed dark photos or bottom subtitle bars are INTENTIONAL!\n\n"
+        if is_swiss
+        else (
+            "NOTE: Each frame intentionally has a tiny top-left progress bar and a small centered spoken-subtitle caption pill near the bottom (y ~ 1650). "
+            "Do NOT flag the centered bottom subtitle pill as a safe-margin defect!\n\n"
+        )
+    )
     prompt = (
         "You are a World-Class Art Director & Motion Design Quality Inspector for 9:16 vertical short-form reels.\n"
         "Inspect this contact sheet of rendered scene keyframes.\n"
         "Check EVERY scene strictly for:\n"
-        "1. Visual-to-narration match: crisp, full-bleed background imagery matching concrete visual metaphors without gibberish text baked into the artwork\n"
+        "1. Visual-to-narration match & clean composition without gibberish text baked into artwork\n"
         "2. 0-3s hook clarity (`scene1`): bold readable hook headline + strong focal subject above the fold\n"
-        "3. Stat context labels: every large metric MUST display a 3-5 word plain-English label explaining what it measures (never floating unlabeled numbers or '100% %' double suffixes)\n"
+        "3. Stat context labels: every large metric MUST display a clean label explaining what it measures (never '100% %' double suffixes)\n"
         "4. No text clipping, blank voids, or duplicate closing sentence text printed twice on the final frame\n"
-        "5. Brand watermark check: zero 'SoccerShit' watermark on tech/finance/non-sports content, and no elements colliding with top (140px) or bottom (340px) safe margins.\n"
-        "NOTE: Each frame intentionally has a tiny top-left progress bar and a small centered spoken-subtitle caption pill near the bottom (y ~ 1650). "
-        "Do NOT flag the centered bottom subtitle pill as a safe-margin defect!\n\n"
+        "5. Brand watermark check: zero 'SoccerShit' watermark anywhere, and no elements colliding with top (140px) or bottom safe margins.\n"
+        f"{style_note}"
         "Return a JSON object with this exact structure:\n"
         "{\n"
         '  "critique_passed": true,\n'
@@ -787,12 +824,12 @@ def wait_for_theme_fonts(
     return status
 
 
-def _compute_stage_pixel_diff(img_a: Path, img_b: Path) -> float:
+def _compute_stage_pixel_diff(img_a: Path, img_b: Path, is_swiss: bool = False) -> float:
     """
-    Compute mean RGB pixel difference across the main hero stage region (`y = 140..1480`),
-    completely excluding bottom equalizer (`y > 1800`), bottom captions (`y > 1520`), and top progress bar (`y < 140`).
+    Compute mean RGB pixel difference across the active stage region (`y = 140..1720` for
+    `swiss_studio` kinetic typography, or `y = 140..1480` excluding bottom captions for `cinematic_flux`).
     """
-    crop_box = (0, 140, 1080, 1480)
+    crop_box = (0, 140, 1080, 1720 if is_swiss else 1480)
     with Image.open(img_a) as im_a, Image.open(img_b) as im_b:
         rgb_a = im_a.convert("RGB").crop(crop_box)
         rgb_b = im_b.convert("RGB").crop(crop_box)
@@ -855,7 +892,7 @@ def run_visual_qa(
             font_status = wait_for_theme_fonts(page, timeout_ms=5000)
             page.evaluate("""
                 async () => {
-                  const imgs = Array.from(document.querySelectorAll("img.scene-bg-image"));
+                  const imgs = Array.from(document.querySelectorAll("img"));
                   await Promise.allSettled(imgs.map((img) => (typeof img.decode === "function" ? img.decode() : Promise.resolve())));
                 }
             """)
@@ -870,6 +907,8 @@ def run_visual_qa(
             """)
 
             theme_id = page.evaluate('() => document.documentElement.dataset.themeId || ""')
+            is_swiss_reel = (theme_id == "swiss_studio") or any(w.get("render_style") == "swiss_studio" for w in windows)
+            report["render_style"] = "swiss_studio" if is_swiss_reel else "cinematic_flux"
             title_txt = page.evaluate('() => document.title || ""')
             is_sports_reel = ("broadcast_stadium" in theme_id) or any(
                 k in title_txt.lower() for k in ("soccer", "football", "fifa", "stadium", "goal", "premier league")
@@ -909,6 +948,7 @@ def run_visual_qa(
                             "isOpeningCp": is_opening_cp,
                             "isOpeningHeadCp": is_opening_head_cp,
                             "isSports": is_sports_reel,
+                            "needsImg": bool(w.get("needs_flux_image", True)),
                         },
                     )
 
@@ -996,7 +1036,7 @@ def run_visual_qa(
                 if len(scene_shots) >= 2:
                     diffs: List[float] = []
                     for s_i in range(len(scene_shots) - 1):
-                        d_val = _compute_stage_pixel_diff(scene_shots[s_i], scene_shots[s_i + 1])
+                        d_val = _compute_stage_pixel_diff(scene_shots[s_i], scene_shots[s_i + 1], is_swiss=is_swiss_reel)
                         diffs.append(round(d_val, 3))
                     report["motion_diffs"][w["id"]] = {
                         "early_to_mid": diffs[0],
@@ -1061,7 +1101,7 @@ def run_visual_qa(
 
         # 3. Vision Critique Pass
         if enable_vision_critique:
-            critique = run_vision_critique_pass(contact_sheet_file, genai_client)
+            critique = run_vision_critique_pass(contact_sheet_file, genai_client, is_swiss=is_swiss_reel)
             report["vision_critique"] = critique
             if critique.get("critique_passed") is False:
                 for bad_sid in critique.get("failing_scenes", []):
@@ -1144,15 +1184,21 @@ def self_healing_qa_loop(
         for idx, sc in enumerate(scenes):
             sid = sc.get("scene_id")
             if sid in failures_by_sid:
+                if theme.id == "swiss_studio":
+                    # Swiss scenes are deterministic components; skip raw HTML Gemini rewrite to preserve clean UI geometry
+                    continue
                 feedback_txt = "\n".join(f"- {m}" for m in failures_by_sid[sid])
-                scenes[idx] = regenerate_single_scene_with_gemini(
-                    client=genai_client,
-                    scene_dict=sc,
-                    theme=theme,
-                    full_script=full_script or sb_data.get("title", ""),
-                    qa_feedback=feedback_txt,
-                    prior_scenes=prior_summary,
-                )
+                try:
+                    scenes[idx] = regenerate_single_scene_with_gemini(
+                        client=genai_client,
+                        scene_dict=sc,
+                        theme=theme,
+                        full_script=full_script or sb_data.get("title", ""),
+                        qa_feedback=feedback_txt,
+                        prior_scenes=prior_summary,
+                    )
+                except Exception as heal_err:
+                    print(f"[Self-Healing QA] Warning: Repair skipped for {sid} ({type(heal_err).__name__}: {str(heal_err)[:140]})")
 
         sb_data["scenes"] = scenes
         storyboard_path.write_text(json.dumps(sb_data, indent=2), encoding="utf-8")

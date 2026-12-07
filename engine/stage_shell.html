@@ -6,7 +6,7 @@
     <title>{{ TITLE }}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700;800&family=Oswald:wght@500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,600&family=Space+Grotesk:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700;800&family=Oswald:wght@500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,800;0,900;1,600&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Grotesk:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
     {{ GOOGLE_FONTS_LINK }}
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
@@ -326,6 +326,385 @@
         margin: 0 5px;
         opacity: 0.80;
         transform-origin: center center;
+      }
+
+      /* =========================================================================
+       * SWISS STUDIO ("Minimalist Kinetic UI") DESIGN SYSTEM
+       * ========================================================================= */
+      html[data-theme-id="swiss_studio"],
+      html[data-theme-id="swiss_studio"] body,
+      html[data-theme-id="swiss_studio"] #root {
+        background-color: #F5F5F7;
+        color: #111114;
+      }
+
+      html[data-theme-id="swiss_studio"] #captions-master-container,
+      html[data-theme-id="swiss_studio"] .film-grain-overlay,
+      html[data-theme-id="swiss_studio"] #cinematic-light-leak,
+      html[data-theme-id="swiss_studio"] .ambient-eq-strip {
+        display: none !important;
+      }
+
+      html[data-theme-id="swiss_studio"] .top-progress-bar {
+        background: rgba(17, 17, 20, 0.10);
+      }
+
+      html[data-theme-id="swiss_studio"] #watermark {
+        text-shadow: none;
+      }
+
+      html[data-theme-id="swiss_studio"] .scene-camera-wrap {
+        margin: 140px 64px 190px 64px;
+        height: 1590px;
+        justify-content: space-between;
+        padding: 14px 0 18px 0;
+        gap: 24px;
+      }
+
+      .swiss-header-zone {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .swiss-top-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 22px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        border: 1px solid rgba(17, 17, 20, 0.10);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.06);
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 18px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #111114;
+      }
+
+      .headline-main.swiss-headline {
+        color: #111114 !important;
+        text-shadow: none !important;
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+        font-size: 56px;
+        font-weight: 800;
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+        text-align: center;
+        max-width: 900px;
+      }
+
+      .swiss-center-stage {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 620px;
+      }
+
+      .swiss-bottom-phrase {
+        padding: 16px 24px;
+        border-radius: 26px;
+        background: rgba(255, 255, 255, 0.86);
+        border: 1px solid rgba(17, 17, 20, 0.08);
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.03);
+      }
+
+      .swiss-kphrase {
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+        font-weight: 600;
+        line-height: 1.14;
+        letter-spacing: -0.03em;
+        text-align: center;
+        color: #111114;
+      }
+
+      .swiss-kword {
+        display: inline-block;
+        margin: 0 6px;
+        transform-origin: center center;
+        will-change: transform, opacity;
+      }
+
+      .swiss-pill-3d {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        background: #111114;
+        color: #FFFFFF;
+        padding: 14px 32px;
+        border-radius: 999px;
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+        font-size: 28px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        box-shadow: 0 6px 0 #3A3D45, 0 18px 36px rgba(0, 0, 0, 0.18);
+        white-space: nowrap;
+      }
+
+      .swiss-card {
+        background: #FFFFFF;
+        border: 1px solid rgba(17, 17, 20, 0.08);
+        border-radius: 26px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.04);
+      }
+
+      .swiss-hub-medallion {
+        position: absolute;
+        width: 188px;
+        height: 188px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        border: 1px solid rgba(17, 17, 20, 0.08);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.10), 0 4px 14px rgba(0, 0, 0, 0.05);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 4;
+      }
+
+      .swiss-sat-medallion {
+        position: absolute;
+        width: 92px;
+        height: 92px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        border: 1px solid rgba(17, 17, 20, 0.08);
+        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.08), 0 3px 10px rgba(0, 0, 0, 0.04);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 3;
+      }
+
+      .swiss-checklist-wrap {
+        width: 840px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .swiss-checklist-row {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        padding: 22px 28px;
+        border-radius: 24px;
+        background: #FFFFFF;
+        border: 1px solid rgba(17, 17, 20, 0.08);
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.07), 0 4px 10px rgba(0, 0, 0, 0.03);
+      }
+
+      .swiss-checklist-row.is-negative {
+        background: #FFFBFB;
+        border-color: rgba(220, 38, 38, 0.18);
+      }
+
+      .swiss-row-badge {
+        width: 56px;
+        height: 56px;
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .swiss-row-text {
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+        font-size: 34px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: #111114;
+      }
+
+      .swiss-showcase-card {
+        border-radius: 28px;
+        overflow: hidden;
+        background: #FFFFFF;
+        border: 1px solid rgba(17, 17, 20, 0.10);
+        box-shadow: 0 26px 64px rgba(0, 0, 0, 0.12), 0 4px 14px rgba(0, 0, 0, 0.05);
+      }
+
+      .swiss-slider-img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+
+      .swiss-slider-pill {
+        position: absolute;
+        padding: 9px 20px;
+        border-radius: 999px;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 18px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+        z-index: 8;
+      }
+
+      .swiss-wipe-handle {
+        position: absolute;
+        bottom: 0;
+        width: 4px;
+        margin-left: -2px;
+        z-index: 10;
+        pointer-events: none;
+      }
+
+      .swiss-wipe-line {
+        width: 4px;
+        height: 100%;
+        background: #FFFFFF;
+        box-shadow: 0 0 18px rgba(0, 0, 0, 0.35);
+      }
+
+      .swiss-wipe-knob {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 52px;
+        height: 52px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .swiss-macos-frame {
+        border-radius: 24px;
+        overflow: hidden;
+        background: #FFFFFF;
+        border: 1px solid rgba(17, 17, 20, 0.12);
+        box-shadow: 0 30px 70px rgba(0, 0, 0, 0.14), 0 6px 16px rgba(0, 0, 0, 0.06);
+        will-change: transform;
+      }
+
+      .swiss-macos-bar {
+        height: 58px;
+        background: #F9FAFB;
+        border-bottom: 1px solid rgba(17, 17, 20, 0.08);
+        display: flex;
+        align-items: center;
+        padding: 0 22px;
+        gap: 20px;
+      }
+
+      .swiss-traffic-dots {
+        display: flex;
+        gap: 9px;
+      }
+
+      .swiss-traffic-dots span {
+        width: 14px;
+        height: 14px;
+        border-radius: 999px;
+        display: block;
+      }
+
+      .swiss-url-pill {
+        flex: 1;
+        max-width: 560px;
+        margin: 0 auto;
+        height: 36px;
+        border-radius: 10px;
+        background: #FFFFFF;
+        border: 1px solid rgba(17, 17, 20, 0.08);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 16px;
+        font-weight: 600;
+        color: #4B5563;
+      }
+
+      .swiss-mock-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 18px;
+        border-radius: 14px;
+        background: #F5F5F7;
+        font-size: 20px;
+        font-weight: 700;
+        color: #111114;
+      }
+
+      .swiss-iphone-frame {
+        position: absolute;
+        top: 30px;
+        width: 270px;
+        height: 520px;
+        border-radius: 40px;
+        background: #111114;
+        padding: 12px;
+        box-shadow: 0 28px 60px rgba(0, 0, 0, 0.18);
+      }
+
+      .swiss-iphone-notch {
+        position: absolute;
+        top: 22px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 82px;
+        height: 18px;
+        border-radius: 999px;
+        background: #111114;
+        z-index: 4;
+      }
+
+      .swiss-iphone-screen {
+        width: 100%;
+        height: 100%;
+        border-radius: 30px;
+        overflow: hidden;
+        background: #FFFFFF;
+      }
+
+      .swiss-book-page {
+        position: absolute;
+        inset: 0;
+        border-radius: 18px 26px 26px 18px;
+        background: #FFFFFF;
+        border: 1.5px solid rgba(17, 17, 20, 0.12);
+        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.12);
+        padding: 36px 32px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 20px;
+      }
+
+      .swiss-book-cover {
+        position: absolute;
+        inset: 0;
+        border-radius: 18px 26px 26px 18px;
+        background: linear-gradient(145deg, #18181B, #111114);
+        border: 1.5px solid rgba(255, 255, 255, 0.12);
+        box-shadow: 0 26px 60px rgba(0, 0, 0, 0.24);
+        transform-origin: left center;
+        transform-style: preserve-3d;
+        backface-visibility: hidden;
+        padding: 34px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
       }
     </style>
   </head>

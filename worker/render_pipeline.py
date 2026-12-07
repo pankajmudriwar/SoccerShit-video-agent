@@ -164,7 +164,7 @@ def _render_frames_with_playwright(
             wait_for_theme_fonts(page, timeout_ms=5000)
             page.evaluate("""
                 async () => {
-                  const imgs = Array.from(document.querySelectorAll("img.scene-bg-image"));
+                  const imgs = Array.from(document.querySelectorAll("img"));
                   await Promise.allSettled(imgs.map((img) => (typeof img.decode === "function" ? img.decode() : Promise.resolve())));
                 }
             """)
@@ -246,14 +246,15 @@ def compile_qa_and_render(
     sb_dict["watermark"] = watermark
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
 
-    # 0a. Generate bespoke 9:16 editorial artwork for every scene via Cloudflare FLUX
+    # 0a. Generate bespoke 9:16 editorial artwork (or Swiss web captures / slider art)
     theme_id = getattr(storyboard, "theme_id", sb_dict.get("theme_id", "obsidian_kinetic"))
+    render_style = getattr(storyboard, "render_style", sb_dict.get("render_style", "swiss_studio" if theme_id == "swiss_studio" else "cinematic_flux"))
     scenes_list = sb_dict.get("scenes", [])
     update_job_status(
         sb, job_id,
         status="directing",
         progress_percent=56,
-        step_log=f"Generating {len(scenes_list)} bespoke 9:16 editorial visuals via Cloudflare FLUX...",
+        step_log=f"Generating visual assets ({render_style})...",
     )
     asset_report = generate_scene_images(
         scenes=scenes_list,
@@ -267,12 +268,21 @@ def compile_qa_and_render(
     # 0b. Mix Voiceover + Procedural Micro-SFX + Ambient Bed (-14 LUFS)
     cut_times = [float(s.get("cut_sec") or s.get("end_sec") or 0.0) for s in scenes_list[:-1] if (s.get("cut_sec") or s.get("end_sec"))]
     pop_times = [float(s.get("cues", {}).get("c2") or s.get("pop_sec") or s.get("mid_sec") or 0.0) for s in scenes_list if (s.get("cues", {}).get("c2") or s.get("pop_sec") or s.get("mid_sec"))]
+    click_times: list[float] = []
+    shatter_times: list[float] = []
+    for s in scenes_list:
+        click_times.extend(float(t) for t in (s.get("sfx_click_times") or []))
+        shatter_times.extend(float(t) for t in (s.get("sfx_shatter_times") or []))
+
     master_audio_path = mix_studio_audio(
         voiceover_mp3=audio_path,
         cut_times=cut_times,
         pop_times=pop_times,
         work_dir=work_dir,
         theme_id=theme_id,
+        render_style=render_style,
+        click_times=click_times,
+        shatter_times=shatter_times,
     )
     shutil.copy2(master_audio_path, hf_dir / "assets" / "voiceover_en_clean.mp3")
 
@@ -322,6 +332,7 @@ def compile_qa_and_render(
         extra={
             "storyboard_json": sb_dict,
             "theme_id": theme_id,
+            "render_style": render_style,
             "transition_pack": trans_pack,
             "scene_signature": scene_sigs,
         },

@@ -9,6 +9,7 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 import time
@@ -32,8 +33,10 @@ def process_render_job(job_id: str) -> None:
     sb = get_supabase_admin()
     genai_client = get_genai_client()
     work_dir = ROOT_DIR / ".temp" / "jobs" / job_id
+    stage = "init"
 
     try:
+        stage = "fetch_job"
         res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
         job = res.data
         if not job:
@@ -41,8 +44,10 @@ def process_render_job(job_id: str) -> None:
 
         watermark = get_channel_watermark(job.get("watermark_text"))
         instructions = (job.get("instructions") or "").strip()
+        render_style = (job.get("render_style") or os.getenv("JOB_RENDER_STYLE") or "auto").strip()
 
         # 1. Source Ingestion & Scripting
+        stage = "ingest_script"
         update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Ingesting source & writing high-retention script...")
         source_text = ingest_job_source(sb, job, work_dir)
         script = pass1_generate_script(genai_client, source_text, instructions, watermark)
@@ -51,23 +56,34 @@ def process_render_job(job_id: str) -> None:
             sb, job_id,
             status="audio",
             progress_percent=28,
-            step_log="Generating studio English voiceover (Andrew Multilingual Neural)...",
+            step_log="Generating studio voiceover...",
             extra={"generated_script": script.spoken_narration},
         )
 
         # 2. Voiceover + Clean Audio
+        stage = "audio_tts"
         clean_audio = synthesize_and_clean_audio(script.spoken_narration, work_dir)
 
         # 3. Word-Level Whisper Alignment + Ground-Truth Script Alignment
+        stage = "whisper_sync"
         update_job_status(sb, job_id, status="syncing", progress_percent=42, step_log="Running faster-whisper + ground-truth script alignment...")
         ts_path = work_dir / "timestamps.json"
         timestamps_data = extract_word_timestamps(clean_audio, ts_path, canonical_script=script.spoken_narration)
 
         # 4. AI Visual Direction
-        update_job_status(sb, job_id, status="directing", progress_percent=54, step_log="Directing storyboard archetypes locked to word timestamps...")
-        storyboard = pass2_direct_storyboard(genai_client, script, timestamps_data, instructions, watermark)
+        stage = "directing_storyboard"
+        update_job_status(sb, job_id, status="directing", progress_percent=54, step_log=f"Directing storyboard (render_style={render_style}) locked to word timestamps...")
+        storyboard = pass2_direct_storyboard(
+            genai_client,
+            script,
+            timestamps_data,
+            instructions,
+            watermark,
+            render_style=render_style,
+        )
 
         # 5. Compile + Visual QA + Render + Storage Upload
+        stage = "rendering_qa"
         render_out = compile_qa_and_render(
             sb=sb,
             genai_client=genai_client,
@@ -80,6 +96,7 @@ def process_render_job(job_id: str) -> None:
         )
 
         # 6. YouTube Growth Strategist
+        stage = "youtube_strategy"
         update_job_status(
             sb, job_id,
             status="strategizing",
@@ -111,6 +128,7 @@ def process_render_job(job_id: str) -> None:
                 extra=meta_updates,
             )
         else:
+            stage = "youtube_publish"
             update_job_status(sb, job_id, progress_percent=91, step_log="Auto-publishing to YouTube...", extra=meta_updates)
             refreshed = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data
             upload_job_to_youtube(sb, refreshed, work_dir, local_mp4_path=render_out["local_mp4"])
@@ -118,11 +136,12 @@ def process_render_job(job_id: str) -> None:
     except Exception as exc:
         err_trace = traceback.format_exc()
         print(err_trace)
+        concise_err = f"{type(exc).__name__} [{stage}]: {str(exc)[:220]}"
         update_job_status(
             sb, job_id,
             status="failed",
-            step_log=f"Pipeline failed ({type(exc).__name__}).",
-            error_message=f"{type(exc).__name__}: {str(exc)[:800]}",
+            step_log=concise_err[:240],
+            error_message=f"{type(exc).__name__} [{stage}]: {str(exc)[:780]}",
         )
         raise
     finally:
