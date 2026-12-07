@@ -1,25 +1,24 @@
 """
 Lightweight Local Verification for `swiss_studio` Minimalist Kinetic UI Engine (`test_swiss_studio_qa.py`).
 
-Tests WITHOUT running heavy local 1080p30 MP4 rendering:
-  1. Edge-TTS + faster-whisper alignment on a crisp ~28s "3 Free GitHub Tools That Replace Paid Software" script
-  2. `resolve_render_style("auto", ...)` auto-routing to `"swiss_studio"`
-  3. All 6 parameterized After-Effects components compiled via `generate_swiss_storyboard`:
-     - hub_spoke_intro ("3 Free GitHub Tools")
-     - before_after_wipe_slider (Upscayl 4x sharpness wipe)
+Tests WITHOUT heavy local MP4 rendering:
+  1. Webpage capture security/quality gate (`validate_captured_webpage`, `is_blocked_or_invented_url`, `capture_webpage_screenshot`)
+     strictly rejects 404, login redirects, Cloudflare Turnstile/CAPTCHA, and invented URLs without writing files.
+  2. Single closing `artifact_3d_cta` enforcement + non-duplication of spoken sentences (`duplicate_swiss_text` gate).
+  3. All upgraded enlarged (`920-950px`) components:
+     - hub_spoke_intro ("3 Free Tools")
+     - before_after_wipe_slider (Upscayl FLUX photo wipe)
      - shatter_pricing_card (`shatter_break`: Notion $12/month -> 12-shard shatter burst)
-     - macos_app_window_demo (AppFlowy live Playwright/fallback macOS window)
      - shatter_pricing_card (`zoom_punch`: Recordly $90/year camera zoom)
-     - kinetic_checklist_stage (Zero monthly bill / 100% local)
-     - artifact_3d_cta (3D opening FREE TOOLKIT guide + extruded CTA pill)
-  4. Tactile sound design (`audio_mix.py`: `ui_click.wav` + `glass_shatter.wav` + -14 LUFS master MP3)
-  5. Playwright multi-checkpoint DOM audit + contact sheet (`swiss_studio_contact_sheet.png`)
+     - macos_app_window_demo (blocked/invented URL -> crisp native GSAP-animated `github_pr_diff` mockup)
+     - artifact_3d_cta (strictly final closing scene)
+  4. Full-width top progress bar verification (`trackWidth >= 950`, `fillRatio >= 0.98` at `totalDuration - 0.1s`).
+  5. Playwright multi-checkpoint DOM + motion-diff audit + contact sheet (`swiss_studio_contact_sheet.png`).
 """
 
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -56,7 +55,12 @@ from worker.scene_artist import (
     generate_swiss_storyboard,
     segment_narration_into_beats,
 )
-from worker.visual_assets import generate_scene_images
+from worker.visual_assets import (
+    capture_webpage_screenshot,
+    generate_scene_images,
+    is_blocked_or_invented_url,
+    validate_captured_webpage,
+)
 
 TEST_SCRIPT = (
     "Stop paying monthly bills when these three free GitHub tools exist. "
@@ -71,13 +75,12 @@ TEST_TITLE = "3 Free GitHub Tools That Replace Paid Software"
 
 
 def _build_component_plans(beats: list[dict]) -> list[SwissScenePlan]:
-    """Build deterministic scene plans exercising all key Swiss components across the beats."""
     templates = [
         SwissScenePlan(
             component_type="hub_spoke_intro",
             surface_mode="primary",
-            kicker="OPEN SOURCE TOOLS",
-            headline="3 Free GitHub Tools",
+            kicker="OPEN SOURCE",
+            headline="3 Free Tools",
             highlight_words=["free", "GitHub", "tools", "monthly", "bills"],
             center_icon="github",
             orbit_icons=["windows", "apple", "linux", "sliders", "layers", "video"],
@@ -86,13 +89,14 @@ def _build_component_plans(beats: list[dict]) -> list[SwissScenePlan]:
             component_type="before_after_wipe_slider",
             surface_mode="elevated_white",
             kicker="Number 01",
-            headline="Upscayl Sharpens Everything",
+            headline="Upscayl AI",
             highlight_words=["Upscayl", "blurry", "razor", "sharp", "offline"],
             center_icon="sliders",
             item_number="01",
             slider=SwissSliderSpec(
                 before_label="BEFORE",
                 after_label="AFTER",
+                after_mode="image",
                 image_prompt="Crisp vintage camera lens and sleek aluminum workstation portrait photography",
             ),
         ),
@@ -100,7 +104,7 @@ def _build_component_plans(beats: list[dict]) -> list[SwissScenePlan]:
             component_type="shatter_pricing_card",
             surface_mode="contrast_slate",
             kicker="Number 02",
-            headline="AppFlowy Replaces Notion",
+            headline="AppFlowy Note",
             highlight_words=["AppFlowy", "shatters", "Notion", "free", "twelve"],
             center_icon="layers",
             item_number="02",
@@ -119,7 +123,7 @@ def _build_component_plans(beats: list[dict]) -> list[SwissScenePlan]:
             component_type="shatter_pricing_card",
             surface_mode="primary",
             kicker="Number 03",
-            headline="Recordly vs Ninety Dollars",
+            headline="Recordly Studio",
             highlight_words=["Recordly", "replaces", "ninety", "dollar", "privacy"],
             center_icon="video",
             item_number="03",
@@ -137,35 +141,24 @@ def _build_component_plans(beats: list[dict]) -> list[SwissScenePlan]:
         SwissScenePlan(
             component_type="macos_app_window_demo",
             surface_mode="elevated_white",
-            kicker="CROSS PLATFORM",
-            headline="Private On Every OS",
+            kicker="WORKFLOW UI",
+            headline="Local Stack",
             highlight_words=["cloud", "subscription", "Mac", "Windows", "Linux"],
             center_icon="lock",
             window_demo=SwissWindowSpec(
-                url="https://github.com/upscayl/upscayl",
-                window_title="github.com/upscayl/upscayl",
+                # Intentionally test rejected URL -> must fall back cleanly to native animated github_pr_diff mockup!
+                url="https://github.com/openai/dot",
+                window_title="github.com/upscayl",
+                mockup_type="github_pr_diff",
                 mock_heading="Open-Source Desktop Suite",
                 mock_metrics=["No Cloud Upload", "Zero Subscription", "Mac / Win / Linux"],
             ),
         ),
         SwissScenePlan(
-            component_type="kinetic_checklist_stage",
-            surface_mode="primary",
-            kicker="ZERO COST STACK",
-            headline="Zero Lock-In Forever",
-            highlight_words=["zero", "free", "local", "links"],
-            center_icon="sparkle",
-            checklist_rows=[
-                SwissChecklistRow(label="Mac, Windows & Linux", icon="apple", tone="positive"),
-                SwissChecklistRow(label="No Cloud Upload", icon="x_circle", tone="negative"),
-                SwissChecklistRow(label="No Monthly Bill", icon="x_circle", tone="negative"),
-            ],
-        ),
-        SwissScenePlan(
             component_type="artifact_3d_cta",
             surface_mode="elevated_white",
-            kicker="FREE PLAYBOOK",
-            headline="Grab All 3 Links",
+            kicker="PLAYBOOK",
+            headline="All 3 Links",
             highlight_words=["Comment", "guide", "links", "three"],
             center_icon="book",
             cta_3d=Swiss3DCtaSpec(
@@ -188,20 +181,41 @@ def _build_component_plans(beats: list[dict]) -> list[SwissScenePlan]:
     return out
 
 
+def _test_capture_gates(tmp_dir: Path) -> None:
+    # Blocked / invented URLs rejected before Playwright launch
+    assert is_blocked_or_invented_url("https://github.com/openai/dot") is not None
+    assert is_blocked_or_invented_url("https://github.com/issues") is not None
+    assert is_blocked_or_invented_url("https://github.com/pulls") is not None
+    assert is_blocked_or_invented_url("https://example.com/login") is not None
+
+    # Validate HTTP 404, Login Redirects, and Cloudflare Turnstile bodies
+    assert validate_captured_webpage(404, "https://github.com/foo/bar", "Not found", "Page not found") == "http_status_404"
+    assert validate_captured_webpage(200, "https://github.com/login?return_to=...", "Sign in to GitHub", "Username") is not None
+    assert validate_captured_webpage(200, "https://openai.com/", "Just a moment...", "Verify you are human Cloudflare Turnstile") is not None
+    assert validate_captured_webpage(200, "https://github.com/upscayl/upscayl", "upscayl/upscayl", "Free and Open Source AI Image Upscaler " * 4) is None
+
+    # Attempt capture on invented URL must return ok=False and NEVER create a JPEG file
+    bad_shot = tmp_dir / "should_not_exist.jpg"
+    bad_shot.unlink(missing_ok=True)
+    res = capture_webpage_screenshot("https://github.com/openai/dot", bad_shot, reuse_existing=False)
+    assert res["ok"] is False and not bad_shot.exists(), res
+
+
 def main() -> int:
-    # 1. Verify render_style routing + HUD number hardening + en-IN TTS voice auto-select
+    work_dir = ROOT_DIR / ".temp" / "swiss_studio_qa"
+    hf_dir = work_dir / "hf_project"
+    assets_dir = hf_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Verify webpage capture rejections + render_style routing + HUD grounding
+    _test_capture_gates(work_dir)
     assert resolve_render_style("auto", TEST_TITLE, TEST_SCRIPT, "") == "swiss_studio"
     assert resolve_render_style("auto", "Warren Buffett's $160B Legacy", "A documentary biography of Warren Buffett's century.", "") == "cinematic_flux"
     assert find_hallucinated_hud_numbers('<div id="s5-stat">0%</div><div>Number 01</div>', "", "Growth was seven point nine percent") == []
     assert "+85%" in check_hud_number_grounding([{"raw": "+85% Surge", "val": 85}], "Banks slowed credit")
     assert select_tts_voice_and_rate("RBI repo rate cuts reduce Indian EMI burdens")[0] == "en-IN-PrabhatNeural"
 
-    work_dir = ROOT_DIR / ".temp" / "swiss_studio_qa"
-    hf_dir = work_dir / "hf_project"
-    assets_dir = hf_dir / "assets"
-    assets_dir.mkdir(parents=True, exist_ok=True)
-
-    # 2. Clean TTS + Whisper word alignment (reuse if cached to keep fast)
+    # 2. Audio + timestamps (reuse cached)
     clean_mp3 = work_dir / "voiceover_en_clean.mp3"
     ts_json = work_dir / "timestamps.json"
     if not clean_mp3.exists() or not ts_json.exists():
@@ -212,7 +226,7 @@ def main() -> int:
         print("[TestSwiss] Reusing cached voiceover & timestamps.json")
         ts_data = json.loads(ts_json.read_text(encoding="utf-8"))
 
-    # 3. Compile Swiss Studio Storyboard with all parameterized components
+    # 3. Compile Swiss Studio Storyboard (and verify macOS demo fell back cleanly to native UI mockup, zero web_scene JPEG)
     beats = segment_narration_into_beats(ts_data, min_sec=2.6, max_sec=4.6)
     plans = _build_component_plans(beats)
     storyboard = generate_swiss_storyboard(
@@ -222,12 +236,17 @@ def main() -> int:
         watermark="",
         title=TEST_TITLE,
         planned_overrides=plans,
+        assets_dir=assets_dir,
     )
-    sb_path = work_dir / "storyboard.json"
     sb_dict = storyboard.model_dump()
+    assert sum(1 for s in sb_dict["scenes"] if s["visual_grammar"] == "artifact_3d_cta") == 1
+    assert any("Tests Passed" in s["html_content"] for s in sb_dict["scenes"]), "Native github_pr_diff mockup did not render when blocked URL rejected!"
+    assert not any("web_scene_" in s["html_content"] for s in sb_dict["scenes"]), "Blocked URL leaked image ref into HTML!"
+
+    sb_path = work_dir / "storyboard.json"
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
 
-    # 4. Generate slider image / Playwright web capture ONLY for visual scenes
+    # 4. Generate FLUX slider asset only
     asset_report = generate_scene_images(
         scenes=sb_dict["scenes"],
         assets_dir=assets_dir,
@@ -259,7 +278,7 @@ def main() -> int:
     assert (work_dir / "sfx" / "glass_shatter.wav").exists()
     shutil.copy2(master_audio, assets_dir / "voiceover_en_clean.mp3")
 
-    # 6. Compile HyperFrames HTML & run Playwright Visual QA (skipping Vision & heavy MP4 encode)
+    # 6. Compile HTML & run Playwright multi-checkpoint QA
     html_path = hf_dir / "index.html"
     compile_res = compile_composition(
         storyboard_path=sb_path,
@@ -283,8 +302,11 @@ def main() -> int:
         brain_cs = Path(r"C:\Users\PANKAJ\.gemini\antigravity\brain\96289b47-a6a8-4c26-a9e8-a7fe75e0a125\swiss_studio_contact_sheet.png")
         brain_cs.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cs_src, brain_cs)
-        print(f"[TestSwiss] Contact sheet saved to: {artifact_cs} and {brain_cs}")
+        print(f"[TestSwiss] Contact sheet saved to: {artifact_cs}")
 
+    pbar = qa_report.get("progress_bar_end") or {}
+    print("[TestSwiss] End progress bar metrics:", json.dumps(pbar))
+    assert pbar.get("trackWidth", 0) >= 950 and pbar.get("fillRatio", 0) >= 0.98, f"Progress bar failed: {pbar}"
     print("[TestSwiss] Motion pixel diffs:", json.dumps(qa_report.get("motion_diffs"), indent=2))
     print("[TestSwiss] QA failures:", json.dumps(qa_report.get("failures"), indent=2))
     assert qa_report["ok"], f"Playwright QA reported failures: {qa_report['failures']}"

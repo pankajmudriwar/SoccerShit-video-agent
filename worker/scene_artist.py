@@ -1384,15 +1384,17 @@ def _call_gemini_swiss_scene(
         f"Available `component_type`: {list(SWISS_COMPONENT_TYPES)}\n"
         f"Available monochrome `icon` keys: {ALL_ICON_KEYS}\n\n"
         "STRICT RULES:\n"
-        "1. Component variety: NEVER repeat the exact same `component_type` back-to-back!\n"
+        "1. Zero text duplication: The spoken beat itself animates as borderless word-synced kinetic typography. So `headline` MUST be a ultra-short 2-4 word entity/step title (`OpenAI Dot`, `Inbox Triage`, `GitHub PR Fix`), NEVER a repeat of the full spoken sentence! Keep `kicker` 1-3 words (`STEP 01`, `DEVOPS`, `PRIVACY`).\n"
+        "2. Component variety: NEVER repeat the exact same `component_type` back-to-back!\n"
         "   - Opening scene (`1`): strongly prefer `hub_spoke_intro`.\n"
-        "   - Intro to Item #1 / #2 / #3: use `hub_connector_transition` with `kicker='Number 01'`, etc.\n"
-        "   - Pricing / subscription / savings disruption: use `shatter_pricing_card` (`effect_mode='shatter_break'` when replacing a paid SaaS with free, or `zoom_punch` when highlighting a price like `$90/year`).\n"
-        "   - Before/after comparison (blurry/sharp, slow/fast, old/new): use `before_after_wipe_slider` with vivid `slider.image_prompt`.\n"
-        "   - GitHub repo / website / software app demo: use `macos_app_window_demo` (include real `window_demo.url` if known, plus crisp `mock_heading` & `mock_metrics`).\n"
-        "   - Feature breakdown / eliminating paid plans (`No subscription`, `No cloud upload`): use `kinetic_checklist_stage` (2-4 punchy rows).\n"
-        "   - Final closing beat: ALWAYS use `artifact_3d_cta` matching the exact topic (zero generic 'OWN YOUR STACK', zero emojis!).\n"
-        "2. Factual grounding: NEVER invent ungrounded statistics or percentages in checklist/cards not supported by the script."
+        "   - Intro to Item #1 / #2 / #3: `hub_connector_transition` (short 2-3 word entity card only).\n"
+        "   - Cost / subscription / savings / pricing disruption: `shatter_pricing_card` (`shatter_break` or `zoom_punch`).\n"
+        "   - Multi-app / cross-platform workflow (`mobile`, `desktop`, `apps`): `multi_phone_showcase`.\n"
+        "   - Before/after comparison (`old vs new`, `blurry vs sharp`): `before_after_wipe_slider` (use `after_mode='ui_comparison'` for software/workflow tables or `after_mode='image'` for photo enhancement).\n"
+        "   - Software / inbox / code / PR / CRM / approval UI workflow: `macos_app_window_demo` with a matching `window_demo.mockup_type` (`inbox_triage`, `github_pr_diff`, `comparison_table`, `crm_pipeline`, `approval_modal`). Leave `url` empty `""` unless it is a verified public tool homepage/repo (NEVER invent `github.com/issues`, `github.com/pulls`, `openai.com/dot`, or login URLs!).\n"
+        "   - Feature checklist (`3-4` items, max `5` words each): `kinetic_checklist_stage`.\n"
+        "   - Final closing beat ONLY (`beat_idx == total_beats`): ALWAYS use `artifact_3d_cta`. NEVER use `artifact_3d_cta` on any earlier scene!\n"
+        "3. Factual grounding: NEVER invent ungrounded statistics or percentages in checklist/cards not supported by the script."
     )
 
     user_prompt = (
@@ -1456,13 +1458,21 @@ def generate_swiss_storyboard(
     title: str = "",
     instructions: str = "",
     planned_overrides: Optional[List[Any]] = None,
+    assets_dir: Optional[Path] = None,
 ) -> BespokeStoryboard:
     """
     Generate a `swiss_studio` Minimalist Kinetic UI storyboard.
     Uses parameterized components (`engine/swiss_components.py`) + nonstop word-synced kinetic typography.
-    Accepts `planned_overrides` (list of SwissScenePlan / dicts) for deterministic local tests.
+    Strictly enforces single closing `artifact_3d_cta` and pre-validates webpage captures before embedding.
     """
-    from engine.swiss_components import SwissScenePlan, compile_swiss_scene
+    from pathlib import Path as _Path
+    from engine.swiss_components import (
+        SwissPhonesSpec,
+        SwissPricingSpec,
+        SwissScenePlan,
+        compile_swiss_scene,
+    )
+    from worker.visual_assets import capture_webpage_screenshot, is_blocked_or_invented_url
 
     resolved_watermark = get_channel_watermark(watermark)
     beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
@@ -1490,10 +1500,29 @@ def generate_swiss_storyboard(
         else:
             plan = _fallback_swiss_scene_plan(idx, len(beats), beat)
 
-        # Force final beat onto artifact_3d_cta cleanly
-        if idx == len(beats) and plan.component_type != "artifact_3d_cta":
+        # Enforce strictly ONE closing CTA exclusively on the final scene
+        is_final_beat = (idx == len(beats))
+        if is_final_beat and plan.component_type != "artifact_3d_cta":
             fb_cta = _fallback_swiss_scene_plan(idx, len(beats), beat)
             plan = plan.model_copy(update={"component_type": "artifact_3d_cta", "cta_3d": fb_cta.cta_3d})
+        elif not is_final_beat and plan.component_type == "artifact_3d_cta":
+            low_b = beat.get("text", "").lower()
+            if any(k in low_b for k in ("price", "cost", "subscription", "$", "dollar", "free", "bill", "paid")):
+                plan = plan.model_copy(update={
+                    "component_type": "shatter_pricing_card",
+                    "pricing": SwissPricingSpec(plan_name="Paid Tier", price="$20/mo", effect_mode="shatter_break"),
+                })
+            elif any(k in low_b for k in ("app", "apps", "mobile", "desktop", "sync", "across", "devices")):
+                plan = plan.model_copy(update={
+                    "component_type": "multi_phone_showcase",
+                    "phones": SwissPhonesSpec(labels=["Mobile", "Desktop", "Cloud Sync"]),
+                })
+            else:
+                fb_non = _fallback_swiss_scene_plan(idx, len(beats), beat)
+                plan = plan.model_copy(update={
+                    "component_type": "kinetic_checklist_stage",
+                    "checklist_rows": fb_non.checklist_rows,
+                })
 
         prior_plans.append({"scene_id": sid, "component_type": plan.component_type, "headline": plan.headline})
 
@@ -1504,14 +1533,26 @@ def generate_swiss_storyboard(
         web_img_name = ""
 
         if plan.component_type == "before_after_wipe_slider":
-            needs_img = True
-            img_name = f"scene_{idx}.jpg"
-            img_prompt = (plan.slider.image_prompt if plan.slider and plan.slider.image_prompt else beat["text"])
+            sl = plan.slider
+            if not sl or sl.after_mode != "ui_comparison":
+                needs_img = True
+                img_name = f"scene_{idx}.jpg"
+                img_prompt = (sl.image_prompt if sl and sl.image_prompt else beat["text"])
         elif plan.component_type == "macos_app_window_demo":
-            if plan.window_demo and plan.window_demo.url:
-                web_url = plan.window_demo.url.strip()
-                web_img_name = f"web_scene_{idx}.jpg"
-            if plan.window_demo and plan.window_demo.image_prompt:
+            cand_url = (plan.window_demo.url.strip() if plan.window_demo and plan.window_demo.url else "")
+            if cand_url and not is_blocked_or_invented_url(cand_url):
+                if assets_dir is not None:
+                    dest_web = _Path(assets_dir) / f"web_scene_{idx}.jpg"
+                    cap = capture_webpage_screenshot(cand_url, dest_web, reuse_existing=True)
+                    if cap.get("ok"):
+                        web_url = cand_url
+                        web_img_name = f"web_scene_{idx}.jpg"
+                    else:
+                        print(f"[SwissArtist:{sid}] Web capture skipped ({cap.get('error')}); rendering native UI mockup.")
+                else:
+                    web_url = ""
+                    web_img_name = ""
+            if not web_img_name and plan.window_demo and plan.window_demo.image_prompt:
                 needs_img = True
                 img_name = f"scene_{idx}.jpg"
                 img_prompt = plan.window_demo.image_prompt

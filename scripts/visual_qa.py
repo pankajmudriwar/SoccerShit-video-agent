@@ -254,7 +254,7 @@ DOM_AUDIT_JS = """
     const isSwissScene = isGlobalSwiss || (scene.dataset?.renderStyle === "swiss_studio");
     const sceneSafeBottom = isSwissScene ? 1740 : SAFE_BOTTOM;
     const heroWrap = scene.querySelector(".hero-float-wrap") || scene;
-    const cards = scene.querySelectorAll(".studio-card, .headline-main, .category-pill, .swiss-top-pill, .swiss-bottom-phrase, .swiss-pill-3d");
+    const cards = scene.querySelectorAll(".studio-card, .headline-main, .category-pill, .swiss-top-pill, .swiss-phrase-zone, .swiss-pill-3d");
     for (const card of cards) {
       if (card.closest('[data-layout-ignore="true"]')) continue;
       const cr = card.getBoundingClientRect();
@@ -342,7 +342,7 @@ DOM_AUDIT_JS = """
     // Supports all 5 full-frame layout modes (no rigid 3-box wrapper requirement).
     const camWrap = scene.querySelector(".scene-camera-wrap") || scene;
     const contentEls = camWrap.querySelectorAll(
-      ".studio-card, .headline-main, .category-pill, .swiss-top-pill, .swiss-bottom-phrase, .swiss-kphrase, .swiss-pill-3d, .swiss-checklist-row, .swiss-showcase-card, .swiss-macos-frame, .swiss-iphone-frame, svg, blockquote, p, h1, h2, h3, [id$='-camera'] > div, [id$='-camera'] > div > div"
+      ".studio-card, .headline-main, .category-pill, .swiss-top-pill, .swiss-phrase-zone, .swiss-kphrase, .swiss-center-stage > div, .swiss-pill-3d, .swiss-checklist-row, .swiss-showcase-card, .swiss-macos-frame, .swiss-iphone-frame, svg, blockquote, p, h1, h2, h3, [id$='-camera'] > div, [id$='-camera'] > div > div"
     );
     let minTop = Infinity;
     let maxBottom = -Infinity;
@@ -567,6 +567,41 @@ DOM_AUDIT_JS = """
             sceneId: capSid,
             message: `Adjacent caption tokens overlap horizontally ('${spans[i].textContent}' & '${spans[i + 1].textContent}')`
           });
+        }
+      }
+    }
+  }
+
+  // 7d. Swiss Studio duplicate text across distinct visible text blocks check
+  if (isGlobalSwiss && isFinalCp) {
+    for (const scene of visibleScenes) {
+      const blocks = Array.from(
+        scene.querySelectorAll(".swiss-kphrase, .swiss-connector-title, .swiss-top-pill, .swiss-checklist-row, .swiss-book-page")
+      ).filter((el) => {
+        const st = getComputedStyle(el);
+        return st.display !== "none" && parseFloat(st.opacity) > 0.2;
+      });
+      const normTokens = (txt) =>
+        Array.from(new Set((txt || "").toLowerCase().replace(/[^a-z0-9\s]+/g, " ").split(/\s+/).filter((w) => w.length >= 3)));
+      for (let i = 0; i < blocks.length; i++) {
+        const t1 = (blocks[i].innerText || "").trim();
+        const w1 = normTokens(t1);
+        if (w1.length < 4) continue;
+        for (let j = i + 1; j < blocks.length; j++) {
+          if (blocks[i].contains(blocks[j]) || blocks[j].contains(blocks[i])) continue;
+          const t2 = (blocks[j].innerText || "").trim();
+          const w2 = normTokens(t2);
+          if (w2.length < 4) continue;
+          const set2 = new Set(w2);
+          const shared = w1.filter((w) => set2.has(w)).length;
+          const ratio = shared / Math.min(w1.length, w2.length);
+          if (ratio >= 0.70) {
+            failures.push({
+              code: "duplicate_swiss_text",
+              sceneId: scene.id,
+              message: `Scene #${scene.id} duplicated >=70% identical text across two blocks: '${t1.slice(0, 50)}' vs '${t2.slice(0, 50)}'`
+            });
+          }
         }
       }
     }
@@ -909,6 +944,17 @@ def run_visual_qa(
             theme_id = page.evaluate('() => document.documentElement.dataset.themeId || ""')
             is_swiss_reel = (theme_id == "swiss_studio") or any(w.get("render_style") == "swiss_studio" for w in windows)
             report["render_style"] = "swiss_studio" if is_swiss_reel else "cinematic_flux"
+
+            cta_scenes = [w.get("id") for w in windows if w.get("archetype") == "artifact_3d_cta"]
+            if len(cta_scenes) > 1:
+                report["failures"].append({
+                    "time": windows[-1]["end"] if windows else 0.0,
+                    "scene_id": cta_scenes[0],
+                    "archetype": "artifact_3d_cta",
+                    "code": "duplicate_closing_cta",
+                    "sceneId": cta_scenes[0],
+                    "message": f"Multiple artifact_3d_cta scenes detected ({cta_scenes}); strictly one closing CTA allowed.",
+                })
             title_txt = page.evaluate('() => document.title || ""')
             is_sports_reel = ("broadcast_stadium" in theme_id) or any(
                 k in title_txt.lower() for k in ("soccer", "football", "fifa", "stadium", "goal", "premier league")
@@ -1085,6 +1131,33 @@ def run_visual_qa(
                                 "sceneId": w["id"],
                                 "message": f"Counter '{cname}' snapped backwards across checkpoints in #{w['id']}: {[s[2] for s in series]}",
                             })
+
+            # 11. End-of-video full-width progress bar check
+            total_dur = float(page.evaluate('() => parseFloat(document.getElementById("root")?.dataset?.duration || "0")') or 0)
+            if total_dur > 1.0:
+                page.evaluate(
+                    '(t) => { if (window.__timelines && window.__timelines["main"]) window.__timelines["main"].seek(t, false); }',
+                    max(0.1, total_dur - 0.1),
+                )
+                page.wait_for_timeout(30)
+                pbar = page.evaluate("""
+                    () => {
+                      const track = document.querySelector(".top-progress-bar");
+                      const fill = document.getElementById("progress-fill");
+                      if (!track || !fill) return null;
+                      const tw = track.getBoundingClientRect().width;
+                      const fw = fill.getBoundingClientRect().width;
+                      return { trackWidth: Math.round(tw), fillWidth: Math.round(fw), fillRatio: tw > 0 ? +(fw / tw).toFixed(3) : 0 };
+                    }
+                """)
+                report["progress_bar_end"] = pbar
+                if pbar and (pbar["trackWidth"] < 850 or pbar["fillRatio"] < 0.95):
+                    report["failures"].append({
+                        "time": total_dur - 0.1,
+                        "scene_id": windows[-1]["id"] if windows else "root",
+                        "code": "progress_bar_incomplete",
+                        "message": f"Top progress bar did not span full width cleanly at video end: {pbar}",
+                    })
 
             browser.close()
     finally:

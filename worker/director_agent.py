@@ -402,6 +402,7 @@ def pass2_direct_storyboard(
     instructions: str,
     watermark: str,
     render_style: str = "auto",
+    work_dir: Optional[Path] = None,
 ) -> BespokeStoryboard:
     """
     Direct bespoke storyboard routed cleanly to either `swiss_studio` Minimalist Kinetic UI
@@ -411,6 +412,7 @@ def pass2_direct_storyboard(
     print(f"[Director] Resolved render_style='{chosen_style}' (requested='{render_style}')")
 
     if chosen_style == "swiss_studio":
+        assets_dir = (work_dir / "hf_project" / "assets") if work_dir else None
         return generate_swiss_storyboard(
             client=client,
             script_text=script.spoken_narration,
@@ -418,6 +420,7 @@ def pass2_direct_storyboard(
             watermark=watermark,
             title=script.title,
             instructions=instructions,
+            assets_dir=assets_dir,
         )
 
     recent_jobs = fetch_recent_video_styles(limit=5)

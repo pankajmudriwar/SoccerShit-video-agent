@@ -80,6 +80,7 @@ def process_render_job(job_id: str) -> None:
             instructions,
             watermark,
             render_style=render_style,
+            work_dir=work_dir,
         )
 
         # 5. Compile + Visual QA + Render + Storage Upload

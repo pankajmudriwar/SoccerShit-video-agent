@@ -2,14 +2,14 @@
 Swiss Studio Minimalist Kinetic UI Component Engine (`engine/swiss_components.py`).
 
 Generates pixel-perfect Apple/Linear-grade 9:16 compositions on `#F5F5F7` canvas from clean
-structured JSON plans (ZERO raw HTML/CSS invented by LLMs), pairing nonstop word-synced
-kinetic typography with 6 parameterized After-Effects-grade components:
-  1. hub_spoke_intro & hub_connector_transition
-  2. kinetic_checklist_stage
-  3. before_after_wipe_slider
-  4. shatter_pricing_card (zoom_punch & 12-shard shatter_break + SFX cue)
-  5. macos_app_window_demo (live Playwright web capture or native UI dashboard + animated cursor)
-  6. multi_phone_showcase & artifact_3d_cta (CSS 3D opening guide + extruded black CTA pill)
+structured JSON plans (ZERO raw HTML/CSS invented by LLMs), pairing borderless nonstop
+word-synced kinetic typography with 6 enlarged (920-960px x 620-780px) components:
+  1. hub_spoke_intro & hub_connector_transition (concise 2-4 word entity title only)
+  2. kinetic_checklist_stage (3-4 concise items staggered cleanly on c1..c4 + ui_click SFX)
+  3. before_after_wipe_slider (supports both FLUX photos & crisp native HTML UI comparisons)
+  4. shatter_pricing_card (zoom_punch & 12-shard shatter_break + glass_shatter SFX cue)
+  5. macos_app_window_demo (verified Playwright 200 non-CAPTCHA capture OR 5 GSAP-animated native UI mockups)
+  6. multi_phone_showcase & artifact_3d_cta (strictly single final closing CTA)
 """
 
 from __future__ import annotations
@@ -32,9 +32,18 @@ SWISS_COMPONENT_TYPES = (
     "artifact_3d_cta",
 )
 
+MOCKUP_TYPES = (
+    "auto",
+    "inbox_triage",
+    "github_pr_diff",
+    "comparison_table",
+    "crm_pipeline",
+    "approval_modal",
+)
+
 
 class SwissChecklistRow(BaseModel):
-    label: str = Field(..., description="Short crisp row label (2-6 words, no hallucinated stats)")
+    label: str = Field(..., description="Short crisp row label (2-5 words max, no hallucinated stats)")
     icon: str = Field(default="sparkle", description="One of bundled 24 monochrome icon keys")
     tone: Literal["positive", "negative"] = Field(default="positive")
 
@@ -53,27 +62,34 @@ class SwissPricingSpec(BaseModel):
 class SwissSliderSpec(BaseModel):
     before_label: str = Field(default="BEFORE")
     after_label: str = Field(default="AFTER")
+    after_mode: Literal["image", "ui_comparison"] = Field(default="image")
+    comparison_rows: List[str] = Field(
+        default_factory=lambda: ["Execution: Autonomous", "Latency: Sub-second", "Cost: Zero SaaS Fee"]
+    )
     image_prompt: str = Field(default="Crisp portrait macro photograph of classic workspace and sharp detail")
 
 
 class SwissWindowSpec(BaseModel):
-    url: str = Field(default="", description="Optional real HTTPS URL (e.g. GitHub repo or landing page)")
-    window_title: str = Field(default="GitHub Repository")
-    mock_heading: str = Field(default="Local AI Workspace")
-    mock_metrics: List[str] = Field(default_factory=lambda: ["100% Local", "MIT License", "Zero Cloud Fees"])
+    url: str = Field(default="", description="Optional verified public HTTPS URL (never invent login/issues/404 URLs)")
+    window_title: str = Field(default="Workspace")
+    mockup_type: Literal["auto", "inbox_triage", "github_pr_diff", "comparison_table", "crm_pipeline", "approval_modal"] = Field(
+        default="auto"
+    )
+    mock_heading: str = Field(default="Autonomous Workflow")
+    mock_metrics: List[str] = Field(default_factory=lambda: ["Inbox Triaged", "Tests Passed", "Zero Cloud Lock-in"])
     image_prompt: str = Field(default="")
 
 
 class SwissPhonesSpec(BaseModel):
-    labels: List[str] = Field(default_factory=lambda: ["Capture", "Organize", "Ship"])
+    labels: List[str] = Field(default_factory=lambda: ["Capture", "Execute", "Verify"])
     image_prompt: str = Field(default="")
 
 
 class Swiss3DCtaSpec(BaseModel):
     book_title: str = Field(default="FREE TOOLKIT")
     book_subtitle: str = Field(default="2026 EDITION")
-    inside_heading: str = Field(default="Every link ready below")
-    inside_points: List[str] = Field(default_factory=lambda: ["GitHub source links", "Zero-cost setup steps", "All platforms covered"])
+    inside_heading: str = Field(default="Every step unlocked")
+    inside_points: List[str] = Field(default_factory=lambda: ["Open-source links", "Zero-cost setup", "All platforms covered"])
     cta_pill: str = Field(default='Comment "GUIDE"')
     icon: str = Field(default="book")
 
@@ -90,8 +106,9 @@ class SwissScenePlan(BaseModel):
         "artifact_3d_cta",
     ]
     surface_mode: Literal["primary", "elevated_white", "contrast_slate"] = Field(default="primary")
-    kicker: str = Field(default="", description="Compact pill badge e.g. 'FREE TOOLS', 'Number 01', 'OPEN SOURCE'")
-    headline: str = Field(..., description="Short 2-6 word crisp headline matching spoken beat")
+    phrase_position: Literal["auto", "top", "bottom"] = Field(default="auto")
+    kicker: str = Field(default="", description="Short 1-3 word pill badge e.g. 'STEP 01', 'GITHUB PR', 'OPEN SOURCE'")
+    headline: str = Field(..., description="Short 2-4 word entity/topic label (NEVER repeat full spoken sentence)")
     highlight_words: List[str] = Field(default_factory=list, description="Exact words in spoken beat to emphasize in bold #111114")
     center_icon: str = Field(default="sparkle")
     orbit_icons: List[str] = Field(default_factory=lambda: ["windows", "apple", "linux", "android", "lock", "zap"])
@@ -106,6 +123,26 @@ class SwissScenePlan(BaseModel):
 
 def _norm_w(txt: str) -> str:
     return re.sub(r"[^a-z0-9$]+", "", txt.lower())
+
+
+def _token_overlap(a: str, b: str) -> float:
+    ta = {t for t in re.findall(r"[a-z0-9]+", a.lower()) if len(t) >= 3}
+    tb = {t for t in re.findall(r"[a-z0-9]+", b.lower()) if len(t) >= 3}
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / min(len(ta), len(tb))
+
+
+def _short_entity_title(plan: SwissScenePlan, beat: Dict[str, Any], max_words: int = 3) -> str:
+    """Guarantee concise 2-4 word entity/step title inside middle nodes so sentences NEVER duplicate."""
+    spoken = beat.get("text", "")
+    cand = " ".join(plan.headline.strip().split()[:max_words])
+    if cand and _token_overlap(cand, spoken) < 0.75 and len(cand.split()) <= max_words:
+        return cand
+    for kw in (beat.get("expected_keywords") or []):
+        if len(kw) >= 3 and not re.fullmatch(r"\d+", kw):
+            return kw
+    return (plan.kicker or f"Step {plan.item_number or '01'}").strip()
 
 
 def _find_word_cue_time(
@@ -130,12 +167,11 @@ def render_kinetic_phrase_block(
     highlight_words: List[str],
     st: float,
     en: float,
-    font_size: int = 54,
+    font_size: int = 58,
 ) -> Tuple[str, str]:
     """
-    Build in-frame word-synced kinetic typography HTML + GSAP script replacing separate bottom captions.
-    Every word springs in (`y: 18 -> 0, autoAlpha: 0 -> 1`) on `word.start`, transitioning from muted #9CA3AF
-    weight 500 to bold crisp #111114 weight 800 on power words.
+    Build borderless word-synced kinetic typography HTML + GSAP script (replaces BOTH captions and static headline).
+    Renders cleanly on #F5F5F7 canvas transitioning #9CA3AF (500) -> #111114 (800) on word timestamps.
     """
     tokens = beat_words if beat_words else [{"w": tok, "t": st + i * 0.22} for i, tok in enumerate(spoken_text.split())]
     if len(tokens) > 16:
@@ -158,7 +194,6 @@ def render_kinetic_phrase_block(
         cls = "swiss-kword is-power" if is_power else "swiss-kword"
         spans.append(f'<span id="{sid}-kw-{wi}" class="{cls}">{html.escape(word_str)}</span>')
 
-        # Opening two words land by st+0.08s so frame 1 is immediately readable; remaining track audio exactly
         raw_t = float(tok.get("t", st))
         t_word = round(st + 0.02 if wi == 0 else max(st + 0.06, min(en - 0.16, raw_t)), 2)
         if wi > 1 and t_word > st + 0.05:
@@ -176,7 +211,7 @@ def render_kinetic_phrase_block(
             )
 
     phrase_html = (
-        f'<div id="{sid}-kphrase" class="swiss-kphrase" style="font-size: {font_size}px;">'
+        f'<div id="{sid}-kphrase" class="{sid}-head headline-main swiss-kphrase" style="font-size: {font_size}px;">'
         + " ".join(spans)
         + "</div>"
     )
@@ -187,15 +222,14 @@ def _render_hub_spoke_intro(
     sid: str, plan: SwissScenePlan, st: float, en: float, cues: Dict[str, float]
 ) -> Tuple[str, str, List[float]]:
     orb_icons = (plan.orbit_icons or ["windows", "apple", "linux", "android", "lock", "zap"])[:6]
-    cx, cy = 440, 310
-    radius = 235
+    cx, cy = 470, 360
     sat_coords = [
-        (440, 75),    # top
-        (644, 192),   # top-right
-        (644, 428),   # bot-right
-        (440, 545),   # bottom
-        (236, 428),   # bot-left
-        (236, 192),   # top-left
+        (470, 92),    # top
+        (710, 226),   # top-right
+        (710, 494),   # bot-right
+        (470, 628),   # bottom
+        (230, 494),   # bot-left
+        (230, 226),   # top-left
     ][: len(orb_icons)]
 
     lines_svg: List[str] = []
@@ -211,11 +245,11 @@ def _render_hub_spoke_intro(
         clicks.append(pop_t)
         lines_svg.append(
             f'<line id="{line_id}" x1="{cx}" y1="{cy}" x2="{sx}" y2="{sy}" '
-            f'stroke="#CBD5E1" stroke-width="2.5" stroke-dasharray="8 8" stroke-linecap="round" />'
+            f'stroke="#CBD5E1" stroke-width="3" stroke-dasharray="9 9" stroke-linecap="round" />'
         )
         sats_html.append(
-            f'<div id="{sat_id}" class="swiss-sat-medallion" style="left: {sx - 46}px; top: {sy - 46}px;">'
-            f'{get_swiss_icon(icon_key, 38, "#111114")}</div>'
+            f'<div id="{sat_id}" class="swiss-sat-medallion" style="left: {sx - 53}px; top: {sy - 53}px; width: 106px; height: 106px;">'
+            f'{get_swiss_icon(icon_key, 44, "#111114")}</div>'
         )
         js_lines.append(f'    tl.set("#{sat_id}", {{ autoAlpha: 0, scale: 0.4 }}, st);')
         js_lines.append(
@@ -225,22 +259,18 @@ def _render_hub_spoke_intro(
             f'    tl.fromTo("#{sat_id}", {{ autoAlpha: 0, scale: 0.4 }}, {{ autoAlpha: 1, scale: 1, duration: 0.28, ease: "back.out(1.6)" }}, {pop_t:.2f});'
         )
 
-    center_pill = (
-        f'<div class="swiss-pill-3d">{html.escape(plan.kicker or plan.headline[:24])}</div>'
-        if (plan.kicker or plan.headline)
-        else ""
-    )
+    hub_pill_text = plan.headline.strip()[:28] if len(plan.headline.split()) <= 4 else (plan.kicker or "CORE ENGINE")
     body_html = f"""
-    <div class="swiss-hub-stage" style="position: relative; width: 880px; height: 620px; align-self: center;">
-      <svg width="880" height="620" viewBox="0 0 880 620" style="position: absolute; inset: 0; pointer-events: none;">
+    <div class="swiss-hub-stage" style="position: relative; width: 940px; height: 720px; align-self: center;">
+      <svg width="940" height="720" viewBox="0 0 940 720" style="position: absolute; inset: 0; pointer-events: none;">
         {"".join(lines_svg)}
       </svg>
       {"".join(sats_html)}
-      <div id="{sid}-hub-center" class="swiss-hub-medallion" style="left: {cx - 94}px; top: {cy - 94}px;">
-        {get_swiss_icon(plan.center_icon, 62, "#111114")}
+      <div id="{sid}-hub-center" class="swiss-hub-medallion" style="left: {cx - 103}px; top: {cy - 103}px; width: 206px; height: 206px;">
+        {get_swiss_icon(plan.center_icon, 72, "#111114")}
       </div>
-      <div id="{sid}-hub-pill" style="position: absolute; left: 50%; top: {cy + 78}px; transform: translateX(-50%); z-index: 6;">
-        {center_pill}
+      <div id="{sid}-hub-pill" style="position: absolute; left: 50%; top: {cy + 84}px; transform: translateX(-50%); z-index: 6;">
+        <div class="swiss-pill-3d">{html.escape(hub_pill_text)}</div>
       </div>
     </div>"""
 
@@ -254,34 +284,34 @@ def _render_hub_spoke_intro(
 
 
 def _render_hub_connector_transition(
-    sid: str, plan: SwissScenePlan, st: float, en: float, cues: Dict[str, float]
+    sid: str, plan: SwissScenePlan, beat: Dict[str, Any], st: float, en: float, cues: Dict[str, float]
 ) -> Tuple[str, str, List[float]]:
     num_txt = plan.kicker or f"Number {plan.item_number or '01'}"
-    title_txt = plan.headline
+    short_title = _short_entity_title(plan, beat, max_words=3)
     clicks = [round(cues.get("c2", st + 0.45), 2)]
 
     body_html = f"""
-    <div style="position: relative; width: 880px; height: 640px; align-self: center; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-      <svg width="880" height="640" viewBox="0 0 880 640" style="position: absolute; inset: 0; pointer-events: none;">
-        <line id="{sid}-vstem" x1="440" y1="530" x2="440" y2="230" stroke="#111114" stroke-width="3" stroke-dasharray="10 8" stroke-linecap="round" />
+    <div style="position: relative; width: 940px; height: 680px; align-self: center; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+      <svg width="940" height="680" viewBox="0 0 940 680" style="position: absolute; inset: 0; pointer-events: none;">
+        <line id="{sid}-vstem" x1="470" y1="560" x2="470" y2="230" stroke="#111114" stroke-width="3.5" stroke-dasharray="11 9" stroke-linecap="round" />
       </svg>
-      <div id="{sid}-pop-node" style="position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 22px; margin-bottom: 120px;">
+      <div id="{sid}-pop-node" style="position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 24px; margin-bottom: 120px;">
         <div class="swiss-pill-3d">{html.escape(num_txt)}</div>
-        <div class="swiss-hub-medallion" style="position: relative; width: 176px; height: 176px;">
-          {get_swiss_icon(plan.center_icon, 66, "#111114")}
+        <div class="swiss-hub-medallion" style="position: relative; width: 196px; height: 196px;">
+          {get_swiss_icon(plan.center_icon, 74, "#111114")}
         </div>
-        <div class="swiss-card" style="padding: 18px 36px; font-size: 40px; font-weight: 800; letter-spacing: -0.025em; color: #111114;">
-          {html.escape(title_txt)}
+        <div class="swiss-card swiss-connector-title" style="padding: 20px 44px; font-size: 42px; font-weight: 800; letter-spacing: -0.025em; color: #111114;">
+          {html.escape(short_title)}
         </div>
       </div>
-      <div id="{sid}-base-hub" class="swiss-sat-medallion" style="position: absolute; left: 394px; top: 515px; width: 92px; height: 92px;">
-        {get_swiss_icon("sparkle", 34, "#111114")}
+      <div id="{sid}-base-hub" class="swiss-sat-medallion" style="position: absolute; left: 418px; top: 545px; width: 104px; height: 104px;">
+        {get_swiss_icon("sparkle", 38, "#111114")}
       </div>
     </div>"""
 
     c2 = clicks[0]
     js_lines = [
-        f'    tl.fromTo("#{sid}-base-hub", {{ y: -220, scale: 1.25 }}, {{ y: 0, scale: 1.0, duration: 0.36, ease: "power3.inOut" }}, st + 0.04);',
+        f'    tl.fromTo("#{sid}-base-hub", {{ y: -230, scale: 1.22 }}, {{ y: 0, scale: 1.0, duration: 0.36, ease: "power3.inOut" }}, st + 0.04);',
         f'    HFMotion.addDrawSVGLine(tl, "#{sid}-vstem", {st + 0.16:.2f}, 0.28, "power2.out", st);',
         f'    tl.set("#{sid}-pop-node", {{ autoAlpha: 0, scale: 0.6, y: 40 }}, st);',
         f'    tl.fromTo("#{sid}-pop-node", {{ autoAlpha: 0, scale: 0.6, y: 40 }}, {{ autoAlpha: 1, scale: 1.0, y: 0, duration: 0.34, ease: "back.out(1.6)" }}, {max(st + 0.24, c2 - 0.10):.2f});',
@@ -292,35 +322,55 @@ def _render_hub_connector_transition(
 def _render_kinetic_checklist_stage(
     sid: str, plan: SwissScenePlan, st: float, en: float, cues: Dict[str, float]
 ) -> Tuple[str, str, List[float]]:
-    rows = plan.checklist_rows[:4] if plan.checklist_rows else [
-        SwissChecklistRow(label=plan.headline, icon=plan.center_icon, tone="positive")
+    raw_rows = list(plan.checklist_rows[:4])
+    defaults = [
+        SwissChecklistRow(label="Zero Setup Friction", icon="zap", tone="positive"),
+        SwissChecklistRow(label="Local Privacy First", icon="lock", tone="positive"),
+        SwissChecklistRow(label="No Monthly Bill", icon="x_circle", tone="negative"),
     ]
+    while len(raw_rows) < 3:
+        raw_rows.append(defaults[len(raw_rows) % len(defaults)])
+
+    cue_times = [
+        round(max(st + 0.08, float(cues.get("c1", st)) + 0.08), 2),
+        round(float(cues.get("c2", st + 0.28 * (en - st))), 2),
+        round(float(cues.get("c3", st + 0.56 * (en - st))), 2),
+        round(min(en - 0.32, float(cues.get("c4", en - 0.45))), 2),
+    ]
+
     rows_html: List[str] = []
     js_lines: List[str] = []
     clicks: List[float] = []
-    span = max(0.9, en - st)
 
-    for ri, row in enumerate(rows):
+    for ri, row in enumerate(raw_rows):
         row_id = f"{sid}-row-{ri}"
-        enter_t = round(st + 0.16 + ri * min(0.42, (span * 0.68) / max(1, len(rows))), 2)
+        badge_id = f"{sid}-rowb-{ri}"
+        enter_t = cue_times[min(ri, len(cue_times) - 1)]
         clicks.append(enter_t)
+
+        # Keep concise max 5 words per checklist row
+        concise_label = " ".join(row.label.strip().split()[:5])
         is_neg = (row.tone == "negative")
         badge_bg = "#FEE2E2" if is_neg else "#EEF2FF"
         badge_fg = "#DC2626" if is_neg else "#111114"
         icon_name = "x_circle" if is_neg else (row.icon or "sparkle")
+
         rows_html.append(
             f'<div id="{row_id}" class="swiss-checklist-row{" is-negative" if is_neg else ""}">'
-            f'  <div class="swiss-row-badge" style="background: {badge_bg}; color: {badge_fg};">'
-            f'    {get_swiss_icon(icon_name, 30, badge_fg)}'
+            f'  <div id="{badge_id}" class="swiss-row-badge" style="background: {badge_bg}; color: {badge_fg};">'
+            f'    {get_swiss_icon(icon_name, 34, badge_fg)}'
             f'  </div>'
-            f'  <span class="swiss-row-text">{html.escape(row.label)}</span>'
+            f'  <span class="swiss-row-text">{html.escape(concise_label)}</span>'
             f'</div>'
         )
         if ri > 0:
-            js_lines.append(f'    tl.set("#{row_id}", {{ autoAlpha: 0, x: -32 }}, st);')
+            js_lines.append(f'    tl.set("#{row_id}", {{ autoAlpha: 0, y: 28 }}, st);')
         js_lines.append(
-            f'    tl.fromTo("#{row_id}", {{ autoAlpha: 0, x: -32, scale: 0.96 }}, '
-            f'{{ autoAlpha: 1, x: 0, scale: 1.0, duration: 0.28, ease: "back.out(1.4)" }}, {enter_t:.2f});'
+            f'    tl.fromTo("#{row_id}", {{ autoAlpha: 0, y: 28, scale: 0.96 }}, '
+            f'{{ autoAlpha: 1, y: 0, scale: 1.0, duration: 0.26, ease: "power3.out" }}, {enter_t:.2f});'
+        )
+        js_lines.append(
+            f'    tl.fromTo("#{badge_id}", {{ scale: 0.6 }}, {{ scale: 1.0, duration: 0.28, ease: "back.out(1.7)" }}, {enter_t:.2f});'
         )
 
     body_html = f'<div class="swiss-checklist-wrap">{"".join(rows_html)}</div>'
@@ -333,21 +383,53 @@ def _render_before_after_wipe_slider(
     sl = plan.slider or SwissSliderSpec()
     before_lbl = html.escape(sl.before_label or "BEFORE")
     after_lbl = html.escape(sl.after_label or "AFTER")
-    img_src = f"./assets/{html.escape(img_filename)}"
+    use_ui_comparison = (sl.after_mode == "ui_comparison" or not img_filename)
+
+    if not use_ui_comparison and img_filename:
+        img_src = f"./assets/{html.escape(img_filename)}"
+        before_layer = (
+            f'<img id="{sid}-before-img" class="swiss-slider-img" src="{img_src}" alt="" '
+            f'style="filter: blur(8px) contrast(0.85) saturate(0.6); transform: scale(1.03);" />'
+        )
+        after_layer = f'<img id="{sid}-after-img" class="swiss-slider-img" src="{img_src}" alt="" />'
+    else:
+        rows = (sl.comparison_rows or ["Autonomous Execution", "Zero Manual Copy-Paste", "Instant Verification"])[:3]
+        before_bg = (
+            f'<img class="swiss-slider-img" src="./assets/{html.escape(img_filename)}" alt="" '
+            f'style="filter: blur(10px) brightness(0.72) saturate(0.5); transform: scale(1.04);" />'
+            if img_filename
+            else '<div style="position:absolute;inset:0;background:linear-gradient(145deg,#FEE2E2,#F3F4F6);'
+                 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:44px;filter:blur(2px);">'
+                 '<div style="font-size:32px;font-weight:800;color:#991B1B;">Fragmented Tabs & Manual Steps</div>'
+                 '<div style="width:76%;height:26px;border-radius:10px;background:#FCA5A5;"></div>'
+                 '<div style="width:62%;height:26px;border-radius:10px;background:#FECACA;"></div></div>'
+        )
+        before_layer = before_bg
+        comp_rows_html = "".join(
+            f'<div style="display:flex;align-items:center;justify-content:space-between;padding:22px 28px;'
+            f'border-radius:18px;background:#F8FAFC;border:1px solid rgba(17,17,20,0.08);">'
+            f'<span style="font-size:28px;font-weight:800;color:#111114;">{html.escape(r)}</span>'
+            f'{get_swiss_icon("check_circle", 30, "#10B981")}</div>'
+            for r in rows
+        )
+        after_layer = f"""
+        <div style="width:100%;height:100%;background:#FFFFFF;padding:54px 44px;display:flex;flex-direction:column;justify-content:center;gap:22px;">
+          <div style="font-size:34px;font-weight:900;color:#111114;letter-spacing:-0.025em;">Verified Outcome</div>
+          {comp_rows_html}
+        </div>"""
 
     body_html = f"""
-    <div id="{sid}-slider-card" class="swiss-showcase-card" style="width: 860px; height: 580px; align-self: center; position: relative;">
-      <img id="{sid}-before-img" class="swiss-slider-img" src="{img_src}" alt=""
-           style="filter: blur(8px) contrast(0.85) saturate(0.6); transform: scale(1.03);" />
+    <div id="{sid}-slider-card" class="swiss-showcase-card" style="width: 940px; height: 640px; align-self: center; position: relative;">
+      {before_layer}
       <div id="{sid}-after-wrap" style="position: absolute; inset: 0; overflow: hidden; clip-path: inset(0 0 0 50%); will-change: clip-path;">
-        <img id="{sid}-after-img" class="swiss-slider-img" src="{img_src}" alt="" />
+        {after_layer}
       </div>
-      <div class="swiss-slider-pill" style="left: 24px; top: 24px; background: rgba(17, 17, 20, 0.72); color: #FFFFFF;">{before_lbl}</div>
-      <div class="swiss-slider-pill" style="right: 24px; top: 24px; background: #FFFFFF; color: #111114;">{after_lbl}</div>
+      <div class="swiss-slider-pill" style="left: 26px; top: 26px; background: rgba(17, 17, 20, 0.78); color: #FFFFFF;">{before_lbl}</div>
+      <div class="swiss-slider-pill" style="right: 26px; top: 26px; background: #111114; color: #FFFFFF;">{after_lbl}</div>
       <div id="{sid}-handle" class="swiss-wipe-handle" style="left: 50%; top: 0;">
         <div class="swiss-wipe-line"></div>
         <div class="swiss-wipe-knob">
-          {get_swiss_icon("arrow_right", 22, "#111114")}
+          {get_swiss_icon("arrow_right", 24, "#111114")}
         </div>
       </div>
     </div>"""
@@ -378,44 +460,43 @@ def _render_shatter_pricing_card(
     border_css = "rgba(255,255,255,0.12)" if pr.dark_card else "rgba(17,17,20,0.10)"
 
     feat_html = "".join(
-        f'<div style="display:flex;align-items:center;gap:12px;font-size:26px;font-weight:600;color:{sub_ink};">'
-        f'{get_swiss_icon("check_circle", 24, "#60A5FA" if pr.dark_card else "#2563EB")}'
+        f'<div style="display:flex;align-items:center;gap:14px;font-size:28px;font-weight:600;color:{sub_ink};">'
+        f'{get_swiss_icon("check_circle", 26, "#60A5FA" if pr.dark_card else "#2563EB")}'
         f'<span>{html.escape(f)}</span></div>'
         for f in pr.features[:3]
     )
     inner_card = f"""
       <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
-        <span style="font-size:26px;font-weight:800;letter-spacing:-0.02em;color:{card_ink};">{html.escape(pr.plan_name)}</span>
-        <span style="background:rgba(239,68,68,0.16);color:#EF4444;padding:6px 14px;border-radius:999px;font-size:18px;font-weight:800;">PAID TIER</span>
+        <span style="font-size:28px;font-weight:800;letter-spacing:-0.02em;color:{card_ink};">{html.escape(pr.plan_name)}</span>
+        <span style="background:rgba(239,68,68,0.16);color:#EF4444;padding:8px 16px;border-radius:999px;font-size:19px;font-weight:800;">PAID TIER</span>
       </div>
-      <div id="{sid}-price-badge" style="font-size:74px;font-weight:900;letter-spacing:-0.04em;color:{card_ink};line-height:1.05;margin:10px 0;">
+      <div id="{sid}-price-badge" style="font-size:82px;font-weight:900;letter-spacing:-0.04em;color:{card_ink};line-height:1.04;margin:10px 0;">
         {html.escape(pr.price)}
       </div>
-      <div style="display:flex;flex-direction:column;gap:12px;width:100%;">{feat_html}</div>
-      <div style="margin-top:12px;width:100%;padding:16px;border-radius:16px;background:#2563EB;color:#FFFFFF;font-size:24px;font-weight:800;text-align:center;">
+      <div style="display:flex;flex-direction:column;gap:14px;width:100%;">{feat_html}</div>
+      <div style="margin-top:14px;width:100%;padding:18px;border-radius:18px;background:#2563EB;color:#FFFFFF;font-size:26px;font-weight:800;text-align:center;">
         {html.escape(pr.cta_label)}
       </div>"""
 
     card_box_style = (
-        f"width: 600px; padding: 38px 40px; border-radius: 30px; background: {card_bg}; "
+        f"width: 680px; padding: 44px 46px; border-radius: 32px; background: {card_bg}; "
         f"border: 1.5px solid {border_css}; box-shadow: 0 28px 64px rgba(0,0,0,0.18); "
-        f"display: flex; flex-direction: column; align-items: flex-start; gap: 16px;"
+        f"display: flex; flex-direction: column; align-items: flex-start; gap: 18px;"
     )
 
     if pr.effect_mode == "zoom_punch":
         body_html = f"""
-        <div style="position: relative; width: 880px; height: 580px; align-self: center; display: flex; align-items: center; justify-content: center;">
-          <div id="{sid}-price-intact" style="{card_box_style} width: 560px; transform-origin: 50% 34%; will-change: transform;">
+        <div style="position: relative; width: 940px; height: 660px; align-self: center; display: flex; align-items: center; justify-content: center;">
+          <div id="{sid}-price-intact" style="{card_box_style} transform-origin: 50% 34%; will-change: transform;">
             {inner_card}
           </div>
         </div>"""
         js_lines = [
             f'    tl.fromTo("#{sid}-price-intact", {{ scale: 0.92, y: 24, autoAlpha: 0.9 }}, {{ scale: 1.0, y: 0, autoAlpha: 1, duration: 0.28, ease: "power3.out" }}, st);',
-            f'    tl.to("#{sid}-price-intact", {{ scale: 1.46, duration: 0.42, ease: "power3.inOut" }}, {trigger_t:.2f});',
+            f'    tl.to("#{sid}-price-intact", {{ scale: 1.30, duration: 0.42, ease: "power3.inOut" }}, {trigger_t:.2f});',
         ]
         return body_html, "\n".join(js_lines), [], []
 
-    # shatter_break mode: 12 pre-sliced irregular 4x3 CSS clip-path shards + extruded black replacement pill
     shard_polys = [
         ("0% 0%, 27% 0%, 24% 35%, 0% 31%", -340, -260, -34),
         ("27% 0%, 54% 0%, 50% 32%, 24% 35%", -110, -320, -18),
@@ -431,7 +512,7 @@ def _render_shatter_pricing_card(
         ("72% 70%, 100% 68%, 100% 100%, 76% 100%", 350, 320, 36),
     ]
     shards_html: List[str] = []
-    js_lines: List[str] = [
+    js_lines = [
         f'    tl.fromTo("#{sid}-price-intact", {{ scale: 0.92, y: 20, autoAlpha: 0.92 }}, {{ scale: 1.0, y: 0, autoAlpha: 1, duration: 0.26, ease: "power3.out" }}, st);',
         f'    tl.set("#{sid}-price-intact", {{ autoAlpha: 0 }}, {trigger_t:.2f});',
         f'    tl.set("#{sid}-replacement-pill", {{ autoAlpha: 0, scale: 0.5 }}, st);',
@@ -451,19 +532,181 @@ def _render_shatter_pricing_card(
         )
 
     body_html = f"""
-    <div style="position: relative; width: 880px; height: 590px; align-self: center; display: flex; align-items: center; justify-content: center;">
-      <div data-layout-ignore="true" style="position: relative; width: 600px;">
+    <div style="position: relative; width: 940px; height: 660px; align-self: center; display: flex; align-items: center; justify-content: center;">
+      <div data-layout-ignore="true" style="position: relative; width: 680px;">
         <div id="{sid}-price-intact" style="{card_box_style}">
           {inner_card}
         </div>
         {"".join(shards_html)}
       </div>
-      <div id="{sid}-replacement-pill" class="swiss-pill-3d" style="position: absolute; font-size: 40px; padding: 22px 44px; z-index: 12;">
-        {get_swiss_icon("sparkle", 34, "#60A5FA")}
+      <div id="{sid}-replacement-pill" class="swiss-pill-3d" style="position: absolute; font-size: 44px; padding: 24px 48px; z-index: 12;">
+        {get_swiss_icon("sparkle", 38, "#60A5FA")}
         <span>{html.escape(pr.replacement_pill or "FREE & OPEN SOURCE")}</span>
       </div>
     </div>"""
     return body_html, "\n".join(js_lines), [round(trigger_t + 0.14, 2)], [trigger_t]
+
+
+def _infer_mockup_type(wd: SwissWindowSpec, spoken_text: str) -> str:
+    if wd.mockup_type and wd.mockup_type != "auto":
+        return wd.mockup_type
+    low = f"{wd.window_title} {wd.mock_heading} {spoken_text}".lower()
+    if any(k in low for k in ("github", "pull request", "pr ", "bug", "test", "code", "devops", "merge")):
+        return "github_pr_diff"
+    if any(k in low for k in ("email", "inbox", "calendar", "meeting", "triage", "schedule")):
+        return "inbox_triage"
+    if any(k in low for k in ("crm", "ticket", "salesforce", "support", "escalat", "customer", "pipeline")):
+        return "crm_pipeline"
+    if any(k in low for k in ("approve", "approval", "permission", "deploy", "guardrail", "confirm")):
+        return "approval_modal"
+    return "comparison_table"
+
+
+def _render_native_macos_mockup(
+    sid: str,
+    wd: SwissWindowSpec,
+    plan: SwissScenePlan,
+    spoken_text: str,
+    st: float,
+    en: float,
+    cues: Dict[str, float],
+) -> Tuple[str, str, str, List[float]]:
+    """Render one of 5 rich GSAP-animated native HTML UI mockups (zero broken webpages / zero CAPTCHA)."""
+    mtype = _infer_mockup_type(wd, spoken_text)
+    c2 = round(float(cues.get("c2", st + 0.30 * (en - st))), 2)
+    c3 = round(float(cues.get("c3", st + 0.58 * (en - st))), 2)
+    clicks: List[float] = [c2, c3]
+
+    if mtype == "inbox_triage":
+        url_label = "workspace.local/inbox-triage"
+        rows = [
+            ("Urgent Client Renewal", "Draft Ready", "#DCFCE7", "#15803D"),
+            ("Q4 Vendor Quote", "Scheduled 2:00 PM", "#DBEAFE", "#1D4ED8"),
+            ("Board Deck Notes", "Synced to Notion", "#EEF2FF", "#4338CA"),
+        ]
+        rows_html = "".join(
+            f'<div id="{sid}-mi-{ri}" style="display:flex;align-items:center;justify-content:space-between;'
+            f'padding:20px 24px;border-radius:16px;background:#F9FAFB;border:1px solid rgba(17,17,20,0.08);">'
+            f'<div style="display:flex;align-items:center;gap:14px;">{get_swiss_icon("document", 26, "#111114")}'
+            f'<span style="font-size:25px;font-weight:800;color:#111114;">{lbl}</span></div>'
+            f'<span id="{sid}-mb-{ri}" style="background:{bg};color:{fg};padding:8px 16px;border-radius:999px;font-size:18px;font-weight:800;">{tag}</span></div>'
+            for ri, (lbl, tag, bg, fg) in enumerate(rows)
+        )
+        inner = f"""
+        <div style="padding:32px;display:flex;flex-direction:column;gap:18px;height:100%;background:#FFFFFF;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:30px;font-weight:900;color:#111114;">Autonomous Inbox Triage</span>
+            <span style="font-size:18px;font-weight:800;color:#10B981;">3 HANDLED</span>
+          </div>
+          {rows_html}
+          <div id="{sid}-cal-slot" style="margin-top:auto;padding:18px 24px;border-radius:16px;background:#111114;color:#FFFFFF;display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:22px;font-weight:700;">Calendar Slot Locked • Tue 2:00 PM</span>
+            {get_swiss_icon("check_circle", 26, "#34D399")}
+          </div>
+        </div>"""
+        js = [
+            f'    tl.fromTo("#{sid}-mi-0, #{sid}-mi-1, #{sid}-mi-2", {{ x: -24, autoAlpha: 0 }}, {{ x: 0, autoAlpha: 1, stagger: 0.16, duration: 0.24, ease: "power3.out" }}, st + 0.12);',
+            f'    tl.fromTo("#{sid}-mb-0, #{sid}-mb-1, #{sid}-mb-2", {{ scale: 0.7 }}, {{ scale: 1.0, stagger: 0.14, duration: 0.24, ease: "back.out(1.7)" }}, {c2:.2f});',
+            f'    tl.fromTo("#{sid}-cal-slot", {{ y: 18, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.26, ease: "power3.out" }}, {c3:.2f});',
+        ]
+        return url_label, inner, "\n".join(js), clicks
+
+    if mtype == "github_pr_diff":
+        url_label = "github.com/agent/autofix/pull/142"
+        if wd.url and not any(b in wd.url.lower() for b in ("/login", "/issues", "/pulls", "openai.com/dot", "github.com/openai/dot")):
+            url_label = wd.url.replace("https://", "")[:46]
+        inner = f"""
+        <div style="padding:30px;display:flex;flex-direction:column;gap:16px;height:100%;background:#0F172A;color:#F8FAFC;font-family:'JetBrains Mono',monospace;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:24px;font-weight:800;">PR #142 • Overnight Fix</span>
+            <span style="font-size:20px;font-weight:800;color:#4ADE80;">+14 <span style="color:#F87171;">-3</span></span>
+          </div>
+          <div id="{sid}-diff-1" style="padding:14px 18px;border-radius:12px;background:rgba(248,113,113,0.14);border-left:4px solid #F87171;font-size:20px;">- tokenCache.readSync(staleId)</div>
+          <div id="{sid}-diff-2" style="padding:14px 18px;border-radius:12px;background:rgba(74,222,128,0.14);border-left:4px solid #4ADE80;font-size:20px;">+ await verifyAuthScope(session)</div>
+          <div id="{sid}-diff-3" style="padding:14px 18px;border-radius:12px;background:rgba(74,222,128,0.14);border-left:4px solid #4ADE80;font-size:20px;">+ assert(unitTests.passed === true)</div>
+          <div id="{sid}-pr-pass" style="margin-top:auto;display:flex;gap:14px;align-items:center;">
+            <span style="background:#16A34A;color:#FFFFFF;padding:12px 24px;border-radius:999px;font-size:22px;font-weight:800;">Tests Passed ✓</span>
+            <span style="background:#7C3AED;color:#FFFFFF;padding:12px 24px;border-radius:999px;font-size:22px;font-weight:800;">Ready to Merge</span>
+          </div>
+        </div>"""
+        js = [
+            f'    tl.fromTo("#{sid}-diff-1, #{sid}-diff-2, #{sid}-diff-3", {{ x: -20, autoAlpha: 0 }}, {{ x: 0, autoAlpha: 1, stagger: 0.16, duration: 0.24, ease: "power2.out" }}, st + 0.12);',
+            f'    tl.set("#{sid}-pr-pass", {{ autoAlpha: 0, y: 18 }}, st);',
+            f'    tl.fromTo("#{sid}-pr-pass", {{ autoAlpha: 0, y: 18, scale: 0.9 }}, {{ autoAlpha: 1, y: 0, scale: 1.0, duration: 0.30, ease: "back.out(1.6)" }}, {c3:.2f});',
+        ]
+        return url_label, inner, "\n".join(js), clicks
+
+    if mtype == "crm_pipeline":
+        url_label = "ops.workspace.local/crm-pipeline"
+        tickets = ["Ticket #804 • Billing Sync", "Ticket #811 • Account Upgrade", "Ticket #819 • Escalation Note"]
+        cards_html = "".join(
+            f'<div id="{sid}-crm-{ci}" style="display:flex;align-items:center;justify-content:space-between;'
+            f'padding:20px 24px;border-radius:16px;background:#FFFFFF;border:1px solid rgba(17,17,20,0.08);box-shadow:0 8px 20px rgba(0,0,0,0.04);">'
+            f'<span style="font-size:25px;font-weight:800;color:#111114;">{t}</span>'
+            f'<span id="{sid}-crm-st-{ci}" style="background:#DCFCE7;color:#15803D;padding:8px 16px;border-radius:999px;font-size:18px;font-weight:800;">Auto-Synced ✓</span></div>'
+            for ci, t in enumerate(tickets)
+        )
+        inner = f"""
+        <div style="padding:32px;display:flex;flex-direction:column;gap:18px;height:100%;background:#F8FAFC;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:30px;font-weight:900;color:#111114;">CRM & Support Sync</span>
+            <span style="background:#111114;color:#FFFFFF;padding:8px 16px;border-radius:999px;font-size:17px;font-weight:800;">LIVE PIPELINE</span>
+          </div>
+          {cards_html}
+        </div>"""
+        js = [
+            f'    tl.fromTo("#{sid}-crm-0, #{sid}-crm-1, #{sid}-crm-2", {{ x: -60, autoAlpha: 0 }}, {{ x: 0, autoAlpha: 1, stagger: 0.16, duration: 0.30, ease: "power3.out" }}, st + 0.12);',
+            f'    tl.fromTo("#{sid}-crm-st-0, #{sid}-crm-st-1, #{sid}-crm-st-2", {{ scale: 0.7 }}, {{ scale: 1.0, stagger: 0.14, duration: 0.25, ease: "back.out(1.7)" }}, {c3:.2f});',
+        ]
+        return url_label, inner, "\n".join(js), clicks
+
+    if mtype == "approval_modal":
+        url_label = "guardrails.workspace.local/confirm"
+        inner = f"""
+        <div style="padding:36px;display:flex;align-items:center;justify-content:center;height:100%;background:linear-gradient(160deg,#F8FAFC,#EEF2FF);">
+          <div id="{sid}-modal-box" style="width:760px;background:#FFFFFF;border-radius:26px;padding:34px;border:1px solid rgba(17,17,20,0.10);box-shadow:0 24px 60px rgba(0,0,0,0.10);display:flex;flex-direction:column;gap:22px;">
+            <div style="display:flex;align-items:center;gap:14px;">
+              {get_swiss_icon("shield", 34, "#2563EB")}
+              <span style="font-size:32px;font-weight:900;color:#111114;">{html.escape(wd.mock_heading or "Human-in-the-Loop Guardrail")}</span>
+            </div>
+            <div style="font-size:24px;font-weight:600;color:#4B5563;line-height:1.35;">
+              High-stakes external action paused for instant 1-tap verification before execution.
+            </div>
+            <div style="display:flex;gap:16px;margin-top:8px;">
+              <div style="flex:1;padding:18px;border-radius:16px;background:#F3F4F6;color:#4B5563;font-size:24px;font-weight:800;text-align:center;">Review Diff</div>
+              <div id="{sid}-approve-btn" style="flex:1;padding:18px;border-radius:16px;background:#111114;color:#FFFFFF;font-size:24px;font-weight:800;text-align:center;">Approve ✓</div>
+            </div>
+          </div>
+        </div>"""
+        js = [
+            f'    tl.fromTo("#{sid}-modal-box", {{ scale: 0.92, y: 22 }}, {{ scale: 1.0, y: 0, duration: 0.28, ease: "back.out(1.5)" }}, st + 0.10);',
+            f'    tl.to("#{sid}-approve-btn", {{ scale: 0.92, backgroundColor: "#16A34A", duration: 0.12 }}, {c3:.2f});',
+            f'    tl.to("#{sid}-approve-btn", {{ scale: 1.04, duration: 0.18, ease: "back.out(1.7)" }}, {round(c3 + 0.12, 2):.2f});',
+        ]
+        return url_label, inner, "\n".join(js), clicks
+
+    # comparison_table default
+    url_label = "compare.workspace.local/matrix"
+    metrics = (wd.mock_metrics or ["Cross-App Context", "Zero SaaS Lock-in", "Sub-Second Actions"])[:3]
+    rows_html = "".join(
+        f'<div id="{sid}-cmp-{ri}" style="display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:12px;align-items:center;'
+        f'padding:20px 24px;border-radius:16px;background:#F9FAFB;border:1px solid rgba(17,17,20,0.06);">'
+        f'<span style="font-size:24px;font-weight:800;color:#111114;">{html.escape(m)}</span>'
+        f'<span style="text-align:center;font-size:22px;font-weight:700;color:#EF4444;">Manual</span>'
+        f'<span style="text-align:center;font-size:22px;font-weight:800;color:#16A34A;">Included ✓</span></div>'
+        for ri, m in enumerate(metrics)
+    )
+    inner = f"""
+    <div style="padding:32px;display:flex;flex-direction:column;gap:18px;height:100%;background:#FFFFFF;">
+      <div style="display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:12px;padding:0 24px;font-size:18px;font-weight:800;color:#6B7280;text-transform:uppercase;">
+        <span>Capability</span><span style="text-align:center;">Old Way</span><span style="text-align:center;color:#111114;">Active Tool</span>
+      </div>
+      {rows_html}
+    </div>"""
+    js = [
+        f'    tl.fromTo("#{sid}-cmp-0, #{sid}-cmp-1, #{sid}-cmp-2", {{ y: 20, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, stagger: 0.16, duration: 0.26, ease: "power3.out" }}, st + 0.12);',
+    ]
+    return url_label, inner, "\n".join(js), clicks
 
 
 def _render_macos_app_window_demo(
@@ -471,42 +714,36 @@ def _render_macos_app_window_demo(
     plan: SwissScenePlan,
     img_filename: str,
     web_img_filename: str,
+    spoken_text: str,
     st: float,
     en: float,
+    cues: Dict[str, float],
 ) -> Tuple[str, str, List[float]]:
     wd = plan.window_demo or SwissWindowSpec()
-    display_url = html.escape((wd.url or wd.window_title or "github.com/open-source").replace("https://", "")[:46])
     chosen_img = web_img_filename or img_filename
+    span = max(1.0, en - st)
 
     if chosen_img:
+        display_url = html.escape((wd.url or wd.window_title or "github.com/open-source").replace("https://", "")[:46])
         viewport_inner = (
             f'<img id="{sid}-win-scroll" src="./assets/{html.escape(chosen_img)}" alt="" '
             f'style="width: 100%; height: auto; min-height: 100%; object-fit: cover; display: block; will-change: transform;" />'
         )
+        click_t = round(st + span * 0.55, 2)
+        extra_js = [
+            f'    tl.fromTo("#{sid}-win-scroll", {{ y: 0 }}, {{ y: -110, duration: {max(0.8, span - 0.3):.2f}, ease: "sine.inOut" }}, st + 0.15);',
+        ]
+        clicks = [click_t]
     else:
-        metrics_html = "".join(
-            f'<div class="swiss-mock-pill">{get_swiss_icon("check_circle", 20, "#2563EB")}<span>{html.escape(m)}</span></div>'
-            for m in wd.mock_metrics[:3]
+        raw_url, viewport_inner, mockup_js, clicks = _render_native_macos_mockup(
+            sid, wd, plan, spoken_text, st, en, cues
         )
-        viewport_inner = f"""
-        <div id="{sid}-win-scroll" style="padding: 36px; display: flex; flex-direction: column; gap: 24px; background: #FFFFFF; min-height: 700px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
-            <div style="font-size:34px;font-weight:800;color:#111114;letter-spacing:-0.025em;">{html.escape(wd.mock_heading or plan.headline)}</div>
-            <div class="swiss-pill-3d" style="font-size:18px;padding:10px 22px;">Download Free</div>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:12px;">{metrics_html}</div>
-          <div style="height:210px;border-radius:18px;background:linear-gradient(135deg,#EEF2FF,#F8FAFC);border:1px solid rgba(17,17,20,0.08);padding:24px;display:flex;flex-direction:column;justify-content:space-between;">
-            <div style="display:flex;gap:10px;align-items:center;color:#2563EB;font-weight:800;font-size:20px;">
-              {get_swiss_icon(plan.center_icon, 26, "#2563EB")}
-              <span>Local Workspace Ready</span>
-            </div>
-            <div style="height:14px;width:78%;border-radius:999px;background:#111114;"></div>
-            <div style="height:14px;width:52%;border-radius:999px;background:#CBD5E1;"></div>
-          </div>
-        </div>"""
+        display_url = html.escape(raw_url)
+        extra_js = [mockup_js]
+        click_t = clicks[-1] if clicks else round(st + span * 0.55, 2)
 
     body_html = f"""
-    <div id="{sid}-mac-wrap" class="swiss-macos-frame" style="width: 880px; height: 610px; align-self: center;">
+    <div id="{sid}-mac-wrap" class="swiss-macos-frame" style="width: 940px; height: 660px; align-self: center;">
       <div class="swiss-macos-bar">
         <div class="swiss-traffic-dots">
           <span style="background:#FF5F56;"></span>
@@ -515,23 +752,21 @@ def _render_macos_app_window_demo(
         </div>
         <div class="swiss-url-pill">{get_swiss_icon("lock", 16, "#6B7280")}<span>{display_url}</span></div>
       </div>
-      <div class="swiss-macos-viewport" style="position: relative; width: 100%; height: 552px; overflow: hidden; background: #FFFFFF;">
+      <div class="swiss-macos-viewport" style="position: relative; width: 100%; height: 602px; overflow: hidden; background: #FFFFFF;">
         {viewport_inner}
-        <div id="{sid}-cursor" style="position: absolute; left: 560px; top: 340px; z-index: 15; pointer-events: none; filter: drop-shadow(0 6px 12px rgba(0,0,0,0.22));">
-          {get_swiss_icon("cursor", 38, "#111114")}
+        <div id="{sid}-cursor" style="position: absolute; left: 600px; top: 370px; z-index: 15; pointer-events: none; filter: drop-shadow(0 6px 12px rgba(0,0,0,0.22));">
+          {get_swiss_icon("cursor", 40, "#111114")}
         </div>
       </div>
     </div>"""
 
-    span = max(1.0, en - st)
-    click_t = round(st + span * 0.55, 2)
     js_lines = [
         f'    tl.fromTo("#{sid}-mac-wrap", {{ y: 28, scale: 0.94, rotationX: 4, rotationY: -3 }}, {{ y: 0, scale: 1.0, rotationX: 1.5, rotationY: -1.5, duration: 0.42, ease: "power3.out" }}, st);',
-        f'    tl.fromTo("#{sid}-win-scroll", {{ y: 0 }}, {{ y: -110, duration: {max(0.8, span - 0.3):.2f}, ease: "sine.inOut" }}, st + 0.15);',
-        f'    tl.fromTo("#{sid}-cursor", {{ x: 140, y: 120 }}, {{ x: -180, y: -140, duration: {max(0.6, span * 0.52):.2f}, ease: "power2.inOut" }}, st + 0.10);',
+        *extra_js,
+        f'    tl.fromTo("#{sid}-cursor", {{ x: 140, y: 120 }}, {{ x: -160, y: -120, duration: {max(0.6, span * 0.52):.2f}, ease: "power2.inOut" }}, st + 0.10);',
         f'    HFMotion.addBeatPunch(tl, "#{sid}-cursor", {click_t:.2f}, 0.82);',
     ]
-    return body_html, "\n".join(js_lines), [click_t]
+    return body_html, "\n".join(js_lines), clicks
 
 
 def _render_multi_phone_showcase(
@@ -540,9 +775,9 @@ def _render_multi_phone_showcase(
     ph = plan.phones or SwissPhonesSpec()
     labels = (ph.labels + ["Fast", "Private", "Free"])[:3]
     configs = [
-        (-250, 26, -8, 0.86, 0.08, labels[0]),
+        (-280, 32, -8, 0.86, 0.08, labels[0]),
         (0, 0, 0, 1.0, 0.22, labels[1]),
-        (250, 26, 8, 0.86, 0.36, labels[2]),
+        (280, 32, 8, 0.86, 0.36, labels[2]),
     ]
     phones_html: List[str] = []
     js_lines: List[str] = []
@@ -555,12 +790,12 @@ def _render_multi_phone_showcase(
         img_strip = (
             f'<img src="./assets/{html.escape(img_filename)}" alt="" style="width:100%;height:100%;object-fit:cover;" />'
             if img_filename
-            else f'<div style="width:100%;height:100%;background:linear-gradient(160deg,#F8FAFC,#E0E7FF);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:18px;">'
-                 f'{get_swiss_icon(plan.center_icon, 44, "#111114")}'
-                 f'<span style="font-size:22px;font-weight:800;color:#111114;text-align:center;">{html.escape(lbl)}</span></div>'
+            else f'<div style="width:100%;height:100%;background:linear-gradient(160deg,#F8FAFC,#E0E7FF);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:22px;">'
+                 f'{get_swiss_icon(plan.center_icon, 52, "#111114")}'
+                 f'<span style="font-size:25px;font-weight:800;color:#111114;text-align:center;">{html.escape(lbl)}</span></div>'
         )
         phones_html.append(
-            f'<div id="{pid}" class="swiss-iphone-frame" style="left: 50%; margin-left: -135px; z-index: {10 if pi == 1 else 6};">'
+            f'<div id="{pid}" class="swiss-iphone-frame" style="left: 50%; margin-left: -148px; width: 296px; height: 580px; z-index: {10 if pi == 1 else 6};">'
             f'  <div class="swiss-iphone-notch"></div>'
             f'  <div class="swiss-iphone-screen">{img_strip}</div>'
             f'</div>'
@@ -570,7 +805,7 @@ def _render_multi_phone_showcase(
             f'{{ x: {ox}, y: {oy}, rotation: {rot}, scale: {sc}, autoAlpha: 1, duration: 0.38, ease: "back.out(1.6)" }}, {enter_t:.2f});'
         )
 
-    body_html = f'<div style="position: relative; width: 880px; height: 590px; align-self: center;">{"".join(phones_html)}</div>'
+    body_html = f'<div style="position: relative; width: 950px; height: 680px; align-self: center;">{"".join(phones_html)}</div>'
     return body_html, "\n".join(js_lines), clicks
 
 
@@ -580,26 +815,26 @@ def _render_artifact_3d_cta(
     cta = plan.cta_3d or Swiss3DCtaSpec()
     c2 = round(min(cues.get("c2", st + 0.5), max(st + 0.35, en - 1.25)), 2)
     pts_html = "".join(
-        f'<div style="display:flex;align-items:center;gap:10px;font-size:22px;font-weight:700;color:#111114;">'
-        f'{get_swiss_icon("check_circle", 22, "#2563EB")}<span>{html.escape(p)}</span></div>'
+        f'<div style="display:flex;align-items:center;gap:12px;font-size:25px;font-weight:700;color:#111114;">'
+        f'{get_swiss_icon("check_circle", 24, "#2563EB")}<span>{html.escape(p)}</span></div>'
         for p in cta.inside_points[:3]
     )
 
     body_html = f"""
-    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;align-self:center;">
-      <div style="perspective: 1400px; width: 420px; height: 380px; position: relative;">
+    <div style="width:920px;height:660px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:38px;align-self:center;">
+      <div style="perspective: 1400px; width: 470px; height: 430px; position: relative;">
         <div class="swiss-book-page">
-          <div style="font-size:26px;font-weight:900;color:#111114;letter-spacing:-0.02em;">{html.escape(cta.inside_heading)}</div>
-          <div style="display:flex;flex-direction:column;gap:12px;">{pts_html}</div>
+          <div style="font-size:30px;font-weight:900;color:#111114;letter-spacing:-0.02em;">{html.escape(cta.inside_heading)}</div>
+          <div style="display:flex;flex-direction:column;gap:14px;">{pts_html}</div>
         </div>
         <div id="{sid}-book-cover" class="swiss-book-cover">
-          {get_swiss_icon(cta.icon or "book", 54, "#FFFFFF")}
-          <div style="font-size:32px;font-weight:900;color:#FFFFFF;letter-spacing:-0.02em;text-align:center;">{html.escape(cta.book_title)}</div>
-          <div style="font-size:16px;font-weight:700;color:#9CA3AF;letter-spacing:0.12em;">{html.escape(cta.book_subtitle)}</div>
+          {get_swiss_icon(cta.icon or "book", 62, "#FFFFFF")}
+          <div style="font-size:36px;font-weight:900;color:#FFFFFF;letter-spacing:-0.02em;text-align:center;">{html.escape(cta.book_title)}</div>
+          <div style="font-size:18px;font-weight:700;color:#9CA3AF;letter-spacing:0.12em;">{html.escape(cta.book_subtitle)}</div>
         </div>
       </div>
-      <div id="{sid}-cta-pill" class="swiss-pill-3d" style="font-size: 32px; padding: 20px 40px;">
-        {get_swiss_icon(cta.icon or "arrow_right", 28, "#FFFFFF")}
+      <div id="{sid}-cta-pill" class="swiss-pill-3d" style="font-size: 34px; padding: 22px 46px;">
+        {get_swiss_icon(cta.icon or "arrow_right", 30, "#FFFFFF")}
         <span>{html.escape(cta.cta_pill)}</span>
       </div>
     </div>"""
@@ -627,12 +862,9 @@ def compile_swiss_scene(
     beat_words = beat.get("words") or []
     spoken_text = beat.get("text", "")
 
-    kicker_badge = (
-        f'<div class="{sid}-pill swiss-top-pill">{html.escape(plan.kicker)}</div>'
-        if plan.kicker
-        else f'<div class="{sid}-pill swiss-top-pill">STEP {plan.item_number or f"{idx:02d}"}</div>'
-    )
-    headline_html = f'<h1 class="{sid}-head headline-main swiss-headline">{html.escape(plan.headline)}</h1>'
+    kicker_txt = " ".join((plan.kicker or f"STEP {plan.item_number or f'{idx:02d}'}").strip().split()[:3])
+    kicker_badge = f'<div class="{sid}-pill swiss-top-pill">{html.escape(kicker_txt)}</div>'
+
     phrase_html, phrase_js = render_kinetic_phrase_block(
         sid=sid,
         beat_words=beat_words,
@@ -640,7 +872,7 @@ def compile_swiss_scene(
         highlight_words=plan.highlight_words,
         st=st,
         en=en,
-        font_size=52 if len(spoken_text.split()) <= 11 else 46,
+        font_size=58 if len(spoken_text.split()) <= 11 else 52,
     )
 
     clicks: List[float] = []
@@ -650,7 +882,7 @@ def compile_swiss_scene(
     if comp == "hub_spoke_intro":
         comp_html, comp_js, clicks = _render_hub_spoke_intro(sid, plan, st, en, cues)
     elif comp == "hub_connector_transition":
-        comp_html, comp_js, clicks = _render_hub_connector_transition(sid, plan, st, en, cues)
+        comp_html, comp_js, clicks = _render_hub_connector_transition(sid, plan, beat, st, en, cues)
     elif comp == "kinetic_checklist_stage":
         comp_html, comp_js, clicks = _render_kinetic_checklist_stage(sid, plan, st, en, cues)
     elif comp == "before_after_wipe_slider":
@@ -658,29 +890,49 @@ def compile_swiss_scene(
     elif comp == "shatter_pricing_card":
         comp_html, comp_js, clicks, shatters = _render_shatter_pricing_card(sid, plan, beat_words, st, en, cues)
     elif comp == "macos_app_window_demo":
-        comp_html, comp_js, clicks = _render_macos_app_window_demo(sid, plan, img_filename, web_img_filename, st, en)
+        comp_html, comp_js, clicks = _render_macos_app_window_demo(
+            sid, plan, img_filename, web_img_filename, spoken_text, st, en, cues
+        )
     elif comp == "multi_phone_showcase":
         comp_html, comp_js, clicks = _render_multi_phone_showcase(sid, plan, img_filename, st, en)
     else:
         comp_html, comp_js, clicks = _render_artifact_3d_cta(sid, plan, st, en, cues)
 
-    full_html = f"""
-      <div class="scene-backdrop" data-layout-ignore="true"></div>
-      <div class="scene-camera-wrap">
+    pos = plan.phrase_position
+    if pos == "auto":
+        pos = "top" if (idx % 2 == 0 and comp != "artifact_3d_cta") else "bottom"
+
+    if pos == "top":
+        stage_blocks = f"""
         <div class="swiss-header-zone">
           {kicker_badge}
-          {headline_html}
+        </div>
+        <div class="swiss-phrase-zone">
+          {phrase_html}
+        </div>
+        <div class="swiss-center-stage">
+          {comp_html}
+        </div>"""
+    else:
+        stage_blocks = f"""
+        <div class="swiss-header-zone">
+          {kicker_badge}
         </div>
         <div class="swiss-center-stage">
           {comp_html}
         </div>
-        <div class="swiss-bottom-phrase">
+        <div class="swiss-phrase-zone">
           {phrase_html}
-        </div>
+        </div>"""
+
+    full_html = f"""
+      <div class="scene-backdrop" data-layout-ignore="true"></div>
+      <div class="scene-camera-wrap">
+{stage_blocks}
       </div>"""
 
     gsap_script = f"""
-    tl.fromTo(".{sid}-pill, .{sid}-head", {{ y: 14 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.14, ease: "power3.out" }}, st);
+    tl.fromTo(".{sid}-pill, .{sid}-head", {{ y: 12 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.14, ease: "power3.out" }}, st);
 {phrase_js}
 {comp_js}
 """

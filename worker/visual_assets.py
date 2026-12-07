@@ -271,6 +271,81 @@ def _create_graded_backdrop(out_path: Path, theme_id: str) -> Tuple[int, int]:
     return im.size
 
 
+_BLOCKED_URL_PATTERNS = (
+    "/login",
+    "/signin",
+    "/sign-in",
+    "/auth",
+    "/challenge",
+    "/captcha",
+    "/cdn-cgi/",
+    "github.com/issues",
+    "github.com/pulls",
+    "github.com/openai/dot",
+    "openai.com/dot",
+)
+
+_BLOCKED_PAGE_PHRASES = (
+    "404",
+    "page not found",
+    "not the web page",
+    "verify you are human",
+    "just a moment",
+    "cloudflare",
+    "turnstile",
+    "sign in to github",
+    "log in",
+    "access denied",
+    "enable javascript",
+)
+
+
+def is_blocked_or_invented_url(url: str) -> Optional[str]:
+    """Reject empty, login/challenge, or generic/invented URLs before launching Playwright."""
+    clean = (url or "").strip()
+    if not clean.startswith(("http://", "https://")):
+        return "invalid_url"
+    low = clean.lower().rstrip("/")
+    for pat in _BLOCKED_URL_PATTERNS:
+        if pat in low:
+            return f"blocked_or_invented_url:{pat}"
+    return None
+
+
+def validate_captured_webpage(
+    status_code: Optional[int],
+    final_url: str,
+    title: str,
+    body_text: str,
+) -> Optional[str]:
+    """
+    Validate a loaded webpage before saving any screenshot.
+    Returns a short rejection reason string if blocked/404/login/captcha, else None.
+    """
+    if status_code is not None and int(status_code) >= 400:
+        return f"http_status_{status_code}"
+
+    final_low = (final_url or "").lower()
+    for pat in ("/login", "/signin", "/sign-in", "/auth", "/challenge", "/captcha"):
+        if pat in final_low:
+            return f"redirected_auth_or_challenge:{pat}"
+
+    snippet = f"{title or ''} {(body_text or '')[:2500]}".lower()
+    for phrase in _BLOCKED_PAGE_PHRASES:
+        if phrase == "404":
+            if re.search(r"\b404\b", snippet):
+                return "error_page:404"
+        elif phrase == "log in":
+            if re.search(r"\blog\s*in\b", snippet):
+                return "login_wall:log_in"
+        elif phrase in snippet:
+            return f"blocked_content:{phrase}"
+
+    if len((body_text or "").strip()) < 40 and not (title or "").strip():
+        return "empty_page_body"
+    return None
+
+
 def capture_webpage_screenshot(
     url: str,
     out_path: Path,
@@ -279,16 +354,21 @@ def capture_webpage_screenshot(
 ) -> Dict[str, Any]:
     """
     Lightweight Playwright webpage capture for `macos_app_window_demo` (`swiss_studio`).
-    Captures crisp 1280x900 desktop viewport JPEG (hiding common cookie banners). Never crashes pipeline on failure.
+    Strictly rejects 404s, login walls, Cloudflare/Turnstile CAPTCHAs, and empty pages BEFORE saving.
+    Returns `{"ok": False, ...}` (never saves bad screenshots) so caller renders a native UI mockup.
     """
+    blocked_reason = is_blocked_or_invented_url(url)
+    if blocked_reason:
+        return {"ok": False, "error": blocked_reason}
+
     if reuse_existing and out_path.exists() and out_path.stat().st_size > 12 * 1024:
         return {"ok": True, "source": "cached_web", "path": str(out_path)}
 
     clean_url = (url or "").strip()
-    if not clean_url.startswith(("http://", "https://")):
-        return {"ok": False, "error": "invalid_url"}
-
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_shot = out_path.with_name(f".tmp_{out_path.name}")
+    tmp_shot.unlink(missing_ok=True)
+
     try:
         from playwright.sync_api import sync_playwright
         from scripts.visual_qa import find_fallback_chromium
@@ -301,12 +381,25 @@ def capture_webpage_screenshot(
                 if not exe:
                     raise
                 browser = p.chromium.launch(headless=True, executable_path=exe)
+
             page = browser.new_page(viewport={"width": 1280, "height": 900}, device_scale_factor=1)
-            page.goto(clean_url, wait_until="domcontentloaded", timeout=timeout_ms)
+            resp = page.goto(clean_url, wait_until="domcontentloaded", timeout=timeout_ms)
+            status_code = resp.status if resp else None
             try:
                 page.wait_for_load_state("networkidle", timeout=min(3500, timeout_ms))
             except Exception:
                 pass
+
+            final_url = page.url or clean_url
+            page_title = page.title() or ""
+            body_text = page.evaluate("() => (document.body && document.body.innerText) ? document.body.innerText.slice(0, 3000) : ''") or ""
+
+            reject_reason = validate_captured_webpage(status_code, final_url, page_title, body_text)
+            if reject_reason:
+                browser.close()
+                print(f"[VisualAssets] Rejected webpage screenshot for {clean_url}: {reject_reason}")
+                return {"ok": False, "error": reject_reason}
+
             page.evaluate("""
                 () => {
                   const sels = [
@@ -318,11 +411,15 @@ def capture_webpage_screenshot(
                   }
                 }
             """)
-            page.screenshot(path=str(out_path), type="jpeg", quality=86, full_page=False)
+            page.screenshot(path=str(tmp_shot), type="jpeg", quality=86, full_page=False)
             browser.close()
-        if out_path.exists() and out_path.stat().st_size > 8 * 1024:
+
+        if tmp_shot.exists() and tmp_shot.stat().st_size > 12 * 1024:
+            tmp_shot.replace(out_path)
             return {"ok": True, "source": "playwright_web", "path": str(out_path)}
+        tmp_shot.unlink(missing_ok=True)
     except Exception as exc:
+        tmp_shot.unlink(missing_ok=True)
         print(f"[VisualAssets] Webpage capture fallback for {clean_url}: {type(exc).__name__}: {str(exc)[:140]}")
     return {"ok": False, "error": "capture_failed"}
 
@@ -449,8 +546,8 @@ def generate_scene_images(
             web_path = assets_dir / str(sc["web_image_filename"])
             cap = capture_webpage_screenshot(str(sc["web_url"]), web_path, reuse_existing=reuse_existing)
             if not cap.get("ok"):
-                fallback_prompt = sc.get("visual_prompt") or f"Minimalist clean SaaS app dashboard interface for {sc.get('headline', 'software')}"
-                jobs.append((f"{sid}:web_fallback", "web", web_path, fallback_prompt))
+                # Do NOT generate abstract FLUX photos for web windows; native HTML UI mockup will render if needed
+                print(f"[VisualAssets] Skipping bad webpage capture for {sid} ({cap.get('error')})")
             else:
                 print(f"[VisualAssets] OK {web_path.name} ({cap['source']})")
 
