@@ -105,6 +105,91 @@ jobs:
 
       - name: Execute Autonomous Worker
         run: |
-          python worker/main.py \
+          python -u worker/main.py \
             --job-id "${{ steps.params.outputs.job_id }}" \
             --action "${{ steps.params.outputs.action }}"
+
+      - name: Auto-cleanup Supabase job on failure or cancellation
+        if: failure() || cancelled()
+        env:
+          CLEANUP_JOB_ID: ${{ steps.params.outputs.job_id }}
+          GH_JOB_STATUS: ${{ job.status }}
+        run: |
+          python - << 'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          from datetime import datetime, timezone
+
+          job_id = (os.environ.get("CLEANUP_JOB_ID") or "").strip()
+          sb_url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+          sb_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+          gh_status = (os.environ.get("GH_JOB_STATUS") or "").strip().lower()
+
+          if not job_id or not sb_url or not sb_key:
+              print("[Cleanup] Missing job_id or Supabase env; skipping.")
+              raise SystemExit(0)
+
+          headers = {
+              "apikey": sb_key,
+              "Authorization": f"Bearer {sb_key}",
+              "Content-Type": "application/json",
+              "Prefer": "return=minimal",
+          }
+
+          try:
+              req = urllib.request.Request(
+                  f"{sb_url}/rest/v1/video_jobs?id=eq.{job_id}&select=status",
+                  headers=headers,
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  rows = json.loads(resp.read().decode("utf-8") or "[]")
+              if not rows:
+                  print(f"[Cleanup] Job {job_id} not found; skipping.")
+                  raise SystemExit(0)
+
+              cur_status = (rows[0].get("status") or "").strip().lower()
+              if cur_status in ("awaiting_review", "published", "failed", "cancelled"):
+                  print(f"[Cleanup] Job {job_id} already in terminal/review status '{cur_status}'; leaving untouched.")
+                  raise SystemExit(0)
+
+              if gh_status == "cancelled":
+                  payload = {
+                      "status": "cancelled",
+                      "cancelled_at": datetime.now(timezone.utc).isoformat(),
+                      "error_message": "Workflow cancelled on GitHub Actions",
+                      "current_step_log": "Workflow cancelled on GitHub Actions.",
+                  }
+              else:
+                  payload = {
+                      "status": "failed",
+                      "error_message": "Render runner crashed or timed out (auto-cleaned by GitHub Actions)",
+                      "current_step_log": "Render runner crashed or timed out.",
+                  }
+
+              def _patch(body_dict):
+                  patch_req = urllib.request.Request(
+                      f"{sb_url}/rest/v1/video_jobs?id=eq.{job_id}",
+                      data=json.dumps(body_dict).encode("utf-8"),
+                      headers=headers,
+                      method="PATCH",
+                  )
+                  with urllib.request.urlopen(patch_req, timeout=15):
+                      pass
+
+              try:
+                  _patch(payload)
+              except urllib.error.HTTPError as he:
+                  if he.code in (400, 404) and "cancelled_at" in payload:
+                      payload.pop("cancelled_at", None)
+                      _patch(payload)
+                  else:
+                      raise
+
+              print(f"[Cleanup] Marked stuck job {job_id} as '{payload['status']}' (was '{cur_status}').")
+          except SystemExit:
+              raise
+          except Exception as exc:
+              print(f"[Cleanup] Warning: failed to update Supabase ({exc}); not masking workflow status.")
+          PY
