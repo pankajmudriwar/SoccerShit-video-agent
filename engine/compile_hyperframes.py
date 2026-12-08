@@ -50,7 +50,11 @@ def clean_whisper_words(ts_data: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [w for w in raw if w["word"]]
 
 
+TAIL_PAD_SEC = 0.60
+
+
 def probe_audio_duration(audio_path: Optional[Path], ts_data: Dict[str, Any], words: List[Dict[str, Any]]) -> float:
+    min_floor = round(words[-1]["end"] + TAIL_PAD_SEC, 2) if words else 0.0
     if audio_path and audio_path.exists():
         try:
             res = subprocess.run(
@@ -58,13 +62,13 @@ def probe_audio_duration(audio_path: Optional[Path], ts_data: Dict[str, Any], wo
                 capture_output=True, text=True, timeout=10,
             )
             if res.returncode == 0 and res.stdout.strip():
-                return round(float(res.stdout.strip()), 2)
+                return round(max(float(res.stdout.strip()), min_floor), 2)
         except Exception:
             pass
     if ts_data.get("duration"):
-        return round(float(ts_data["duration"]) + 0.50, 2)
+        return round(max(float(ts_data["duration"]) + TAIL_PAD_SEC, min_floor), 2)
     if words:
-        return round(words[-1]["end"] + 0.50, 2)
+        return min_floor
     return 60.0
 
 
@@ -117,6 +121,7 @@ def resolve_scene_windows_raw(scenes_data: List[Dict[str, Any]], words: List[Dic
         starts = [round(float(sc["start_sec"]), 2) for sc in scenes_data]
         ends = [round(float(sc["end_sec"]), 2) for sc in scenes_data]
         starts[0] = 0.0
+        ends[-1] = round(max(ends[-1], total_duration), 2)
         cut_times = [round(float(sc.get("cut_sec") or (starts[i + 1] if i + 1 < n else ends[i])), 2) for i, sc in enumerate(scenes_data)]
         cut_times[-1] = round(max(ends[-1], total_duration), 2)
     else:

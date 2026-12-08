@@ -936,8 +936,9 @@ def _render_shatter_pricing_card(
 ) -> Tuple[str, str, List[float], List[float]]:
     pr = plan.pricing or SwissPricingSpec()
     span = max(1.2, en - st)
-    trigger_t = _find_word_cue_time(beat_words, pr.shatter_trigger_keyword, cues.get("c3", st + span * 0.55))
-    trigger_t = round(max(st + 0.55, min(en - 0.65, trigger_t)), 2)
+    target_shatter = st + max(1.6, span * 0.68)
+    latest_safe = en - 1.10 if span >= 2.3 else en - 0.65
+    trigger_t = round(max(st + span * 0.56, min(latest_safe, target_shatter)), 2)
 
     card_bg = "#141519" if pr.dark_card else "#FFFFFF"
     card_ink = "#FFFFFF" if pr.dark_card else "#111114"
@@ -1305,21 +1306,21 @@ def _render_price_odometer_drop(
     c2 = round(float(cues.get("c2", st + 0.35 * (en - st))), 2)
     c3 = round(float(cues.get("c3", st + 0.62 * (en - st))), 2)
     body_html = f"""
-    <div class="swiss-card" style="width: 880px; padding: 54px 48px; display: flex; flex-direction: column; align-items: center; gap: 28px;">
-      <div style="font-size: 24px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--swiss-muted, #6B7280);">
+    <div class="swiss-card" style="width: 940px; padding: 62px 52px; display: flex; flex-direction: column; align-items: center; gap: 32px;">
+      <div style="font-size: 26px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--swiss-muted, #6B7280);">
         {html.escape(od.label)}
       </div>
-      <div style="display: flex; align-items: center; justify-content: center; gap: 36px; flex-wrap: wrap;">
-        <div id="{sid}-old-price" style="font-size: 72px; font-weight: 900; color: #EF4444; text-decoration: line-through; letter-spacing: -0.04em;">
+      <div style="display: flex; align-items: center; justify-content: center; gap: 38px; flex-wrap: wrap;">
+        <div id="{sid}-old-price" style="font-size: 82px; font-weight: 900; color: #EF4444; text-decoration: line-through; letter-spacing: -0.04em;">
           {html.escape(od.from_price)}
         </div>
-        {get_swiss_icon("arrow_right", 44, "var(--swiss-muted, #6B7280)")}
-        <div id="{sid}-new-price" style="font-size: 108px; font-weight: 900; color: #10B981; letter-spacing: -0.05em; line-height: 1.0;">
+        {get_swiss_icon("arrow_right", 48, "var(--swiss-muted, #6B7280)")}
+        <div id="{sid}-new-price" style="font-size: 122px; font-weight: 900; color: #10B981; letter-spacing: -0.05em; line-height: 1.0;">
           {html.escape(od.to_price)}
         </div>
       </div>
-      <div id="{sid}-save-pill" class="swiss-pill-3d" style="background: #10B981; color: #052E16; box-shadow: 0 6px 0 #047857;">
-        {get_swiss_icon("check_circle", 28, "#052E16")}
+      <div id="{sid}-save-pill" class="swiss-pill-3d" style="background: #10B981; color: #052E16; box-shadow: 0 6px 0 #047857; font-size: 32px; padding: 18px 38px;">
+        {get_swiss_icon("check_circle", 30, "#052E16")}
         <span>{html.escape(od.savings_badge)}</span>
       </div>
     </div>"""
@@ -1346,11 +1347,11 @@ def _render_live_node_canvas(
     while len(nodes) < 3:
         nodes.append(defaults[len(nodes)])
 
-    coords = [(165, 190), (470, 350), (775, 190)]
+    coords = [(165, 195), (475, 420), (785, 195)]
     wires_svg = (
-        f'<path id="{sid}-wire-0" d="M 275 190 C 350 190, 385 350, 470 350" fill="none" stroke="var(--swiss-accent, #2563EB)" stroke-width="5" stroke-dasharray="10 8" stroke-linecap="round" />'
-        f'<path id="{sid}-wire-1" d="M 470 350 C 565 350, 610 190, 675 190" fill="none" stroke="#10B981" stroke-width="5" stroke-dasharray="10 8" stroke-linecap="round" />'
-        f'<circle id="{sid}-pulse-dot" cx="165" cy="190" r="11" fill="#10B981" />'
+        f'<path id="{sid}-wire-0" d="M 280 195 C 355 195, 390 420, 475 420" fill="none" stroke="var(--swiss-accent, #2563EB)" stroke-width="5.5" stroke-dasharray="10 8" stroke-linecap="round" />'
+        f'<path id="{sid}-wire-1" d="M 475 420 C 570 420, 615 195, 680 195" fill="none" stroke="#10B981" stroke-width="5.5" stroke-dasharray="10 8" stroke-linecap="round" />'
+        f'<circle id="{sid}-pulse-dot" cx="165" cy="195" r="12" fill="#10B981" />'
     )
     cards_html: List[str] = []
     js_lines: List[str] = []
@@ -1362,14 +1363,14 @@ def _render_live_node_canvas(
         pop_t = round(st + 0.10 + ni * min(0.45, span * 0.25), 2)
         clicks.append(pop_t)
         cards_html.append(
-            f'<div id="{nid}" class="swiss-card" style="position:absolute;left:{nx - 145}px;top:{ny - 92}px;width:290px;padding:22px 24px;display:flex;flex-direction:column;gap:10px;z-index:4;">'
+            f'<div id="{nid}" class="swiss-card" style="position:absolute;left:{nx - 157}px;top:{ny - 102}px;width:314px;padding:26px 28px;display:flex;flex-direction:column;gap:12px;z-index:4;">'
             f'  <div style="display:flex;align-items:center;justify-content:space-between;">'
-            f'    <div style="width:48px;height:48px;border-radius:14px;background:var(--swiss-accent-soft,#DBEAFE);color:var(--swiss-accent,#2563EB);display:flex;align-items:center;justify-content:center;">'
-            f'      {get_swiss_icon(node.icon or "zap", 28, "currentColor")}'
+            f'    <div style="width:54px;height:54px;border-radius:16px;background:var(--swiss-accent-soft,#DBEAFE);color:var(--swiss-accent,#2563EB);display:flex;align-items:center;justify-content:center;">'
+            f'      {get_swiss_icon(node.icon or "zap", 32, "currentColor")}'
             f'    </div>'
-            f'    <span style="font-size:15px;font-weight:800;color:#10B981;">{html.escape(node.subtitle[:12])}</span>'
+            f'    <span style="font-size:17px;font-weight:800;color:#10B981;">{html.escape(node.subtitle[:12])}</span>'
             f'  </div>'
-            f'  <div style="font-size:25px;font-weight:900;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(node.title.split()[:3]))}</div>'
+            f'  <div style="font-size:28px;font-weight:900;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(node.title.split()[:3]))}</div>'
             f'</div>'
         )
         if ni > 0:
@@ -1381,15 +1382,15 @@ def _render_live_node_canvas(
     js_lines.append(f'    HFMotion.addDrawSVGLine(tl, "#{sid}-wire-0", {st + 0.22:.2f}, 0.36, "power2.out", st);')
     js_lines.append(f'    HFMotion.addDrawSVGLine(tl, "#{sid}-wire-1", {round(st + span * 0.45, 2):.2f}, 0.36, "power2.out", st);')
     js_lines.append(
-        f'    tl.to("#{sid}-pulse-dot", {{ attr: {{ cx: 470, cy: 350 }}, duration: 0.45, ease: "power2.inOut" }}, {st + 0.32:.2f});'
+        f'    tl.to("#{sid}-pulse-dot", {{ attr: {{ cx: 475, cy: 420 }}, duration: 0.45, ease: "power2.inOut" }}, {st + 0.32:.2f});'
     )
     js_lines.append(
-        f'    tl.to("#{sid}-pulse-dot", {{ attr: {{ cx: 775, cy: 190 }}, duration: 0.45, ease: "power2.inOut" }}, {round(st + span * 0.56, 2):.2f});'
+        f'    tl.to("#{sid}-pulse-dot", {{ attr: {{ cx: 785, cy: 195 }}, duration: 0.45, ease: "power2.inOut" }}, {round(st + span * 0.56, 2):.2f});'
     )
 
     body_html = f"""
-    <div style="position:relative;width:940px;height:600px;align-self:center;">
-      <svg width="940" height="600" viewBox="0 0 940 600" style="position:absolute;inset:0;pointer-events:none;z-index:2;">
+    <div style="position:relative;width:950px;height:640px;align-self:center;">
+      <svg width="950" height="640" viewBox="0 0 950 640" style="position:absolute;inset:0;pointer-events:none;z-index:2;">
         {wires_svg}
       </svg>
       {"".join(cards_html)}
@@ -1438,17 +1439,17 @@ def _render_chat_agent_thread(
     c2 = round(float(cues.get("c2", st + 0.34 * (en - st))), 2)
     c3 = round(float(cues.get("c3", st + 0.64 * (en - st))), 2)
     body_html = f"""
-    <div style="width:900px;display:flex;flex-direction:column;gap:22px;">
-      <div id="{sid}-msg-u" style="align-self:flex-end;max-width:740px;padding:24px 30px;border-radius:26px 26px 8px 26px;background:var(--swiss-accent,#2563EB);color:#FFFFFF;font-size:30px;font-weight:700;box-shadow:0 16px 36px rgba(37,99,235,0.22);">
+    <div style="width:940px;display:flex;flex-direction:column;gap:26px;">
+      <div id="{sid}-msg-u" style="align-self:flex-end;max-width:800px;padding:28px 34px;border-radius:28px 28px 8px 28px;background:var(--swiss-accent,#2563EB);color:#FFFFFF;font-size:34px;font-weight:700;box-shadow:0 18px 40px rgba(37,99,235,0.24);">
         {html.escape(ch.user_prompt)}
       </div>
-      <div id="{sid}-msg-tool" class="swiss-pill-3d" style="align-self:flex-start;font-size:22px;padding:12px 26px;">
-        {get_swiss_icon("cpu", 24, "currentColor")}
+      <div id="{sid}-msg-tool" class="swiss-pill-3d" style="align-self:flex-start;font-size:25px;padding:14px 30px;">
+        {get_swiss_icon("cpu", 26, "currentColor")}
         <span>{html.escape(ch.tool_pill)}</span>
       </div>
-      <div id="{sid}-msg-bot" class="swiss-card" style="align-self:flex-start;max-width:780px;padding:28px 32px;display:flex;align-items:center;gap:18px;">
-        {get_swiss_icon("check_circle", 38, "#10B981")}
-        <span style="font-size:30px;font-weight:800;line-height:1.25;">{html.escape(ch.agent_reply)}</span>
+      <div id="{sid}-msg-bot" class="swiss-card" style="align-self:flex-start;max-width:840px;padding:32px 36px;display:flex;align-items:center;gap:20px;">
+        {get_swiss_icon("check_circle", 42, "#10B981")}
+        <span style="font-size:34px;font-weight:800;line-height:1.25;">{html.escape(ch.agent_reply)}</span>
       </div>
     </div>"""
     js_lines = [
@@ -1578,21 +1579,21 @@ def _render_benchmark_bar_race(
     c2 = round(float(cues.get("c2", st + 0.32 * (en - st))), 2)
     c3 = round(float(cues.get("c3", st + 0.62 * (en - st))), 2)
     body_html = f"""
-    <div class="swiss-card" style="width:900px;padding:42px;display:flex;flex-direction:column;gap:30px;">
-      <div style="font-size:28px;font-weight:900;">{html.escape(bm.metric_title)}</div>
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        <div style="display:flex;justify-content:space-between;font-size:24px;font-weight:800;">
+    <div class="swiss-card" style="width:940px;padding:48px 46px;display:flex;flex-direction:column;gap:34px;">
+      <div style="font-size:32px;font-weight:900;">{html.escape(bm.metric_title)}</div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;justify-content:space-between;font-size:28px;font-weight:800;">
           <span>{html.escape(bm.old_label)}</span><span style="color:#EF4444;">{html.escape(bm.old_value)}</span>
         </div>
-        <div style="width:100%;height:34px;border-radius:999px;background:var(--swiss-canvas,#EFEFEF);overflow:hidden;">
+        <div style="width:100%;height:40px;border-radius:999px;background:var(--swiss-canvas,#EFEFEF);overflow:hidden;">
           <div id="{sid}-bm-old" style="width:{bm.old_pct}%;height:100%;border-radius:999px;background:#EF4444;transform-origin:left center;"></div>
         </div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        <div style="display:flex;justify-content:space-between;font-size:24px;font-weight:800;">
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;justify-content:space-between;font-size:28px;font-weight:800;">
           <span>{html.escape(bm.new_label)}</span><span style="color:#10B981;">{html.escape(bm.new_value)}</span>
         </div>
-        <div style="width:100%;height:34px;border-radius:999px;background:var(--swiss-canvas,#EFEFEF);overflow:hidden;">
+        <div style="width:100%;height:40px;border-radius:999px;background:var(--swiss-canvas,#EFEFEF);overflow:hidden;">
           <div id="{sid}-bm-new" style="width:{bm.new_pct}%;height:100%;border-radius:999px;background:#10B981;transform-origin:left center;"></div>
         </div>
       </div>
@@ -1610,20 +1611,26 @@ def _render_debate_poll_cta(
     dp = plan.debate_poll or SwissDebatePollSpec()
     c2 = round(min(cues.get("c2", st + 0.35 * (en - st)), max(st + 0.30, en - 1.2)), 2)
     c3 = round(min(cues.get("c3", st + 0.65 * (en - st)), max(st + 0.55, en - 0.5)), 2)
+    opt_a_txt = re.sub(r"^A\s*[:\-]\s*", "", (dp.option_a or "Pay Cloud SaaS").strip(), flags=re.IGNORECASE)
+    opt_b_txt = re.sub(r"^B\s*[:\-]\s*", "", (dp.option_b or "Self-Host Free").strip(), flags=re.IGNORECASE)
     body_html = f"""
-    <div style="width:900px;display:flex;flex-direction:column;align-items:center;gap:24px;">
-      <div class="swiss-card" style="width:100%;padding:38px;display:flex;flex-direction:column;gap:18px;">
-        <div style="font-size:32px;font-weight:900;text-align:center;">{html.escape(dp.question)}</div>
-        <div id="{sid}-opt-a" style="padding:24px 30px;border-radius:20px;border:2px solid var(--swiss-border,rgba(17,17,20,0.12));font-size:28px;font-weight:800;">
-          {html.escape(dp.option_a)}
+    <div style="width:940px;display:flex;flex-direction:column;align-items:center;gap:26px;">
+      <div class="swiss-card" style="width:100%;padding:42px;display:flex;flex-direction:column;gap:20px;">
+        <div style="font-size:34px;font-weight:900;text-align:center;">{html.escape(dp.question)}</div>
+        <div id="{sid}-opt-a" style="padding:24px 30px;border-radius:20px;border:2px solid var(--swiss-border,rgba(17,17,20,0.12));font-size:29px;font-weight:800;display:flex;align-items:center;gap:18px;">
+          <span style="width:48px;height:48px;border-radius:999px;background:var(--swiss-canvas,#E5E7EB);color:var(--swiss-ink,#111114);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;flex-shrink:0;">A</span>
+          <span>{html.escape(opt_a_txt)}</span>
         </div>
-        <div id="{sid}-opt-b" style="padding:24px 30px;border-radius:20px;border:2px solid #10B981;background:rgba(16,185,129,0.12);font-size:28px;font-weight:800;display:flex;justify-content:space-between;align-items:center;">
-          <span>{html.escape(dp.option_b)}</span>
-          {get_swiss_icon("check_circle", 30, "#10B981")}
+        <div id="{sid}-opt-b" style="padding:24px 30px;border-radius:20px;border:2px solid #10B981;background:rgba(16,185,129,0.12);font-size:29px;font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:18px;">
+          <div style="display:flex;align-items:center;gap:18px;">
+            <span style="width:48px;height:48px;border-radius:999px;background:#10B981;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;flex-shrink:0;">B</span>
+            <span>{html.escape(opt_b_txt)}</span>
+          </div>
+          {get_swiss_icon("check_circle", 32, "#10B981")}
         </div>
       </div>
-      <div id="{sid}-poll-cta" class="swiss-pill-3d" style="font-size:32px;padding:20px 44px;">
-        {get_swiss_icon("arrow_right", 28, "currentColor")}
+      <div id="{sid}-poll-cta" class="swiss-pill-3d" style="font-size:34px;padding:22px 48px;">
+        {get_swiss_icon("arrow_right", 30, "currentColor")}
         <span>{html.escape(dp.comment_cta)}</span>
       </div>
     </div>"""

@@ -58,17 +58,22 @@ def _make_fake_timestamps(sentences: list[str], step_sec: float = 3.2) -> tuple[
 
 class TestKineticVarietyAndTTS(unittest.TestCase):
     def test_tts_pronunciation_normalization_preserves_original(self):
-        original = "n8n replaces SaaS APIs using Ollama, SQL, CLI, GitHub, and Docker."
+        original = "NetworkChuck showed how n8n replaces SaaS APIs with Ollama, Postgres, PostgreSQL, SQL, CLI, GitHub, and Docker."
         spoken = normalize_text_for_tts(original)
         self.assertIn("en eight en", spoken)
         self.assertIn("sass", spoken)
         self.assertIn("oh-lah-mah", spoken)
+        self.assertIn("Post gress Q L", spoken)
+        self.assertIn("Post gress", spoken)
         self.assertIn("sequel", spoken)
         self.assertIn("C L I", spoken)
-        self.assertIn("A P I", spoken)
+        self.assertIn("A P I s", spoken)
         self.assertIn("Git Hub", spoken)
+        self.assertIn("Network Chuck", spoken)
         # Original string stays untouched for captions & timestamps
         self.assertIn("n8n", original)
+        self.assertIn("Postgres", original)
+        self.assertIn("NetworkChuck", original)
         self.assertNotIn("en eight en", original)
 
     def test_zero_repeat_and_cross_video_dna_rotation(self):
@@ -134,6 +139,21 @@ class TestKineticVarietyAndTTS(unittest.TestCase):
                     if badge_m:
                         self.assertNotIn("$0", badge_m.group(1), f"Found PAID TIER with $0 price badge in {sc.scene_id}")
                         self.assertNotIn("free", badge_m.group(1), f"Found PAID TIER with free price badge in {sc.scene_id}")
+                if sc.visual_grammar == "shatter_pricing_card" and sc.sfx_shatter_times:
+                    dur = float(sc.end_sec) - float(sc.start_sec)
+                    shatter_t = float(sc.sfx_shatter_times[0])
+                    self.assertGreaterEqual(
+                        shatter_t,
+                        float(sc.start_sec) + dur * 0.55,
+                        f"shatter_pricing_card exploded too early ({shatter_t}s vs start={sc.start_sec}, dur={dur})",
+                    )
+                if sc.visual_grammar == "debate_poll_cta":
+                    self.assertIn(">A</span>", sc.html_content, "Missing A badge in debate_poll_cta")
+                    self.assertIn(">B</span>", sc.html_content, "Missing B badge in debate_poll_cta")
+
+        # Verify final scene cut_sec includes >= 0.5s tail padding past last spoken word
+        self.assertGreaterEqual(sb1.scenes[-1].cut_sec, ts1["words"][-1]["end"] + 0.50)
+        self.assertGreaterEqual(sb2.scenes[-1].cut_sec, ts2["words"][-1]["end"] + 0.50)
 
     def test_sanitizer_blocks_bad_overrides_and_playwright_overflow(self):
         # Deliberately pass hostile/buggy overrides to prove guardrails strip placeholders & $0 shatter
@@ -160,17 +180,10 @@ class TestKineticVarietyAndTTS(unittest.TestCase):
                 pricing=SwissPricingSpec(plan_name="Free Tier", price="$0/mo", tier_badge="PAID TIER"),
             ),
             SwissScenePlan(component_type="multi_phone_showcase", headline="Three Connected Apps"),
-            SwissScenePlan(
-                component_type="macos_app_window_demo",
-                headline="Benchmark Table",
-                window_demo=SwissWindowSpec(
-                    mockup_type="comparison_table",
-                    mock_metrics=["Cross-App Context", "Automated Triage", "Verified Output", "Instant Sync"],
-                ),
-            ),
+            SwissScenePlan(component_type="live_node_canvas", headline="Live Workflow Graph"),
             SwissScenePlan(component_type="terminal_command_runner", headline="Boot Local Stack"),
             SwissScenePlan(component_type="notification_stack_cascade", headline="Live System Alerts"),
-            SwissScenePlan(component_type="spotlight_command_bar", headline="Instant Launch Bar"),
+            SwissScenePlan(component_type="benchmark_bar_race", headline="Benchmark Race"),
             SwissScenePlan(component_type="chat_agent_thread", headline="Agent Reply Thread"),
             SwissScenePlan(component_type="bento_metric_grid", headline="Telemetry Bento Grid"),
             SwissScenePlan(

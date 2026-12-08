@@ -138,6 +138,9 @@ def _probe_duration(audio_path: Path) -> float:
     return 45.0
 
 
+TAIL_PAD_SEC = 0.60
+
+
 def mix_studio_audio(
     voiceover_mp3: Path,
     cut_times: List[float],
@@ -156,7 +159,8 @@ def mix_studio_audio(
     target_out = out_path or (work_dir / "voiceover_master.mp3")
     sfx_dir = work_dir / "sfx"
     sfx = _synthesize_micro_sfx(sfx_dir)
-    total_dur = _probe_duration(voiceover_mp3)
+    raw_dur = _probe_duration(voiceover_mp3)
+    total_dur = round(raw_dur + TAIL_PAD_SEC, 2)
     is_swiss = (render_style == "swiss_studio" or theme_id == "swiss_studio")
 
     # Deduplicate & cap event counts so filter graph stays clean & fast
@@ -166,7 +170,9 @@ def mix_studio_audio(
     clean_shatters = sorted({round(t, 2) for t in (shatter_times or []) if 0.2 < t < total_dur - 0.25})[:6]
 
     inputs = ["-i", str(voiceover_mp3)]
-    filter_parts: List[str] = ["[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[voice]"]
+    filter_parts: List[str] = [
+        f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur={TAIL_PAD_SEC:.2f}[voice]"
+    ]
     mix_labels: List[str] = ["[voice]"]
     input_idx = 1
 
@@ -176,23 +182,23 @@ def mix_studio_audio(
         inputs.extend(["-stream_loop", "-1", "-i", str(bgm_track)])
         filter_parts.append(
             f"[{input_idx}:a]atrim=duration={total_dur:.2f},aresample=48000,"
-            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-23dB[bgm_raw]"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-21dB[bgm_raw]"
         )
         filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
-        filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=250[bgm_ducked]")
+        filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.02:ratio=5:attack=20:release=240[bgm_ducked]")
         mix_labels = ["[voice_main]", "[bgm_ducked]"]
         input_idx += 1
     else:
-        # Clean subtle minimal bed (-20 dB for swiss_studio rhythmic punch, -30 dB room pad for documentary) ducked under speech
+        # Clean subtle minimal bed (-21 dB for swiss_studio rhythmic punch, -28 dB room pad for documentary) ducked under speech
         bed_freq = 130 if is_swiss else 110
-        bed_vol = "-20dB" if is_swiss else "-30dB"
+        bed_vol = "-21dB" if is_swiss else "-28dB"
         inputs.extend([
             "-f", "lavfi",
             "-i", f"sine=frequency={bed_freq}:duration={total_dur:.2f}:sample_rate=48000",
         ])
         filter_parts.append(
             f"[{input_idx}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"lowpass=f=240,afade=t=in:st=0:d=0.4,afade=t=out:st={max(0.5, total_dur - 0.6):.2f}:d=0.6,volume={bed_vol}[pad_raw]"
+            f"lowpass=f=260,afade=t=in:st=0:d=0.4,afade=t=out:st={max(0.5, total_dur - 0.6):.2f}:d=0.6,volume={bed_vol}[pad_raw]"
         )
         filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
         filter_parts.append("[pad_raw][voice_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=220[pad_ducked]")

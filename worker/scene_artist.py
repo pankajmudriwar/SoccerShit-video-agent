@@ -517,7 +517,7 @@ def segment_narration_into_beats(
 
         beat_start = 0.0 if is_first else round(buf[0]["start"], 2)
         spoken_end = round(buf[-1]["end"], 2)
-        beat_end = round(max(total_duration, spoken_end + 0.30), 2) if is_last else spoken_end
+        beat_end = round(max(total_duration + 0.60, spoken_end + 0.60), 2) if is_last else spoken_end
         cut_sec = beat_end if is_last else round(max(spoken_end, packed_groups[idx + 1][0]["start"]), 2)
 
         text = " ".join(x["word"] for x in buf)
@@ -1509,10 +1509,10 @@ def _build_default_spec_for_grammar(
         return SwissScenePlan(
             component_type="bento_metric_grid",
             surface_mode=surface_mode,
-            kicker="TELEMETRY",
+            kicker="SYSTEM STACK",
             headline=short_hl,
             highlight_words=hi,
-            bento=SwissBentoSpec(gauge_pct=94, gauge_label=phrases[0], kpi_value="$0 Fee", kpi_label=phrases[1]),
+            bento=SwissBentoSpec(gauge_pct=100, gauge_label="Self-Hosted", kpi_value="Open Source", kpi_label=phrases[0]),
         )
     if comp == "notification_stack_cascade":
         return SwissScenePlan(
@@ -1763,8 +1763,9 @@ def _call_gemini_swiss_scene(
         "3. `shatter_pricing_card`: ONLY allowed ONCE per video on a PAID/expensive cost trap (`price` MUST be > $0 like `$99/mo`, NEVER on `$0` or `free`). For `$0`/free savings beats, use `price_odometer_drop`!\n"
         "4. `multi_phone_showcase`: Populate `phones.phone_cards` with 3 DISTINCT mini-app screens (`title`, `badge`, `metric`, `icon`).\n"
         "5. `before_after_wipe_slider`: Populate `slider.before_items` (3 short pain labels <= 4 words) and `slider.after_items` (3 short benefit labels <= 4 words — NEVER `'X vs Y'`).\n"
-        "6. New signature primitives: `price_odometer_drop`, `live_node_canvas` (`canvas_nodes` with 3 nodes), `terminal_command_runner`, `chat_agent_thread`, `bento_metric_grid`, `notification_stack_cascade`, `spotlight_command_bar`, `benchmark_bar_race`.\n"
-        "7. Keep `headline` crisp 2-3 words Title Case; keep `surface_mode` alternating (`primary` / `elevated_white` / `contrast_slate`)."
+        "6. ZERO FABRICATED KPIs: NEVER invent unverified percentages or fake comparison numbers (such as '88% Zapier Share Loss' or '10k Views'). ONLY display numbers explicitly present in the script/research, OR use factual qualitative indicators ('Open Source', 'Self-Hosted', 'MIT / Fair-Code', 'Unlimited Runs').\n"
+        "7. New signature primitives: `price_odometer_drop`, `live_node_canvas` (`canvas_nodes` with 3 nodes), `terminal_command_runner`, `chat_agent_thread`, `bento_metric_grid`, `notification_stack_cascade`, `spotlight_command_bar`, `benchmark_bar_race`.\n"
+        "8. Keep `headline` crisp 2-3 words Title Case; keep `surface_mode` alternating (`primary` / `elevated_white` / `contrast_slate`)."
     )
 
     user_prompt = (
