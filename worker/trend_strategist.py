@@ -75,9 +75,14 @@ def build_channel_performance_digest(insights: List[Dict[str, Any]]) -> Dict[str
     total_engaged = sum(int(v.get("engaged_views") or 0) for v in insights)
     net_subs = sum(int(v.get("subscribers_gained") or 0) for v in insights)
 
-    ret_vals = [float(v.get("avg_view_percentage") or 0) for v in insights if float(v.get("avg_view_percentage") or 0) > 0]
+    measured_videos = [v for v in insights if float(v.get("avg_view_percentage") or 0) > 0]
+    hook_pool = measured_videos or insights
+    hook_views = sum(int(v.get("views") or 0) for v in hook_pool)
+    hook_engaged = sum(int(v.get("engaged_views") or 0) for v in hook_pool)
+
+    ret_vals = [float(v.get("avg_view_percentage") or 0) for v in measured_videos]
     avg_ret = round(sum(ret_vals) / len(ret_vals), 2) if ret_vals else 0.0
-    avg_hook = round((total_engaged / total_views) * 100.0, 2) if total_views > 0 else 0.0
+    avg_hook = round((hook_engaged / hook_views) * 100.0, 2) if hook_views > 0 else 0.0
 
     swiss_rets = [float(v["avg_view_percentage"]) for v in insights if v.get("render_style") == "swiss_studio" and float(v.get("avg_view_percentage") or 0) > 0]
     cine_rets = [float(v["avg_view_percentage"]) for v in insights if v.get("render_style") == "cinematic_flux" and float(v.get("avg_view_percentage") or 0) > 0]

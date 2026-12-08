@@ -161,19 +161,21 @@ export default function StrategyPage() {
   const totalEngaged =
     metrics.total_engaged_views ??
     insights.reduce((acc, v) => acc + (v.engaged_views || 0), 0);
+  const measuredInsights = insights.filter((v) => Number(v.avg_view_percentage || 0) > 0);
+  const hookPool = measuredInsights.length > 0 ? measuredInsights : insights;
   const avgHookHold =
     metrics.avg_hook_hold_pct ??
-    (insights.length > 0
-      ? insights.reduce((acc, v) => {
+    (hookPool.length > 0
+      ? hookPool.reduce((acc, v) => {
           const r = Number(v.hook_hold_ratio || 0);
           return acc + (r <= 1 ? r * 100 : r);
-        }, 0) / insights.length
+        }, 0) / hookPool.length
       : 0);
   const avgRetention =
     metrics.avg_retention_pct ??
-    (insights.length > 0
-      ? insights.reduce((acc, v) => acc + (v.avg_view_percentage || 0), 0) /
-        insights.length
+    (measuredInsights.length > 0
+      ? measuredInsights.reduce((acc, v) => acc + (v.avg_view_percentage || 0), 0) /
+        measuredInsights.length
       : 0);
   const netSubs =
     metrics.net_subscribers ??
