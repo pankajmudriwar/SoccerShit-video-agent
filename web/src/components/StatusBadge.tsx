@@ -52,6 +52,10 @@ const STATUS_META: Record<
     label: "Failed",
     badgeClass: "bg-[#FEE2E2] text-[#991B1B] border-red-300",
   },
+  cancelled: {
+    label: "Cancelled",
+    badgeClass: "bg-neutral-100 text-neutral-600 border-neutral-300",
+  },
 };
 
 export function StatusBadge({ status }: { status: JobStatus }) {

@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Save,
   Send,
+  Square,
   X,
   Download,
 } from "lucide-react";
@@ -183,6 +184,27 @@ export default function JobDetailPage({
     }
   };
 
+  const handleCancel = async () => {
+    if (!job || actionLoading) return;
+    if (!window.confirm("Halt this render?")) return;
+    setErrorMsg(null);
+    setFeedback(null);
+    setActionLoading("cancel");
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/cancel`, { method: "POST" });
+      const data = (await res.json()) as { job?: VideoJob; error?: string; githubMessage?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to halt render.");
+      }
+      if (data.job) setJob(data.job);
+      setFeedback(data.githubMessage || "Render halted.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Cancel failed.");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="studio-card p-6 text-center text-sm font-semibold text-[#6B7280]">
@@ -248,6 +270,18 @@ export default function JobDetailPage({
           <p className="rounded-2xl border border-red-200 bg-[#FEE2E2] p-3 text-xs font-bold text-[#991B1B]">
             {job.error_message}
           </p>
+        )}
+
+        {!["awaiting_review", "published", "failed", "cancelled"].includes(job.status) && (
+          <button
+            type="button"
+            disabled={Boolean(actionLoading)}
+            onClick={handleCancel}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-red-300 bg-red-50 px-5 py-2 text-xs font-extrabold text-[#991B1B] transition hover:bg-red-100 active:scale-95 disabled:opacity-50"
+          >
+            <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+            <span>{actionLoading === "cancel" ? "Halting Render..." : "Halt / Stop Render"}</span>
+          </button>
         )}
 
         {job.yt_url && (

@@ -2,14 +2,18 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronRight, Loader2, RefreshCw, RotateCcw, Square } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import type { VideoJob } from "@/lib/types";
 
+const NON_ACTIVE_STATUSES = new Set(["awaiting_review", "published", "failed", "cancelled"]);
+
 export default function JobsQueuePage() {
   const [jobs, setJobs] = useState<VideoJob[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadJobs = async () => {
     try {
@@ -61,6 +65,57 @@ export default function JobsQueuePage() {
     };
   }, []);
 
+  const handleCancelJob = async (e: React.MouseEvent, jobId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (busyJobId) return;
+    if (!window.confirm("Halt this render?")) return;
+    setBusyJobId(jobId);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/cancel`, { method: "POST" });
+      const data = (await res.json()) as { error?: string; job?: VideoJob };
+      if (!res.ok) {
+        setActionError(data.error || "Failed to halt job.");
+      } else if (data.job) {
+        setJobs((prev) => prev.map((j) => (j.id === jobId ? data.job! : j)));
+      }
+      await loadJobs();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to halt job.");
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleRetryJob = async (e: React.MouseEvent, job: VideoJob) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (busyJobId) return;
+    setBusyJobId(job.id);
+    setActionError(null);
+    try {
+      const res = await fetch("/api/trigger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jobId: job.id,
+          eventType: "render_video",
+          renderStyle: job.render_style,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setActionError(data.error || "Failed to re-queue render.");
+      }
+      await loadJobs();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to re-queue render.");
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between px-1">
@@ -82,6 +137,12 @@ export default function JobsQueuePage() {
           <span>Refresh</span>
         </button>
       </div>
+
+      {actionError && (
+        <div className="rounded-2xl border border-red-200 bg-[#FEE2E2] px-4 py-2.5 text-xs font-bold text-[#991B1B]">
+          {actionError}
+        </div>
+      )}
 
       {loading ? (
         <div className="studio-card p-6 text-center text-sm font-semibold text-[#6B7280]">
@@ -153,6 +214,36 @@ export default function JobsQueuePage() {
                       <span className="font-mono font-bold text-[#111111]">
                         {job.progress_percent}%
                       </span>
+                      {!NON_ACTIVE_STATUSES.has(job.status) && (
+                        <button
+                          type="button"
+                          disabled={busyJobId === job.id}
+                          onClick={(e) => handleCancelJob(e, job.id)}
+                          className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-[#991B1B] transition hover:bg-red-100 disabled:opacity-50"
+                        >
+                          {busyJobId === job.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Square className="h-2.5 w-2.5 fill-current" />
+                          )}
+                          <span>Stop</span>
+                        </button>
+                      )}
+                      {(job.status === "cancelled" || job.status === "failed") && (
+                        <button
+                          type="button"
+                          disabled={busyJobId === job.id}
+                          onClick={(e) => handleRetryJob(e, job)}
+                          className="inline-flex items-center gap-1 rounded-full border border-black/15 bg-white px-2.5 py-1 text-[11px] font-bold text-[#111111] transition hover:bg-neutral-100 disabled:opacity-50"
+                        >
+                          {busyJobId === job.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <RotateCcw className="h-3 w-3" />
+                          )}
+                          <span>Retry</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

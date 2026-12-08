@@ -19,7 +19,8 @@ export type JobStatus =
   | "awaiting_review"
   | "uploading"
   | "published"
-  | "failed";
+  | "failed"
+  | "cancelled";
 
 export interface VideoJob {
   id: string;
@@ -51,6 +52,8 @@ export interface VideoJob {
   yt_category_id: string;
   yt_video_id: string | null;
   yt_url: string | null;
+  github_run_id?: number | null;
+  cancelled_at?: string | null;
 }
 
 export interface YouTubeStatus {

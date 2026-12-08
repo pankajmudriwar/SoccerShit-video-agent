@@ -29,6 +29,36 @@ from youtube_strategist import generate_youtube_strategy
 from youtube_uploader import upload_job_to_youtube
 
 
+def save_github_run_id(sb, job_id: str) -> None:
+    """Persist the active GitHub Actions runner ID onto video_jobs.github_run_id if available."""
+    raw_run_id = (os.environ.get("GITHUB_RUN_ID") or "").strip()
+    if not raw_run_id:
+        return
+    try:
+        run_id = int(raw_run_id)
+    except ValueError:
+        return
+    try:
+        sb.table("video_jobs").update({"github_run_id": run_id}).eq("id", job_id).execute()
+    except Exception as exc:
+        err_str = str(exc)
+        if "PGRST204" in err_str or "42703" in err_str or "github_run_id" in err_str:
+            print(f"[Worker:{job_id[:8]}] Note: github_run_id column not yet in schema ({err_str[:120]}).")
+        else:
+            print(f"[Worker:{job_id[:8]}] WARNING: Could not save github_run_id: {err_str[:120]}")
+
+
+def is_job_cancelled(sb, job_id: str) -> bool:
+    """Return True if the job was cancelled by the user in Supabase (`status == 'cancelled'`)."""
+    try:
+        res = sb.table("video_jobs").select("status").eq("id", job_id).maybe_single().execute()
+        status = ((res.data or {}).get("status") or "").strip().lower()
+        return status == "cancelled"
+    except Exception as exc:
+        print(f"[Worker:{job_id[:8]}] WARNING: is_job_cancelled check failed ({str(exc)[:120]}).")
+        return False
+
+
 def process_render_job(job_id: str) -> None:
     sb = get_supabase_admin()
     genai_client = get_genai_client()
@@ -42,6 +72,11 @@ def process_render_job(job_id: str) -> None:
         if not job:
             raise RuntimeError(f"Job {job_id} not found.")
 
+        save_github_run_id(sb, job_id)
+        if is_job_cancelled(sb, job_id):
+            print(f"[Worker:{job_id[:8]}] Job cancelled before start; halting cleanly.")
+            return
+
         watermark = get_channel_watermark(job.get("watermark_text"))
         instructions = (job.get("instructions") or "").strip()
         render_style = (job.get("render_style") or os.getenv("JOB_RENDER_STYLE") or "auto").strip()
@@ -51,6 +86,10 @@ def process_render_job(job_id: str) -> None:
         update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Ingesting source & writing high-retention script...")
         source_text = ingest_job_source(sb, job, work_dir)
         script = pass1_generate_script(genai_client, source_text, instructions, watermark)
+
+        if is_job_cancelled(sb, job_id):
+            print(f"[Worker:{job_id[:8]}] Job cancelled before TTS; halting cleanly.")
+            return
 
         update_job_status(
             sb, job_id,
@@ -64,11 +103,19 @@ def process_render_job(job_id: str) -> None:
         stage = "audio_tts"
         clean_audio = synthesize_and_clean_audio(script.spoken_narration, work_dir)
 
+        if is_job_cancelled(sb, job_id):
+            print(f"[Worker:{job_id[:8]}] Job cancelled before Whisper sync; halting cleanly.")
+            return
+
         # 3. Word-Level Whisper Alignment + Ground-Truth Script Alignment
         stage = "whisper_sync"
         update_job_status(sb, job_id, status="syncing", progress_percent=42, step_log="Running faster-whisper + ground-truth script alignment...")
         ts_path = work_dir / "timestamps.json"
         timestamps_data = extract_word_timestamps(clean_audio, ts_path, canonical_script=script.spoken_narration)
+
+        if is_job_cancelled(sb, job_id):
+            print(f"[Worker:{job_id[:8]}] Job cancelled before storyboarding; halting cleanly.")
+            return
 
         # 4. AI Visual Direction
         stage = "directing_storyboard"
@@ -83,6 +130,10 @@ def process_render_job(job_id: str) -> None:
             work_dir=work_dir,
         )
 
+        if is_job_cancelled(sb, job_id):
+            print(f"[Worker:{job_id[:8]}] Job cancelled before Playwright render; halting cleanly.")
+            return
+
         # 5. Compile + Visual QA + Render + Storage Upload
         stage = "rendering_qa"
         render_out = compile_qa_and_render(
@@ -95,6 +146,10 @@ def process_render_job(job_id: str) -> None:
             watermark=watermark,
             work_dir=work_dir,
         )
+
+        if is_job_cancelled(sb, job_id):
+            print(f"[Worker:{job_id[:8]}] Job cancelled before YouTube strategy/upload; halting cleanly.")
+            return
 
         # 6. YouTube Growth Strategist
         stage = "youtube_strategy"
@@ -129,6 +184,9 @@ def process_render_job(job_id: str) -> None:
                 extra=meta_updates,
             )
         else:
+            if is_job_cancelled(sb, job_id):
+                print(f"[Worker:{job_id[:8]}] Job cancelled before auto-upload; halting cleanly.")
+                return
             stage = "youtube_publish"
             update_job_status(sb, job_id, progress_percent=91, step_log="Auto-publishing to YouTube...", extra=meta_updates)
             refreshed = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data
@@ -158,6 +216,10 @@ def process_upload_only_job(job_id: str) -> None:
         job = res.data
         if not job:
             raise RuntimeError(f"Job {job_id} not found.")
+        save_github_run_id(sb, job_id)
+        if is_job_cancelled(sb, job_id):
+            print(f"[Worker:{job_id[:8]}] Job cancelled before upload-only; halting cleanly.")
+            return
         upload_job_to_youtube(sb, job, work_dir, privacy_override="public" if job.get("publish_mode") != "auto_unlisted" else "unlisted")
     except Exception as exc:
         print(traceback.format_exc())
