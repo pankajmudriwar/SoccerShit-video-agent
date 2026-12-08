@@ -59,4 +59,62 @@ export interface YouTubeStatus {
   channelTitle: string | null;
   tokenExpiry: string | null;
   updatedAt: string | null;
+  analyticsGranted?: boolean;
+  grantedScopes?: string | null;
+}
+
+export interface YtVideoInsight {
+  youtube_video_id: string;
+  video_job_id: string | null;
+  title: string;
+  published_at: string | null;
+  duration_sec: number;
+  render_style: string | null;
+  views: number;
+  engaged_views: number;
+  hook_hold_ratio: number;
+  estimated_minutes_watched: number;
+  avg_view_duration_sec: number;
+  avg_view_percentage: number;
+  subscribers_gained: number;
+  likes: number;
+  comments_count: number;
+  shares: number;
+  synced_at: string;
+}
+
+export interface YtStrategyRun {
+  id: string;
+  created_at: string;
+  channel_id: string | null;
+  videos_analyzed: number;
+  summary_diagnosis: string;
+  winning_patterns: string[];
+  avoid_patterns: string[];
+  best_render_style: string;
+  channel_metrics: {
+    total_views?: number;
+    total_engaged_views?: number;
+    avg_hook_hold_pct?: number;
+    avg_retention_pct?: number;
+    net_subscribers?: number;
+    swiss_avg_retention?: number;
+    cinematic_avg_retention?: number;
+  };
+}
+
+export interface YtContentIdea {
+  id: string;
+  strategy_run_id: string | null;
+  created_at: string;
+  rank_order: number;
+  topic_title: string;
+  angle_brief: string;
+  why_now: string;
+  source_urls: string[];
+  recommended_style: RenderStyle;
+  hook_options: string[];
+  reach_score: number;
+  status: string;
+  video_job_id: string | null;
 }

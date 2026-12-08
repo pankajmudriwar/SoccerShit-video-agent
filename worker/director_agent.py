@@ -93,6 +93,30 @@ def fetch_recent_video_styles(limit: int = 5) -> List[Dict[str, Any]]:
         return []
 
 
+def fetch_latest_channel_strategy() -> Optional[Dict[str, Any]]:
+    """
+    Fetch the latest learned YouTube Studio strategy run (`winning_patterns` + `avoid_patterns`).
+    Fails open cleanly (returns None) if `004_youtube_strategy.sql` hasn't been applied or table is empty.
+    """
+    try:
+        sb = get_supabase_admin()
+        res = (
+            sb.table("yt_strategy_runs")
+            .select("id, summary_diagnosis, winning_patterns, avoid_patterns, best_render_style")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return rows[0] if rows else None
+    except Exception as exc:
+        err_msg = str(exc)
+        if "PGRST204" in err_msg or "does not exist" in err_msg or "42P01" in err_msg:
+            return None
+        print(f"[Director] Note: Could not read yt_strategy_runs ({type(exc).__name__}): {err_msg[:140]}")
+        return None
+
+
 def _strip_json_fences(raw: str) -> str:
     txt = raw.strip()
     if txt.startswith("```"):
@@ -226,11 +250,24 @@ def pass1_generate_script(
             "Do NOT pick any of these recent themes unless the source text specifically demands it! Select a fresh distinct theme."
         )
 
+    strategy_memory_clause = ""
+    latest_strategy = fetch_latest_channel_strategy()
+    if latest_strategy:
+        win_pts = (latest_strategy.get("winning_patterns") or [])[:5]
+        avoid_pts = (latest_strategy.get("avoid_patterns") or [])[:4]
+        if win_pts or avoid_pts:
+            strategy_memory_clause = (
+                "\nCHANNEL PERFORMANCE MEMORY (apply proven viewer-retention rules from our Studio analytics):\n"
+                + (f"- WINNING PATTERNS: {json.dumps(win_pts)}\n" if win_pts else "")
+                + (f"- AVOID PATTERNS: {json.dumps(avoid_pts)}\n" if avoid_pts else "")
+            )
+
     user_prompt = (
         f"Create a punchy, high-stakes English short-form script strictly 115-145 spoken words (~45-58 seconds).\n"
         f"Channel Watermark: {watermark or 'None'}\n"
         f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers & vivid visual metaphors.'}\n"
-        f"{anti_repetition_clause}\n\n"
+        f"{anti_repetition_clause}"
+        f"{strategy_memory_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
         "3-Hook Selector & Narrative Arc:\n"
         "1. First draft 3 sharp 0-3s curiosity-gap hooks in `hook_candidates` (each explicitly answering: What happened + Who is threatened).\n"

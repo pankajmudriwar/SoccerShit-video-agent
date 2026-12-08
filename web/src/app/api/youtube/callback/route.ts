@@ -52,6 +52,7 @@ export async function GET(request: NextRequest) {
       access_token?: string;
       refresh_token?: string;
       expires_in?: number;
+      scope?: string;
       error?: string;
       error_description?: string;
     };
@@ -96,17 +97,36 @@ export async function GET(request: NextRequest) {
       Date.now() + (tokenJson.expires_in || 3600) * 1000
     ).toISOString();
 
-    const { error: upsertErr } = await sb.from("youtube_credentials").upsert(
-      {
-        id: 1,
-        channel_id: channelId,
-        channel_title: channelTitle || "Connected YouTube Channel",
-        refresh_token: refreshToken,
-        access_token: tokenJson.access_token,
-        token_expiry: expiryIso,
-      },
-      { onConflict: "id" }
-    );
+    const baseCreds = {
+      id: 1,
+      channel_id: channelId,
+      channel_title: channelTitle || "Connected YouTube Channel",
+      refresh_token: refreshToken,
+      access_token: tokenJson.access_token,
+      token_expiry: expiryIso,
+    };
+
+    let { error: upsertErr } = await sb
+      .from("youtube_credentials")
+      .upsert(
+        {
+          ...baseCreds,
+          granted_scopes: tokenJson.scope || "",
+        },
+        { onConflict: "id" }
+      );
+
+    if (
+      upsertErr &&
+      (upsertErr.message?.includes("granted_scopes") ||
+        upsertErr.message?.includes("PGRST204") ||
+        upsertErr.code === "42703")
+    ) {
+      const retryRes = await sb
+        .from("youtube_credentials")
+        .upsert(baseCreds, { onConflict: "id" });
+      upsertErr = retryRes.error;
+    }
 
     if (upsertErr) {
       return NextResponse.redirect(

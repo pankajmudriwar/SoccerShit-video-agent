@@ -4,6 +4,8 @@ import { createSignedToken } from "@/lib/auth";
 const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/yt-analytics.readonly",
 ].join(" ");
 
 function resolveAppOrigin(request: NextRequest): string {

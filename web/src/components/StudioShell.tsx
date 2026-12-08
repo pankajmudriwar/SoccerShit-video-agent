@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Clapperboard, Download, Layers, Settings, Share } from "lucide-react";
+import { Clapperboard, Download, Layers, Settings, Share, TrendingUp } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -126,6 +126,12 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   const navItems = [
     { href: "/", label: "Create", icon: Clapperboard, match: (p: string) => p === "/" },
     {
+      href: "/strategy",
+      label: "Strategy",
+      icon: TrendingUp,
+      match: (p: string) => p.startsWith("/strategy"),
+    },
+    {
       href: "/jobs",
       label: "Queue",
       icon: Layers,
@@ -228,7 +234,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
         aria-label="Primary studio navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-white/95 backdrop-blur-md"
       >
-        <div className="mx-auto grid max-w-xl grid-cols-3 px-2 py-1.5">
+        <div className="mx-auto grid max-w-xl grid-cols-4 px-2 py-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = item.match(pathname);

@@ -66,10 +66,11 @@ function SettingsContent() {
           </div>
           <div>
             <h2 className="text-base font-black text-[#111111]">
-              YouTube Data API v3
+              YouTube Data &amp; Analytics API
             </h2>
             <p className="text-xs text-[#6B7280]">
-              Scopes: <code>youtube.upload</code> + <code>youtube.force-ssl</code>
+              Scopes: <code>youtube.upload</code>, <code>youtube.force-ssl</code>,{" "}
+              <code>youtube.readonly</code>, <code>yt-analytics.readonly</code>
             </p>
           </div>
         </div>
@@ -92,10 +93,22 @@ function SettingsContent() {
                 Last synced: {new Date(status.updatedAt).toLocaleString()}
               </p>
             )}
+            <div className="pt-1">
+              {status.analyticsGranted ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-extrabold text-[#047857]">
+                  ✓ Studio Analytics &amp; Retention Scope Granted
+                </span>
+              ) : (
+                <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+                  ⚠️ Older token lacks Analytics scope (<code>yt-analytics.readonly</code>).
+                  Reconnect below to unlock Studio retention &amp; subscriber insights.
+                </p>
+              )}
+            </div>
           </div>
         ) : (
           <div className="rounded-2xl border border-dashed border-black/20 bg-[#FAFAFA] p-4 text-sm font-medium text-[#4B5563]">
-            No YouTube channel connected yet. Tap below to authorize uploads cleanly.
+            No YouTube channel connected yet. Tap below to authorize uploads &amp; analytics cleanly.
           </div>
         )}
 
@@ -105,7 +118,11 @@ function SettingsContent() {
         >
           <Link2 className="h-4 w-4" aria-hidden="true" />
           <span>
-            {status?.connected ? "Reconnect YouTube Channel" : "Connect YouTube Channel"}
+            {status?.connected
+              ? status.analyticsGranted
+                ? "Reconnect YouTube Channel"
+                : "Reconnect YouTube with Analytics"
+              : "Connect YouTube Channel"}
           </span>
         </a>
       </section>

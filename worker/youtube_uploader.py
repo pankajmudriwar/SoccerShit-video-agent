@@ -17,10 +17,12 @@ from config import update_job_status
 YOUTUBE_SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.force-ssl",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
 ]
 
 
-def _get_oauth_credentials(sb: Any):
+def get_oauth_credentials(sb: Any, require_scopes: Optional[list[str]] = None):
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
@@ -42,7 +44,7 @@ def _get_oauth_credentials(sb: Any):
         token_uri="https://oauth2.googleapis.com/token",
         client_id=client_id,
         client_secret=client_secret,
-        scopes=YOUTUBE_SCOPES,
+        scopes=require_scopes,
     )
 
     if not creds.valid:
@@ -58,6 +60,10 @@ def _get_oauth_credentials(sb: Any):
         }).eq("id", 1).execute()
 
     return creds
+
+
+def _get_oauth_credentials(sb: Any):
+    return get_oauth_credentials(sb, require_scopes=None)
 
 
 def upload_job_to_youtube(

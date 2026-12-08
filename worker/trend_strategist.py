@@ -1,0 +1,400 @@
+"""
+Live Trend & Channel Performance Strategist (`worker/trend_strategist.py`).
+
+Combines real YouTube Studio performance data (`public.yt_video_insights`) with:
+  1. Gemini Google Search Grounding (last 24-72h breaking launches/stories + real citation URLs)
+  2. YouTube Data API v3 Breakout Velocity Scan (3 short-form queries from last 7 days, ~300 units)
+
+Synthesizes a structured strategy brief + 5 ranked next-Short pitches and persists
+them into `public.yt_strategy_runs` and `public.yt_content_ideas`.
+
+Usage:
+  python -m worker.trend_strategist
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field
+
+WORKER_DIR = Path(__file__).resolve().parent
+ROOT_DIR = WORKER_DIR.parent
+for _p in (str(WORKER_DIR), str(ROOT_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from config import get_genai_client, get_supabase_admin
+from director_agent import call_gemini_structured
+from youtube_uploader import get_oauth_credentials
+
+
+class StrategyIdeaOutput(BaseModel):
+    topic_title: str = Field(..., max_length=110)
+    angle_brief: str = Field(..., description="2-3 concrete facts/beats ready to feed directly into the Short generator")
+    why_now: str = Field(..., description="Why this topic wins right now combining live internet trend + channel history")
+    source_urls: List[str] = Field(default_factory=list)
+    recommended_style: Literal["swiss_studio", "cinematic_flux"] = Field(default="swiss_studio")
+    hook_options: List[str] = Field(..., min_length=3, max_length=3, description="3 sharp 0-3s conflict/curiosity-gap hooks")
+    reach_score: int = Field(..., ge=1, le=100)
+
+
+class StrategyBriefOutput(BaseModel):
+    summary_diagnosis: str = Field(..., description="Plain-English 3-sentence audit of what works and the #1 fix to unlock reach")
+    winning_patterns: List[str] = Field(..., min_length=4, max_length=6)
+    avoid_patterns: List[str] = Field(..., min_length=3, max_length=5)
+    best_render_style: Literal["swiss_studio", "cinematic_flux"] = Field(default="swiss_studio")
+    ideas: List[StrategyIdeaOutput] = Field(..., min_length=5, max_length=5)
+
+
+def build_channel_performance_digest(insights: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Summarize channel KPIs, top/bottom performers, style retention, drop-off cliffs, and viewer comments."""
+    if not insights:
+        return {
+            "videos_analyzed": 0,
+            "channel_metrics": {
+                "total_views": 0,
+                "total_engaged_views": 0,
+                "avg_hook_hold_pct": 0.0,
+                "avg_retention_pct": 0.0,
+                "net_subscribers": 0,
+                "swiss_avg_retention": 0.0,
+                "cinematic_avg_retention": 0.0,
+            },
+            "top_videos": [],
+            "bottom_videos": [],
+            "retention_drop_patterns": [],
+            "audience_comments": [],
+            "inferred_niches": ["AI Agents & Developer Tools", "Open-Source GitHub Software", "Personal Finance & India Macro"],
+        }
+
+    total_views = sum(int(v.get("views") or 0) for v in insights)
+    total_engaged = sum(int(v.get("engaged_views") or 0) for v in insights)
+    net_subs = sum(int(v.get("subscribers_gained") or 0) for v in insights)
+
+    ret_vals = [float(v.get("avg_view_percentage") or 0) for v in insights if float(v.get("avg_view_percentage") or 0) > 0]
+    avg_ret = round(sum(ret_vals) / len(ret_vals), 2) if ret_vals else 0.0
+    avg_hook = round((total_engaged / total_views) * 100.0, 2) if total_views > 0 else 0.0
+
+    swiss_rets = [float(v["avg_view_percentage"]) for v in insights if v.get("render_style") == "swiss_studio" and float(v.get("avg_view_percentage") or 0) > 0]
+    cine_rets = [float(v["avg_view_percentage"]) for v in insights if v.get("render_style") == "cinematic_flux" and float(v.get("avg_view_percentage") or 0) > 0]
+    swiss_avg = round(sum(swiss_rets) / len(swiss_rets), 2) if swiss_rets else 0.0
+    cine_avg = round(sum(cine_rets) / len(cine_rets), 2) if cine_rets else 0.0
+
+    def _score_video(v: Dict[str, Any]) -> float:
+        ev = float(v.get("engaged_views") or v.get("views") or 0)
+        ret = float(v.get("avg_view_percentage") or 0)
+        subs_per_1k = (float(v.get("subscribers_gained") or 0) / max(1.0, ev)) * 1000.0
+        return ev * 0.02 + ret * 1.4 + subs_per_1k * 8.0
+
+    ranked = sorted(insights, key=_score_video, reverse=True)
+
+    def _compact_vid(v: Dict[str, Any]) -> Dict[str, Any]:
+        ev = max(1, int(v.get("engaged_views") or v.get("views") or 1))
+        curve = v.get("retention_curve") or []
+        p10 = next((c["ratio"] for c in curve if c.get("pct") == 10), None)
+        p50 = next((c["ratio"] for c in curve if c.get("pct") == 50), None)
+        p100 = next((c["ratio"] for c in curve if c.get("pct") == 100), None)
+        return {
+            "title": v.get("title"),
+            "render_style": v.get("render_style", "unknown"),
+            "views": int(v.get("views") or 0),
+            "engaged_views": int(v.get("engaged_views") or 0),
+            "hook_hold_ratio": float(v.get("hook_hold_ratio") or 0),
+            "avg_view_percentage": float(v.get("avg_view_percentage") or 0),
+            "subs_per_1k_engaged": round((float(v.get("subscribers_gained") or 0) / ev) * 1000.0, 2),
+            "deciles": {"10pct": p10, "50pct": p50, "100pct": p100},
+        }
+
+    top_videos = [_compact_vid(v) for v in ranked[:5]]
+    bottom_videos = [_compact_vid(v) for v in reversed(ranked[-5:])]
+
+    drop_patterns: List[str] = []
+    for v in insights[:15]:
+        curve = v.get("retention_curve") or []
+        if not curve:
+            continue
+        p10 = next((c["ratio"] for c in curve if c.get("pct") == 10), None)
+        p50 = next((c["ratio"] for c in curve if c.get("pct") == 50), None)
+        p100 = next((c["ratio"] for c in curve if c.get("pct") == 100), None)
+        if p10 is not None and p10 < 0.65:
+            drop_patterns.append(f"Hook cliff (<65% @ 10%): '{v.get('title', '')[:45]}' ({p10:.2f})")
+        elif p50 is not None and p50 < 0.45:
+            drop_patterns.append(f"Mid-video drop (<45% @ 50%): '{v.get('title', '')[:45]}' ({p50:.2f})")
+        elif p100 is not None and p100 >= 0.70:
+            drop_patterns.append(f"Strong loop completion (>=70% @ 100%): '{v.get('title', '')[:45]}' ({p100:.2f})")
+
+    comments_flat: List[str] = []
+    for v in insights[:10]:
+        for c in (v.get("top_comments") or [])[:5]:
+            txt = (c.get("text") or "").strip()
+            if txt:
+                comments_flat.append(f"[{v.get('title', '')[:32]}] {txt}")
+
+    return {
+        "videos_analyzed": len(insights),
+        "channel_metrics": {
+            "total_views": total_views,
+            "total_engaged_views": total_engaged,
+            "avg_hook_hold_pct": avg_hook,
+            "avg_retention_pct": avg_ret,
+            "net_subscribers": net_subs,
+            "swiss_avg_retention": swiss_avg,
+            "cinematic_avg_retention": cine_avg,
+        },
+        "top_videos": top_videos,
+        "bottom_videos": bottom_videos,
+        "retention_drop_patterns": drop_patterns[:10],
+        "audience_comments": comments_flat[:25],
+        "inferred_niches": [
+            "AI Agents, Open-Source GitHub Tools & Productivity Software",
+            "Big Tech Economics, Cloud Infrastructure & Developer Workflows",
+            "Personal Finance, RBI / Macro Shifts & Practical Wealth Insights",
+        ],
+    }
+
+
+def fetch_live_google_trends(genai_client: Any, niches: List[str]) -> Dict[str, Any]:
+    """Use Gemini Google Search Grounding to find breaking 24-72h stories and real citation URLs."""
+    from google.genai import types
+
+    niche_str = "; ".join(niches)
+    prompt = (
+        f"Research the highest-interest breaking news, viral GitHub/AI tool launches, big tech shifts, "
+        f"and personal finance / India macro developments from the LAST 24 to 72 HOURS across these niches:\n"
+        f"{niche_str}\n\n"
+        "Return 6-8 concrete, factual trending topics with specific numbers, dates, company/tool names, "
+        "and why viewers care right now."
+    )
+
+    last_err: Optional[Exception] = None
+    for model_name in ("gemini-3.5-flash", "gemini-3.5-flash-lite"):
+        try:
+            resp = genai_client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    tools=[types.Tool(google_search=types.GoogleSearch())],
+                ),
+            )
+            citations: List[Dict[str, str]] = []
+            cands = getattr(resp, "candidates", None) or []
+            if cands:
+                gm = getattr(cands[0], "grounding_metadata", None)
+                chunks = getattr(gm, "grounding_chunks", None) or []
+                seen_urls = set()
+                for ch in chunks:
+                    web = getattr(ch, "web", None)
+                    uri = getattr(web, "uri", None)
+                    title = getattr(web, "title", None) or ""
+                    if uri and uri not in seen_urls:
+                        seen_urls.add(uri)
+                        citations.append({"title": title, "url": uri})
+            return {
+                "ok": True,
+                "model": model_name,
+                "brief": (resp.text or "")[:6000],
+                "citations": citations[:15],
+            }
+        except Exception as exc:
+            last_err = exc
+            print(f"[TrendStrategist] Google Search grounding failed on {model_name}: {str(exc)[:180]}")
+
+    return {
+        "ok": False,
+        "error": str(last_err) if last_err else "grounding_failed",
+        "brief": "",
+        "citations": [],
+    }
+
+
+def fetch_youtube_breakout_shorts(sb: Any, queries: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """Run 3 lightweight YouTube Data API v3 Shorts searches (last 7 days, ~300 quota units)."""
+    from googleapiclient.discovery import build
+
+    q_list = (queries or [
+        "free AI GitHub tools software",
+        "AI agents automation workflow",
+        "RBI finance economy personal finance",
+    ])[:3]
+    published_after = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    try:
+        creds = get_oauth_credentials(sb)
+        youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    except Exception as exc:
+        print(f"[TrendStrategist] YouTube breakout scan skipped (auth unavailable): {str(exc)[:120]}")
+        return []
+
+    found_ids: List[str] = []
+    query_by_id: Dict[str, str] = {}
+    for q in q_list:
+        try:
+            res = youtube.search().list(
+                part="snippet",
+                q=q,
+                type="video",
+                videoDuration="short",
+                order="viewCount",
+                publishedAfter=published_after,
+                maxResults=8,
+            ).execute()
+            for item in res.get("items") or []:
+                vid = item.get("id", {}).get("videoId")
+                if vid and vid not in query_by_id:
+                    found_ids.append(vid)
+                    query_by_id[vid] = q
+        except Exception as s_err:
+            print(f"[TrendStrategist] Search query '{q}' skipped: {str(s_err)[:120]}")
+
+    if not found_ids:
+        return []
+
+    breakouts: List[Dict[str, Any]] = []
+    try:
+        v_res = youtube.videos().list(
+            id=",".join(found_ids[:24]),
+            part="snippet,statistics",
+        ).execute()
+        for v in v_res.get("items") or []:
+            vid = v["id"]
+            snip = v.get("snippet", {})
+            stats = v.get("statistics", {})
+            breakouts.append({
+                "video_id": vid,
+                "url": f"https://youtube.com/shorts/{vid}",
+                "title": (snip.get("title") or "").strip(),
+                "channel": (snip.get("channelTitle") or "").strip(),
+                "query": query_by_id.get(vid, ""),
+                "views": int(stats.get("viewCount") or 0),
+                "likes": int(stats.get("likeCount") or 0),
+            })
+        breakouts.sort(key=lambda x: x["views"], reverse=True)
+    except Exception as v_err:
+        print(f"[TrendStrategist] Breakout stats lookup failed: {str(v_err)[:120]}")
+
+    return breakouts[:15]
+
+
+def generate_and_persist_strategy() -> Dict[str, Any]:
+    """Synthesize channel insights + live internet signals into a strategy run + 5 ranked pitches."""
+    sb = get_supabase_admin()
+    genai_client = get_genai_client()
+
+    # 1. Load channel insights + channel_id
+    insights_rows: List[Dict[str, Any]] = []
+    try:
+        res = sb.table("yt_video_insights").select("*").order("published_at", desc=True).limit(50).execute()
+        insights_rows = res.data or []
+    except Exception as exc:
+        print(f"[TrendStrategist] WARNING reading yt_video_insights: {str(exc)[:160]}")
+
+    channel_id: Optional[str] = None
+    try:
+        ch_row = sb.table("youtube_credentials").select("channel_id").eq("id", 1).maybe_single().execute()
+        channel_id = (ch_row.data or {}).get("channel_id")
+    except Exception:
+        pass
+
+    digest = build_channel_performance_digest(insights_rows)
+
+    # 2. Live Internet & YouTube Breakout Signals
+    google_trends = fetch_live_google_trends(genai_client, digest["inferred_niches"])
+    yt_breakouts = fetch_youtube_breakout_shorts(sb)
+
+    system_prompt = (
+        "You are an elite YouTube Shorts Growth Strategist & Executive Producer.\n"
+        "Combine the channel's REAL Studio retention/subscriber performance with live 24-72h Google Search "
+        "trends and YouTube Shorts breakout formats.\n"
+        "Output STRICT JSON matching StrategyBriefOutput:\n"
+        "- `summary_diagnosis`: exact 3 sentences diagnosing what works right now and the single biggest lever to unlock reach.\n"
+        "- `winning_patterns`: 4-6 actionable rules grounded in the top videos & retention curves.\n"
+        "- `avoid_patterns`: 3-5 specific traps backed by the low-retention videos.\n"
+        "- `best_render_style`: 'swiss_studio' (Apple/Linear Kinetic UI for tools/GitHub/SaaS/comparisons/finance explainers) or 'cinematic_flux' (dramatic storytelling).\n"
+        "- `ideas`: EXACTLY 5 ranked Shorts pitches ordered by `reach_score` (highest first), each with:\n"
+        "  * `topic_title`: clickable Shorts angle title\n"
+        "  * `angle_brief`: 2-3 concrete facts/numbers/beats ready to generate the Short\n"
+        "  * `why_now`: linking live trend + channel performance\n"
+        "  * `source_urls`: real verified URLs from the provided citations/breakouts (never invent fake URLs)\n"
+        "  * `recommended_style`: 'swiss_studio' or 'cinematic_flux'\n"
+        "  * `hook_options`: exactly 3 sharp 0-3s conflict/curiosity-gap hooks\n"
+        "  * `reach_score`: integer 1-100"
+    )
+
+    user_prompt = (
+        f"CHANNEL PERFORMANCE DIGEST:\n{json.dumps(digest, indent=2)}\n\n"
+        f"LIVE GOOGLE SEARCH TRENDS (LAST 24-72H):\n{google_trends.get('brief', 'Unavailable')}\n"
+        f"GROUNDING CITATIONS:\n{json.dumps(google_trends.get('citations', []), indent=2)}\n\n"
+        f"YOUTUBE SHORTS BREAKOUT VELOCITY (LAST 7 DAYS):\n{json.dumps(yt_breakouts[:10], indent=2)}\n"
+    )
+
+    brief = call_gemini_structured(
+        genai_client,
+        "gemini-3.5-flash",
+        system_prompt,
+        user_prompt,
+        StrategyBriefOutput,
+    )
+
+    # 3. Persist to Supabase `yt_strategy_runs` & `yt_content_ideas`
+    run_payload = {
+        "channel_id": channel_id,
+        "videos_analyzed": digest["videos_analyzed"],
+        "summary_diagnosis": brief.summary_diagnosis,
+        "winning_patterns": brief.winning_patterns,
+        "avoid_patterns": brief.avoid_patterns,
+        "best_render_style": brief.best_render_style,
+        "channel_metrics": digest["channel_metrics"],
+        "trend_signals": {
+            "google_citations": google_trends.get("citations", []),
+            "youtube_breakouts": yt_breakouts[:10],
+        },
+        "raw_brief": brief.model_dump(),
+    }
+    run_res = sb.table("yt_strategy_runs").insert(run_payload).execute()
+    run_row = (run_res.data or [{}])[0]
+    run_id = run_row.get("id")
+
+    idea_rows = []
+    sorted_ideas = sorted(brief.ideas, key=lambda x: x.reach_score, reverse=True)
+    for rank_idx, idea in enumerate(sorted_ideas, start=1):
+        idea_rows.append({
+            "strategy_run_id": run_id,
+            "rank_order": rank_idx,
+            "topic_title": idea.topic_title,
+            "angle_brief": idea.angle_brief,
+            "why_now": idea.why_now,
+            "source_urls": idea.source_urls,
+            "recommended_style": idea.recommended_style,
+            "hook_options": idea.hook_options,
+            "reach_score": idea.reach_score,
+            "status": "suggested",
+        })
+
+    if idea_rows:
+        sb.table("yt_content_ideas").insert(idea_rows).execute()
+
+    print(
+        f"[TrendStrategist] Saved strategy run {run_id} ({digest['videos_analyzed']} videos analyzed, "
+        f"best_style={brief.best_render_style}, 5 pitches generated)."
+    )
+    return {
+        "ok": True,
+        "strategy_run_id": run_id,
+        "videos_analyzed": digest["videos_analyzed"],
+        "best_render_style": brief.best_render_style,
+        "ideas_count": len(idea_rows),
+    }
+
+
+def main() -> int:
+    res = generate_and_persist_strategy()
+    print(json.dumps(res, indent=2))
+    return 0 if res.get("ok") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
