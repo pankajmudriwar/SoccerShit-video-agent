@@ -22,6 +22,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.append(str(ROOT_DIR))
 
 from engine.themes import VisualTheme, detect_theme_for_topic, get_theme
+from engine.swiss_components import generate_swiss_skin_css, resolve_skin_pack
 
 
 def _norm_token(text: str) -> str:
@@ -341,6 +342,18 @@ def compile_composition(
         c4 = float(cues.get("c4", max(c3 + 0.35, en - 0.85)))
         surface_mode = windows[i].get("surface_mode", "primary")
         mc = theme.get_mode(surface_mode)
+        if is_swiss:
+            sp = resolve_skin_pack(sb_raw.get("skin_pack"))
+            use_dark_chrome = (not sp["is_dark"] and surface_mode == "contrast_slate") or (sp["is_dark"] and surface_mode != "contrast_slate")
+            wm_col = "rgba(248, 250, 252, 0.44)" if use_dark_chrome else "rgba(17, 17, 20, 0.42)"
+            pb_bg = "rgba(248, 250, 252, 0.14)" if use_dark_chrome else "rgba(17, 17, 20, 0.10)"
+            pb_fill = sp["accent"]
+            eq_col = sp["accent"]
+        else:
+            wm_col = mc.watermark_color
+            pb_bg = mc.progress_bar_bg
+            pb_fill = mc.progress_bar_fill
+            eq_col = mc.accent_primary
         is_first = (i == 0)
         is_last = (i == len(scenes_data) - 1)
 
@@ -356,10 +369,10 @@ def compile_composition(
         sc_js = f"""
   // === {sid.upper()} ({sc.get('visual_grammar', 'bespoke')} | {surface_mode}) : {st:.2f}s -> {en:.2f}s (cut @ {cut_en:.2f}s) ===
   tl._hfSceneStart = {st:.2f};
-  tl.to("#watermark", {{ color: "{mc.watermark_color}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
-  tl.to(".top-progress-bar", {{ backgroundColor: "{mc.progress_bar_bg}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
-  tl.to("#progress-fill", {{ backgroundColor: "{mc.progress_bar_fill}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
-  tl.to(".ambient-eq-bar", {{ backgroundColor: "{mc.accent_primary}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
+  tl.to("#watermark", {{ color: "{wm_col}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
+  tl.to(".top-progress-bar", {{ backgroundColor: "{pb_bg}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
+  tl.to("#progress-fill", {{ backgroundColor: "{pb_fill}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
+  tl.to(".ambient-eq-bar", {{ backgroundColor: "{eq_col}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
   {{
     const st = {st:.2f};
     const mid = {mid:.2f};
@@ -390,6 +403,8 @@ def compile_composition(
     first_mode = windows[0].get("surface_mode", "primary") if windows else "primary"
     theme_vars = theme.generate_css_variables(first_mode)
     mode_scoped_css = theme.generate_mode_scoped_css()
+    if is_swiss:
+        mode_scoped_css = mode_scoped_css + "\n" + generate_swiss_skin_css(sb_raw.get("skin_pack"))
     first_c = theme.get_mode(first_mode)
 
     full_html = (

@@ -183,18 +183,20 @@ def mix_studio_audio(
         mix_labels = ["[voice_main]", "[bgm_ducked]"]
         input_idx += 1
     else:
-        # Clean subtle minimal bed (-21 dB for swiss_studio rhythmic punch, -32 dB room pad for documentary)
+        # Clean subtle minimal bed (-20 dB for swiss_studio rhythmic punch, -30 dB room pad for documentary) ducked under speech
         bed_freq = 130 if is_swiss else 110
-        bed_vol = "-21dB" if is_swiss else "-32dB"
+        bed_vol = "-20dB" if is_swiss else "-30dB"
         inputs.extend([
             "-f", "lavfi",
             "-i", f"sine=frequency={bed_freq}:duration={total_dur:.2f}:sample_rate=48000",
         ])
         filter_parts.append(
             f"[{input_idx}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"lowpass=f=240,afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.5, total_dur - 0.8):.2f}:d=0.8,volume={bed_vol}[pad]"
+            f"lowpass=f=240,afade=t=in:st=0:d=0.4,afade=t=out:st={max(0.5, total_dur - 0.6):.2f}:d=0.6,volume={bed_vol}[pad_raw]"
         )
-        mix_labels.append("[pad]")
+        filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
+        filter_parts.append("[pad_raw][voice_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=220[pad_ducked]")
+        mix_labels = ["[voice_main]", "[pad_ducked]"]
         input_idx += 1
 
     # 1. Hook thumps at 0.00s and 0.35s

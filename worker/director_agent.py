@@ -263,7 +263,7 @@ def pass1_generate_script(
             )
 
     user_prompt = (
-        f"Create a punchy, high-stakes English short-form script strictly 115-145 spoken words (~45-58 seconds).\n"
+        f"Create a punchy, high-stakes English short-form script strictly 95-125 spoken words (~38-46 seconds, 8-10 scenes).\n"
         f"Channel Watermark: {watermark or 'None'}\n"
         f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers & vivid visual metaphors.'}\n"
         f"{anti_repetition_clause}"
@@ -271,7 +271,7 @@ def pass1_generate_script(
         f"SOURCE MATERIAL:\n{source_text}\n\n"
         "3-Hook Selector & Narrative Arc:\n"
         "1. First draft 3 sharp 0-3s curiosity-gap hooks in `hook_candidates` (each explicitly answering: What happened + Who is threatened).\n"
-        "2. Open `spoken_narration` directly with the strongest hook, then follow a causal story arc: Conflict -> Stakes -> Twist/Evidence -> Winners vs. Losers -> Payoff/CTA.\n\n"
+        "2. Open `spoken_narration` directly with the strongest hook, then follow a tight 8-10 beat arc: Conflict -> Concrete Proof #1 -> Workflow Step / Tool #2 -> Contrast / Cost -> Binary Debate Question.\n\n"
         "Requirements for `theme_recommendation`:\n"
         "- Choose the exact matching theme_id:\n"
         "  * `warm_documentary` for biography, history, legendary investors, psychology, storytelling.\n"
@@ -280,14 +280,37 @@ def pass1_generate_script(
         "  * `swiss_brutalist` for contrarian takes, debates, rankings, bold critiques.\n"
         "  * `blueprint_lab` for engineering, hardware architecture, silicon, how-it-works breakdowns.\n"
         "  * `editorial_matte` for modern SaaS/startup business metrics.\n\n"
-        "Requirements for `spoken_narration`:\n"
-        "- Strictly 115-145 words total (tight ~45-58s retention pacing—never ramble past 60s!).\n"
+        "STRICT Requirements for `spoken_narration`:\n"
+        "- Strictly 95-125 words total (~38-46s retention pacing—never pad past 48s!).\n"
+        "- Every middle sentence MUST introduce a NEW concrete proof, workflow step, real tool name, or sharp number—NEVER restate the same pain point twice.\n"
+        "- BANNED FILLER PHRASES (zero tolerance): 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
         "- Use crisp 8-12 word sentences with clean `. ? !` endings so visual cuts fire every 2.8s-4.5s.\n"
-        "- Zero greetings ('Hey guys', 'Welcome back'), zero markdown, zero sound-effect brackets.\n"
-        "- End with one punchy insight plus a quick CTA ('Drop your thoughts below and subscribe')."
+        "- Zero markdown, zero sound-effect brackets.\n"
+        "- FINAL SENTENCE RULE: End with a sharp binary debate question tied directly to this specific topic (e.g., 'Would you pay $100 a month or self-host your own AI stack?'), NEVER a generic subscribe line."
     )
 
     return call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
+
+
+TTS_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
+    (r"\bn8n\b", "en eight en"),
+    (r"\bSaaS\b", "sass"),
+    (r"\bOllama\b", "oh-lah-mah"),
+    (r"\bSQL\b", "sequel"),
+    (r"\bCLI\b", "C L I"),
+    (r"\bAPIs\b", "A P I s"),
+    (r"\bAPI\b", "A P I"),
+    (r"\bGitHub\b", "Git Hub"),
+    (r"\bDocker\b", "Docker"),
+)
+
+
+def normalize_text_for_tts(narration: str) -> str:
+    """Normalize tech acronyms & brand names strictly for Edge-TTS audio (keeps original spelling on screen)."""
+    out = narration or ""
+    for pattern, spoken_form in TTS_PRONUNCIATION_MAP:
+        out = re.sub(pattern, spoken_form, out, flags=re.IGNORECASE)
+    return out
 
 
 async def _run_edge_tts(text: str, out_mp3: Path, voice: str, rate: str) -> None:
@@ -313,23 +336,24 @@ def select_tts_voice_and_rate(narration: str) -> tuple[str, str]:
 
 
 def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
-    """Generate clean normalized voiceover preserving natural ~150ms pauses for auto-dubbing."""
+    """Generate clean normalized voiceover preserving original spelling on screen."""
     work_dir.mkdir(parents=True, exist_ok=True)
     raw_mp3 = work_dir / "voiceover_raw.mp3"
     clean_mp3 = work_dir / "voiceover_en_clean.mp3"
 
+    tts_narration = normalize_text_for_tts(narration)
     voice, rate = select_tts_voice_and_rate(narration)
-    print(f"[AudioTTS] Selected voice={voice} rate={rate}")
+    print(f"[AudioTTS] Selected voice={voice} rate={rate} (tts_normalized={tts_narration != narration})")
 
     try:
-        asyncio.run(_run_edge_tts(narration, raw_mp3, voice, rate))
+        asyncio.run(_run_edge_tts(tts_narration, raw_mp3, voice, rate))
     except Exception:
         fallback_voice = "en-IN-NeerjaNeural" if "en-IN" in voice else "en-US-AndrewNeural"
-        asyncio.run(_run_edge_tts(narration, raw_mp3, fallback_voice, rate))
+        asyncio.run(_run_edge_tts(tts_narration, raw_mp3, fallback_voice, rate))
 
     filter_chain = (
         "silenceremove=start_periods=1:start_threshold=-45dB:"
-        "stop_periods=-1:stop_duration=0.22:stop_threshold=-45dB,"
+        "stop_periods=-1:stop_duration=0.14:stop_threshold=-45dB,"
         "loudnorm=I=-16:TP=-1.5:LRA=11"
     )
     cmd = [

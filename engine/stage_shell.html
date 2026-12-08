@@ -376,19 +376,19 @@
         gap: 8px;
         padding: 10px 24px;
         border-radius: 999px;
-        background: #FFFFFF;
-        border: 1px solid rgba(17, 17, 20, 0.10);
-        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.06);
+        background: var(--swiss-card, #FFFFFF);
+        border: 1px solid var(--swiss-border, rgba(17, 17, 20, 0.10));
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
         font-family: 'JetBrains Mono', monospace;
         font-size: 19px;
         font-weight: 800;
         letter-spacing: 0.06em;
         text-transform: uppercase;
-        color: #111114;
+        color: var(--swiss-ink, #111114);
       }
 
       .headline-main.swiss-headline {
-        color: #111114 !important;
+        color: var(--swiss-ink, #111114) !important;
         text-shadow: none !important;
         font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
         font-size: 56px;
@@ -408,7 +408,7 @@
         min-height: 640px;
       }
 
-      /* Borderless kinetic typography directly on #F5F5F7 canvas (NO heavy white box card) */
+      /* Borderless kinetic typography directly on skin canvas (NO heavy box card) */
       .swiss-phrase-zone {
         padding: 4px 0;
         background: transparent;
@@ -427,7 +427,7 @@
         line-height: 1.14;
         letter-spacing: -0.03em;
         text-align: left;
-        color: #111114 !important;
+        color: var(--swiss-ink, #111114) !important;
         text-shadow: none !important;
         width: 860px;
         max-width: 860px;
@@ -445,23 +445,24 @@
         align-items: center;
         justify-content: center;
         gap: 12px;
-        background: #111114;
-        color: #FFFFFF;
+        background: var(--swiss-pill-bg, #111114);
+        color: var(--swiss-pill-fg, #FFFFFF);
         padding: 14px 32px;
         border-radius: 999px;
         font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
         font-size: 28px;
         font-weight: 800;
         letter-spacing: -0.02em;
-        box-shadow: 0 6px 0 #3A3D45, 0 18px 36px rgba(0, 0, 0, 0.18);
+        box-shadow: 0 6px 0 var(--swiss-pill-shadow, #3A3D45), 0 18px 36px rgba(0, 0, 0, 0.20);
         white-space: nowrap;
       }
 
       .swiss-card {
-        background: #FFFFFF;
-        border: 1px solid rgba(17, 17, 20, 0.08);
+        background: var(--swiss-card, #FFFFFF);
+        border: 1px solid var(--swiss-border, rgba(17, 17, 20, 0.08));
         border-radius: 26px;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.04);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.10), 0 4px 12px rgba(0, 0, 0, 0.05);
+        color: var(--swiss-ink, #111114);
       }
 
       .swiss-hub-medallion {
@@ -469,9 +470,9 @@
         width: 188px;
         height: 188px;
         border-radius: 999px;
-        background: #FFFFFF;
-        border: 1px solid rgba(17, 17, 20, 0.08);
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.10), 0 4px 14px rgba(0, 0, 0, 0.05);
+        background: var(--swiss-card, #FFFFFF);
+        border: 1.5px solid var(--swiss-border, rgba(17, 17, 20, 0.10));
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.14), 0 4px 14px rgba(0, 0, 0, 0.06);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -483,9 +484,9 @@
         width: 92px;
         height: 92px;
         border-radius: 999px;
-        background: #FFFFFF;
-        border: 1px solid rgba(17, 17, 20, 0.08);
-        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.08), 0 3px 10px rgba(0, 0, 0, 0.04);
+        background: var(--swiss-card, #FFFFFF);
+        border: 1.5px solid var(--swiss-border, rgba(17, 17, 20, 0.10));
+        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.12), 0 3px 10px rgba(0, 0, 0, 0.05);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -505,14 +506,14 @@
         gap: 22px;
         padding: 26px 32px;
         border-radius: 26px;
-        background: #FFFFFF;
-        border: 1px solid rgba(17, 17, 20, 0.08);
-        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.07), 0 4px 10px rgba(0, 0, 0, 0.03);
+        background: var(--swiss-card, #FFFFFF);
+        border: 1px solid var(--swiss-border, rgba(17, 17, 20, 0.08));
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.09), 0 4px 10px rgba(0, 0, 0, 0.04);
       }
 
       .swiss-checklist-row.is-negative {
-        background: #FFFBFB;
-        border-color: rgba(220, 38, 38, 0.18);
+        background: var(--swiss-neg-card, #FFFBFB);
+        border-color: rgba(220, 38, 38, 0.28);
       }
 
       .swiss-row-badge {
@@ -527,10 +528,13 @@
 
       .swiss-row-text {
         font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
-        font-size: 38px;
+        font-size: 36px;
         font-weight: 800;
         letter-spacing: -0.02em;
-        color: #111114;
+        color: var(--swiss-ink, #111114);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       .swiss-showcase-card {

@@ -115,6 +115,8 @@ class BespokeStoryboard(BaseModel):
     title: str = Field(..., max_length=120)
     theme_id: str
     render_style: str = Field(default="cinematic_flux")
+    skin_pack: str = Field(default="")
+    opening_grammar: str = Field(default="")
     watermark: str = Field(default="")
     scenes: List[BespokeScene] = Field(..., min_length=3, max_length=28)
 
@@ -1317,54 +1319,402 @@ _PRICING_BEAT_PATTERN = re.compile(
 )
 
 
-def _fallback_swiss_scene_plan(beat_idx: int, total_beats: int, beat: Dict[str, Any]) -> Any:
-    """Clean topic-derived fallback if a single Swiss beat fails Gemini JSON generation (ZERO hardcoded GitHub/free defaults)."""
+_PAID_SHATTER_HINT = re.compile(
+    r"(\$[1-9]\d*(?:\.\d+)?|paid tier|per seat|per-seat|monthly fee|subscription|paywall|\bbill\b|\bbills\b)",
+    re.IGNORECASE,
+)
+
+
+def _fetch_recent_swiss_history(limit: int = 5) -> List[Dict[str, Any]]:
+    """Query recent swiss_studio jobs from Supabase to rotate skin_pack, opening_grammar, and grammars."""
+    try:
+        from worker.config import get_supabase_admin
+        sb = get_supabase_admin()
+        res = (
+            sb.table("video_jobs")
+            .select("id, storyboard_json, scene_signature, theme_id")
+            .eq("theme_id", "swiss_studio")
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        history: List[Dict[str, Any]] = []
+        for row in res.data or []:
+            sb_json = row.get("storyboard_json") or {}
+            sigs = row.get("scene_signature") or []
+            if not sigs and isinstance(sb_json, dict):
+                sigs = [s.get("visual_grammar", "") for s in (sb_json.get("scenes") or []) if isinstance(s, dict)]
+            history.append({
+                "skin_pack": (sb_json.get("skin_pack") if isinstance(sb_json, dict) else "") or "",
+                "opening_grammar": (sb_json.get("opening_grammar") if isinstance(sb_json, dict) else "") or (sigs[0] if sigs else ""),
+                "grammar_sequence": sigs,
+            })
+        return history
+    except Exception:
+        return []
+
+
+def _choose_next_swiss_dna(
+    recent_history: List[Dict[str, Any]],
+) -> Tuple[str, str, List[str]]:
+    """Pick a fresh skin_pack and opening_grammar not used in the last 2 swiss_studio videos."""
+    from engine.swiss_components import SWISS_OPENING_GRAMMARS, SWISS_SKIN_PACKS
+
+    recent_skins = [h.get("skin_pack", "") for h in recent_history[:2] if h.get("skin_pack")]
+    recent_openers = [h.get("opening_grammar", "") for h in recent_history[:2] if h.get("opening_grammar")]
+    recent_seqs: List[str] = []
+    if recent_history and recent_history[0].get("grammar_sequence"):
+        recent_seqs = [str(g) for g in recent_history[0]["grammar_sequence"] if g]
+
+    skin_keys = list(SWISS_SKIN_PACKS.keys())
+    chosen_skin = next((sk for sk in skin_keys if sk not in recent_skins), skin_keys[len(recent_history) % len(skin_keys)])
+
+    chosen_opener = next(
+        (og for og in SWISS_OPENING_GRAMMARS if og not in recent_openers),
+        SWISS_OPENING_GRAMMARS[len(recent_history) % len(SWISS_OPENING_GRAMMARS)],
+    )
+    return chosen_skin, chosen_opener, recent_seqs
+
+
+def _build_default_spec_for_grammar(
+    comp: str,
+    beat_idx: int,
+    total_beats: int,
+    beat: Dict[str, Any],
+    headline: str,
+    surface_mode: str,
+) -> Any:
+    """Build a valid, strictly topic-derived SwissScenePlan for any of the 17 grammars."""
     from engine.swiss_components import (
         Swiss3DCtaSpec,
+        SwissBenchmarkSpec,
+        SwissBentoSpec,
+        SwissChatSpec,
+        SwissDebatePollSpec,
+        SwissNodeSpec,
+        SwissNotificationItem,
+        SwissOdometerSpec,
+        SwissPhoneCardSpec,
+        SwissPhonesSpec,
+        SwissPricingSpec,
         SwissScenePlan,
+        SwissSliderSpec,
+        SwissSpotlightSpec,
+        SwissTerminalSpec,
+        SwissWindowSpec,
+        _extract_topic_phrases,
         derive_topic_checklist_rows,
     )
 
     text = beat.get("text", "")
     words = [w for w in re.split(r"\s+", text) if w]
     kws = [k.strip(".,!?;:") for k in (beat.get("expected_keywords") or []) if len(k.strip(".,!?;:")) >= 3]
-    short_hl = " ".join(kws[:2]).title() if kws else f"Step {beat_idx:02d}"
+    phrases = _extract_topic_phrases(text, kws, limit=4)
+    short_hl = " ".join(kws[:2]).title() if kws else phrases[0]
+    kicker = (kws[0].upper()[:14] if kws else f"BEAT {beat_idx:02d}")
+    hi = words[:3]
 
-    if beat_idx == 1:
+    if comp == "hub_spoke_intro":
         return SwissScenePlan(
             component_type="hub_spoke_intro",
-            surface_mode="primary",
-            kicker="OVERVIEW",
+            surface_mode=surface_mode,
+            kicker=kicker,
             headline=short_hl,
-            highlight_words=words[:3],
+            highlight_words=hi,
             center_icon="sparkle",
             orbit_icons=["windows", "apple", "linux", "android", "lock", "zap"],
         )
-    if beat_idx == total_beats:
-        pts = [f"{k.title()} Insights" for k in kws[:3]] or ["Core Workflow Steps", "Real-World Examples", "Action Checklist"]
+    if comp == "hub_connector_transition":
+        return SwissScenePlan(
+            component_type="hub_connector_transition",
+            surface_mode=surface_mode,
+            kicker=f"PHASE {beat_idx:02d}",
+            headline=short_hl,
+            highlight_words=hi,
+            center_icon="zap",
+            item_number=f"{beat_idx:02d}",
+        )
+    if comp == "price_odometer_drop":
+        nums = re.findall(r"\$\d+(?:,\d+)?(?:/\w+)?", text)
+        from_p = nums[0] if nums else "$100/mo"
+        return SwissScenePlan(
+            component_type="price_odometer_drop",
+            surface_mode=surface_mode,
+            kicker="COST SHIFT",
+            headline=short_hl,
+            highlight_words=hi,
+            odometer=SwissOdometerSpec(
+                from_price=from_p if from_p != "$0" else "$100/mo",
+                to_price="$0/mo",
+                label=phrases[0],
+                savings_badge="SELF-HOST FREE",
+            ),
+        )
+    if comp == "shatter_pricing_card":
+        nums = re.findall(r"\$\d+(?:,\d+)?(?:/\w+)?", text)
+        paid_p = next((n for n in nums if any(ch in n for ch in "123456789")), "$99/mo")
+        return SwissScenePlan(
+            component_type="shatter_pricing_card",
+            surface_mode=surface_mode,
+            kicker="COST TRAP",
+            headline=short_hl,
+            highlight_words=hi,
+            pricing=SwissPricingSpec(
+                plan_name=phrases[0],
+                price=paid_p,
+                tier_badge="PAID TIER",
+                features=phrases[:3],
+                cta_label="Pay Monthly",
+                effect_mode="shatter_break",
+                replacement_pill="OPEN SOURCE $0",
+            ),
+        )
+    if comp == "live_node_canvas":
+        return SwissScenePlan(
+            component_type="live_node_canvas",
+            surface_mode=surface_mode,
+            kicker="WORKFLOW",
+            headline=short_hl,
+            highlight_words=hi,
+            canvas_nodes=[
+                SwissNodeSpec(title=phrases[0], subtitle="Trigger", icon="zap"),
+                SwissNodeSpec(title=phrases[1], subtitle="Route", icon="cpu"),
+                SwissNodeSpec(title=phrases[2], subtitle="Execute", icon="check_circle"),
+            ],
+        )
+    if comp == "terminal_command_runner":
+        cmd = "ollama run llama3" if "ollama" in text.lower() else "docker compose up -d"
+        return SwissScenePlan(
+            component_type="terminal_command_runner",
+            surface_mode=surface_mode,
+            kicker="LOCAL CLI",
+            headline=short_hl,
+            highlight_words=hi,
+            terminal=SwissTerminalSpec(command=cmd, output_line=phrases[0], status_badge="LIVE"),
+        )
+    if comp == "chat_agent_thread":
+        return SwissScenePlan(
+            component_type="chat_agent_thread",
+            surface_mode=surface_mode,
+            kicker="AGENT RUN",
+            headline=short_hl,
+            highlight_words=hi,
+            chat_thread=SwissChatSpec(
+                user_prompt=phrases[0],
+                tool_pill=f"{phrases[1]} API",
+                agent_reply=f"Completed: {phrases[2]}",
+            ),
+        )
+    if comp == "bento_metric_grid":
+        return SwissScenePlan(
+            component_type="bento_metric_grid",
+            surface_mode=surface_mode,
+            kicker="TELEMETRY",
+            headline=short_hl,
+            highlight_words=hi,
+            bento=SwissBentoSpec(gauge_pct=94, gauge_label=phrases[0], kpi_value="$0 Fee", kpi_label=phrases[1]),
+        )
+    if comp == "notification_stack_cascade":
+        return SwissScenePlan(
+            component_type="notification_stack_cascade",
+            surface_mode=surface_mode,
+            kicker="ALERTS",
+            headline=short_hl,
+            highlight_words=hi,
+            notifications=[
+                SwissNotificationItem(app=kws[0].title() if kws else "Runner", message=phrases[0], time_label="now", icon="zap"),
+                SwissNotificationItem(app="Security", message=phrases[1], time_label="1s ago", icon="shield"),
+                SwissNotificationItem(app="Status", message=phrases[2], time_label="2s ago", icon="check_circle"),
+            ],
+        )
+    if comp == "spotlight_command_bar":
+        return SwissScenePlan(
+            component_type="spotlight_command_bar",
+            surface_mode=surface_mode,
+            kicker="COMMAND",
+            headline=short_hl,
+            highlight_words=hi,
+            spotlight=SwissSpotlightSpec(query=" ".join(kws[:2]) if kws else phrases[0], results=phrases[:3]),
+        )
+    if comp == "benchmark_bar_race":
+        return SwissScenePlan(
+            component_type="benchmark_bar_race",
+            surface_mode=surface_mode,
+            kicker="BENCHMARK",
+            headline=short_hl,
+            highlight_words=hi,
+            benchmark=SwissBenchmarkSpec(
+                metric_title=phrases[0],
+                old_label="Legacy Way",
+                old_value="Slow / Paid",
+                old_pct=92,
+                new_label=short_hl,
+                new_value="Fast / Local",
+                new_pct=24,
+            ),
+        )
+    if comp == "multi_phone_showcase":
+        return SwissScenePlan(
+            component_type="multi_phone_showcase",
+            surface_mode=surface_mode,
+            kicker="ECOSYSTEM",
+            headline=short_hl,
+            highlight_words=hi,
+            phones=SwissPhonesSpec(
+                labels=phrases[:3],
+                phone_cards=[
+                    SwissPhoneCardSpec(title=phrases[0], badge="NODE 1", metric="Active", icon="cpu", accent="#2563EB"),
+                    SwissPhoneCardSpec(title=phrases[1], badge="NODE 2", metric="Connected", icon="zap", accent="#10B981"),
+                    SwissPhoneCardSpec(title=phrases[2], badge="NODE 3", metric="Private", icon="shield", accent="#7C3AED"),
+                ],
+            ),
+        )
+    if comp == "before_after_wipe_slider":
+        return SwissScenePlan(
+            component_type="before_after_wipe_slider",
+            surface_mode=surface_mode,
+            kicker="SHIFT",
+            headline=short_hl,
+            highlight_words=hi,
+            slider=SwissSliderSpec(
+                after_mode="ui_comparison",
+                before_items=["Task Run Limits", "Paid Seat Lock", "Cloud Latency"],
+                after_items=phrases[:3],
+            ),
+        )
+    if comp == "macos_app_window_demo":
+        return SwissScenePlan(
+            component_type="macos_app_window_demo",
+            surface_mode=surface_mode,
+            kicker="WORKSPACE",
+            headline=short_hl,
+            highlight_words=hi,
+            window_demo=SwissWindowSpec(mockup_type="auto", mock_heading=short_hl, mock_metrics=phrases[:4]),
+        )
+    if comp == "debate_poll_cta":
+        return SwissScenePlan(
+            component_type="debate_poll_cta",
+            surface_mode=surface_mode,
+            kicker="YOUR PICK",
+            headline=short_hl,
+            highlight_words=words[-3:],
+            debate_poll=SwissDebatePollSpec(
+                question=text if len(text) <= 68 else f"{short_hl}: Which Wins?",
+                option_a="A: Pay Cloud SaaS",
+                option_b=f"B: Self-Host {kws[0].title() if kws else 'Free'}",
+                comment_cta="Vote A or B Below",
+            ),
+        )
+    if comp == "artifact_3d_cta":
         return SwissScenePlan(
             component_type="artifact_3d_cta",
-            surface_mode="elevated_white",
-            kicker="PLAYBOOK",
+            surface_mode=surface_mode,
+            kicker="TAKEAWAY",
             headline=short_hl,
             highlight_words=words[-3:],
             cta_3d=Swiss3DCtaSpec(
-                book_title="WORKFLOW GUIDE",
-                book_subtitle="2026 EDITION",
-                inside_heading="Inside This Guide",
-                inside_points=pts,
-                cta_pill='Comment "GUIDE"',
+                book_title=short_hl.upper(),
+                book_subtitle="2026 PLAYBOOK",
+                inside_heading="Action Steps",
+                inside_points=phrases[:3],
+                cta_pill="Vote A or B Below",
                 icon="book",
             ),
         )
     return SwissScenePlan(
         component_type="kinetic_checklist_stage",
-        surface_mode="primary" if beat_idx % 2 == 1 else "contrast_slate",
-        kicker=f"STEP {beat_idx:02d}",
+        surface_mode=surface_mode,
+        kicker=kicker,
         headline=short_hl,
-        highlight_words=words[:3],
+        highlight_words=hi,
         center_icon="sparkle",
         checklist_rows=derive_topic_checklist_rows(text, kws),
+    )
+
+
+def _pick_unused_grammar(
+    beat_idx: int,
+    total_beats: int,
+    beat: Dict[str, Any],
+    used_grammars: Set[str],
+    opening_grammar: str,
+    shatter_count: int,
+) -> str:
+    """Choose the best topic-fit grammar not yet used in this video."""
+    low = beat.get("text", "").lower()
+    if beat_idx == 1 and opening_grammar not in used_grammars:
+        return opening_grammar
+    if beat_idx == total_beats:
+        for cand in ("debate_poll_cta", "artifact_3d_cta"):
+            if cand not in used_grammars:
+                return cand
+
+    ordered_prefs: List[str] = []
+    if _PAID_SHATTER_HINT.search(low) and shatter_count == 0 and "$0" not in low and "free" not in low:
+        ordered_prefs.append("shatter_pricing_card")
+    if any(k in low for k in ("$0", "free", "cost", "price", "save", "month", "$")):
+        ordered_prefs.extend(["price_odometer_drop", "benchmark_bar_race"])
+    if any(k in low for k in ("docker", "compose", "command", "terminal", "install", "cli", "ollama", "deploy", "self-host", "local")):
+        ordered_prefs.extend(["terminal_command_runner", "bento_metric_grid"])
+    if any(k in low for k in ("workflow", "node", "trigger", "agent", "connect", "pipeline", "automate")):
+        ordered_prefs.extend(["live_node_canvas", "chat_agent_thread"])
+    if any(k in low for k in ("mobile", "phone", "slack", "postgres", "app", "stack", "tools", "database")):
+        ordered_prefs.extend(["multi_phone_showcase", "spotlight_command_bar"])
+    if any(k in low for k in ("before", "after", "old", "vs", "replace", "compare", "limit")):
+        ordered_prefs.extend(["before_after_wipe_slider", "benchmark_bar_race"])
+    if any(k in low for k in ("alert", "notify", "ping", "message", "reply", "inbox")):
+        ordered_prefs.extend(["notification_stack_cascade", "chat_agent_thread"])
+
+    middle_pool = [
+        "live_node_canvas",
+        "bento_metric_grid",
+        "terminal_command_runner",
+        "chat_agent_thread",
+        "multi_phone_showcase",
+        "before_after_wipe_slider",
+        "macos_app_window_demo",
+        "spotlight_command_bar",
+        "notification_stack_cascade",
+        "benchmark_bar_race",
+        "kinetic_checklist_stage",
+        "hub_connector_transition",
+        "price_odometer_drop",
+    ]
+    start_rot = (beat_idx * 3) % len(middle_pool)
+    ordered_prefs.extend(middle_pool[start_rot:] + middle_pool[:start_rot])
+
+    for cand in ordered_prefs:
+        if cand not in used_grammars:
+            return cand
+    return "kinetic_checklist_stage"
+
+
+def _fallback_swiss_scene_plan(
+    beat_idx: int,
+    total_beats: int,
+    beat: Dict[str, Any],
+    used_grammars: Optional[Set[str]] = None,
+    opening_grammar: str = "hub_spoke_intro",
+    shatter_count: int = 0,
+) -> Any:
+    """Clean topic-derived fallback across all 17 Kinetic UI primitives (ZERO placeholders, ZERO repeats)."""
+    surface_cycle = ("primary", "elevated_white", "contrast_slate")
+    surface_mode = surface_cycle[(beat_idx - 1) % len(surface_cycle)]
+    chosen_comp = _pick_unused_grammar(
+        beat_idx=beat_idx,
+        total_beats=total_beats,
+        beat=beat,
+        used_grammars=used_grammars or set(),
+        opening_grammar=opening_grammar,
+        shatter_count=shatter_count,
+    )
+    return _build_default_spec_for_grammar(
+        comp=chosen_comp,
+        beat_idx=beat_idx,
+        total_beats=total_beats,
+        beat=beat,
+        headline="",
+        surface_mode=surface_mode,
     )
 
 
@@ -1376,34 +1726,49 @@ def _call_gemini_swiss_scene(
     beat: Dict[str, Any],
     full_script: str,
     prior_plans: List[Dict[str, str]],
+    used_grammars: Optional[Set[str]] = None,
+    opening_grammar: str = "hub_spoke_intro",
+    recent_grammar_seq: Optional[List[str]] = None,
 ) -> Any:
     from engine.swiss_components import SWISS_COMPONENT_TYPES, SwissScenePlan
     from engine.swiss_icons import ALL_ICON_KEYS
 
+    used_set = used_grammars or set()
+    available_grammars = [g for g in SWISS_COMPONENT_TYPES if g not in used_set]
     schema_dict = SwissScenePlan.model_json_schema()
     gemini_schema = _simplify_schema(schema_dict)
 
+    opener_rule = (
+        f"- THIS IS BEAT 1: You MUST use `component_type = '{opening_grammar}'`!\n"
+        if beat_idx == 1
+        else ""
+    )
+    closing_rule = (
+        "- THIS IS THE FINAL BEAT: ALWAYS use `debate_poll_cta` (with 2 sharp A/B options tied to the closing debate question) or `artifact_3d_cta`.\n"
+        if beat_idx == total_beats
+        else "- NEVER use `debate_poll_cta` or `artifact_3d_cta` before the final beat!\n"
+    )
+
     system_prompt = (
         f"You are an Apple / Linear-grade YouTube Shorts Motion Director (Swiss Minimalist Kinetic UI, year {CURRENT_YEAR}).\n"
-        "You NEVER write raw HTML, CSS, or GSAP! Instead, choose the optimal parameterized component and structured props:\n"
-        f"Available `component_type`: {list(SWISS_COMPONENT_TYPES)}\n"
+        "You NEVER write raw HTML, CSS, or GSAP! Choose a UNIQUE `component_type` and supply concrete topic-specific fields.\n"
+        f"UNUSED `component_type` allowed for this scene (ZERO REPEATS IN VIDEO): {available_grammars}\n"
+        f"Recent video sequence to differentiate from: {recent_grammar_seq or []}\n"
         f"Available monochrome `icon` keys: {ALL_ICON_KEYS}\n\n"
         "STRICT RULES:\n"
-        "1. Zero text duplication: The spoken beat itself animates as borderless word-synced kinetic typography. So `headline` MUST be a crisp 2-3 word Title-Case noun phrase (`OpenAI Dot`, `Persistent Memory`, `Inbox Triage`) — NEVER a single lowercase verb (like `maintains`) and NEVER a repeat of the full spoken sentence! Keep `kicker` 1-3 words (`STEP 01`, `DEVOPS`, `PRIVACY`).\n"
-        "2. Component variety: NEVER repeat the exact same `component_type` back-to-back!\n"
-        "   - Opening scene (`1`): strongly prefer `hub_spoke_intro`.\n"
-        "   - Intro to Item #1 / #2 / #3: `hub_connector_transition` (short 2-3 word Title-Case noun phrase only).\n"
-        "   - Cost / subscription / savings / pricing disruption: `shatter_pricing_card` (`shatter_break` or `zoom_punch`) — ONLY when the spoken beat actually mentions price, cost, dollars, or monthly/yearly bills!\n"
-        "   - Multi-app / cross-platform workflow (`mobile`, `desktop`, `apps`): `multi_phone_showcase`.\n"
-        "   - Before/after comparison (`old vs new`, `blurry vs sharp`): `before_after_wipe_slider` (use `after_mode='ui_comparison'` for software/workflow tables or `after_mode='image'` for photo enhancement).\n"
-        "   - Software / inbox / code / PR / CRM / approval / security UI workflow: `macos_app_window_demo` with a matching `window_demo.mockup_type` (`ambient_workspace_hud`, `inbox_triage`, `github_pr_diff`, `comparison_table`, `crm_pipeline`, `approval_modal`). Leave `url` empty `""` unless it is a verified public tool homepage/repo (NEVER invent `github.com/issues`, `github.com/pulls`, `openai.com/dot`, or login URLs!). For `comparison_table`, always provide 3-4 concrete topic-specific `mock_metrics` rows.\n"
-        "   - Feature checklist (`3-4` items, max `5` words each, strictly derived from this beat's narration): `kinetic_checklist_stage`.\n"
-        "   - Final closing beat ONLY (`beat_idx == total_beats`): ALWAYS use `artifact_3d_cta`. NEVER use `artifact_3d_cta` on any earlier scene!\n"
-        "3. Factual grounding: NEVER invent ungrounded statistics or percentages in checklist/cards not supported by the script."
+        f"{opener_rule}"
+        f"{closing_rule}"
+        "1. ZERO REPEATS: Never choose a `component_type` already used in prior scenes of this video.\n"
+        "2. ZERO DUMMY PLACEHOLDERS: NEVER output generic filler like 'Cross-App Context', 'Automated Triage', 'Verified Output', 'Instant Sync', 'Key Step 03', or 'Stack Ready'. Derive every label directly from this script/beat.\n"
+        "3. `shatter_pricing_card`: ONLY allowed ONCE per video on a PAID/expensive cost trap (`price` MUST be > $0 like `$99/mo`, NEVER on `$0` or `free`). For `$0`/free savings beats, use `price_odometer_drop`!\n"
+        "4. `multi_phone_showcase`: Populate `phones.phone_cards` with 3 DISTINCT mini-app screens (`title`, `badge`, `metric`, `icon`).\n"
+        "5. `before_after_wipe_slider`: Populate `slider.before_items` (3 short pain labels <= 4 words) and `slider.after_items` (3 short benefit labels <= 4 words — NEVER `'X vs Y'`).\n"
+        "6. New signature primitives: `price_odometer_drop`, `live_node_canvas` (`canvas_nodes` with 3 nodes), `terminal_command_runner`, `chat_agent_thread`, `bento_metric_grid`, `notification_stack_cascade`, `spotlight_command_bar`, `benchmark_bar_race`.\n"
+        "7. Keep `headline` crisp 2-3 words Title Case; keep `surface_mode` alternating (`primary` / `elevated_white` / `contrast_slate`)."
     )
 
     user_prompt = (
-        f"Plan Scene {beat_idx}/{total_beats} | Prior scenes: {json.dumps(prior_plans[-4:])}\n"
+        f"Plan Scene {beat_idx}/{total_beats} | Prior scenes: {json.dumps(prior_plans[-5:])}\n"
         f"SPOKEN BEAT ({beat['start']:.2f}s -> {beat['end']:.2f}s):\n\"{beat['text']}\"\n\n"
         f"FULL SCRIPT CONTEXT:\n{full_script}\n\n"
         "Output clean JSON matching SwissScenePlan schema only."
@@ -1452,7 +1817,13 @@ def _call_gemini_swiss_scene(
                     break
                 time.sleep(1.0)
 
-    return _fallback_swiss_scene_plan(beat_idx, total_beats, beat)
+    return _fallback_swiss_scene_plan(
+        beat_idx=beat_idx,
+        total_beats=total_beats,
+        beat=beat,
+        used_grammars=used_set,
+        opening_grammar=opening_grammar,
+    )
 
 
 def generate_swiss_storyboard(
@@ -1464,28 +1835,37 @@ def generate_swiss_storyboard(
     instructions: str = "",
     planned_overrides: Optional[List[Any]] = None,
     assets_dir: Optional[Path] = None,
+    recent_history: Optional[List[Dict[str, Any]]] = None,
 ) -> BespokeStoryboard:
     """
-    Generate a `swiss_studio` Minimalist Kinetic UI storyboard.
-    Uses parameterized components (`engine/swiss_components.py`) + nonstop word-synced kinetic typography.
-    Strictly enforces single closing `artifact_3d_cta` and pre-validates webpage captures before embedding.
+    Generate a `swiss_studio` Minimalist Kinetic UI storyboard with:
+    - 17 distinct Kinetic UI primitives & STRICT zero-repeat choreography per video
+    - Rotating Visual DNA (`skin_pack` + `opening_grammar`) different from previous 2 videos
+    - Zero hardcoded placeholders, paid-only shatter guard, and 3 distinct mini-apps on multi-phone
     """
     from pathlib import Path as _Path
     from engine.swiss_components import (
-        SwissPhonesSpec,
-        SwissPricingSpec,
         SwissScenePlan,
+        _is_zero_or_free_price,
         compile_swiss_scene,
+        sanitize_swiss_plan,
     )
     from worker.visual_assets import capture_webpage_screenshot, is_blocked_or_invented_url
 
     resolved_watermark = get_channel_watermark(watermark)
     beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
-    model_candidates = [get_fast_model(), "gemini-3.1-flash-lite", "gemini-3.5-flash", get_primary_model()]
+    model_candidates = [get_fast_model(), "gemini-3.5-flash", get_primary_model()]
+
+    history = recent_history if recent_history is not None else _fetch_recent_swiss_history(limit=5)
+    chosen_skin_pack, chosen_opener, recent_seq = _choose_next_swiss_dna(history)
+    print(f"[SwissArtist] Selected Visual DNA: skin_pack='{chosen_skin_pack}' opening_grammar='{chosen_opener}'")
 
     scenes: List[BespokeScene] = []
     prior_plans: List[Dict[str, str]] = []
+    used_grammars: Set[str] = set()
+    shatter_count = 0
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
+    surface_cycle = ("primary", "elevated_white", "contrast_slate")
 
     for idx, beat in enumerate(beats, start=1):
         sid = f"scene{idx}"
@@ -1501,48 +1881,59 @@ def generate_swiss_storyboard(
                 beat=beat,
                 full_script=script_text,
                 prior_plans=prior_plans,
+                used_grammars=used_grammars,
+                opening_grammar=chosen_opener,
+                recent_grammar_seq=recent_seq,
             )
         else:
-            plan = _fallback_swiss_scene_plan(idx, len(beats), beat)
+            plan = _fallback_swiss_scene_plan(
+                beat_idx=idx,
+                total_beats=len(beats),
+                beat=beat,
+                used_grammars=used_grammars,
+                opening_grammar=chosen_opener,
+                shatter_count=shatter_count,
+            )
 
-        # Restrict shatter_pricing_card strictly to beats that actually mention pricing/cost/bills
-        if plan.component_type == "shatter_pricing_card" and not _PRICING_BEAT_PATTERN.search(beat.get("text", "")):
-            from engine.swiss_components import SwissWindowSpec
-            low_b = beat.get("text", "").lower()
-            if any(k in low_b for k in ("approve", "approval", "permission", "security", "guardrail", "confirm", "tap", "pause")):
-                plan = plan.model_copy(update={
-                    "component_type": "macos_app_window_demo",
-                    "window_demo": SwissWindowSpec(mockup_type="approval_modal", mock_heading="Security Verification"),
-                })
-            else:
-                plan = plan.model_copy(update={
-                    "component_type": "macos_app_window_demo",
-                    "window_demo": SwissWindowSpec(mockup_type="auto", mock_heading=plan.headline or "System Overview"),
-                })
+        if idx == 1 and not planned_overrides and plan.component_type != chosen_opener:
+            plan = _build_default_spec_for_grammar(
+                comp=chosen_opener,
+                beat_idx=idx,
+                total_beats=len(beats),
+                beat=beat,
+                headline=plan.headline,
+                surface_mode="primary",
+            )
 
-        # Enforce strictly ONE closing CTA exclusively on the final scene
+        if plan.component_type == "shatter_pricing_card":
+            pr_price = plan.pricing.price if plan.pricing else ""
+            if _is_zero_or_free_price(pr_price) and "price_odometer_drop" not in used_grammars:
+                plan = sanitize_swiss_plan(plan, beat)
+            elif shatter_count >= 1 or _is_zero_or_free_price(pr_price) or not _PAID_SHATTER_HINT.search(beat.get("text", "")):
+                replacement_comp = _pick_unused_grammar(idx, len(beats), beat, used_grammars, chosen_opener, shatter_count=1)
+                plan = _build_default_spec_for_grammar(replacement_comp, idx, len(beats), beat, plan.headline, plan.surface_mode)
+
         is_final_beat = (idx == len(beats))
-        if is_final_beat and plan.component_type != "artifact_3d_cta":
-            fb_cta = _fallback_swiss_scene_plan(idx, len(beats), beat)
-            plan = plan.model_copy(update={"component_type": "artifact_3d_cta", "cta_3d": fb_cta.cta_3d})
-        elif not is_final_beat and plan.component_type == "artifact_3d_cta":
-            low_b = beat.get("text", "").lower()
-            if _PRICING_BEAT_PATTERN.search(low_b):
-                plan = plan.model_copy(update={
-                    "component_type": "shatter_pricing_card",
-                    "pricing": SwissPricingSpec(plan_name="Paid Tier", price="$20/mo", effect_mode="shatter_break"),
-                })
-            elif any(k in low_b for k in ("app", "apps", "mobile", "desktop", "sync", "across", "devices")):
-                plan = plan.model_copy(update={
-                    "component_type": "multi_phone_showcase",
-                    "phones": SwissPhonesSpec(labels=["Mobile", "Desktop", "Cloud Sync"]),
-                })
-            else:
-                fb_non = _fallback_swiss_scene_plan(idx, len(beats), beat)
-                plan = plan.model_copy(update={
-                    "component_type": "kinetic_checklist_stage",
-                    "checklist_rows": fb_non.checklist_rows,
-                })
+        if is_final_beat and plan.component_type not in ("debate_poll_cta", "artifact_3d_cta"):
+            cta_comp = "debate_poll_cta" if "debate_poll_cta" not in used_grammars else "artifact_3d_cta"
+            plan = _build_default_spec_for_grammar(cta_comp, idx, len(beats), beat, plan.headline, plan.surface_mode)
+        elif not is_final_beat and plan.component_type in ("debate_poll_cta", "artifact_3d_cta"):
+            replacement_comp = _pick_unused_grammar(idx, len(beats), beat, used_grammars, chosen_opener, shatter_count)
+            plan = _build_default_spec_for_grammar(replacement_comp, idx, len(beats), beat, plan.headline, plan.surface_mode)
+
+        if plan.component_type in used_grammars:
+            replacement_comp = _pick_unused_grammar(idx, len(beats), beat, used_grammars, chosen_opener, shatter_count)
+            plan = _build_default_spec_for_grammar(replacement_comp, idx, len(beats), beat, plan.headline, plan.surface_mode)
+
+        if len(scenes) > 0 and plan.surface_mode == scenes[-1].surface_mode:
+            prev_m = scenes[-1].surface_mode if scenes[-1].surface_mode in surface_cycle else "primary"
+            next_surface = surface_cycle[(surface_cycle.index(prev_m) + 1) % len(surface_cycle)]
+            plan = plan.model_copy(update={"surface_mode": next_surface})
+
+        plan = sanitize_swiss_plan(plan, beat)
+        used_grammars.add(plan.component_type)
+        if plan.component_type == "shatter_pricing_card":
+            shatter_count += 1
 
         prior_plans.append({"scene_id": sid, "component_type": plan.component_type, "headline": plan.headline})
 
@@ -1554,10 +1945,10 @@ def generate_swiss_storyboard(
 
         if plan.component_type == "before_after_wipe_slider":
             sl = plan.slider
-            if not sl or sl.after_mode != "ui_comparison":
+            if sl and sl.after_mode == "image":
                 needs_img = True
                 img_name = f"scene_{idx}.jpg"
-                img_prompt = (sl.image_prompt if sl and sl.image_prompt else beat["text"])
+                img_prompt = sl.image_prompt or beat["text"]
         elif plan.component_type == "macos_app_window_demo":
             cand_url = (plan.window_demo.url.strip() if plan.window_demo and plan.window_demo.url else "")
             if cand_url and not is_blocked_or_invented_url(cand_url):
@@ -1569,12 +1960,6 @@ def generate_swiss_storyboard(
                         web_img_name = f"web_scene_{idx}.jpg"
                     else:
                         print(f"[SwissArtist:{sid}] Web capture skipped ({cap.get('error')}); rendering native UI mockup.")
-            # NEVER drop a tall 9:16 dark FLUX photo into a landscape macOS window!
-            # When web_img_name is empty, compile_swiss_scene renders our crisp native GSAP HTML UI mockup.
-        elif plan.component_type == "multi_phone_showcase" and plan.phones and plan.phones.image_prompt:
-            needs_img = True
-            img_name = f"scene_{idx}.jpg"
-            img_prompt = plan.phones.image_prompt
 
         compiled = compile_swiss_scene(
             sid=sid,
@@ -1583,6 +1968,7 @@ def generate_swiss_storyboard(
             beat=beat,
             img_filename=img_name,
             web_img_filename=web_img_name,
+            skin_pack=chosen_skin_pack,
         )
 
         print(
@@ -1625,6 +2011,8 @@ def generate_swiss_storyboard(
         title=title or "Swiss Studio Kinetic UI",
         theme_id="swiss_studio",
         render_style="swiss_studio",
+        skin_pack=chosen_skin_pack,
+        opening_grammar=scenes[0].visual_grammar if scenes else chosen_opener,
         watermark=resolved_watermark,
         scenes=scenes,
     )
