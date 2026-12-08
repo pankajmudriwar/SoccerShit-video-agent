@@ -157,8 +157,110 @@ def build_channel_performance_digest(insights: List[Dict[str, Any]]) -> Dict[str
     }
 
 
+def _fetch_zero_quota_live_trends() -> Dict[str, Any]:
+    """
+    Zero-quota live-trend fallback using Google News RSS, Hacker News API, and GitHub Trending
+    whenever Gemini Google Search Grounding hits 429 RESOURCE_EXHAUSTED or is unavailable.
+    """
+    import re
+    import xml.etree.ElementTree as ET
+    import requests
+
+    lines: List[str] = []
+    citations: List[Dict[str, str]] = []
+    seen_urls = set()
+
+    def _add_citation(title: str, url: str) -> None:
+        u = (url or "").strip()
+        if u and u not in seen_urls:
+            seen_urls.add(u)
+            citations.append({"title": (title or "")[:120], "url": u})
+
+    # 1. Google News RSS (AI/Tech + India Finance/Macro)
+    rss_feeds = [
+        ("Tech & AI", "https://news.google.com/rss/search?q=AI+agents+OR+OpenAI+OR+open+source+software+when:3d&hl=en-US&gl=US&ceid=US:en"),
+        ("India Finance & Macro", "https://news.google.com/rss/search?q=RBI+OR+Nifty+OR+India+fintech+when:3d&hl=en-IN&gl=IN&ceid=IN:en"),
+    ]
+    for label, rss_url in rss_feeds:
+        try:
+            resp = requests.get(rss_url, timeout=10, headers={"User-Agent": "Mozilla/5.0"})
+            if resp.ok:
+                root = ET.fromstring(resp.text)
+                items = root.findall(".//item")[:5]
+                if items:
+                    lines.append(f"## Google News RSS ({label})")
+                    for item in items:
+                        title = (item.findtext("title") or "").strip()
+                        link = (item.findtext("link") or "").strip()
+                        pub = (item.findtext("pubDate") or "").strip()
+                        if title:
+                            lines.append(f"- {title} ({pub}) [{link}]")
+                            _add_citation(title, link)
+        except Exception as exc:
+            print(f"[TrendStrategist] Google News RSS ({label}) warning: {str(exc)[:100]}")
+
+    # 2. Hacker News Top Stories API
+    try:
+        top_res = requests.get("https://hacker-news.firebaseio.com/v0/topstories.json", timeout=10)
+        if top_res.ok:
+            ids = (top_res.json() or [])[:8]
+            hn_lines: List[str] = []
+            for item_id in ids:
+                try:
+                    ir = requests.get(f"https://hacker-news.firebaseio.com/v0/item/{item_id}.json", timeout=6)
+                    if not ir.ok:
+                        continue
+                    it = ir.json() or {}
+                    title = (it.get("title") or "").strip()
+                    url = (it.get("url") or f"https://news.ycombinator.com/item?id={item_id}").strip()
+                    score = int(it.get("score") or 0)
+                    if title:
+                        hn_lines.append(f"- {title} ({score} pts) [{url}]")
+                        _add_citation(title, url)
+                except Exception:
+                    continue
+            if hn_lines:
+                lines.append("## Hacker News Top Stories")
+                lines.extend(hn_lines)
+    except Exception as exc:
+        print(f"[TrendStrategist] Hacker News API warning: {str(exc)[:100]}")
+
+    # 3. GitHub Trending (Daily)
+    try:
+        gh_res = requests.get(
+            "https://github.com/trending?since=daily",
+            timeout=10,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        if gh_res.ok:
+            repo_matches = re.findall(
+                r'<h2[^>]*class="h3 lh-condensed"[^>]*>\s*<a[^>]*href="(/[^"]+)"',
+                gh_res.text,
+            )
+            gh_lines: List[str] = []
+            for slug in repo_matches[:6]:
+                clean_slug = slug.strip().lstrip("/")
+                url = f"https://github.com/{clean_slug}"
+                gh_lines.append(f"- GitHub Trending: {clean_slug} [{url}]")
+                _add_citation(f"GitHub Trending: {clean_slug}", url)
+            if gh_lines:
+                lines.append("## GitHub Trending Today")
+                lines.extend(gh_lines)
+    except Exception as exc:
+        print(f"[TrendStrategist] GitHub Trending warning: {str(exc)[:100]}")
+
+    brief = "\n".join(lines)[:6000]
+    return {
+        "ok": bool(brief),
+        "model": "rss_hn_github_fallback",
+        "brief": brief,
+        "citations": citations[:18],
+    }
+
+
 def fetch_live_google_trends(genai_client: Any, niches: List[str]) -> Dict[str, Any]:
-    """Use Gemini Google Search Grounding to find breaking 24-72h stories and real citation URLs."""
+    """Use Gemini Google Search Grounding to find breaking 24-72h stories and real citation URLs,
+    with automatic zero-quota fallback to Google News RSS, Hacker News API, and GitHub Trending."""
     from google.genai import types
 
     niche_str = "; ".join(niches)
@@ -202,6 +304,11 @@ def fetch_live_google_trends(genai_client: Any, niches: List[str]) -> Dict[str, 
         except Exception as exc:
             last_err = exc
             print(f"[TrendStrategist] Google Search grounding failed on {model_name}: {str(exc)[:180]}")
+
+    print("[TrendStrategist] Falling back to zero-quota live trends (Google News RSS + HN + GitHub Trending)...")
+    fallback = _fetch_zero_quota_live_trends()
+    if fallback.get("ok"):
+        return fallback
 
     return {
         "ok": False,

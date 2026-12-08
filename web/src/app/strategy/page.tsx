@@ -27,6 +27,7 @@ interface StrategyApiResponse {
   insights: YtVideoInsight[];
   ideas: YtContentIdea[];
   schemaPending?: boolean;
+  schemaErrorDetail?: string;
   error?: string;
 }
 
@@ -179,16 +180,16 @@ export default function StrategyPage() {
     insights.reduce((acc, v) => acc + (v.subscribers_gained || 0), 0);
 
   return (
-    <div className="space-y-4">
-      <div className="studio-card flex flex-wrap items-center justify-between gap-3 p-4">
+    <div className="space-y-4 text-[#111111]">
+      <div className="studio-card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
         <div>
           <div className="flex items-center gap-2">
-            <TrendingUp className="h-5 w-5 text-red-500" />
-            <h1 className="text-lg font-bold tracking-tight">
+            <TrendingUp className="h-5 w-5 text-red-600" />
+            <h1 className="text-lg font-extrabold tracking-tight text-[#111111]">
               Studio Insights &amp; Viral Strategist
             </h1>
           </div>
-          <p className="mt-0.5 text-xs text-zinc-400">
+          <p className="mt-0.5 text-xs text-gray-600">
             Closed-loop YouTube Analytics + live trend grounding for high-reach Shorts.
           </p>
         </div>
@@ -197,7 +198,7 @@ export default function StrategyPage() {
           type="button"
           onClick={handleRefreshStrategy}
           disabled={refreshing}
-          className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-60"
+          className="inline-flex items-center gap-2 rounded-xl bg-[#111111] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-black/85 disabled:opacity-60"
         >
           {refreshing ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -209,36 +210,38 @@ export default function StrategyPage() {
       </div>
 
       {data?.schemaPending && (
-        <div className="studio-card border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
-          <div className="flex items-center gap-2 font-semibold">
-            <AlertTriangle className="h-4 w-4 text-amber-400" />
-            Strategy tables not yet initialized in Supabase
+        <div className="studio-card border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+          <div className="flex items-center gap-2 font-bold text-amber-900">
+            <AlertTriangle className="h-4 w-4 text-amber-600" />
+            Strategy tables not found on connected Supabase project
           </div>
-          <p className="mt-1 text-amber-200/80">
-            Run <code>supabase/migrations/004_youtube_strategy.sql</code> in your Supabase SQL
-            Editor, reconnect YouTube with Analytics in{" "}
-            <Link href="/settings" className="underline">
-              Settings
-            </Link>
-            , then click Sync Studio &amp; Refresh Trends.
+          <p className="mt-1 text-amber-900">
+            Run <code>supabase/migrations/004_youtube_strategy.sql</code> followed by{" "}
+            <code>NOTIFY pgrst, &apos;reload schema&apos;;</code> in the Supabase SQL Editor for
+            the same project configured in <code>SUPABASE_URL</code>.
           </p>
+          {data.schemaErrorDetail && (
+            <p className="mt-1.5 rounded-lg bg-amber-100/80 px-2.5 py-1 font-mono text-[11px] text-amber-900">
+              {data.schemaErrorDetail}
+            </p>
+          )}
         </div>
       )}
 
       {refreshMessage && (
-        <div className="studio-card border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+        <div className="studio-card border-emerald-300 bg-emerald-50 p-3.5 text-xs font-medium text-emerald-900">
           {refreshMessage}
         </div>
       )}
 
       {errorMsg && (
-        <div className="studio-card border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200">
+        <div className="studio-card border-red-300 bg-red-50 p-3.5 text-xs font-medium text-red-900">
           {errorMsg}
         </div>
       )}
 
       {loading ? (
-        <div className="studio-card flex items-center justify-center gap-2 p-8 text-sm text-zinc-400">
+        <div className="studio-card flex items-center justify-center gap-2 p-8 text-sm text-gray-600">
           <Loader2 className="h-4 w-4 animate-spin" />
           Loading YouTube Studio insights...
         </div>
@@ -246,50 +249,58 @@ export default function StrategyPage() {
         <>
           {/* Channel Pulse Cards */}
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-            <div className="studio-card p-3">
-              <div className="text-[11px] text-zinc-400">Total Views</div>
-              <div className="mt-1 text-lg font-bold">{formatCompact(totalViews)}</div>
+            <div className="studio-card p-3.5">
+              <div className="text-[11px] font-medium text-gray-500">Total Views</div>
+              <div className="mt-1 text-xl font-extrabold text-[#111111]">
+                {formatCompact(totalViews)}
+              </div>
             </div>
-            <div className="studio-card p-3">
-              <div className="text-[11px] text-zinc-400">Engaged Views</div>
-              <div className="mt-1 text-lg font-bold">{formatCompact(totalEngaged)}</div>
+            <div className="studio-card p-3.5">
+              <div className="text-[11px] font-medium text-gray-500">Engaged Views</div>
+              <div className="mt-1 text-xl font-extrabold text-[#111111]">
+                {formatCompact(totalEngaged)}
+              </div>
             </div>
-            <div className="studio-card p-3">
-              <div className="text-[11px] text-zinc-400">Avg Hook Hold</div>
-              <div className="mt-1 text-lg font-bold">{avgHookHold.toFixed(1)}%</div>
+            <div className="studio-card p-3.5">
+              <div className="text-[11px] font-medium text-gray-500">Avg Hook Hold</div>
+              <div className="mt-1 text-xl font-extrabold text-[#111111]">
+                {avgHookHold.toFixed(1)}%
+              </div>
             </div>
-            <div className="studio-card p-3">
-              <div className="text-[11px] text-zinc-400">Avg Retention</div>
-              <div className="mt-1 text-lg font-bold">{avgRetention.toFixed(1)}%</div>
+            <div className="studio-card p-3.5">
+              <div className="text-[11px] font-medium text-gray-500">Avg Retention</div>
+              <div className="mt-1 text-xl font-extrabold text-[#111111]">
+                {avgRetention.toFixed(1)}%
+              </div>
             </div>
-            <div className="studio-card col-span-2 p-3 sm:col-span-1">
-              <div className="text-[11px] text-zinc-400">Net Subscribers</div>
-              <div className="mt-1 text-lg font-bold text-emerald-400">
+            <div className="studio-card col-span-2 p-3.5 sm:col-span-1">
+              <div className="text-[11px] font-medium text-gray-500">Net Subscribers</div>
+              <div className="mt-1 text-xl font-extrabold text-emerald-700">
                 +{formatCompact(netSubs)}
               </div>
             </div>
           </div>
 
           {/* Style Comparison + AI Diagnosis */}
-          <div className="studio-card space-y-3 p-4">
+          <div className="studio-card space-y-3 p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Sparkles className="h-4 w-4 text-amber-400" />
+              <div className="flex items-center gap-2 text-sm font-bold text-[#111111]">
+                <Sparkles className="h-4 w-4 text-amber-600" />
                 Channel AI Diagnosis
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
                 {typeof metrics.swiss_avg_retention === "number" && (
-                  <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-zinc-300">
+                  <span className="rounded-full border border-gray-200 bg-gray-100 px-2.5 py-0.5 font-medium text-gray-800">
                     Swiss UI: {metrics.swiss_avg_retention.toFixed(1)}% ret.
                   </span>
                 )}
                 {typeof metrics.cinematic_avg_retention === "number" && (
-                  <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-zinc-300">
+                  <span className="rounded-full border border-gray-200 bg-gray-100 px-2.5 py-0.5 font-medium text-gray-800">
                     Cinematic: {metrics.cinematic_avg_retention.toFixed(1)}% ret.
                   </span>
                 )}
                 {run?.best_render_style && (
-                  <span className="rounded-full border border-red-500/40 bg-red-500/15 px-2.5 py-0.5 font-medium text-red-300">
+                  <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 font-semibold text-red-700">
                     Winner: {formatStyleLabel(run.best_render_style)}
                   </span>
                 )}
@@ -298,28 +309,28 @@ export default function StrategyPage() {
 
             {run ? (
               <>
-                <p className="text-sm leading-relaxed text-zinc-200">
+                <p className="text-sm leading-relaxed text-gray-800">
                   {run.summary_diagnosis}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-emerald-800">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Winning Patterns
                     </div>
-                    <ul className="space-y-1 text-xs text-zinc-300">
+                    <ul className="space-y-1 text-xs text-gray-800">
                       {(run.winning_patterns ?? []).map((pat, i) => (
                         <li key={i}>• {pat}</li>
                       ))}
                     </ul>
                   </div>
 
-                  <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-3">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-rose-300">
+                  <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-rose-800">
                       <XCircle className="h-3.5 w-3.5" />
                       Avoid Patterns
                     </div>
-                    <ul className="space-y-1 text-xs text-zinc-300">
+                    <ul className="space-y-1 text-xs text-gray-800">
                       {(run.avoid_patterns ?? []).map((pat, i) => (
                         <li key={i}>• {pat}</li>
                       ))}
@@ -328,9 +339,9 @@ export default function StrategyPage() {
                 </div>
               </>
             ) : (
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-gray-600">
                 No strategy brief yet. Connect YouTube with Analytics in{" "}
-                <Link href="/settings" className="text-red-400 underline">
+                <Link href="/settings" className="font-semibold text-red-600 underline">
                   Settings
                 </Link>{" "}
                 and click <strong>Sync Studio &amp; Refresh Trends</strong> to generate your
@@ -342,15 +353,17 @@ export default function StrategyPage() {
           {/* 5 Ranked Next-Video Pitch Cards */}
           <div className="space-y-3">
             <div className="flex items-center justify-between px-1">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-200">
-                <Flame className="h-4 w-4 text-orange-400" />
+              <h2 className="flex items-center gap-2 text-sm font-bold text-[#111111]">
+                <Flame className="h-4 w-4 text-orange-600" />
                 Recommended Next Shorts
               </h2>
-              <span className="text-xs text-zinc-400">{ideas.length} ranked pitches</span>
+              <span className="text-xs font-medium text-gray-600">
+                {ideas.length} ranked pitches
+              </span>
             </div>
 
             {ideas.length === 0 ? (
-              <div className="studio-card p-6 text-center text-xs text-zinc-400">
+              <div className="studio-card p-6 text-center text-xs text-gray-600">
                 No content pitches generated yet. Trigger a sync above to analyze live
                 trends.
               </div>
@@ -361,21 +374,21 @@ export default function StrategyPage() {
                   selectedHooks[idea.id] ?? idea.hook_options?.[0] ?? "";
 
                 return (
-                  <div key={idea.id} className="studio-card space-y-3 p-4">
+                  <div key={idea.id} className="studio-card space-y-3 p-4 sm:p-5">
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
+                          <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-bold text-gray-800">
                             #{idea.rank_order}
                           </span>
-                          <span className="rounded-full border border-orange-500/30 bg-orange-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-orange-300">
+                          <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800">
                             Reach Score {idea.reach_score}
                           </span>
-                          <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300">
+                          <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
                             {formatStyleLabel(idea.recommended_style)}
                           </span>
                         </div>
-                        <h3 className="text-base font-bold text-zinc-100">
+                        <h3 className="text-base font-extrabold text-[#111111]">
                           {idea.topic_title}
                         </h3>
                       </div>
@@ -383,7 +396,7 @@ export default function StrategyPage() {
                       {idea.video_job_id ? (
                         <Link
                           href={`/jobs/${idea.video_job_id}`}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
                         >
                           View Job
                           <ArrowUpRight className="h-3.5 w-3.5" />
@@ -393,7 +406,7 @@ export default function StrategyPage() {
                           type="button"
                           onClick={() => handleQueueIdea(idea)}
                           disabled={isQueuing}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-60"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
                         >
                           {isQueuing ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -405,20 +418,20 @@ export default function StrategyPage() {
                       )}
                     </div>
 
-                    <p className="text-xs leading-relaxed text-zinc-300">
+                    <p className="text-xs leading-relaxed text-gray-700">
                       {idea.angle_brief}
                     </p>
 
                     {idea.why_now && (
-                      <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs text-zinc-300">
-                        <span className="font-semibold text-zinc-200">Why now: </span>
+                      <div className="rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700">
+                        <span className="font-bold text-[#111111]">Why now: </span>
                         {idea.why_now}
                       </div>
                     )}
 
                     {Array.isArray(idea.hook_options) && idea.hook_options.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+                        <div className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
                           Choose Opening Hook
                         </div>
                         <div className="space-y-1.5">
@@ -427,8 +440,8 @@ export default function StrategyPage() {
                               key={idx}
                               className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 text-xs transition ${
                                 chosenHook === hook
-                                  ? "border-red-500/60 bg-red-500/10 text-zinc-100"
-                                  : "border-zinc-800 bg-zinc-900/50 text-zinc-300 hover:border-zinc-700"
+                                  ? "border-red-400 bg-red-50 text-[#111111]"
+                                  : "border-gray-200 bg-gray-50/70 text-gray-700 hover:border-gray-300"
                               }`}
                             >
                               <input
@@ -442,7 +455,7 @@ export default function StrategyPage() {
                                     [idea.id]: hook,
                                   }))
                                 }
-                                className="mt-0.5 accent-red-500"
+                                className="mt-0.5 accent-red-600"
                               />
                               <span>{hook}</span>
                             </label>
@@ -459,7 +472,7 @@ export default function StrategyPage() {
                             href={url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-200"
+                            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-[11px] font-medium text-gray-600 transition hover:border-gray-300 hover:text-[#111111]"
                           >
                             {safeHostname(url)}
                             <ExternalLink className="h-3 w-3" />
@@ -475,36 +488,36 @@ export default function StrategyPage() {
 
           {/* Synced Video Insights */}
           {insights.length > 0 && (
-            <div className="studio-card space-y-2.5 p-4">
-              <h2 className="text-sm font-semibold text-zinc-200">
+            <div className="studio-card space-y-2.5 p-4 sm:p-5">
+              <h2 className="text-sm font-bold text-[#111111]">
                 Top Synced Channel Videos
               </h2>
-              <div className="divide-y divide-zinc-800/80">
+              <div className="divide-y divide-gray-200">
                 {insights.slice(0, 10).map((video) => (
                   <div
                     key={video.youtube_video_id}
                     className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium text-zinc-100">
+                      <div className="truncate font-semibold text-[#111111]">
                         {video.title}
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-gray-500">
                         <span>{formatCompact(video.views)} views</span>
                         <span>•</span>
                         <span>{formatCompact(video.engaged_views)} engaged</span>
                         {video.render_style && (
                           <>
                             <span>•</span>
-                            <span className="text-sky-300">
+                            <span className="font-medium text-sky-700">
                               {formatStyleLabel(video.render_style)}
                             </span>
                           </>
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 text-[11px]">
-                      <span className="rounded-md bg-zinc-900 px-2 py-1 text-zinc-300">
+                    <div className="flex items-center gap-2 text-[11px] font-semibold">
+                      <span className="rounded-md bg-gray-100 px-2 py-1 text-gray-800">
                         Hook{" "}
                         {(
                           Number(video.hook_hold_ratio || 0) <= 1
@@ -513,7 +526,7 @@ export default function StrategyPage() {
                         ).toFixed(0)}
                         %
                       </span>
-                      <span className="rounded-md bg-zinc-900 px-2 py-1 text-zinc-300">
+                      <span className="rounded-md bg-gray-100 px-2 py-1 text-gray-800">
                         Ret {Number(video.avg_view_percentage || 0).toFixed(0)}%
                       </span>
                     </div>

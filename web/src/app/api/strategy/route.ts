@@ -39,16 +39,19 @@ export async function GET() {
         .limit(10),
     ]);
 
-    if (
-      isMissingTableError(runRes.error) ||
-      isMissingTableError(insightsRes.error) ||
-      isMissingTableError(ideasRes.error)
-    ) {
+    const schemaErr =
+      (isMissingTableError(runRes.error) && runRes.error) ||
+      (isMissingTableError(insightsRes.error) && insightsRes.error) ||
+      (isMissingTableError(ideasRes.error) && ideasRes.error) ||
+      null;
+
+    if (schemaErr) {
       return NextResponse.json({
         strategyRun: null,
         insights: [],
         ideas: [],
         schemaPending: true,
+        schemaErrorDetail: schemaErr.message ?? "Strategy tables missing in Supabase",
       });
     }
 
