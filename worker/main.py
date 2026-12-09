@@ -82,10 +82,14 @@ def process_render_job(job_id: str) -> None:
         render_style = (job.get("render_style") or os.getenv("JOB_RENDER_STYLE") or "auto").strip()
 
         # 1. Source Ingestion & Scripting
+        import time as _time
+        stage_timings: Dict[str, float] = {}
+        t_s0 = _time.monotonic()
         stage = "ingest_script"
         update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Ingesting source & writing high-retention script...")
         source_text = ingest_job_source(sb, job, work_dir)
         script = pass1_generate_script(genai_client, source_text, instructions, watermark)
+        stage_timings["script_sec"] = round(_time.monotonic() - t_s0, 2)
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before TTS; halting cleanly.")
@@ -101,7 +105,9 @@ def process_render_job(job_id: str) -> None:
 
         # 2. Voiceover + Clean Audio
         stage = "audio_tts"
+        t_t0 = _time.monotonic()
         clean_audio = synthesize_and_clean_audio(script.spoken_narration, work_dir)
+        stage_timings["tts_sec"] = round(_time.monotonic() - t_t0, 2)
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before Whisper sync; halting cleanly.")
@@ -145,6 +151,7 @@ def process_render_job(job_id: str) -> None:
             audio_path=clean_audio,
             watermark=watermark,
             work_dir=work_dir,
+            stage_timings=stage_timings,
         )
 
         if is_job_cancelled(sb, job_id):

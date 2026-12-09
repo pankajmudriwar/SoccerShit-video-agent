@@ -35,6 +35,8 @@ export default function JobDetailPage({
 
   const [saving, setSaving] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [customScheduleLocal, setCustomScheduleLocal] = useState("");
+  const [crossPostCopied, setCrossPostCopied] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -205,6 +207,50 @@ export default function JobDetailPage({
     }
   };
 
+  const computeIstPeakSlots = () => {
+    const now = Date.now();
+    const istOffsetMs = 5.5 * 3600 * 1000;
+    const istNow = new Date(now + istOffsetMs);
+    const makeIstIso = (dayOffset: number, hourIst: number, minIst: number) => {
+      const d = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate() + dayOffset, hourIst, minIst, 0));
+      return new Date(d.getTime() - istOffsetMs).toISOString();
+    };
+    const todayEvening = makeIstIso(0, 19, 30);
+    const nextEvening = new Date(todayEvening).getTime() > now + 10 * 60 * 1000 ? todayEvening : makeIstIso(1, 19, 30);
+    return [
+      { label: "Next 7:30 PM IST", iso: nextEvening },
+      { label: "Tomorrow 8:30 AM IST", iso: makeIstIso(1, 8, 30) },
+      { label: "Tomorrow 7:30 PM IST", iso: makeIstIso(1, 19, 30) },
+    ];
+  };
+
+  const handleSchedulePublish = async (isoUtc: string) => {
+    if (!job || actionLoading || !isoUtc) return;
+    setErrorMsg(null);
+    setFeedback(null);
+    setActionLoading("schedule_publish");
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/publish`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scheduledPublishAt: isoUtc,
+          yt_title: ytTitle,
+          yt_description: ytDesc,
+          yt_tags: ytTags,
+          yt_pinned_comment: ytComment,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || "Failed to schedule YouTube upload.");
+      setFeedback(data.message || "Scheduled peak-time YouTube upload dispatched.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Schedule failed.");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="studio-card p-6 text-center text-sm font-semibold text-[#6B7280]">
@@ -324,6 +370,12 @@ export default function JobDetailPage({
               resource_bundle?: {
                 items?: unknown[];
               };
+              poster_url?: string;
+              timings?: {
+                total_sec?: number;
+                render_sec?: number;
+                tts_sec?: number;
+              };
             };
           } | null
         )?.meta;
@@ -348,6 +400,11 @@ export default function JobDetailPage({
                 {typeof qa.duration_sec === "number" ? ` • ${qa.duration_sec.toFixed(1)}s` : ""}
               </span>
             )}
+            {meta.timings?.total_sec && (
+              <span className="rounded-full bg-[#EFEFEF] px-3 py-1 font-mono font-semibold text-[#4B5563]">
+                Build {meta.timings.total_sec}s
+              </span>
+            )}
             {hasResourceHub && (
               <Link
                 href={`/r/${job.id}`}
@@ -369,8 +426,8 @@ export default function JobDetailPage({
 
       {/* 9:16 Vertical Video Preview */}
       {job.video_public_url && (
-        <section className="studio-card p-5">
-          <h2 className="mb-3 text-center text-xs font-extrabold uppercase tracking-wider text-[#6B7280]">
+        <section className="studio-card space-y-4 p-5">
+          <h2 className="text-center text-xs font-extrabold uppercase tracking-wider text-[#6B7280]">
             Mobile 9:16 Master Preview
           </h2>
           <div className="mx-auto max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-black shadow-2xl">
@@ -383,6 +440,63 @@ export default function JobDetailPage({
               className="aspect-[9/16] w-full object-contain"
             />
           </div>
+
+          {/* 1-Tap Cross-Post Pack (Reels / Shorts) */}
+          {(() => {
+            const sbMeta = (job.storyboard_json as { meta?: { poster_url?: string; resource_bundle?: { items?: unknown[] } } } | null)?.meta;
+            const posterUrl = sbMeta?.poster_url || job.thumbnail_public_url;
+            const hasHub = Boolean(sbMeta?.resource_bundle?.items?.length);
+            const handleCopyCrossPost = async () => {
+              const tagsLine = ytTags.slice(0, 5).map((t) => `#${t.replace(/\s+/g, "")}`).join(" ");
+              const resLink = hasHub && typeof window !== "undefined" ? `\n\nResources: ${window.location.origin}/r/${job.id}` : "";
+              const caption = `${ytTitle}\n\n${ytDesc.split("\n")[0] || ""}\n\n${tagsLine}${resLink}`.trim();
+              try {
+                await navigator.clipboard.writeText(caption);
+                setCrossPostCopied(true);
+                setTimeout(() => setCrossPostCopied(false), 1800);
+              } catch {
+                // ignore clipboard failure
+              }
+            };
+            return (
+              <div className="rounded-2xl border border-black/10 bg-[#FAFAFA] p-3.5 space-y-2.5">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#6B7280]">
+                  Cross-Post Pack (Reels / Shorts)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href={job.video_public_url || "#"}
+                    download={`${job.id}.mp4`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#111114] px-3.5 py-1.5 text-xs font-bold text-white"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Download MP4</span>
+                  </a>
+                  {posterUrl && (
+                    <a
+                      href={posterUrl}
+                      download={`${job.id}_poster.jpg`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-black/15 bg-white px-3.5 py-1.5 text-xs font-bold text-[#111114]"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Cover JPG</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleCopyCrossPost}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#DBEAFE] px-3.5 py-1.5 text-xs font-extrabold text-[#1D4ED8]"
+                  >
+                    <span>{crossPostCopied ? "Copied Reels Pack!" : "Copy Caption + Tags + Link"}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </section>
       )}
 
@@ -542,6 +656,46 @@ export default function JobDetailPage({
               {actionLoading === "upload_video" ? "Dispatching..." : "Publish to YouTube Now"}
             </span>
           </button>
+        </div>
+
+        {/* Schedule Peak Slot */}
+        <div className="rounded-2xl border border-black/10 bg-[#FAFAFA] p-3.5 space-y-2.5">
+          <p className="text-xs font-extrabold text-[#111111]">
+            Schedule Peak Slot (IST)
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {computeIstPeakSlots().map((slot) => (
+              <button
+                key={slot.label}
+                type="button"
+                disabled={Boolean(actionLoading) || !job.video_storage_path}
+                onClick={() => handleSchedulePublish(slot.iso)}
+                className="min-h-[38px] rounded-full border border-black/15 bg-white px-3.5 py-1.5 text-xs font-bold text-[#111111] hover:bg-[#EFEFEF] disabled:opacity-45"
+              >
+                {slot.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="datetime-local"
+              value={customScheduleLocal}
+              onChange={(e) => setCustomScheduleLocal(e.target.value)}
+              className="studio-input flex-1 min-h-[40px] text-xs"
+            />
+            <button
+              type="button"
+              disabled={Boolean(actionLoading) || !job.video_storage_path || !customScheduleLocal}
+              onClick={() => {
+                if (customScheduleLocal) {
+                  handleSchedulePublish(new Date(customScheduleLocal).toISOString());
+                }
+              }}
+              className="min-h-[40px] rounded-full bg-[#1D4ED8] px-4 py-1.5 text-xs font-extrabold text-white disabled:opacity-45"
+            >
+              Schedule Custom
+            </button>
+          </div>
         </div>
 
         <button

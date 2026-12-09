@@ -99,6 +99,28 @@ def harvest_logo(
                 "source": "cache",
             }
 
+    # Cross-job local logo cache (~/.cache/reelshort-logos)
+    global_cache = Path(os.getenv("LOGO_CACHE_DIR", str(Path.home() / ".cache" / "reelshort-logos"))).expanduser()
+    for ext in ("svg", "png"):
+        g_cached = global_cache / f"{slug}.{ext}"
+        if g_cached.exists() and g_cached.stat().st_size > 80:
+            dest = out_dir / g_cached.name
+            dest.write_bytes(g_cached.read_bytes())
+            return {
+                "ok": True,
+                "slug": slug,
+                "path": str(dest),
+                "rel_path": f"./assets/logos/{dest.name}",
+                "source": "global_cache",
+            }
+
+    def _save_global(src_path: Path) -> None:
+        try:
+            global_cache.mkdir(parents=True, exist_ok=True)
+            (global_cache / src_path.name).write_bytes(src_path.read_bytes())
+        except Exception:
+            pass
+
     # a. Built-in inline crisp SVG dictionary
     if slug in BUILTIN_BRAND_SVGS:
         svg_path = out_dir / f"{slug}.svg"
@@ -117,6 +139,7 @@ def harvest_logo(
         if r.ok and "<svg" in r.text.lower() and len(r.content) > 100:
             svg_path = out_dir / f"{slug}.svg"
             svg_path.write_bytes(r.content)
+            _save_global(svg_path)
             return {
                 "ok": True,
                 "slug": slug,
@@ -136,6 +159,7 @@ def harvest_logo(
             if r.ok and len(r.content) > 1000:
                 png_path = out_dir / f"{slug}.png"
                 png_path.write_bytes(r.content)
+                _save_global(png_path)
                 return {
                     "ok": True,
                     "slug": slug,

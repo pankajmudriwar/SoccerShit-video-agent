@@ -205,25 +205,32 @@
     },
 
     /**
-     * Optical After Effects Blur-to-Sharp entrance reveal
+     * Optical After Effects Blur-to-Sharp entrance reveal (capped <= 6px, clears filter: none on settle)
      */
     blurReveal(tl, target, atTime, opts = {}) {
       if (!tl || typeof tl.fromTo !== "function") return;
       const t = Math.max(0, Number(atTime) || 0);
       const dur = Number(opts.duration || 0.28);
       const yFrom = Number(opts.y !== undefined ? opts.y : 20);
-      const blurPx = Number(opts.blur !== undefined ? opts.blur : 8);
+      const blurPx = Math.min(6, Math.max(0, Number(opts.blur !== undefined ? opts.blur : 6)));
       const ease = opts.ease || "power3.out";
       const stagger = Number(opts.stagger || 0);
       const initT = opts.sceneStart !== undefined ? Number(opts.sceneStart) : (typeof tl._hfSceneStart === "number" ? tl._hfSceneStart : Math.max(0, t - 0.05));
       if (t > initT + 0.04) {
-        tl.set(target, { autoAlpha: 0, y: yFrom, filter: `blur(${blurPx}px)` }, initT);
+        tl.set(target, { autoAlpha: 0, y: yFrom, filter: `blur(${blurPx}px)`, willChange: "transform, opacity, filter" }, initT);
       }
-      const toProps = { autoAlpha: 1, y: 0, filter: "blur(0px)", duration: dur, ease };
+      const toProps = {
+        autoAlpha: 1,
+        y: 0,
+        filter: "none",
+        duration: dur,
+        ease,
+        clearProps: "willChange",
+      };
       if (stagger > 0) toProps.stagger = stagger;
       tl.fromTo(
         target,
-        { autoAlpha: 0, y: yFrom, filter: `blur(${blurPx}px)` },
+        { autoAlpha: 0, y: yFrom, filter: `blur(${blurPx}px)`, willChange: "transform, opacity, filter" },
         toProps,
         t
       );

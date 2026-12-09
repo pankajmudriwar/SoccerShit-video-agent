@@ -23,6 +23,8 @@ jobs:
       GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      AUTO_DRAFT_TOP_PITCH: ${{ vars.AUTO_DRAFT_TOP_PITCH || 'false' }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_PAT || secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout repository

@@ -100,6 +100,65 @@ def post_cta_comment(
         return False
 
 
+def build_youtube_upload_body(
+    job: Dict[str, Any],
+    privacy_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build YouTube Data API v3 videos.insert body, supporting future `publishAt` scheduling."""
+    from datetime import datetime, timedelta, timezone
+
+    publish_mode = job.get("publish_mode", "review_before_upload")
+    if privacy_override:
+        privacy_status = privacy_override
+    elif publish_mode == "auto_unlisted":
+        privacy_status = "unlisted"
+    else:
+        privacy_status = "public"
+
+    meta = (job.get("storyboard_json") or {}).get("meta") if isinstance(job.get("storyboard_json"), dict) else {}
+    raw_sched = str(
+        job.get("scheduled_publish_at")
+        or (meta.get("scheduled_publish_at") if isinstance(meta, dict) else "")
+        or ""
+    ).strip()
+
+    scheduled_iso: Optional[str] = None
+    if raw_sched:
+        try:
+            dt = datetime.fromisoformat(raw_sched.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            dt_utc = dt.astimezone(timezone.utc)
+            if dt_utc > datetime.now(timezone.utc) + timedelta(minutes=2):
+                scheduled_iso = dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception:
+            scheduled_iso = None
+
+    title = (job.get("yt_title") or "Untitled Short").strip()[:100]
+    description = (job.get("yt_description") or "#Shorts").strip()
+    if "#shorts" not in description.lower():
+        description = f"{description}\n\n#Shorts"
+    tags = job.get("yt_tags") or ["Shorts"]
+    category_id = str(job.get("yt_category_id") or "28")
+
+    status_block: Dict[str, Any] = {
+        "privacyStatus": "private" if scheduled_iso else privacy_status,
+        "selfDeclaredMadeForKids": False,
+    }
+    if scheduled_iso:
+        status_block["publishAt"] = scheduled_iso
+
+    return {
+        "snippet": {
+            "title": title,
+            "description": description,
+            "tags": tags,
+            "categoryId": category_id,
+        },
+        "status": status_block,
+    }
+
+
 def upload_job_to_youtube(
     sb: Any,
     job: Dict[str, Any],
@@ -126,35 +185,16 @@ def upload_job_to_youtube(
     creds = _get_oauth_credentials(sb)
     youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
 
-    publish_mode = job.get("publish_mode", "review_before_upload")
-    if privacy_override:
-        privacy_status = privacy_override
-    elif publish_mode == "auto_unlisted":
-        privacy_status = "unlisted"
-    else:
-        privacy_status = "public"
+    body = build_youtube_upload_body(job, privacy_override=privacy_override)
+    privacy_status = body["status"]["privacyStatus"]
+    scheduled_at = body["status"].get("publishAt")
 
-    title = (job.get("yt_title") or "Untitled Short").strip()[:100]
-    description = (job.get("yt_description") or "#Shorts").strip()
-    if "#shorts" not in description.lower():
-        description = f"{description}\n\n#Shorts"
-    tags = job.get("yt_tags") or ["Shorts"]
-    category_id = str(job.get("yt_category_id") or "28")
-
-    body = {
-        "snippet": {
-            "title": title,
-            "description": description,
-            "tags": tags,
-            "categoryId": category_id,
-        },
-        "status": {
-            "privacyStatus": privacy_status,
-            "selfDeclaredMadeForKids": False,
-        },
-    }
-
-    update_job_status(sb, job_id, progress_percent=95, step_log=f"Uploading Short ({privacy_status}) to YouTube...")
+    step_msg = (
+        f"Uploading scheduled Short (publishAt={scheduled_at}) to YouTube..."
+        if scheduled_at
+        else f"Uploading Short ({privacy_status}) to YouTube..."
+    )
+    update_job_status(sb, job_id, progress_percent=95, step_log=step_msg)
     media = MediaFileUpload(str(local_mp4_path), mimetype="video/mp4", chunksize=4 * 1024 * 1024, resumable=True)
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
 
@@ -171,15 +211,18 @@ def upload_job_to_youtube(
     # Post engagement / keyword CTA as top-level comment (best-effort)
     pinned_comment = (job.get("yt_pinned_comment") or "").strip()
     res_bundle = ((job.get("storyboard_json") or {}).get("meta") or {}).get("resource_bundle")
-    if pinned_comment and privacy_status in ("public", "unlisted"):
-        post_cta_comment(youtube, video_id, pinned_comment, job_id=job_id, resource_bundle=res_bundle)
+    if pinned_comment and (privacy_status in ("public", "unlisted") or scheduled_at):
+        posted = post_cta_comment(youtube, video_id, pinned_comment, job_id=job_id, resource_bundle=res_bundle)
+        if not posted and scheduled_at:
+            print(f"[YouTube] Comment deferred on scheduled private video {video_id} until publish time.")
 
+    final_msg = f"Scheduled for {scheduled_at} at {yt_url}" if scheduled_at else f"Published live at {yt_url}"
     update_job_status(
         sb,
         job_id,
         status="published",
         progress_percent=100,
-        step_log=f"Published live at {yt_url}",
+        step_log=final_msg,
         extra={"yt_video_id": video_id, "yt_url": yt_url},
     )
     return {"yt_video_id": video_id, "yt_url": yt_url}

@@ -549,9 +549,11 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     if idea_rows:
         sb.table("yt_content_ideas").insert(idea_rows).execute()
 
+    auto_job_id = maybe_auto_draft_top_pitch(sb, idea_rows)
+
     print(
         f"[TrendStrategist] Saved strategy run {run_id} ({digest['videos_analyzed']} videos analyzed, "
-        f"best_style={brief.best_render_style}, 5 pitches generated)."
+        f"best_style={brief.best_render_style}, 5 pitches generated, auto_draft_job={auto_job_id})."
     )
     return {
         "ok": True,
@@ -559,7 +561,109 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "videos_analyzed": digest["videos_analyzed"],
         "best_render_style": brief.best_render_style,
         "ideas_count": len(idea_rows),
+        "auto_draft_job_id": auto_job_id,
     }
+
+
+def maybe_auto_draft_top_pitch(sb: Any, ideas: List[Dict[str, Any]]) -> Optional[str]:
+    """
+    Opt-in morning auto-draft autopilot (`AUTO_DRAFT_TOP_PITCH=true`).
+    Never auto-publishes (`publish_mode='review_before_upload'`), requires reach_score >= 88,
+    and skips if a job is already active or an auto-draft ran in the last 18 hours.
+    """
+    import os
+
+    if os.getenv("AUTO_DRAFT_TOP_PITCH", "false").strip().lower() != "true":
+        return None
+    if not ideas:
+        return None
+
+    top = ideas[0]
+    score = int(top.get("reach_score") or 0)
+    if score < 88:
+        print(f"[AutoDraft] Top pitch reach_score={score} < 88; skipping auto-draft.")
+        return None
+
+    from datetime import datetime, timedelta, timezone
+    import requests
+
+    try:
+        active_res = (
+            sb.table("video_jobs")
+            .select("id, status")
+            .not_.in_("status", ["awaiting_review", "published", "failed", "cancelled"])
+            .limit(1)
+            .execute()
+        )
+        if active_res.data:
+            print(f"[AutoDraft] Active job {active_res.data[0].get('id')} in flight; skipping.")
+            return None
+
+        cutoff_iso = (datetime.now(timezone.utc) - timedelta(hours=18)).isoformat()
+        recent_res = (
+            sb.table("video_jobs")
+            .select("id")
+            .gte("created_at", cutoff_iso)
+            .ilike("instructions", "%[AUTO-DRAFT]%")
+            .limit(1)
+            .execute()
+        )
+        if recent_res.data:
+            print(f"[AutoDraft] Recent auto-draft {recent_res.data[0].get('id')} within 18h; skipping.")
+            return None
+    except Exception as chk_exc:
+        print(f"[AutoDraft] Guard check failed ({str(chk_exc)[:120]}); skipping safely.")
+        return None
+
+    hooks = top.get("hook_options") or []
+    source_text = (
+        f"TOPIC: {top.get('topic_title', '')}\n"
+        f"ANGLE: {top.get('angle_brief', '')}\n"
+        f"WHY NOW: {top.get('why_now', '')}\n"
+        f"HOOK IDEAS: {' | '.join(hooks[:3])}\n"
+        f"SOURCES: {', '.join(top.get('source_urls') or [])}"
+    ).strip()
+
+    ins_res = (
+        sb.table("video_jobs")
+        .insert({
+            "status": "queued",
+            "render_style": "swiss_studio",
+            "publish_mode": "review_before_upload",
+            "source_type": "text",
+            "source_text": source_text,
+            "instructions": f"[AUTO-DRAFT] Reach {score}/100: {top.get('topic_title', '')[:120]}",
+        })
+        .select("id")
+        .single()
+        .execute()
+    )
+    job_id = str((ins_res.data or {}).get("id") or "")
+    if not job_id:
+        return None
+
+    gh_tok = (os.getenv("GITHUB_TOKEN") or os.getenv("GITHUB_PAT") or "").strip()
+    owner = os.getenv("GITHUB_OWNER", "pankajmudriwar").strip()
+    repo = os.getenv("GITHUB_REPO", "SoccerShit-video-agent").strip()
+    if gh_tok:
+        try:
+            requests.post(
+                f"https://api.github.com/repos/{owner}/{repo}/dispatches",
+                headers={
+                    "Authorization": f"Bearer {gh_tok}",
+                    "Accept": "application/vnd.github+json",
+                },
+                json={
+                    "event_type": "render_video",
+                    "client_payload": {"job_id": job_id, "render_style": "swiss_studio"},
+                },
+                timeout=10,
+            )
+        except Exception as disp_exc:
+            print(f"[AutoDraft] GitHub dispatch warning for {job_id}: {str(disp_exc)[:120]}")
+
+    print(f"[AutoDraft] Queued morning draft job {job_id} (reach_score={score}).")
+    return job_id
 
 
 def main() -> int:

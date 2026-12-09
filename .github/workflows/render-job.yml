@@ -41,6 +41,7 @@ jobs:
       ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
       PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
       KOKORO_CACHE_DIR: ~/.cache/kokoro-onnx
+      LOGO_CACHE_DIR: ~/.cache/reelshort-logos
       PRODUCER_LOW_MEMORY_MODE: "false"
       JOB_RENDER_STYLE: ${{ github.event.client_payload.render_style || '' }}
 
@@ -100,7 +101,8 @@ jobs:
             ~/.cache/hyperframes
             ~/.cache/ms-playwright
             ~/.cache/kokoro-onnx
-          key: ${{ runner.os }}-reelshort-media-v2
+            ~/.cache/reelshort-logos
+          key: ${{ runner.os }}-reelshort-media-v3
 
       - name: Install Playwright Chromium & Pre-warm HyperFrames CLI
         if: steps.params.outputs.action == 'render'

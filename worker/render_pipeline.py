@@ -226,6 +226,31 @@ def _prepare_isolated_hf_project(work_dir: Path, audio_path: Path) -> Path:
     return hf_dir
 
 
+def extract_cover_poster(mp4_path: Path, out_jpg: Path, timestamp_sec: float = 0.25) -> bool:
+    """Extract a crisp 1080x1920 JPEG cover poster from the rendered MP4."""
+    res = subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-ss",
+            f"{max(0.0, timestamp_sec):.2f}",
+            "-i",
+            str(mp4_path),
+            "-vframes",
+            "1",
+            "-vf",
+            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+            "-q:v",
+            "2",
+            str(out_jpg),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    return res.returncode == 0 and out_jpg.exists() and out_jpg.stat().st_size > 10_000
+
+
 def compile_qa_and_render(
     sb: Any,
     genai_client: Any,
@@ -235,7 +260,11 @@ def compile_qa_and_render(
     audio_path: Path,
     watermark: str,
     work_dir: Path,
+    stage_timings: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
+    import time as _time
+    t_pipeline_start = _time.monotonic()
+    timings: Dict[str, float] = dict(stage_timings or {})
     watermark = get_channel_watermark(watermark)
     hf_dir = _prepare_isolated_hf_project(work_dir, audio_path)
     sb_path = work_dir / "storyboard.json"
@@ -256,6 +285,7 @@ def compile_qa_and_render(
         progress_percent=56,
         step_log=f"Generating visual assets ({render_style})...",
     )
+    t_harvest0 = _time.monotonic()
     asset_report = generate_scene_images(
         scenes=scenes_list,
         assets_dir=hf_dir / "assets",
@@ -263,6 +293,7 @@ def compile_qa_and_render(
         max_workers=3,
         script_context=" ".join(str(s.get("spoken_text", "")) for s in scenes_list),
     )
+    timings["harvest_sec"] = round(_time.monotonic() - t_harvest0, 2)
     print(f"[RenderPipeline] Generated {asset_report['count']} scene images (avg {asset_report['avg_sec_per_image']}s/img, models={asset_report['models_used']}).")
 
     # 0b. Mix Voiceover + Procedural Micro-SFX + Ambient Bed (-14 LUFS)
@@ -342,6 +373,7 @@ def compile_qa_and_render(
     )
 
     # 3. HyperFrames Full HD MP4 Render (with Playwright frame-capture fallback)
+    t_render0 = _time.monotonic()
     out_mp4 = work_dir / f"{job_id}.mp4"
     raw_hf_mp4 = work_dir / f"{job_id}_raw.mp4"
     npx_bin = "npx.cmd" if os.name == "nt" else "npx"
@@ -354,7 +386,9 @@ def compile_qa_and_render(
     if res.returncode == 0 and raw_hf_mp4.exists():
         raw_mb = os.path.getsize(raw_hf_mp4) / (1024 * 1024)
         print(f"[RenderPipeline] HyperFrames raw delivery MP4 size: {raw_mb:.2f} MB; applying Shorts streaming pass...")
+        t_mux0 = _time.monotonic()
         _encode_shorts_streaming_mp4(raw_hf_mp4, out_mp4)
+        timings["mux_sec"] = round(_time.monotonic() - t_mux0, 2)
         raw_hf_mp4.unlink(missing_ok=True)
     else:
         print(
@@ -362,6 +396,8 @@ def compile_qa_and_render(
             "using Playwright frame-capture renderer fallback..."
         )
         _render_frames_with_playwright(html_path=html_path, audio_path=master_audio_path, out_mp4=out_mp4, fps=30)
+        timings.setdefault("mux_sec", 0.0)
+    timings["render_sec"] = round(_time.monotonic() - t_render0, 2)
 
     if not out_mp4.exists():
         raise RuntimeError(f"Rendered MP4 was not produced at {out_mp4}")
@@ -388,7 +424,7 @@ def compile_qa_and_render(
         sb_dict["meta"]["resource_bundle"] = sb_dict["resource_bundle"]
     update_job_status(sb, job_id, extra={"storyboard_json": sb_dict})
 
-    # 4. Extract crisp preview thumbnail frame (~4.2s payoff)
+    # 4. Extract crisp preview thumbnail + 1080x1920 JPEG cover poster (t = 0.25s)
     thumb_png = work_dir / f"{job_id}_thumb.png"
     subprocess.run(
         ["ffmpeg", "-y", "-ss", "4.2", "-i", str(out_mp4), "-vframes", "1", str(thumb_png)],
@@ -399,15 +435,19 @@ def compile_qa_and_render(
         if qa_shots:
             shutil.copy2(qa_shots[0], thumb_png)
 
-    # 5. Upload MP4 & Thumbnail to Supabase Storage `job-exports`
+    poster_jpg = work_dir / f"{job_id}_poster.jpg"
+    has_poster = extract_cover_poster(out_mp4, poster_jpg, timestamp_sec=0.25)
+
+    # 5. Upload MP4, Thumbnail & Cover Poster to Supabase Storage `job-exports`
     update_job_status(
         sb,
         job_id,
         progress_percent=84,
-        step_log=f"Uploading rendered MP4 ({file_size_mb:.1f} MB) & thumbnail to Supabase Storage...",
+        step_log=f"Uploading rendered MP4 ({file_size_mb:.1f} MB) & cover assets to Supabase Storage...",
     )
     video_storage_path = f"{job_id}/video.mp4"
     thumb_storage_path = f"{job_id}/thumb.png"
+    poster_storage_path = f"{job_id}/poster.jpg"
 
     try:
         with open(out_mp4, "rb") as vf:
@@ -433,6 +473,27 @@ def compile_qa_and_render(
                 file_options={"content-type": "image/png", "upsert": "true"},
             )
         thumb_public_url = sb.storage.from_("job-exports").get_public_url(thumb_storage_path)
+
+    poster_public_url = None
+    if has_poster:
+        with open(poster_jpg, "rb") as pf:
+            sb.storage.from_("job-exports").upload(
+                path=poster_storage_path,
+                file=pf.read(),
+                file_options={"content-type": "image/jpeg", "upsert": "true"},
+            )
+        poster_public_url = sb.storage.from_("job-exports").get_public_url(poster_storage_path)
+
+    timings["total_sec"] = round(
+        float(timings.get("script_sec", 0.0))
+        + float(timings.get("tts_sec", 0.0))
+        + (_time.monotonic() - t_pipeline_start),
+        2,
+    )
+    sb_dict["meta"]["timings"] = timings
+    if poster_public_url:
+        sb_dict["meta"]["poster_url"] = poster_public_url
+    update_job_status(sb, job_id, extra={"storyboard_json": sb_dict})
 
     return {
         "local_mp4": out_mp4,
