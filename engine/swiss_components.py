@@ -1065,6 +1065,14 @@ def _render_shatter_pricing_card(
         ]
         return body_html, "\n".join(js_lines), [], []
 
+    pre_t = round(max(st + 0.12, trigger_t - 0.14), 2)
+    crack_svg = f"""
+      <svg id="{sid}-crack-svg" viewBox="0 0 680 420" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:8;opacity:0;">
+        <path class="{sid}-crack-path" d="M340,210 L260,120 L190,40 M340,210 L440,115 L560,35 M340,210 L215,245 L70,295 M340,210 L465,260 L615,345 M340,210 L325,330 L290,410"
+              fill="none" stroke="#EF4444" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"
+              stroke-dasharray="480" stroke-dashoffset="480" />
+      </svg>"""
+
     shard_polys = [
         ("0% 0%, 27% 0%, 24% 35%, 0% 31%", -340, -260, -34),
         ("27% 0%, 54% 0%, 50% 32%, 24% 35%", -110, -320, -18),
@@ -1082,7 +1090,13 @@ def _render_shatter_pricing_card(
     shards_html: List[str] = []
     js_lines = [
         f'    tl.fromTo("#{sid}-price-intact", {{ scale: 0.92, y: 20 }}, {{ scale: 1.0, y: 0, autoAlpha: 1, duration: 0.26, ease: "power3.out" }}, st);',
+        f'    tl.set("#{sid}-crack-svg", {{ opacity: 1 }}, {pre_t:.2f});',
+        f'    tl.to(".{sid}-crack-path", {{ strokeDashoffset: 0, duration: 0.13, ease: "power2.out" }}, {pre_t:.2f});',
+        f'    tl.to("#{sid}-price-intact", {{ x: -2, duration: 0.03 }}, {pre_t:.2f});',
+        f'    tl.to("#{sid}-price-intact", {{ x: 2, duration: 0.04 }}, {round(pre_t + 0.03, 2):.2f});',
+        f'    tl.to("#{sid}-price-intact", {{ x: 0, duration: 0.04 }}, {round(pre_t + 0.07, 2):.2f});',
         f'    tl.set("#{sid}-price-intact", {{ autoAlpha: 0 }}, {trigger_t:.2f});',
+        f'    tl.set("#{sid}-crack-svg", {{ opacity: 0 }}, {trigger_t:.2f});',
         f'    tl.set("#{sid}-replacement-pill", {{ autoAlpha: 0, scale: 0.5 }}, st);',
         f'    tl.fromTo("#{sid}-replacement-pill", {{ autoAlpha: 0, scale: 0.5, y: 24 }}, {{ autoAlpha: 1, scale: 1.06, y: 0, duration: 0.34, ease: "back.out(1.7)" }}, {round(trigger_t + 0.14, 2):.2f});',
     ]
@@ -1105,6 +1119,7 @@ def _render_shatter_pricing_card(
         <div id="{sid}-price-intact" style="{card_box_style}">
           {inner_card}
         </div>
+        {crack_svg}
         {"".join(shards_html)}
       </div>
       <div id="{sid}-replacement-pill" class="swiss-pill-3d" style="position: absolute; font-size: 42px; padding: 24px 48px; z-index: 12;">
@@ -1818,12 +1833,17 @@ def _render_persistent_hub_chapter(
         </div>
         {anchor_html}
       </div>
-      <div id="{sid}-ch-base" class="swiss-sat-medallion" style="position:absolute;left:410px;top:970px;width:120px;height:120px;z-index:4;">
+      <div id="{sid}-ch-base" class="swiss-sat-medallion" style="position:absolute;left:50%;bottom:130px;transform:translateX(-50%);width:120px;height:120px;z-index:4;">
         {hub_logo}
       </div>
     </div>"""
+    base_js = (
+        f'    tl.set("#{sid}-ch-base", {{ autoAlpha: 1 }}, st);'
+        if int(plan.item_number or 1) > 1
+        else f'    HFMotion.blurReveal(tl, "#{sid}-ch-base", st + 0.02, {{ duration: 0.26, y: -30, blur: 6, sceneStart: st }});'
+    )
     js_lines = [
-        f'    HFMotion.blurReveal(tl, "#{sid}-ch-base", st + 0.02, {{ duration: 0.26, y: -30, blur: 6, sceneStart: st }});',
+        base_js,
         f'    HFMotion.addDrawSVGLine(tl, "#{sid}-ch-stem", {st + 0.12:.2f}, 0.28, "power2.out", st);',
         f'    HFMotion.blurReveal(tl, "#{sid}-ch-node", {max(st + 0.22, c2 - 0.10):.2f}, {{ duration: 0.34, y: 28, blur: 8, sceneStart: st }});',
         f'    HFMotion.blurReveal(tl, "#{sid}-anchor-row", {c3:.2f}, {{ duration: 0.28, y: 16, blur: 6, sceneStart: st }});',
@@ -2134,7 +2154,22 @@ def compile_swiss_scene(
         pos = "top" if (idx % 2 == 0 and comp not in ("artifact_3d_cta", "debate_poll_cta")) else "bottom"
 
     if omit_chrome:
+        dots_html = ""
+        if comp in ("persistent_hub_chapter", "live_media_plus_cascade"):
+            cur_dot = max(1, min(5, int(plan.item_number or idx)))
+            dots_spans = "".join(
+                f'<span style="width:{14 if d == cur_dot else 8}px;height:8px;border-radius:999px;'
+                f'background:{"var(--swiss-accent,#2563EB)" if d == cur_dot else "rgba(17,17,20,0.18)"};'
+                f'display:inline-block;"></span>'
+                for d in range(1, 6)
+            )
+            dots_html = (
+                f'<div data-layout-ignore="true" style="position:absolute;top:96px;left:50%;transform:translateX(-50%);'
+                f'display:flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;'
+                f'background:rgba(255,255,255,0.72);backdrop-filter:blur(8px);z-index:20;">{dots_spans}</div>'
+            )
         stage_blocks = f"""
+        {dots_html}
         <div class="swiss-center-stage" style="justify-content: center;">
           {comp_html}
         </div>"""
@@ -2167,9 +2202,11 @@ def compile_swiss_scene(
 {stage_blocks}
       </div>"""
 
+    cam_preset = "gentle_pan" if comp == "price_zoom_highlighter" else ("drift_in", "drift_out", "drift_pan")[idx % 3]
+    cam_js = f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", st, en, "{cam_preset}");\n'
     pill_head_tween = "" if omit_chrome else f'    tl.fromTo(".{sid}-pill, .{sid}-head", {{ y: 12 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.14, ease: "power3.out" }}, st);\n'
     gsap_script = f"""
-{pill_head_tween}{phrase_js}
+{cam_js}{pill_head_tween}{phrase_js}
 {comp_js}
 """
     sfx_events: List[Dict[str, Any]] = []

@@ -66,6 +66,28 @@ def _get_oauth_credentials(sb: Any):
     return get_oauth_credentials(sb, require_scopes=None)
 
 
+def post_cta_comment(youtube: Any, video_id: str, comment_text: str) -> bool:
+    """Post top-level CTA/resource comment on newly uploaded Short (best-effort, non-fatal)."""
+    text = (comment_text or "").strip()
+    if not text or not video_id:
+        return False
+    try:
+        youtube.commentThreads().insert(
+            part="snippet",
+            body={
+                "snippet": {
+                    "videoId": video_id,
+                    "topLevelComment": {"snippet": {"textOriginal": text}},
+                }
+            },
+        ).execute()
+        print(f"[YouTube] CTA comment posted on {video_id} (1-tap pin available in YouTube Studio).")
+        return True
+    except Exception as comment_err:
+        print(f"[YouTube] Non-fatal comment insert warning: {comment_err}")
+        return False
+
+
 def upload_job_to_youtube(
     sb: Any,
     job: Dict[str, Any],
@@ -134,21 +156,10 @@ def upload_job_to_youtube(
     video_id = response["id"]
     yt_url = f"https://youtube.com/shorts/{video_id}"
 
-    # Post engagement question as top-level comment (best-effort)
+    # Post engagement / keyword CTA as top-level comment (best-effort)
     pinned_comment = (job.get("yt_pinned_comment") or "").strip()
     if pinned_comment and privacy_status in ("public", "unlisted"):
-        try:
-            youtube.commentThreads().insert(
-                part="snippet",
-                body={
-                    "snippet": {
-                        "videoId": video_id,
-                        "topLevelComment": {"snippet": {"textOriginal": pinned_comment}},
-                    }
-                },
-            ).execute()
-        except Exception as comment_err:
-            print(f"[YouTube] Non-fatal comment insert warning: {comment_err}")
+        post_cta_comment(youtube, video_id, pinned_comment)
 
     update_job_status(
         sb,

@@ -2108,7 +2108,7 @@ def generate_swiss_storyboard(
                 cues=beat["cues"],
                 spoken_text=beat["text"],
                 expected_keywords=beat.get("expected_keywords", []),
-                transition_type=swiss_transitions[(idx - 1) % len(swiss_transitions)],
+                transition_type=("whip_pan_up" if plan.component_type == "persistent_hub_chapter" else swiss_transitions[(idx - 1) % len(swiss_transitions)]),
                 html_content=compiled["html_content"],
                 gsap_script=compiled["gsap_script"],
             )

@@ -230,6 +230,46 @@
     },
 
     /**
+     * Continuous After Effects-style living camera micro-drift across the scene
+     */
+    livingCamera(tl, selector, startSec, endSec, preset = "drift_in") {
+      if (!tl || typeof tl.fromTo !== "function") return;
+      const st = Math.max(0, Number(startSec) || 0);
+      const en = Math.max(st + 0.4, Number(endSec) || st + 3.0);
+      const dur = Number((en - st).toFixed(2));
+      const p = String(preset || "drift_in");
+      if (p === "gentle_pan") {
+        tl.fromTo(
+          selector,
+          { y: 5 },
+          { y: -5, duration: dur, ease: "none", transformOrigin: "center center" },
+          st
+        );
+      } else if (p === "drift_out") {
+        tl.fromTo(
+          selector,
+          { scale: 1.032, y: -4 },
+          { scale: 1.0, y: 4, duration: dur, ease: "none", transformOrigin: "center center" },
+          st
+        );
+      } else if (p === "drift_pan") {
+        tl.fromTo(
+          selector,
+          { scale: 1.014, y: 6 },
+          { scale: 1.028, y: -6, duration: dur, ease: "none", transformOrigin: "center center" },
+          st
+        );
+      } else {
+        tl.fromTo(
+          selector,
+          { scale: 1.0, y: 4 },
+          { scale: 1.032, y: -4, duration: dur, ease: "none", transformOrigin: "center center" },
+          st
+        );
+      }
+    },
+
+    /**
      * Rhythmic beat kick synced to key spoken numbers (`scale: 1.0 -> 1.06 -> 1.0`)
      */
     addBeatPunch(tl, selector, cueTime, peakScale = 1.06) {

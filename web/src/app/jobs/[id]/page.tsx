@@ -309,6 +309,50 @@ export default function JobDetailPage({
         )}
       </section>
 
+      {/* Studio QA & Voice Engine Diagnostics */}
+      {(() => {
+        const meta = (
+          job.storyboard_json as {
+            meta?: {
+              tts_engine?: string;
+              qa_report?: {
+                score?: number;
+                lufs?: number;
+                duration_sec?: number;
+                warnings?: string[];
+              };
+            };
+          } | null
+        )?.meta;
+        if (!meta?.tts_engine && !meta?.qa_report) return null;
+        const eng = (meta.tts_engine || "").toLowerCase();
+        const engLabel = eng.includes("kokoro")
+          ? "Kokoro Neural"
+          : eng.includes("elevenlabs")
+            ? "ElevenLabs"
+            : "Edge-TTS Fallback";
+        const qa = meta.qa_report;
+        return (
+          <section className="studio-card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+            <span className="rounded-full bg-[#111114] px-3 py-1 font-bold text-white">
+              Voice: {engLabel}
+            </span>
+            {qa && (
+              <span className="rounded-full bg-[#ECFDF5] px-3 py-1 font-mono font-bold text-[#047857]">
+                QA {qa.score ?? 100}/100
+                {typeof qa.lufs === "number" ? ` • ${qa.lufs.toFixed(1)} LUFS` : ""}
+                {typeof qa.duration_sec === "number" ? ` • ${qa.duration_sec.toFixed(1)}s` : ""}
+              </span>
+            )}
+            {qa?.warnings && qa.warnings.length > 0 && (
+              <p className="w-full text-[11px] font-semibold text-[#B45309]">
+                Note: {qa.warnings.join(" | ")}
+              </p>
+            )}
+          </section>
+        );
+      })()}
+
       {/* 9:16 Vertical Video Preview */}
       {job.video_public_url && (
         <section className="studio-card p-5">

@@ -439,6 +439,13 @@ def _synthesize_kokoro(text: str, out_wav: Path) -> bool:
         return False
 
 
+_LAST_TTS_ENGINE = "edge-tts"
+
+
+def get_last_tts_engine() -> str:
+    return _LAST_TTS_ENGINE
+
+
 def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
     """
     Generate clean broadcast-EQ voiceover via 3-tier TTS chain:
@@ -455,12 +462,13 @@ def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
     raw_input: Optional[Path] = None
     engine_used = "edge-tts"
 
+    global _LAST_TTS_ENGINE
     if _synthesize_elevenlabs(tts_narration, raw_mp3):
         raw_input = raw_mp3
         engine_used = "elevenlabs"
     elif _synthesize_kokoro(tts_narration, raw_wav):
         raw_input = raw_wav
-        engine_used = f"kokoro-onnx:{os.getenv('KOKORO_VOICE', 'am_michael')}"
+        engine_used = f"kokoro:{os.getenv('KOKORO_VOICE', 'am_michael')}"
     else:
         try:
             asyncio.run(_run_edge_tts(tts_narration, raw_mp3, voice, rate))
@@ -468,8 +476,10 @@ def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
             fallback_voice = "en-IN-NeerjaNeural" if "en-IN" in voice else "en-US-BrianMultilingualNeural"
             asyncio.run(_run_edge_tts(tts_narration, raw_mp3, fallback_voice, rate))
         raw_input = raw_mp3
-        engine_used = f"edge-tts:{voice}@{rate}"
+        engine_used = f"edge-tts:fallback:{voice}@{rate}"
 
+    _LAST_TTS_ENGINE = engine_used
+    (work_dir / "tts_engine.txt").write_text(engine_used, encoding="utf-8")
     print(f"[AudioTTS] Engine={engine_used} (tts_normalized={tts_narration != narration})")
 
     filter_chain = (

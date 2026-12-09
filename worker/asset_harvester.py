@@ -189,8 +189,9 @@ def _is_blocked_capture_page(url: str, title: str, text_sample: str) -> bool:
         tok in blob
         for tok in (
             "404", "page not found", "not the web page", "verify you are human",
-            "just a moment", "cloudflare", "turnstile", "sign in to github",
-            "access denied", "enable javascript",
+            "just a moment", "attention required", "checking your browser",
+            "ddos-guard", "enable cookies", "cloudflare", "turnstile",
+            "sign in to github", "access denied", "enable javascript",
         )
     )
 

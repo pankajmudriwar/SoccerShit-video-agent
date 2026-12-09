@@ -369,6 +369,23 @@ def compile_qa_and_render(
     # Enforce < 42 MB Supabase Free-tier upload safety net
     file_size_mb = enforce_mp4_size_limit(out_mp4, max_mb=MAX_UPLOAD_MB)
 
+    # 3b. Automated Pre-Publish QA Gate (duration, LUFS, outro BGM, frame sanity)
+    from worker.qa_gate import run_pre_publish_qa
+
+    tts_engine_file = work_dir / "tts_engine.txt"
+    tts_engine = tts_engine_file.read_text(encoding="utf-8").strip() if tts_engine_file.exists() else ""
+    qa_report = run_pre_publish_qa(
+        mp4_path=out_mp4,
+        master_audio_path=master_audio_path,
+        assets_dir=hf_dir / "assets",
+        tts_engine=tts_engine,
+    )
+    sb_dict["meta"] = {
+        "tts_engine": tts_engine or "unknown",
+        "qa_report": qa_report,
+    }
+    update_job_status(sb, job_id, extra={"storyboard_json": sb_dict})
+
     # 4. Extract crisp preview thumbnail frame (~4.2s payoff)
     thumb_png = work_dir / f"{job_id}_thumb.png"
     subprocess.run(

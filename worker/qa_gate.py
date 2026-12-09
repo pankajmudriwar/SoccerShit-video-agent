@@ -1,0 +1,203 @@
+"""
+Automated Pre-Publish QA Gate (`worker/qa_gate.py`).
+Runs after final MP4 muxing and before setting `status = 'awaiting_review'`:
+1. Audio & Duration checks via ffprobe/ffmpeg (duration window, audio sync, -17..-11 LUFS, peak < -0.5 dBTP, non-silent outro BGM).
+2. Visual frame sanity checks via ffmpeg + Pillow (4 evenly spaced frames, stddev > 8.0, plus capture asset sanity).
+3. Returns a structured `qa_report` dict saved into `storyboard_json.meta.qa_report`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+def _probe_duration(media_path: Path) -> float:
+    res = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(media_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        raise RuntimeError(f"QA Gate: ffprobe failed on {media_path.name}: {res.stderr[-200:]}")
+    return float(res.stdout.strip())
+
+
+def _measure_loudnorm(media_path: Path) -> Dict[str, float]:
+    res = subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(media_path),
+            "-af",
+            "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    stderr = res.stderr or ""
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", stderr, re.DOTALL)
+    if not m:
+        return {"lufs": -99.0, "true_peak_db": -99.0}
+    data = json.loads(m.group(0))
+    try:
+        lufs = float(data.get("input_i", -99.0))
+    except Exception:
+        lufs = -99.0
+    try:
+        tp = float(data.get("input_tp", -99.0))
+    except Exception:
+        tp = -99.0
+    return {"lufs": round(lufs, 2), "true_peak_db": round(tp, 2)}
+
+
+def _measure_outro_mean_db(media_path: Path, duration_sec: float) -> float:
+    start_t = max(0.0, duration_sec - 0.40)
+    res = subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-ss",
+            f"{start_t:.2f}",
+            "-i",
+            str(media_path),
+            "-t",
+            "0.38",
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", res.stderr or "")
+    return float(m.group(1)) if m else -99.0
+
+
+def run_pre_publish_qa(
+    mp4_path: Path,
+    master_audio_path: Optional[Path] = None,
+    assets_dir: Optional[Path] = None,
+    tts_engine: str = "",
+    min_dur: float = 28.0,
+    max_dur: float = 65.0,
+) -> Dict[str, Any]:
+    """
+    Validate rendered MP4 audio, duration, and visual frames.
+    Raises RuntimeError on critical defects (missing/corrupt MP4, silent audio, blank frames).
+    """
+    if not mp4_path.exists() or mp4_path.stat().st_size < 10_000:
+        raise RuntimeError(f"QA Gate failed: MP4 missing or too small ({mp4_path})")
+
+    warnings: List[str] = []
+    checks: Dict[str, Any] = {}
+    score = 100
+
+    mp4_dur = round(_probe_duration(mp4_path), 2)
+    checks["duration_sec"] = mp4_dur
+    if mp4_dur < min_dur or mp4_dur > max_dur:
+        warnings.append(f"Duration {mp4_dur:.2f}s outside target {min_dur:.0f}-{max_dur:.0f}s")
+        score -= 8
+
+    if master_audio_path and master_audio_path.exists():
+        aud_dur = round(_probe_duration(master_audio_path), 2)
+        sync_delta = round(abs(mp4_dur - aud_dur), 2)
+        checks["audio_sync_delta_sec"] = sync_delta
+        if sync_delta > 0.35:
+            warnings.append(f"Audio/video duration delta {sync_delta:.2f}s > 0.35s")
+            score -= 10
+
+    loud = _measure_loudnorm(mp4_path)
+    lufs = loud["lufs"]
+    tp = loud["true_peak_db"]
+    checks["lufs"] = lufs
+    checks["true_peak_db"] = tp
+
+    if lufs < -40.0:
+        raise RuntimeError(f"QA Gate failed: Audio track is silent ({lufs:.1f} LUFS)")
+    if lufs < -17.0 or lufs > -11.0:
+        warnings.append(f"Loudness {lufs:.1f} LUFS outside -17..-11 LUFS target")
+        score -= 8
+    if tp >= -0.2:
+        warnings.append(f"True peak {tp:.1f} dBTP near clipping")
+        score -= 6
+
+    outro_db = _measure_outro_mean_db(mp4_path, mp4_dur)
+    checks["outro_mean_db"] = round(outro_db, 2)
+    if outro_db < -55.0:
+        warnings.append(f"Outro BGM quiet ({outro_db:.1f} dB)")
+        score -= 5
+
+    # Visual frame sanity checks (4 evenly spaced frames)
+    from PIL import Image, ImageStat
+
+    frame_stds: List[float] = []
+    with tempfile.TemporaryDirectory() as tmp_frames:
+        tmp_dir = Path(tmp_frames)
+        for idx, frac in enumerate((0.12, 0.38, 0.65, 0.88), start=1):
+            ts = round(max(0.1, mp4_dur * frac), 2)
+            out_png = tmp_dir / f"f_{idx}.png"
+            subprocess.run(
+                ["ffmpeg", "-y", "-ss", f"{ts:.2f}", "-i", str(mp4_path), "-vframes", "1", str(out_png)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if not out_png.exists():
+                raise RuntimeError(f"QA Gate failed: Could not extract frame at {ts:.2f}s")
+            with Image.open(out_png) as im:
+                stat = ImageStat.Stat(im.convert("RGB"))
+                std_max = round(max(stat.stddev), 2)
+                frame_stds.append(std_max)
+                if std_max <= 8.0:
+                    raise RuntimeError(f"QA Gate failed: Blank/solid frame detected at {ts:.2f}s (stddev={std_max})")
+
+    checks["frame_stddev_min"] = min(frame_stds) if frame_stds else 0.0
+
+    # Harvested scroll capture sanity
+    if assets_dir and (assets_dir / "captures").exists():
+        for cap_file in sorted((assets_dir / "captures").glob("*.jpg")):
+            if cap_file.stat().st_size < 10_000:
+                warnings.append(f"Capture {cap_file.name} unusually small")
+                score -= 4
+                continue
+            with Image.open(cap_file) as im:
+                stat = ImageStat.Stat(im.convert("RGB"))
+                if max(stat.stddev) <= 8.0:
+                    raise RuntimeError(f"QA Gate failed: Blank capture image {cap_file.name}")
+
+    score = max(0, min(100, score))
+    report = {
+        "passed": True,
+        "score": score,
+        "tts_engine": tts_engine or "unknown",
+        "duration_sec": mp4_dur,
+        "lufs": lufs,
+        "true_peak_db": tp,
+        "warnings": warnings,
+        "checks": checks,
+    }
+    print(f"[QAGate] PASSED score={score}/100 | dur={mp4_dur:.2f}s | lufs={lufs:.1f} | engine={report['tts_engine']} | warnings={len(warnings)}")
+    return report
