@@ -194,18 +194,46 @@ def run_autopilot_cycle(sb: Any = None, now_utc: Optional[datetime] = None) -> D
         except Exception:
             pass
 
-    # 3. Ensure >= 2 unused suggested pitches exist (refresh strategist if needed)
+    # 3. Pre-queue duplicate guard: sweep stale 'suggested' pitches against published/active ledger
+    from worker.topic_dedup import build_covered_ledger, check_topic_uniqueness
+
+    ledger = build_covered_ledger(sb, include_live_youtube=True)
+    pub_items = [
+        it for it in (ledger.get("items") or [])
+        if str(it.get("source", "")) != "yt_content_ideas:suggested"
+    ]
+    pub_ledger = {"items": pub_items, "covered_entities": ledger.get("covered_entities") or []}
+
+    def _pick_first_unique(candidates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        for cand in candidates:
+            verdict = check_topic_uniqueness(cand, pub_ledger)
+            if verdict["is_duplicate"]:
+                cid = cand.get("id")
+                print(
+                    f"[Autopilot] Skipping duplicate idea '{cand.get('topic_title')}' "
+                    f"(matched '{verdict['matched_title']}', reason={verdict['reason']})."
+                )
+                if cid:
+                    try:
+                        sb.table("yt_content_ideas").update({"status": "dismissed"}).eq("id", cid).execute()
+                    except Exception:
+                        pass
+                continue
+            return cand
+        return None
+
     ideas_res = (
         sb.table("yt_content_ideas")
         .select("*")
         .eq("status", "suggested")
         .order("reach_score", desc=True)
-        .limit(10)
+        .limit(15)
         .execute()
     )
     ideas = ideas_res.data or []
-    if len(ideas) < 2:
-        print("[Autopilot] Fewer than 2 unused pitches; refreshing trend_strategist...")
+    chosen = _pick_first_unique(ideas)
+    if not chosen:
+        print("[Autopilot] Zero unique suggested pitches remaining; refreshing trend_strategist...")
         from worker.trend_strategist import generate_and_persist_strategy
 
         generate_and_persist_strategy()
@@ -217,15 +245,10 @@ def run_autopilot_cycle(sb: Any = None, now_utc: Optional[datetime] = None) -> D
             .limit(10)
             .execute()
         )
-        ideas = ideas_res.data or []
+        chosen = _pick_first_unique(ideas_res.data or [])
 
-    recent_titles = {str(j.get("yt_title") or "").strip().lower() for j in recent_jobs}
-    chosen = next(
-        (i for i in ideas if str(i.get("topic_title") or "").strip().lower() not in recent_titles),
-        ideas[0] if ideas else None,
-    )
     if not chosen:
-        print("[Autopilot] No eligible suggested pitches available.")
+        print("[Autopilot] No eligible unique suggested pitches available.")
         return {"action": "skipped", "reason": "no_pitches_available"}
 
     # 4. Mark pitch queued & create video_jobs row

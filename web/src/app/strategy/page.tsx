@@ -509,11 +509,23 @@ export default function StrategyPage() {
 
           {/* 5 Ranked Next-Video Pitch Cards */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-[#111111]">
-                <Flame className="h-4 w-4 text-orange-600" />
-                Recommended Next Shorts
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-[#111111]">
+                  <Flame className="h-4 w-4 text-orange-600" />
+                  Recommended Next Shorts
+                </h2>
+                {(() => {
+                  const rawB = (run as { raw_brief?: { dedup_stats?: { checked_against_published?: number } } } | null)?.raw_brief;
+                  const checkedCount = rawB?.dedup_stats?.checked_against_published;
+                  if (typeof checkedCount !== "number") return null;
+                  return (
+                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      100% Unique • Checked against {checkedCount} published videos
+                    </span>
+                  );
+                })()}
+              </div>
               <span className="text-xs font-medium text-gray-600">
                 {ideas.length} ranked pitches
               </span>

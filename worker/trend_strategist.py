@@ -29,6 +29,7 @@ for _p in (str(WORKER_DIR), str(ROOT_DIR)):
 
 from config import get_genai_client, get_supabase_admin
 from director_agent import call_gemini_structured
+from topic_dedup import add_candidate_to_ledger, build_covered_ledger, check_topic_uniqueness
 from youtube_uploader import get_oauth_credentials
 
 
@@ -47,7 +48,11 @@ class StrategyBriefOutput(BaseModel):
     winning_patterns: List[str] = Field(..., min_length=4, max_length=6)
     avoid_patterns: List[str] = Field(..., min_length=3, max_length=5)
     best_render_style: Literal["swiss_studio", "cinematic_flux"] = Field(default="swiss_studio")
-    ideas: List[StrategyIdeaOutput] = Field(..., min_length=5, max_length=5)
+    ideas: List[StrategyIdeaOutput] = Field(..., min_length=5, max_length=12)
+
+
+class BackfillIdeasOutput(BaseModel):
+    ideas: List[StrategyIdeaOutput] = Field(..., min_length=1, max_length=8)
 
 
 def build_channel_performance_digest(
@@ -440,6 +445,94 @@ def fetch_youtube_breakout_shorts(sb: Any, queries: Optional[List[str]] = None) 
     return breakouts[:15]
 
 
+def select_unique_pitches_with_backfill(
+    candidates: List[StrategyIdeaOutput],
+    ledger: Dict[str, Any],
+    genai_client: Any = None,
+    context_prompt: str = "",
+    target_count: int = 5,
+) -> tuple[List[StrategyIdeaOutput], int]:
+    """Filter candidate pitches against `ledger` + each other, running 1 backfill retry if < target_count survive."""
+    batch_ledger = {
+        "items": list(ledger.get("items") or []),
+        "covered_entities": list(ledger.get("covered_entities") or []),
+    }
+    accepted: List[StrategyIdeaOutput] = []
+    rejected_notes: List[str] = []
+    filtered_count = 0
+
+    for idea in sorted(candidates, key=lambda x: x.reach_score, reverse=True):
+        verdict = check_topic_uniqueness(idea.model_dump(), batch_ledger)
+        if verdict["is_duplicate"]:
+            filtered_count += 1
+            rejected_notes.append(
+                f"'{idea.topic_title}' collided with '{verdict['matched_title']}' ({verdict['reason']})"
+            )
+            continue
+        accepted.append(idea)
+        add_candidate_to_ledger(batch_ledger, idea.model_dump())
+        if len(accepted) >= target_count:
+            return accepted, filtered_count
+
+    if len(accepted) < target_count and genai_client is not None:
+        needed = target_count - len(accepted)
+        bf_sys = (
+            "You are an elite YouTube Shorts Growth Strategist. Your previous pitches collided with already-published videos.\n"
+            "Generate fresh replacement pitches from COMPLETELY DIFFERENT tools, repos, and sub-niches.\n"
+            f"COVERED ENTITIES TO NEVER USE: {json.dumps(batch_ledger['covered_entities'][:60])}"
+        )
+        bf_user = (
+            f"NEED {needed + 3} FRESH UNIQUE REPLACEMENT PITCHES.\n"
+            f"REJECTED COLLISIONS:\n" + "\n".join(f"- {r}" for r in rejected_notes[:12]) + "\n\n"
+            + context_prompt[:4500]
+        )
+        try:
+            bf_res = call_gemini_structured(
+                genai_client,
+                "gemini-3.5-flash",
+                bf_sys,
+                bf_user,
+                BackfillIdeasOutput,
+            )
+            for idea in sorted(bf_res.ideas, key=lambda x: x.reach_score, reverse=True):
+                verdict = check_topic_uniqueness(idea.model_dump(), batch_ledger)
+                if verdict["is_duplicate"]:
+                    filtered_count += 1
+                    continue
+                accepted.append(idea)
+                add_candidate_to_ledger(batch_ledger, idea.model_dump())
+                if len(accepted) >= target_count:
+                    break
+        except Exception as bf_exc:
+            print(f"[TrendStrategist] Backfill retry warning: {str(bf_exc)[:140]}")
+
+    return accepted[:target_count], filtered_count
+
+
+def _sweep_stale_duplicate_suggestions(sb: Any, ledger: Dict[str, Any]) -> int:
+    """Mark existing 'suggested' rows in yt_content_ideas that collide with published/active jobs as 'dismissed'."""
+    pub_items = [
+        it for it in (ledger.get("items") or [])
+        if not str(it.get("source", "")).startswith("yt_content_ideas")
+    ]
+    if not pub_items:
+        return 0
+    pub_ledger = {"items": pub_items, "covered_entities": ledger.get("covered_entities") or []}
+    swept = 0
+    try:
+        sug_res = sb.table("yt_content_ideas").select("*").eq("status", "suggested").limit(60).execute()
+        for row in sug_res.data or []:
+            verdict = check_topic_uniqueness(row, pub_ledger)
+            if verdict["is_duplicate"]:
+                sb.table("yt_content_ideas").update({"status": "dismissed"}).eq("id", row["id"]).execute()
+                swept += 1
+    except Exception as sw_exc:
+        print(f"[TrendStrategist] Sweep duplicate suggestions warning: {str(sw_exc)[:120]}")
+    if swept:
+        print(f"[TrendStrategist] Swept {swept} stale duplicate 'suggested' rows -> 'dismissed'.")
+    return swept
+
+
 def generate_and_persist_strategy() -> Dict[str, Any]:
     """Synthesize channel insights + live internet signals into a strategy run + 5 ranked pitches."""
     sb = get_supabase_admin()
@@ -473,6 +566,11 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
 
     from worker.monetization_agent import compute_monetization_status, read_autopilot_settings
 
+    ledger = build_covered_ledger(sb, include_live_youtube=True)
+    _sweep_stale_duplicate_suggestions(sb, ledger)
+    covered_titles = [it["title"] for it in ledger["items"][:50]]
+    covered_entities = ledger["covered_entities"][:70]
+
     digest = build_channel_performance_digest(insights_rows, jobs_by_id=jobs_by_id)
     monetization_goal = compute_monetization_status(insights_rows)
     prev_autopilot = read_autopilot_settings(sb)
@@ -494,7 +592,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "- `winning_patterns`: 4-6 actionable rules grounded in the top videos & retention curves.\n"
         "- `avoid_patterns`: 3-5 specific traps backed by the low-retention videos.\n"
         "- `best_render_style`: 'swiss_studio' (Apple/Linear Kinetic UI for tools/GitHub/SaaS/comparisons/finance explainers) or 'cinematic_flux' (dramatic storytelling).\n"
-        "- `ideas`: EXACTLY 5 ranked Shorts pitches ordered by `reach_score` (highest first), each with:\n"
+        "- `ideas`: GENERATE 10 DIVERSE candidate Shorts pitches ordered by `reach_score` (highest first) covering COMPLETELY NEW tools/stories not in the DO NOT REPEAT blocklist, each with:\n"
         "  * `topic_title`: clickable Shorts angle title\n"
         "  * `angle_brief`: 2-3 concrete facts/numbers/beats ready to generate the Short\n"
         "  * `why_now`: linking live trend + channel performance\n"
@@ -505,6 +603,9 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     )
 
     user_prompt = (
+        f"DO NOT REPEAT BLOCKLIST (NEVER pitch these published videos, queued jobs, or covered tools/entities—even with a different angle!):\n"
+        f"- COVERED TITLES: {json.dumps(covered_titles)}\n"
+        f"- ALREADY COVERED TOOLS / ENTITIES: {json.dumps(covered_entities)}\n\n"
         f"FEB-2027 MONETIZATION GOAL STATUS:\n{json.dumps(monetization_goal, indent=2)}\n\n"
         f"CHANNEL PERFORMANCE DIGEST:\n{json.dumps(digest, indent=2)}\n\n"
         f"LIVE GOOGLE SEARCH TRENDS (LAST 24-72H):\n{google_trends.get('brief', 'Unavailable')}\n"
@@ -520,10 +621,24 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         StrategyBriefOutput,
     )
 
+    unique_ideas, filtered_dups = select_unique_pitches_with_backfill(
+        candidates=brief.ideas,
+        ledger=ledger,
+        genai_client=genai_client,
+        context_prompt=user_prompt,
+        target_count=5,
+    )
+    dedup_stats = {
+        "checked_against_published": ledger["published_count"],
+        "filtered_duplicates": filtered_dups,
+        "live_yt_synced": ledger["live_yt_synced"],
+    }
+
     # 3. Persist to Supabase `yt_strategy_runs` & `yt_content_ideas`
     raw_brief_payload = brief.model_dump()
     raw_brief_payload["monetization_goal"] = monetization_goal
     raw_brief_payload["autopilot_settings"] = prev_autopilot
+    raw_brief_payload["dedup_stats"] = dedup_stats
     run_payload = {
         "channel_id": channel_id,
         "videos_analyzed": digest["videos_analyzed"],
@@ -543,7 +658,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     run_id = run_row.get("id")
 
     idea_rows = []
-    sorted_ideas = sorted(brief.ideas, key=lambda x: x.reach_score, reverse=True)
+    sorted_ideas = sorted(unique_ideas, key=lambda x: x.reach_score, reverse=True)
     for rank_idx, idea in enumerate(sorted_ideas, start=1):
         idea_rows.append({
             "strategy_run_id": run_id,
