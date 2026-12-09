@@ -255,11 +255,14 @@ def pass1_generate_script(
     if latest_strategy:
         win_pts = (latest_strategy.get("winning_patterns") or [])[:5]
         avoid_pts = (latest_strategy.get("avoid_patterns") or [])[:4]
-        if win_pts or avoid_pts:
+        ch_metrics = latest_strategy.get("channel_metrics") if isinstance(latest_strategy.get("channel_metrics"), dict) else {}
+        dna_notes = (ch_metrics.get("dna_performance_notes") or [])[:4]
+        if win_pts or avoid_pts or dna_notes:
             strategy_memory_clause = (
                 "\nCHANNEL PERFORMANCE MEMORY (apply proven viewer-retention rules from our Studio analytics):\n"
                 + (f"- WINNING PATTERNS: {json.dumps(win_pts)}\n" if win_pts else "")
                 + (f"- AVOID PATTERNS: {json.dumps(avoid_pts)}\n" if avoid_pts else "")
+                + (f"- DNA RETENTION ATTRIBUTION: {json.dumps(dna_notes)}\n" if dna_notes else "")
             )
 
     user_prompt = (

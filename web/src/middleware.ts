@@ -17,7 +17,8 @@ export async function middleware(request: NextRequest) {
   if (
     PUBLIC_PATHS.has(pathname) ||
     pathname.startsWith("/_next/") ||
-    pathname.startsWith("/icons/")
+    pathname.startsWith("/icons/") ||
+    pathname.startsWith("/r/")
   ) {
     return NextResponse.next();
   }

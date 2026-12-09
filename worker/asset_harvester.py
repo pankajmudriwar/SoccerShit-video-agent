@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import io
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -178,6 +179,65 @@ def harvest_logo(
         "rel_path": f"./assets/logos/{svg_path.name}",
         "source": "monogram",
     }
+
+
+def _format_stars_compact(count: int) -> str:
+    if count >= 1_000_000:
+        return f"{count / 1_000_000:.1f}M"
+    if count >= 1_000:
+        return f"{count / 1_000:.1f}k"
+    return str(count)
+
+
+def fetch_github_repo_stats(repo_or_url: str) -> Optional[Dict[str, Any]]:
+    """
+    Fetch factual GitHub repo metadata (`full_name`, `stars_count`, `stars_formatted`,
+    `language`, `license`, `description`, `avatar_url`, `url`) with 6s timeout.
+    """
+    raw = (repo_or_url or "").strip()
+    if not raw:
+        return None
+    cleaned = re.sub(r"^https?://(www\.)?github\.com/", "", raw, flags=re.IGNORECASE).strip("/")
+    parts = [p for p in cleaned.split("/") if p]
+    if len(parts) < 2:
+        return None
+    owner, repo = parts[0], parts[1].replace(".git", "")
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]+", owner) or not re.fullmatch(r"[A-Za-z0-9_.\-]+", repo):
+        return None
+
+    headers = {
+        "User-Agent": "ViralReelShortStudio/1.0",
+        "Accept": "application/vnd.github+json",
+    }
+    gh_tok = (os.getenv("GITHUB_TOKEN") or os.getenv("GITHUB_PAT") or "").strip()
+    if gh_tok:
+        headers["Authorization"] = f"Bearer {gh_tok}"
+
+    try:
+        r = requests.get(f"https://api.github.com/repos/{owner}/{repo}", headers=headers, timeout=6)
+        if not r.ok:
+            return None
+        data = r.json()
+        stars = int(data.get("stargazers_count") or 0)
+        lic_obj = data.get("license") or {}
+        lic_name = (lic_obj.get("spdx_id") or lic_obj.get("name") or "").strip()
+        if lic_name.upper() == "NOASSERTION":
+            lic_name = ""
+        desc = re.sub(r"\s+", " ", str(data.get("description") or "")).strip()
+        if len(desc) > 90:
+            desc = desc[:87].rstrip() + "..."
+        return {
+            "full_name": str(data.get("full_name") or f"{owner}/{repo}"),
+            "stars_count": stars,
+            "stars_formatted": _format_stars_compact(stars),
+            "language": str(data.get("language") or "").strip(),
+            "license": lic_name,
+            "description": desc,
+            "avatar_url": str((data.get("owner") or {}).get("avatar_url") or ""),
+            "url": str(data.get("html_url") or f"https://github.com/{owner}/{repo}"),
+        }
+    except Exception:
+        return None
 
 
 def _is_blocked_capture_page(url: str, title: str, text_sample: str) -> bool:

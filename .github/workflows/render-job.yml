@@ -39,6 +39,7 @@ jobs:
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+      PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
       KOKORO_CACHE_DIR: ~/.cache/kokoro-onnx
       PRODUCER_LOW_MEMORY_MODE: "false"
       JOB_RENDER_STYLE: ${{ github.event.client_payload.render_style || '' }}

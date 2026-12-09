@@ -66,11 +66,23 @@ def _get_oauth_credentials(sb: Any):
     return get_oauth_credentials(sb, require_scopes=None)
 
 
-def post_cta_comment(youtube: Any, video_id: str, comment_text: str) -> bool:
+def post_cta_comment(
+    youtube: Any,
+    video_id: str,
+    comment_text: str,
+    job_id: str = "",
+    resource_bundle: Optional[Dict[str, Any]] = None,
+) -> bool:
     """Post top-level CTA/resource comment on newly uploaded Short (best-effort, non-fatal)."""
     text = (comment_text or "").strip()
     if not text or not video_id:
         return False
+    public_url = (os.getenv("PUBLIC_APP_URL") or "").strip().rstrip("/")
+    items = (resource_bundle or {}).get("items") or []
+    if public_url and job_id and items:
+        res_link = f"{public_url}/r/{job_id}"
+        if res_link not in text:
+            text = f"{text}\n\nFree stack & links: {res_link}"
     try:
         youtube.commentThreads().insert(
             part="snippet",
@@ -158,8 +170,9 @@ def upload_job_to_youtube(
 
     # Post engagement / keyword CTA as top-level comment (best-effort)
     pinned_comment = (job.get("yt_pinned_comment") or "").strip()
+    res_bundle = ((job.get("storyboard_json") or {}).get("meta") or {}).get("resource_bundle")
     if pinned_comment and privacy_status in ("public", "unlisted"):
-        post_cta_comment(youtube, video_id, pinned_comment)
+        post_cta_comment(youtube, video_id, pinned_comment, job_id=job_id, resource_bundle=res_bundle)
 
     update_job_status(
         sb,

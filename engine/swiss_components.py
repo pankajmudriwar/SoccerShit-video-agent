@@ -38,6 +38,7 @@ SWISS_COMPONENT_TYPES = (
     "live_media_plus_cascade",
     "kinetic_type_breather",
     "price_zoom_highlighter",
+    "github_repo_proof_card",
     "hub_connector_transition",
     "kinetic_checklist_stage",
     "before_after_wipe_slider",
@@ -430,6 +431,7 @@ class SwissScenePlan(BaseModel):
         "live_media_plus_cascade",
         "kinetic_type_breather",
         "price_zoom_highlighter",
+        "github_repo_proof_card",
         "hub_connector_transition",
         "kinetic_checklist_stage",
         "before_after_wipe_slider",
@@ -832,9 +834,17 @@ def _render_hub_spoke_intro(
       </div>
     </div>"""
 
-    js_lines.append(
-        f'    HFMotion.blurReveal(tl, "#{sid}-hub-center", st + 0.02, {{ duration: 0.32, y: 18, blur: 8, sceneStart: st }});'
-    )
+    if st <= 0.05:
+        js_lines.append(
+            f'    tl.set("#{sid}-hub-center", {{ autoAlpha: 1, opacity: 1, filter: "blur(0px)" }}, 0);'
+        )
+        js_lines.append(
+            f'    tl.fromTo("#{sid}-hub-center", {{ scale: 0.94 }}, {{ scale: 1.0, duration: 0.22, ease: "power2.out" }}, 0);'
+        )
+    else:
+        js_lines.append(
+            f'    HFMotion.blurReveal(tl, "#{sid}-hub-center", st + 0.02, {{ duration: 0.32, y: 18, blur: 8, sceneStart: st }});'
+        )
     js_lines.append(
         f'    tl.to("#{sid}-pulse-ring", {{ rotation: 90, scale: 1.08, transformOrigin: "50% 50%", duration: {max(1.2, span - 0.1):.2f}, ease: "none" }}, st + 0.05);'
     )
@@ -1781,6 +1791,110 @@ def _render_artifact_3d_cta(
 
 # ==================== 4 INSIDERFORCE-GRADE KINETIC PRIMITIVES ====================
 
+def _render_github_proof_pill(
+    github_stats: Optional[Dict[str, Any]],
+    resolved_logos: Optional[Dict[str, str]] = None,
+) -> str:
+    if not github_stats:
+        return ""
+    parts: List[str] = []
+    if github_stats.get("stars_formatted"):
+        parts.append(f'★ {github_stats["stars_formatted"]}')
+    if github_stats.get("license"):
+        parts.append(str(github_stats["license"]))
+    if github_stats.get("language"):
+        parts.append(str(github_stats["language"]))
+    if not parts:
+        return ""
+    octocat = _render_logo_or_icon("github", resolved_logos, size_px=24, fallback_icon="github")
+    return (
+        '<div class="swiss-gh-proof-pill" style="display:inline-flex;align-items:center;gap:10px;padding:8px 20px;'
+        'border-radius:999px;background:#111114;color:#FFFFFF;font-size:22px;font-weight:800;'
+        'box-shadow:0 12px 28px rgba(15,23,42,0.18);letter-spacing:-0.01em;">'
+        f'{octocat}<span>{html.escape(" • ".join(parts))}</span></div>'
+    )
+
+
+def _render_github_repo_proof_card(
+    sid: str,
+    plan: SwissScenePlan,
+    beat: Dict[str, Any],
+    st: float,
+    en: float,
+    cues: Dict[str, float],
+    resolved_logos: Optional[Dict[str, str]] = None,
+    github_stats: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str, List[float]]:
+    """Matte GitHub repo proof card with real avatar, animated star counter, license, and 3 crisp bullets."""
+    gh = github_stats or {}
+    repo_name = str(gh.get("full_name") or plan.github_repo or plan.brand_name or plan.headline or "open-source/repo")
+    stars_num = int(gh.get("stars_count") or 0)
+    lic_txt = str(gh.get("license") or "Open Source")
+    lang_txt = str(gh.get("language") or "MIT Stack")
+    avatar_url = str(gh.get("avatar_url") or "")
+    if avatar_url:
+        avatar_html = f'<img src="{html.escape(avatar_url)}" alt="" style="width:78px;height:78px;border-radius:20px;object-fit:cover;" />'
+    else:
+        avatar_html = _render_logo_or_icon(plan.brand_name or "github", resolved_logos, size_px=58, fallback_icon="github")
+
+    raw_bullets = [c.label for c in (plan.cascade_items or []) if getattr(c, "label", "")]
+    if not raw_bullets:
+        raw_bullets = _extract_topic_phrases(beat.get("text", ""), beat.get("expected_keywords"), limit=3)
+    bullets_html = "".join(
+        f'<div id="{sid}-ghb-{bi}" style="display:flex;align-items:center;gap:14px;padding:16px 22px;border-radius:16px;'
+        f'background:#F5F5F7;font-size:27px;font-weight:700;color:#111114;">'
+        f'{get_swiss_icon("check_circle", 24, "#10B981")}<span>{html.escape(_clean_ui_label(b, 5))}</span></div>'
+        for bi, b in enumerate(raw_bullets[:3])
+    )
+    c2 = round(float(cues.get("c2", st + 0.35)), 2)
+    star_block = (
+        f'<div id="{sid}-gh-stars" style="font-size:64px;font-weight:900;letter-spacing:-0.03em;color:#111114;">0</div>'
+        if stars_num > 0
+        else f'<div style="font-size:48px;font-weight:900;letter-spacing:-0.02em;color:#111114;">Verified Repo</div>'
+    )
+
+    body_html = f"""
+    <div style="position:relative;width:920px;height:780px;align-self:center;display:flex;align-items:center;justify-content:center;">
+      <div class="swiss-halo-patch" style="left:230px;top:140px;"></div>
+      <div id="{sid}-gh-card" class="swiss-card" style="position:relative;z-index:4;width:860px;padding:44px 48px;display:flex;flex-direction:column;gap:26px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:18px;">
+          <div style="display:flex;align-items:center;gap:18px;">
+            <div style="width:84px;height:84px;border-radius:22px;background:#F5F5F7;display:flex;align-items:center;justify-content:center;overflow:hidden;">
+              {avatar_html}
+            </div>
+            <div>
+              <div style="font-size:32px;font-weight:900;color:#111114;letter-spacing:-0.02em;">{html.escape(repo_name)}</div>
+              <div style="font-size:21px;font-weight:700;color:#6B7280;">{html.escape(lang_txt)}</div>
+            </div>
+          </div>
+          <span style="padding:10px 20px;border-radius:999px;background:#DBEAFE;color:#1D4ED8;font-size:20px;font-weight:800;">{html.escape(lic_txt)}</span>
+        </div>
+        <div style="display:flex;align-items:baseline;gap:16px;">
+          <span style="font-size:46px;color:#F59E0B;">★</span>
+          {star_block}
+          <span style="font-size:24px;font-weight:700;color:#6B7280;">GitHub Stars</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          {bullets_html}
+        </div>
+      </div>
+    </div>"""
+    js_lines = [
+        f'    HFMotion.blurReveal(tl, "#{sid}-gh-card", st + 0.04, {{ duration: 0.28, y: 20, blur: 8, sceneStart: st }});',
+    ]
+    clicks: List[float] = []
+    if stars_num > 0:
+        js_lines.append(
+            f'    HFMotion.addNumericCounter(tl, "#{sid}-gh-stars", 0, {stars_num}, {st + 0.16:.2f}, 0.72, {{ suffix: "", decimals: 0 }});'
+        )
+        clicks.append(round(st + 0.16, 2))
+    for bi in range(len(raw_bullets[:3])):
+        bt = round(min(en - 0.25, c2 + bi * 0.34), 2)
+        clicks.append(bt)
+        js_lines.append(f'    HFMotion.blurReveal(tl, "#{sid}-ghb-{bi}", {bt:.2f}, {{ duration: 0.22, y: 14, blur: 6, sceneStart: st }});')
+    return body_html, "\n".join(js_lines), clicks
+
+
 def _render_persistent_hub_chapter(
     sid: str,
     plan: SwissScenePlan,
@@ -1789,6 +1903,7 @@ def _render_persistent_hub_chapter(
     en: float,
     cues: Dict[str, float],
     resolved_logos: Optional[Dict[str, str]] = None,
+    github_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str, List[float]]:
     """Spatial anchor transition: bottom hub medallion + dashed stem + rising tool logo + competitor anchor."""
     num_txt = plan.kicker or f"Number {plan.item_number or '01'}"
@@ -1831,6 +1946,7 @@ def _render_persistent_hub_chapter(
         <div style="font-size:66px;font-weight:900;letter-spacing:-0.03em;color:var(--swiss-ink,#111114);text-align:center;">
           {html.escape(tool_title)}
         </div>
+        {_render_github_proof_pill(github_stats, resolved_logos)}
         {anchor_html}
       </div>
       <div id="{sid}-ch-base" class="swiss-sat-medallion" style="position:absolute;left:50%;bottom:130px;transform:translateX(-50%);width:120px;height:120px;z-index:4;">
@@ -1860,6 +1976,7 @@ def _render_live_media_plus_cascade(
     en: float,
     cues: Dict[str, float],
     resolved_logos: Optional[Dict[str, str]] = None,
+    github_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str, List[float]]:
     """Top 46% smooth-scrolling tall product capture + Bottom 54% word-synced icon cascade."""
     span = max(1.2, en - st)
@@ -1933,9 +2050,12 @@ def _render_live_media_plus_cascade(
             f'    HFMotion.blurReveal(tl, "#{rid}", {enter_t:.2f}, {{ duration: 0.26, y: 18, blur: 8, sceneStart: st }});'
         )
 
+    gh_badge = _render_github_proof_pill(github_stats, resolved_logos)
+    gh_top = f'<div style="position:absolute;top:16px;right:18px;z-index:8;">{gh_badge}</div>' if gh_badge else ""
     body_html = f"""
     <div style="width:920px;height:1420px;align-self:center;display:flex;flex-direction:column;justify-content:center;gap:40px;">
       <div id="{sid}-scroll-card" class="swiss-showcase-card swiss-scroll-card" style="width:920px;height:580px;position:relative;flex-shrink:0;">
+        {gh_top}
         {top_inner}
       </div>
       <div style="display:flex;flex-direction:column;gap:18px;width:920px;">
@@ -2060,6 +2180,7 @@ def compile_swiss_scene(
     skin_pack: str = "porcelain_cobalt",
     resolved_logos: Optional[Dict[str, str]] = None,
     scroll_capture_rel: str = "",
+    github_stats: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Deterministically compile any of 21 Kinetic UI primitives into After-Effects-grade HTML + GSAP."""
     plan = sanitize_swiss_plan(plan, beat)
@@ -2081,6 +2202,7 @@ def compile_swiss_scene(
         "live_media_plus_cascade",
         "kinetic_type_breather",
         "price_zoom_highlighter",
+        "github_repo_proof_card",
         "artifact_3d_cta",
     )
 
@@ -2109,9 +2231,11 @@ def compile_swiss_scene(
     if comp == "hub_spoke_intro":
         comp_html, comp_js, clicks = _render_hub_spoke_intro(sid, plan, st, en, cues, resolved_logos=resolved_logos)
     elif comp == "persistent_hub_chapter":
-        comp_html, comp_js, clicks = _render_persistent_hub_chapter(sid, plan, beat, st, en, cues, resolved_logos=resolved_logos)
+        comp_html, comp_js, clicks = _render_persistent_hub_chapter(sid, plan, beat, st, en, cues, resolved_logos=resolved_logos, github_stats=github_stats)
     elif comp == "live_media_plus_cascade":
-        comp_html, comp_js, clicks = _render_live_media_plus_cascade(sid, plan, beat, scroll_capture_rel, st, en, cues, resolved_logos=resolved_logos)
+        comp_html, comp_js, clicks = _render_live_media_plus_cascade(sid, plan, beat, scroll_capture_rel, st, en, cues, resolved_logos=resolved_logos, github_stats=github_stats)
+    elif comp == "github_repo_proof_card":
+        comp_html, comp_js, clicks = _render_github_repo_proof_card(sid, plan, beat, st, en, cues, resolved_logos=resolved_logos, github_stats=github_stats)
     elif comp == "kinetic_type_breather":
         comp_html, comp_js, clicks = _render_kinetic_type_breather(sid, plan, beat, st, en, cues, ink_hex=ink_hex, muted_hex=muted_hex, accent_hex=accent_hex)
     elif comp == "price_zoom_highlighter":

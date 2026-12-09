@@ -119,6 +119,7 @@ class BespokeStoryboard(BaseModel):
     skin_pack: str = Field(default="")
     opening_grammar: str = Field(default="")
     watermark: str = Field(default="")
+    resource_bundle: Dict[str, Any] = Field(default_factory=dict)
     scenes: List[BespokeScene] = Field(..., min_length=3, max_length=28)
 
 
@@ -1474,6 +1475,16 @@ def _build_default_spec_for_grammar(
                 subtitle=phrases[0],
             ),
         )
+    if comp == "github_repo_proof_card":
+        return SwissScenePlan(
+            component_type="github_repo_proof_card",
+            surface_mode=surface_mode,
+            kicker="GITHUB PROOF",
+            headline=short_hl,
+            highlight_words=hi,
+            brand_name=short_hl,
+            cascade_items=[SwissCascadeItem(label=p, icon_slug="check_circle") for p in phrases[:3]],
+        )
     if comp == "hub_connector_transition":
         return SwissScenePlan(
             component_type="hub_connector_transition",
@@ -1702,6 +1713,8 @@ def _pick_unused_grammar(
     ordered_prefs: List[str] = []
     if _PAID_SHATTER_HINT.search(low) and shatter_count == 0 and "$0" not in low and "free" not in low:
         ordered_prefs.append("shatter_pricing_card")
+    if any(k in low for k in ("github", "stars", "open-source", "open source", "mit", "repo")):
+        ordered_prefs.append("github_repo_proof_card")
     if any(k in low for k in ("replace", "alternative", "instead", "chapter", "number", "tool")):
         ordered_prefs.append("persistent_hub_chapter")
     if any(k in low for k in ("feature", "app", "website", "dashboard", "windows", "mac", "linux", "android", "ios")):
@@ -1912,7 +1925,7 @@ def generate_swiss_storyboard(
         compile_swiss_scene,
         sanitize_swiss_plan,
     )
-    from worker.asset_harvester import capture_scroll_card, harvest_logo
+    from worker.asset_harvester import capture_scroll_card, fetch_github_repo_stats, harvest_logo
     from worker.visual_assets import capture_webpage_screenshot, is_blocked_or_invented_url
 
     resolved_watermark = get_channel_watermark(watermark)
@@ -1927,6 +1940,9 @@ def generate_swiss_storyboard(
     prior_plans: List[Dict[str, str]] = []
     used_grammars: Set[str] = set()
     shatter_count = 0
+    gh_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+    resource_items: List[Dict[str, Any]] = []
+    seen_res_names: Set[str] = set()
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
     surface_cycle = ("primary", "elevated_white", "contrast_slate")
 
@@ -2065,6 +2081,35 @@ def generate_swiss_storyboard(
                     else:
                         print(f"[SwissArtist:{sid}] Scroll capture skipped for {cap_url}; using bespoke brand card.")
 
+        gh_ref = (plan.github_repo or "").strip()
+        if not gh_ref and plan.capture_url and "github.com/" in plan.capture_url.lower():
+            gh_ref = plan.capture_url.strip()
+        gh_stats: Optional[Dict[str, Any]] = None
+        if gh_ref:
+            if gh_ref not in gh_cache:
+                gh_cache[gh_ref] = fetch_github_repo_stats(gh_ref)
+            gh_stats = gh_cache[gh_ref]
+
+        if plan.brand_name or gh_stats:
+            r_name = (plan.brand_name or (gh_stats.get("full_name") if gh_stats else "") or plan.headline).strip()
+            r_key = r_name.lower()
+            r_url = (
+                (gh_stats.get("url") if gh_stats else "")
+                or (plan.capture_url or "").strip()
+                or (f"https://github.com/{gh_ref.strip('/')}" if gh_ref and "/" in gh_ref else "")
+                or (f"https://{plan.brand_domain.strip('/')}" if plan.brand_domain else "")
+            )
+            if r_name and r_key not in seen_res_names and r_url.startswith(("http://", "https://")) and not is_blocked_or_invented_url(r_url):
+                seen_res_names.add(r_key)
+                resource_items.append({
+                    "name": r_name,
+                    "url": r_url,
+                    "description": (gh_stats.get("description") if gh_stats else "") or " ".join(beat.get("text", "").split()[:14]),
+                    "github_stars": gh_stats.get("stars_formatted") if gh_stats else None,
+                    "license": gh_stats.get("license") if gh_stats else None,
+                    "quick_command": plan.terminal.command if (plan.terminal and plan.terminal.command) else None,
+                })
+
         compiled = compile_swiss_scene(
             sid=sid,
             idx=idx,
@@ -2075,6 +2120,7 @@ def generate_swiss_storyboard(
             skin_pack=chosen_skin_pack,
             resolved_logos=resolved_logos,
             scroll_capture_rel=scroll_capture_rel,
+            github_stats=gh_stats,
         )
 
         print(
@@ -2114,6 +2160,19 @@ def generate_swiss_storyboard(
             )
         )
 
+    kw_match = re.search(r'\bcomment\s+["\']?([A-Z]{3,12})["\']?', script_text or "", re.IGNORECASE)
+    cta_kw = kw_match.group(1).upper() if kw_match else "STACK"
+    resource_bundle = (
+        {
+            "title": title or "Featured Free Stack",
+            "keyword": cta_kw,
+            "summary": "Verified tools and repositories mentioned in this Short.",
+            "items": resource_items,
+        }
+        if resource_items
+        else {}
+    )
+
     return BespokeStoryboard(
         title=title or "Swiss Studio Kinetic UI",
         theme_id="swiss_studio",
@@ -2121,5 +2180,6 @@ def generate_swiss_storyboard(
         skin_pack=chosen_skin_pack,
         opening_grammar=scenes[0].visual_grammar if scenes else chosen_opener,
         watermark=resolved_watermark,
+        resource_bundle=resource_bundle,
         scenes=scenes,
     )

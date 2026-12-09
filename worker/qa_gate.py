@@ -150,9 +150,28 @@ def run_pre_publish_qa(
         warnings.append(f"Outro BGM quiet ({outro_db:.1f} dB)")
         score -= 5
 
-    # Visual frame sanity checks (4 evenly spaced frames)
     from PIL import Image, ImageStat
 
+    # Dedicated Frame-0 scroll-stopper check at t = 0.12s
+    with tempfile.TemporaryDirectory() as tmp_f0:
+        f0_png = Path(tmp_f0) / "frame0.png"
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", "0.12", "-i", str(mp4_path), "-vframes", "1", str(f0_png)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if f0_png.exists():
+            with Image.open(f0_png) as im0:
+                f0_std = round(max(ImageStat.Stat(im0.convert("RGB")).stddev), 2)
+                checks["frame0_stddev"] = f0_std
+                if f0_std <= 4.0:
+                    raise RuntimeError(f"QA Gate failed: Frame 0 (t=0.12s) is blank/solid (stddev={f0_std})")
+                if f0_std < 10.0:
+                    warnings.append(f"Frame 0 (t=0.12s) nearly blank (stddev={f0_std} < 10.0)")
+                    score -= 10
+
+    # Visual frame sanity checks (4 evenly spaced frames)
     frame_stds: List[float] = []
     with tempfile.TemporaryDirectory() as tmp_frames:
         tmp_dir = Path(tmp_frames)

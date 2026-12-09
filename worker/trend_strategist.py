@@ -50,8 +50,11 @@ class StrategyBriefOutput(BaseModel):
     ideas: List[StrategyIdeaOutput] = Field(..., min_length=5, max_length=5)
 
 
-def build_channel_performance_digest(insights: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Summarize channel KPIs, top/bottom performers, style retention, drop-off cliffs, and viewer comments."""
+def build_channel_performance_digest(
+    insights: List[Dict[str, Any]],
+    jobs_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Summarize channel KPIs, top/bottom performers, style retention, drop-off cliffs, DNA attribution, and comments."""
     if not insights:
         return {
             "videos_analyzed": 0,
@@ -63,10 +66,12 @@ def build_channel_performance_digest(insights: List[Dict[str, Any]]) -> Dict[str
                 "net_subscribers": 0,
                 "swiss_avg_retention": 0.0,
                 "cinematic_avg_retention": 0.0,
+                "dna_performance_notes": [],
             },
             "top_videos": [],
             "bottom_videos": [],
             "retention_drop_patterns": [],
+            "dna_performance_notes": [],
             "audience_comments": [],
             "inferred_niches": ["AI Agents & Developer Tools", "Open-Source GitHub Software", "Personal Finance & India Macro"],
         }
@@ -139,6 +144,48 @@ def build_channel_performance_digest(insights: List[Dict[str, Any]]) -> Dict[str
             if txt:
                 comments_flat.append(f"[{v.get('title', '')[:32]}] {txt}")
 
+    # Closed-loop retention attribution from linked video_jobs storyboard_json
+    opener_stats: Dict[str, List[float]] = {}
+    closer_stats: Dict[str, List[float]] = {}
+    dur_buckets: Dict[str, List[float]] = {"35-46s": [], "50s+": []}
+    job_lookup = jobs_by_id or {}
+    for v in insights:
+        ret = float(v.get("avg_view_percentage") or 0)
+        if ret <= 0:
+            continue
+        jid = str(v.get("video_job_id") or "")
+        job_row = job_lookup.get(jid) or {}
+        sb_json = job_row.get("storyboard_json") if isinstance(job_row.get("storyboard_json"), dict) else {}
+        scenes = sb_json.get("scenes") if isinstance(sb_json.get("scenes"), list) else []
+        meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
+        qa_rep = meta.get("qa_report") if isinstance(meta.get("qa_report"), dict) else {}
+
+        if scenes:
+            op = str(scenes[0].get("visual_grammar") or "").strip()
+            cl = str(scenes[-1].get("visual_grammar") or "").strip()
+            if op:
+                opener_stats.setdefault(op, []).append(ret)
+            if cl:
+                closer_stats.setdefault(cl, []).append(ret)
+
+        dur_s = float(v.get("duration_sec") or qa_rep.get("duration_sec") or 0)
+        if 32 <= dur_s <= 47:
+            dur_buckets["35-46s"].append(ret)
+        elif dur_s >= 49:
+            dur_buckets["50s+"].append(ret)
+
+    dna_notes: List[str] = []
+    if opener_stats:
+        best_op, best_vals = max(opener_stats.items(), key=lambda kv: sum(kv[1]) / len(kv[1]))
+        dna_notes.append(f"Top opening grammar: {best_op} ({sum(best_vals)/len(best_vals):.1f}% avg retention across {len(best_vals)} videos)")
+    if closer_stats:
+        best_cl, cl_vals = max(closer_stats.items(), key=lambda kv: sum(kv[1]) / len(kv[1]))
+        dna_notes.append(f"Top closing CTA: {best_cl} ({sum(cl_vals)/len(cl_vals):.1f}% avg retention)")
+    if dur_buckets["35-46s"] and dur_buckets["50s+"]:
+        a_35 = sum(dur_buckets["35-46s"]) / len(dur_buckets["35-46s"])
+        a_50 = sum(dur_buckets["50s+"]) / len(dur_buckets["50s+"])
+        dna_notes.append(f"Pacing comparison: 35-46s ({a_35:.1f}% ret) vs 50s+ ({a_50:.1f}% ret)")
+
     return {
         "videos_analyzed": len(insights),
         "channel_metrics": {
@@ -149,10 +196,12 @@ def build_channel_performance_digest(insights: List[Dict[str, Any]]) -> Dict[str
             "net_subscribers": net_subs,
             "swiss_avg_retention": swiss_avg,
             "cinematic_avg_retention": cine_avg,
+            "dna_performance_notes": dna_notes,
         },
         "top_videos": top_videos,
         "bottom_videos": bottom_videos,
         "retention_drop_patterns": drop_patterns[:10],
+        "dna_performance_notes": dna_notes,
         "audience_comments": comments_flat[:25],
         "inferred_niches": [
             "AI Agents, Open-Source GitHub Tools & Productivity Software",
@@ -411,7 +460,18 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     except Exception:
         pass
 
-    digest = build_channel_performance_digest(insights_rows)
+    jobs_by_id: Dict[str, Dict[str, Any]] = {}
+    job_ids = [str(r["video_job_id"]) for r in insights_rows if r.get("video_job_id")]
+    if job_ids:
+        try:
+            j_res = sb.table("video_jobs").select("id, storyboard_json").in_("id", job_ids[:50]).execute()
+            for jr in (j_res.data or []):
+                if jr.get("id"):
+                    jobs_by_id[str(jr["id"])] = jr
+        except Exception as j_exc:
+            print(f"[TrendStrategist] Non-fatal video_jobs DNA join warning: {str(j_exc)[:120]}")
+
+    digest = build_channel_performance_digest(insights_rows, jobs_by_id=jobs_by_id)
 
     # 2. Live Internet & YouTube Breakout Signals
     google_trends = fetch_live_google_trends(genai_client, digest["inferred_niches"])

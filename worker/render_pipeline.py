@@ -384,6 +384,8 @@ def compile_qa_and_render(
         "tts_engine": tts_engine or "unknown",
         "qa_report": qa_report,
     }
+    if sb_dict.get("resource_bundle"):
+        sb_dict["meta"]["resource_bundle"] = sb_dict["resource_bundle"]
     update_job_status(sb, job_id, extra={"storyboard_json": sb_dict})
 
     # 4. Extract crisp preview thumbnail frame (~4.2s payoff)

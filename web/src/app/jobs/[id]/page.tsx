@@ -321,10 +321,13 @@ export default function JobDetailPage({
                 duration_sec?: number;
                 warnings?: string[];
               };
+              resource_bundle?: {
+                items?: unknown[];
+              };
             };
           } | null
         )?.meta;
-        if (!meta?.tts_engine && !meta?.qa_report) return null;
+        if (!meta?.tts_engine && !meta?.qa_report && !meta?.resource_bundle?.items?.length) return null;
         const eng = (meta.tts_engine || "").toLowerCase();
         const engLabel = eng.includes("kokoro")
           ? "Kokoro Neural"
@@ -332,6 +335,7 @@ export default function JobDetailPage({
             ? "ElevenLabs"
             : "Edge-TTS Fallback";
         const qa = meta.qa_report;
+        const hasResourceHub = Boolean(meta?.resource_bundle?.items?.length);
         return (
           <section className="studio-card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
             <span className="rounded-full bg-[#111114] px-3 py-1 font-bold text-white">
@@ -343,6 +347,16 @@ export default function JobDetailPage({
                 {typeof qa.lufs === "number" ? ` • ${qa.lufs.toFixed(1)} LUFS` : ""}
                 {typeof qa.duration_sec === "number" ? ` • ${qa.duration_sec.toFixed(1)}s` : ""}
               </span>
+            )}
+            {hasResourceHub && (
+              <Link
+                href={`/r/${job.id}`}
+                target="_blank"
+                className="inline-flex items-center gap-1 rounded-full bg-[#DBEAFE] px-3 py-1 font-extrabold text-[#1D4ED8] hover:bg-[#BFDBFE]"
+              >
+                <span>Open Resource Page (/r/{job.id.slice(0, 6)})</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </Link>
             )}
             {qa?.warnings && qa.warnings.length > 0 && (
               <p className="w-full text-[11px] font-semibold text-[#B45309]">
