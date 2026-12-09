@@ -1389,6 +1389,7 @@ def _build_default_spec_for_grammar(
         Swiss3DCtaSpec,
         SwissBenchmarkSpec,
         SwissBentoSpec,
+        SwissCascadeItem,
         SwissChatSpec,
         SwissDebatePollSpec,
         SwissNodeSpec,
@@ -1396,6 +1397,7 @@ def _build_default_spec_for_grammar(
         SwissOdometerSpec,
         SwissPhoneCardSpec,
         SwissPhonesSpec,
+        SwissPriceZoomSpec,
         SwissPricingSpec,
         SwissScenePlan,
         SwissSliderSpec,
@@ -1423,6 +1425,53 @@ def _build_default_spec_for_grammar(
             highlight_words=hi,
             center_icon="sparkle",
             orbit_icons=["windows", "apple", "linux", "android", "lock", "zap"],
+        )
+    if comp == "persistent_hub_chapter":
+        return SwissScenePlan(
+            component_type="persistent_hub_chapter",
+            surface_mode=surface_mode,
+            kicker=f"Number {beat_idx:02d}",
+            headline=short_hl,
+            highlight_words=hi,
+            center_icon="sparkle",
+            item_number=f"{beat_idx:02d}",
+            brand_name=short_hl,
+            competitor_name=(kws[1].title() if len(kws) > 1 else ""),
+        )
+    if comp == "live_media_plus_cascade":
+        return SwissScenePlan(
+            component_type="live_media_plus_cascade",
+            surface_mode=surface_mode,
+            kicker=kicker,
+            headline=short_hl,
+            highlight_words=hi,
+            brand_name=short_hl,
+            cascade_mode="sparkle",
+            cascade_items=[SwissCascadeItem(label=p, icon="sparkle") for p in phrases[:3]],
+        )
+    if comp == "kinetic_type_breather":
+        return SwissScenePlan(
+            component_type="kinetic_type_breather",
+            surface_mode=surface_mode,
+            kicker=kicker,
+            headline=short_hl,
+            highlight_words=hi,
+            breather_emphasis=kws[:2],
+        )
+    if comp == "price_zoom_highlighter":
+        nums = re.findall(r"\$\d+(?:,\d+)?(?:/\w+)?", text)
+        return SwissScenePlan(
+            component_type="price_zoom_highlighter",
+            surface_mode=surface_mode,
+            kicker="PRICING",
+            headline=short_hl,
+            highlight_words=hi,
+            brand_name=short_hl,
+            price_callout=SwissPriceZoomSpec(
+                competitor=short_hl,
+                price_text=(nums[0] if nums else "$20/mo"),
+                subtitle=phrases[0],
+            ),
         )
     if comp == "hub_connector_transition":
         return SwissScenePlan(
@@ -1652,8 +1701,14 @@ def _pick_unused_grammar(
     ordered_prefs: List[str] = []
     if _PAID_SHATTER_HINT.search(low) and shatter_count == 0 and "$0" not in low and "free" not in low:
         ordered_prefs.append("shatter_pricing_card")
+    if any(k in low for k in ("replace", "alternative", "instead", "chapter", "number", "tool")):
+        ordered_prefs.append("persistent_hub_chapter")
+    if any(k in low for k in ("feature", "app", "website", "dashboard", "windows", "mac", "linux", "android", "ios")):
+        ordered_prefs.append("live_media_plus_cascade")
+    if any(k in low for k in ("never", "privacy", "local", "always", "secret", "polish", "rule", "truth")):
+        ordered_prefs.append("kinetic_type_breather")
     if any(k in low for k in ("$0", "free", "cost", "price", "save", "month", "$")):
-        ordered_prefs.extend(["price_odometer_drop", "benchmark_bar_race"])
+        ordered_prefs.extend(["price_zoom_highlighter", "price_odometer_drop", "benchmark_bar_race"])
     if any(k in low for k in ("docker", "compose", "command", "terminal", "install", "cli", "ollama", "deploy", "self-host", "local")):
         ordered_prefs.extend(["terminal_command_runner", "bento_metric_grid"])
     if any(k in low for k in ("workflow", "node", "trigger", "agent", "connect", "pipeline", "automate")):
@@ -1666,6 +1721,10 @@ def _pick_unused_grammar(
         ordered_prefs.extend(["notification_stack_cascade", "chat_agent_thread"])
 
     middle_pool = [
+        "persistent_hub_chapter",
+        "live_media_plus_cascade",
+        "kinetic_type_breather",
+        "price_zoom_highlighter",
         "live_node_canvas",
         "bento_metric_grid",
         "terminal_command_runner",
@@ -1763,9 +1822,10 @@ def _call_gemini_swiss_scene(
         "3. `shatter_pricing_card`: ONLY allowed ONCE per video on a PAID/expensive cost trap (`price` MUST be > $0 like `$99/mo`, NEVER on `$0` or `free`). For `$0`/free savings beats, use `price_odometer_drop`!\n"
         "4. `multi_phone_showcase`: Populate `phones.phone_cards` with 3 DISTINCT mini-app screens (`title`, `badge`, `metric`, `icon`).\n"
         "5. `before_after_wipe_slider`: Populate `slider.before_items` (3 short pain labels <= 4 words) and `slider.after_items` (3 short benefit labels <= 4 words — NEVER `'X vs Y'`).\n"
-        "6. ZERO FABRICATED KPIs: NEVER invent unverified percentages or fake comparison numbers (such as '88% Zapier Share Loss' or '10k Views'). ONLY display numbers explicitly present in the script/research, OR use factual qualitative indicators ('Open Source', 'Self-Hosted', 'MIT / Fair-Code', 'Unlimited Runs').\n"
-        "7. New signature primitives: `price_odometer_drop`, `live_node_canvas` (`canvas_nodes` with 3 nodes), `terminal_command_runner`, `chat_agent_thread`, `bento_metric_grid`, `notification_stack_cascade`, `spotlight_command_bar`, `benchmark_bar_race`.\n"
-        "8. Keep `headline` crisp 2-3 words Title Case; keep `surface_mode` alternating (`primary` / `elevated_white` / `contrast_slate`)."
+        "6. ZERO FABRICATED KPIs: NEVER invent unverified percentages, fake millisecond timings, or fake comparison numbers (such as '88% Zapier Share Loss' or '10k Views'). ONLY display numbers explicitly present in the script/research, OR use factual qualitative indicators ('Open Source', 'Self-Hosted', 'MIT / Fair-Code', 'Unlimited Runs'). Keep `benchmark_bar_race` strictly factual.\n"
+        "7. INSIDERFORCE SIGNATURE PRIMITIVES & RHYTHM: Prefer `hub_spoke_intro` (with `orbit_brands` like `['github','openai','notion','docker']`) -> `persistent_hub_chapter` -> `live_media_plus_cascade` -> `kinetic_type_breather` / `price_zoom_highlighter` / `shatter_pricing_card` -> closing CTA. Also use `price_odometer_drop`, `live_node_canvas`, `terminal_command_runner`, `chat_agent_thread`, `bento_metric_grid`, `notification_stack_cascade`, `spotlight_command_bar`, `benchmark_bar_race`.\n"
+        "8. MEDIA METADATA FOR REAL LOGOS & SCROLL CAPTURES: Populate `brand_name`, `brand_domain`, `github_repo` (owner/repo), `capture_url` (public homepage/repo URL for `live_media_plus_cascade`), `competitor_name`, `competitor_logo_slug`, `cascade_mode` (`sparkle`|`cross`|`brands`), `cascade_items` (3-5 crisp items <=4 words), `breather_emphasis` (1-3 power words for `kinetic_type_breather`), and `price_callout` (for `price_zoom_highlighter`).\n"
+        "9. Keep `headline` crisp 2-3 words Title Case (no dangling stop-words like 'is'/'to'/'for'); keep `surface_mode` alternating (`primary` / `elevated_white` / `contrast_slate`)."
     )
 
     user_prompt = (
@@ -1851,6 +1911,7 @@ def generate_swiss_storyboard(
         compile_swiss_scene,
         sanitize_swiss_plan,
     )
+    from worker.asset_harvester import capture_scroll_card, harvest_logo
     from worker.visual_assets import capture_webpage_screenshot, is_blocked_or_invented_url
 
     resolved_watermark = get_channel_watermark(watermark)
@@ -1962,6 +2023,47 @@ def generate_swiss_storyboard(
                     else:
                         print(f"[SwissArtist:{sid}] Web capture skipped ({cap.get('error')}); rendering native UI mockup.")
 
+        resolved_logos: Dict[str, str] = {}
+        scroll_capture_rel = ""
+        if assets_dir is not None:
+            logos_dir = _Path(assets_dir) / "logos"
+            captures_dir = _Path(assets_dir) / "captures"
+            if plan.brand_name:
+                res_b = harvest_logo(plan.brand_name, logos_dir, domain=plan.brand_domain, github_repo=plan.github_repo)
+                if res_b.get("rel_path"):
+                    resolved_logos["brand"] = str(res_b["rel_path"])
+            comp_target = plan.competitor_logo_slug or plan.competitor_name
+            if comp_target:
+                res_c = harvest_logo(comp_target, logos_dir)
+                if res_c.get("rel_path"):
+                    resolved_logos["competitor"] = str(res_c["rel_path"])
+            for o_idx, ob in enumerate(plan.orbit_brands or []):
+                if ob:
+                    res_o = harvest_logo(ob, logos_dir)
+                    if res_o.get("rel_path"):
+                        resolved_logos[f"orbit:{o_idx}"] = str(res_o["rel_path"])
+            if plan.cascade_mode == "brands":
+                for c_idx, c_item in enumerate(plan.cascade_items or []):
+                    b_key = getattr(c_item, "brand_slug", "") or getattr(c_item, "label", "")
+                    if b_key:
+                        res_ci = harvest_logo(b_key, logos_dir)
+                        if res_ci.get("rel_path"):
+                            resolved_logos[f"cascade:{c_idx}"] = str(res_ci["rel_path"])
+
+            if plan.component_type == "live_media_plus_cascade":
+                cap_url = (plan.capture_url or "").strip()
+                if not cap_url and plan.github_repo:
+                    cap_url = f"https://github.com/{plan.github_repo.strip('/')}"
+                elif not cap_url and plan.brand_domain:
+                    cap_url = f"https://{plan.brand_domain.strip('/')}"
+                if cap_url and not is_blocked_or_invented_url(cap_url):
+                    cap_dest = captures_dir / f"{sid}.jpg"
+                    cap_path = capture_scroll_card(cap_url, cap_dest, reuse_existing=True)
+                    if cap_path:
+                        scroll_capture_rel = f"./assets/captures/{sid}.jpg"
+                    else:
+                        print(f"[SwissArtist:{sid}] Scroll capture skipped for {cap_url}; using bespoke brand card.")
+
         compiled = compile_swiss_scene(
             sid=sid,
             idx=idx,
@@ -1970,6 +2072,8 @@ def generate_swiss_storyboard(
             img_filename=img_name,
             web_img_filename=web_img_name,
             skin_pack=chosen_skin_pack,
+            resolved_logos=resolved_logos,
+            scroll_capture_rel=scroll_capture_rel,
         )
 
         print(

@@ -60,21 +60,21 @@ class TestKineticVarietyAndTTS(unittest.TestCase):
     def test_tts_pronunciation_normalization_preserves_original(self):
         original = "NetworkChuck showed how n8n replaces SaaS APIs with Ollama, Postgres, PostgreSQL, SQL, CLI, GitHub, and Docker."
         spoken = normalize_text_for_tts(original)
-        self.assertIn("en eight en", spoken)
+        self.assertIn("en-eight-en", spoken)
         self.assertIn("sass", spoken)
         self.assertIn("oh-lah-mah", spoken)
         self.assertIn("Post gress Q L", spoken)
         self.assertIn("Post gress", spoken)
         self.assertIn("sequel", spoken)
         self.assertIn("C L I", spoken)
-        self.assertIn("A P I s", spoken)
+        self.assertIn("APIs", spoken)
         self.assertIn("Git Hub", spoken)
         self.assertIn("Network Chuck", spoken)
         # Original string stays untouched for captions & timestamps
         self.assertIn("n8n", original)
         self.assertIn("Postgres", original)
         self.assertIn("NetworkChuck", original)
-        self.assertNotIn("en eight en", original)
+        self.assertNotIn("en-eight-en", original)
 
     def test_zero_repeat_and_cross_video_dna_rotation(self):
         s1_sentences = [

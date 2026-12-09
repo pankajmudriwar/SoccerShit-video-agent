@@ -34,6 +34,10 @@ from engine.swiss_icons import get_swiss_icon
 
 SWISS_COMPONENT_TYPES = (
     "hub_spoke_intro",
+    "persistent_hub_chapter",
+    "live_media_plus_cascade",
+    "kinetic_type_breather",
+    "price_zoom_highlighter",
     "hub_connector_transition",
     "kinetic_checklist_stage",
     "before_after_wipe_slider",
@@ -235,8 +239,6 @@ def generate_swiss_skin_css(skin_pack: Optional[str] = None) -> str:
       position: absolute;
       inset: -192px;
       background-color: {s['canvas']};
-      background-image: radial-gradient({s['dot']} 1.6px, transparent 1.6px);
-      background-size: 28px 28px;
       pointer-events: none;
       z-index: 0;
     }}
@@ -244,8 +246,6 @@ def generate_swiss_skin_css(skin_pack: Optional[str] = None) -> str:
       position: absolute;
       inset: -192px;
       background-color: {s['elevated']};
-      background-image: radial-gradient({s['dot']} 1.3px, transparent 1.3px);
-      background-size: 32px 32px;
       pointer-events: none;
       z-index: 0;
     }}
@@ -408,9 +408,28 @@ class Swiss3DCtaSpec(BaseModel):
     icon: str = Field(default="book")
 
 
+class SwissCascadeItem(BaseModel):
+    label: str = Field(..., description="1-4 word crisp noun phrase")
+    icon_slug: str = Field(default="sparkle", description="Brand logo slug or icon key")
+    mode: Literal["sparkle", "cross", "brands"] = Field(default="sparkle")
+
+
+class SwissPriceZoomSpec(BaseModel):
+    brand_name: str = Field(default="Notion Plus")
+    brand_logo_slug: str = Field(default="notion")
+    plan_name: str = Field(default="Plus Plan")
+    price: str = Field(default="$10/mo")
+    highlight_color: str = Field(default="rgba(239, 68, 68, 0.28)")
+    features: List[str] = Field(default_factory=lambda: ["Per-seat monthly billing", "Cloud workspace limits"])
+
+
 class SwissScenePlan(BaseModel):
     component_type: Literal[
         "hub_spoke_intro",
+        "persistent_hub_chapter",
+        "live_media_plus_cascade",
+        "kinetic_type_breather",
+        "price_zoom_highlighter",
         "hub_connector_transition",
         "kinetic_checklist_stage",
         "before_after_wipe_slider",
@@ -435,6 +454,17 @@ class SwissScenePlan(BaseModel):
     highlight_words: List[str] = Field(default_factory=list)
     center_icon: str = Field(default="sparkle")
     orbit_icons: List[str] = Field(default_factory=lambda: ["windows", "apple", "linux", "android", "lock", "zap"])
+    orbit_brands: List[str] = Field(default_factory=list, description="Real brand/tool slugs for hub_spoke_intro satellites")
+    brand_name: str = Field(default="", description="Primary brand or tool name for this scene")
+    brand_domain: str = Field(default="", description="Official domain e.g. n8n.io or appflowy.io")
+    github_repo: str = Field(default="", description="Optional GitHub owner/repo e.g. n8n-io/n8n")
+    capture_url: str = Field(default="", description="Verified public URL for Playwright tall scroll capture")
+    competitor_name: str = Field(default="", description="Competitor brand name e.g. Notion or Zapier")
+    competitor_logo_slug: str = Field(default="", description="Competitor brand slug e.g. notion, zapier")
+    cascade_mode: Literal["sparkle", "cross", "brands"] = Field(default="sparkle")
+    cascade_items: List[SwissCascadeItem] = Field(default_factory=list)
+    breather_emphasis: List[str] = Field(default_factory=list)
+    price_callout: Optional[SwissPriceZoomSpec] = None
     item_number: str = Field(default="01")
     checklist_rows: List[SwissChecklistRow] = Field(default_factory=list)
     pricing: Optional[SwissPricingSpec] = None
@@ -514,37 +544,52 @@ def _short_entity_title(plan: SwissScenePlan, beat: Dict[str, Any], max_words: i
     return (plan.kicker or f"Phase {plan.item_number or '01'}").strip().title()
 
 
+_DANGLING_TAIL_WORDS = {
+    "that", "this", "these", "those", "is", "are", "was", "were", "be", "been",
+    "gives", "giving", "give", "for", "with", "and", "or", "but", "the", "a", "an",
+    "to", "of", "in", "on", "at", "by", "from", "as", "into", "which", "who", "what",
+}
+
+
+def _clean_ui_label(label: str, max_words: int = 4) -> str:
+    """Strip dangling trailing stop-words so UI labels never end mid-clause (e.g. 'Workflow Builder That')."""
+    words = [w.strip(".,!?;:-") for w in (label or "").split() if w.strip(".,!?;:-")]
+    while words and words[-1].lower() in _DANGLING_TAIL_WORDS:
+        words.pop()
+    while words and words[0].lower() in {"and", "or", "but", "that", "which"}:
+        words.pop(0)
+    return " ".join(words[:max_words])
+
+
 def _extract_topic_phrases(spoken_text: str, keywords: Optional[List[str]] = None, limit: int = 4) -> List[str]:
-    """Extract real 2-4 word phrases directly from the beat (never generic Key Step / Stack Ready)."""
+    """Extract clean 2-4 word noun/action phrases without dangling stop-words or raw n-gram slicing."""
     phrases: List[str] = []
-    parts = [p.strip(" .,!?;:-") for p in re.split(r"[,;—]+|\band\b|\bor\b", spoken_text or "") if p.strip()]
-    for part in parts:
-        toks = [w for w in part.split() if len(w) >= 2]
-        if len(toks) >= 2:
-            cand = " ".join(toks[:4]).strip(".,!?;:").title()
-            if not _contains_banned_placeholder(cand) and cand not in phrases:
-                phrases.append(cand)
+    for kw in (keywords or []):
+        ck = _clean_ui_label(kw, max_words=3)
+        if len(ck) >= 3 and not _contains_banned_placeholder(ck):
+            title_ck = ck if any(ch.isupper() for ch in ck[1:]) else ck.title()
+            if title_ck not in phrases:
+                phrases.append(title_ck)
         if len(phrases) >= limit:
             break
 
     if len(phrases) < limit:
-        raw_words = [w.strip(".,!?;:-") for w in (spoken_text or "").split() if len(w.strip(".,!?;:-")) >= 3]
-        for idx in range(0, len(raw_words), 2):
+        parts = [p.strip(" .,!?;:-") for p in re.split(r"[,;—]+|\band\b|\bor\b", spoken_text or "") if p.strip()]
+        for part in parts:
+            cand = _clean_ui_label(part, max_words=4)
+            if len(cand.split()) >= 2 and not _contains_banned_placeholder(cand):
+                cand_t = cand.title()
+                if cand_t not in phrases:
+                    phrases.append(cand_t)
             if len(phrases) >= limit:
                 break
-            chunk = " ".join(raw_words[idx : idx + 3]).title()
-            if chunk and not _contains_banned_placeholder(chunk) and chunk not in phrases:
-                phrases.append(chunk)
 
-    for kw in (keywords or []):
+    defaults = ["Local Execution", "Private Control", "Zero Seat Fees", "Open Architecture"]
+    for d in defaults:
         if len(phrases) >= limit:
             break
-        ck = kw.strip(".,!?;:").title()
-        if len(ck) >= 3 and not _contains_banned_placeholder(ck) and not any(ck.lower() in p.lower() for p in phrases):
-            phrases.append(f"{ck} Engine")
-
-    while len(phrases) < limit:
-        phrases.append(f"Direct Action {len(phrases) + 1}")
+        if d not in phrases:
+            phrases.append(d)
     return phrases[:limit]
 
 
@@ -570,17 +615,29 @@ def sanitize_swiss_plan(plan: SwissScenePlan, beat: Dict[str, Any]) -> SwissScen
     phrases = _extract_topic_phrases(spoken, kws, limit=4)
     updates: Dict[str, Any] = {}
 
-    if _contains_banned_placeholder(plan.headline):
+    cleaned_hl = _clean_ui_label(plan.headline, max_words=4)
+    if _contains_banned_placeholder(plan.headline) or not cleaned_hl:
         updates["headline"] = _short_entity_title(plan, beat, max_words=3)
+    elif cleaned_hl != plan.headline.strip():
+        updates["headline"] = cleaned_hl
 
     if plan.checklist_rows:
         cleaned_rows: List[SwissChecklistRow] = []
         for idx, row in enumerate(plan.checklist_rows):
-            lbl = row.label.strip()
-            if _contains_banned_placeholder(lbl):
+            lbl = _clean_ui_label(row.label, max_words=4)
+            if _contains_banned_placeholder(lbl) or not lbl:
                 lbl = phrases[idx % len(phrases)]
-            cleaned_rows.append(row.model_copy(update={"label": " ".join(lbl.split()[:4])}))
+            cleaned_rows.append(row.model_copy(update={"label": lbl}))
         updates["checklist_rows"] = cleaned_rows
+
+    if plan.cascade_items:
+        cleaned_cas: List[SwissCascadeItem] = []
+        for idx, item in enumerate(plan.cascade_items):
+            lbl = _clean_ui_label(item.label, max_words=4)
+            if _contains_banned_placeholder(lbl) or not lbl:
+                lbl = phrases[idx % len(phrases)]
+            cleaned_cas.append(item.model_copy(update={"label": lbl}))
+        updates["cascade_items"] = cleaned_cas
 
     if plan.window_demo:
         wd = plan.window_demo
@@ -700,13 +757,34 @@ def render_kinetic_phrase_block(
     return phrase_html, "\n".join(js_lines)
 
 
+def _render_logo_or_icon(
+    slug: str,
+    resolved_logos: Optional[Dict[str, str]],
+    size_px: int = 56,
+    fallback_icon: str = "sparkle",
+) -> str:
+    clean_slug = re.sub(r"[^a-z0-9]+", "", (slug or "").strip().lower())
+    logo_rel = (resolved_logos or {}).get(clean_slug) or (resolved_logos or {}).get(slug or "")
+    if logo_rel:
+        return (
+            f'<img class="swiss-brand-logo" src="{html.escape(logo_rel)}" alt="" '
+            f'style="width:{size_px}px;height:{size_px}px;object-fit:contain;" />'
+        )
+    return get_swiss_icon(clean_slug or fallback_icon, size_px, "currentColor")
+
+
 def _render_hub_spoke_intro(
-    sid: str, plan: SwissScenePlan, st: float, en: float, cues: Dict[str, float]
+    sid: str,
+    plan: SwissScenePlan,
+    st: float,
+    en: float,
+    cues: Dict[str, float],
+    resolved_logos: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, str, List[float]]:
-    """Continuous motion across the entire 0:00-0:04 opening hook (never a frozen pill on blank canvas)."""
-    orb_icons = (plan.orbit_icons or ["windows", "apple", "linux", "android", "lock", "zap"])[:6]
+    """Opening hub with real harvested tool/competitor logos + localized dot-grid halo + HFMotion.blurReveal."""
+    orb_list = (plan.orbit_brands or plan.orbit_icons or ["windows", "apple", "linux", "android", "lock", "zap"])[:6]
     cx, cy = 470, 355
-    sat_coords = [(470, 92), (710, 226), (710, 494), (470, 628), (230, 494), (230, 226)][: len(orb_icons)]
+    sat_coords = [(470, 92), (710, 226), (710, 494), (470, 628), (230, 494), (230, 226)][: len(orb_list)]
 
     lines_svg: List[str] = []
     sats_html: List[str] = []
@@ -714,37 +792,40 @@ def _render_hub_spoke_intro(
     clicks: List[float] = []
 
     span = max(1.0, en - st)
-    for idx, (icon_key, (sx, sy)) in enumerate(zip(orb_icons, sat_coords)):
+    for idx, (slug_key, (sx, sy)) in enumerate(zip(orb_list, sat_coords)):
         line_id = f"{sid}-spoke-{idx}"
         sat_id = f"{sid}-sat-{idx}"
-        pop_t = round(st + 0.14 + idx * min(0.45, (span * 0.72) / max(1, len(orb_icons))), 2)
+        pop_t = round(st + 0.14 + idx * min(0.45, (span * 0.72) / max(1, len(orb_list))), 2)
         clicks.append(pop_t)
         lines_svg.append(
             f'<line id="{line_id}" x1="{cx}" y1="{cy}" x2="{sx}" y2="{sy}" '
             f'stroke="var(--swiss-dot, #CBD5E1)" stroke-width="3.5" stroke-dasharray="9 9" stroke-linecap="round" />'
         )
+        sat_inner = _render_logo_or_icon(slug_key, resolved_logos, size_px=52, fallback_icon="zap")
         sats_html.append(
-            f'<div id="{sat_id}" class="swiss-sat-medallion" style="left: {sx - 54}px; top: {sy - 54}px; width: 108px; height: 108px;">'
-            f'{get_swiss_icon(icon_key, 44, "currentColor")}</div>'
+            f'<div id="{sat_id}" class="swiss-sat-medallion" style="left: {sx - 56}px; top: {sy - 56}px; width: 112px; height: 112px;">'
+            f'{sat_inner}</div>'
         )
-        js_lines.append(f'    tl.set("#{sat_id}", {{ autoAlpha: 0, scale: 0.45 }}, st);')
         js_lines.append(
             f'    HFMotion.addDrawSVGLine(tl, "#{line_id}", {max(st + 0.04, pop_t - 0.10):.2f}, 0.24, "power2.out", st);'
         )
         js_lines.append(
-            f'    tl.fromTo("#{sat_id}", {{ autoAlpha: 0, scale: 0.45 }}, {{ autoAlpha: 1, scale: 1.0, duration: 0.28, ease: "back.out(1.6)" }}, {pop_t:.2f});'
+            f'    HFMotion.blurReveal(tl, "#{sat_id}", {pop_t:.2f}, {{ duration: 0.28, y: 14, blur: 7, sceneStart: st }});'
         )
 
+    hub_slug = plan.brand_name or plan.center_icon or "github"
+    hub_inner = _render_logo_or_icon(hub_slug, resolved_logos, size_px=96, fallback_icon=plan.center_icon)
     hub_pill_text = plan.headline.strip()[:28] if len(plan.headline.split()) <= 4 else (plan.kicker or "CORE STACK")
     body_html = f"""
     <div class="swiss-hub-stage" style="position: relative; width: 940px; height: 720px; align-self: center; color: var(--swiss-ink, #111114);">
-      <svg width="940" height="720" viewBox="0 0 940 720" style="position: absolute; inset: 0; pointer-events: none;">
+      <div class="swiss-halo-patch" style="left: {cx - 230}px; top: {cy - 230}px;"></div>
+      <svg width="940" height="720" viewBox="0 0 940 720" style="position: absolute; inset: 0; pointer-events: none; z-index: 2;">
         <circle id="{sid}-pulse-ring" cx="{cx}" cy="{cy}" r="145" fill="none" stroke="var(--swiss-accent, #2563EB)" stroke-width="3" stroke-dasharray="14 10" opacity="0.5" />
         {"".join(lines_svg)}
       </svg>
       {"".join(sats_html)}
       <div id="{sid}-hub-center" class="swiss-hub-medallion" style="left: {cx - 103}px; top: {cy - 103}px; width: 206px; height: 206px;">
-        {get_swiss_icon(plan.center_icon, 74, "currentColor")}
+        {hub_inner}
       </div>
       <div id="{sid}-hub-pill" style="position: absolute; left: 50%; top: {cy + 92}px; transform: translateX(-50%); z-index: 6;">
         <div class="swiss-pill-3d">{html.escape(hub_pill_text)}</div>
@@ -752,13 +833,13 @@ def _render_hub_spoke_intro(
     </div>"""
 
     js_lines.append(
-        f'    tl.fromTo("#{sid}-hub-center", {{ scale: 0.84 }}, {{ scale: 1.04, duration: 0.36, ease: "back.out(1.6)" }}, st + 0.02);'
+        f'    HFMotion.blurReveal(tl, "#{sid}-hub-center", st + 0.02, {{ duration: 0.32, y: 18, blur: 8, sceneStart: st }});'
     )
     js_lines.append(
         f'    tl.to("#{sid}-pulse-ring", {{ rotation: 90, scale: 1.08, transformOrigin: "50% 50%", duration: {max(1.2, span - 0.1):.2f}, ease: "none" }}, st + 0.05);'
     )
     js_lines.append(
-        f'    tl.fromTo("#{sid}-hub-pill", {{ y: 16, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.24, ease: "power3.out" }}, st + 0.14);'
+        f'    HFMotion.blurReveal(tl, "#{sid}-hub-pill", st + 0.14, {{ duration: 0.24, y: 14, blur: 6, sceneStart: st }});'
     )
     js_lines.append(
         f'    HFMotion.addBeatPunch(tl, "#{sid}-hub-pill", {round(min(en - 0.35, st + span * 0.68), 2):.2f});'
@@ -893,13 +974,13 @@ def _render_before_after_wipe_slider(
 
         after_rows_html = "".join(
             f'<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:20px 26px;'
-            f'border-radius:16px;background:var(--swiss-accent-soft,#EEF2FF);border:1px solid var(--swiss-border,rgba(17,17,20,0.08));max-width:100%;overflow:hidden;">'
-            f'<span style="font-size:26px;font-weight:800;color:var(--swiss-ink,#111114);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(r.split()[:4]))}</span>'
+            f'border-radius:16px;background:#EEF2FF;border:1px solid rgba(15,23,42,0.10);max-width:100%;overflow:hidden;">'
+            f'<span style="font-size:26px;font-weight:800;color:#0F172A !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(r.split()[:4]))}</span>'
             f'{get_swiss_icon("check_circle", 28, "#10B981")}</div>'
             for r in after_items
         )
         after_layer = f"""
-        <div style="width:100%;height:100%;background:var(--swiss-card,#FFFFFF);padding:96px 56px 46px 56px;display:flex;flex-direction:column;justify-content:center;gap:20px;box-sizing:border-box;">
+        <div style="width:100%;height:100%;background:#FFFFFF;padding:96px 56px 46px 56px;display:flex;flex-direction:column;justify-content:center;gap:20px;box-sizing:border-box;">
           {after_rows_html}
         </div>"""
 
@@ -1680,6 +1761,272 @@ def _render_artifact_3d_cta(
     return body_html, "\n".join(js_lines), [c2]
 
 
+# ==================== 4 INSIDERFORCE-GRADE KINETIC PRIMITIVES ====================
+
+def _render_persistent_hub_chapter(
+    sid: str,
+    plan: SwissScenePlan,
+    beat: Dict[str, Any],
+    st: float,
+    en: float,
+    cues: Dict[str, float],
+    resolved_logos: Optional[Dict[str, str]] = None,
+) -> Tuple[str, str, List[float]]:
+    """Spatial anchor transition: bottom hub medallion + dashed stem + rising tool logo + competitor anchor."""
+    num_txt = plan.kicker or f"Number {plan.item_number or '01'}"
+    tool_title = _clean_ui_label(plan.brand_name or plan.headline, max_words=3) or "Open Tool"
+    tool_logo = _render_logo_or_icon(plan.brand_name or tool_title, resolved_logos, size_px=96, fallback_icon=plan.center_icon)
+    hub_logo = _render_logo_or_icon("github", resolved_logos, size_px=54, fallback_icon="github")
+
+    comp_name = (plan.competitor_name or "").strip()
+    comp_slug = (plan.competitor_logo_slug or comp_name).strip()
+    anchor_html = ""
+    if comp_name:
+        comp_logo = _render_logo_or_icon(comp_slug, resolved_logos, size_px=34, fallback_icon="sparkle")
+        anchor_html = (
+            f'<div id="{sid}-anchor-row" style="display:flex;align-items:center;justify-content:center;gap:14px;font-size:34px;font-weight:500;color:var(--swiss-muted,#6B7280);">'
+            f'<span>free open-source alternative to</span>'
+            f'<span style="display:inline-flex;align-items:center;gap:10px;padding:8px 18px;border-radius:999px;background:var(--swiss-card,#FFFFFF);'
+            f'box-shadow:0 12px 30px rgba(15,23,42,0.08);font-weight:800;color:var(--swiss-ink,#111114);">'
+            f'{comp_logo}<span>{html.escape(comp_name)}</span></span></div>'
+        )
+    else:
+        spoken_short = " ".join((beat.get("text") or "").split()[:10])
+        anchor_html = (
+            f'<div id="{sid}-anchor-row" style="font-size:36px;font-weight:700;color:var(--swiss-ink,#111114);text-align:center;max-width:860px;line-height:1.25;">'
+            f'{html.escape(spoken_short)}</div>'
+        )
+
+    c2 = round(float(cues.get("c2", st + 0.30 * (en - st))), 2)
+    c3 = round(float(cues.get("c3", st + 0.56 * (en - st))), 2)
+    body_html = f"""
+    <div style="position:relative;width:940px;height:1320px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+      <div class="swiss-halo-patch" style="left:240px;top:760px;"></div>
+      <svg width="940" height="1320" viewBox="0 0 940 1320" style="position:absolute;inset:0;pointer-events:none;z-index:2;">
+        <line id="{sid}-ch-stem" x1="470" y1="980" x2="470" y2="540" stroke="var(--swiss-accent,#2563EB)" stroke-width="4" stroke-dasharray="11 9" stroke-linecap="round" />
+      </svg>
+      <div id="{sid}-ch-node" style="position:relative;z-index:5;display:flex;flex-direction:column;align-items:center;gap:28px;margin-bottom:260px;">
+        <div class="swiss-pill-3d">{html.escape(num_txt)}</div>
+        <div class="swiss-hub-medallion" style="position:relative;width:214px;height:214px;">
+          {tool_logo}
+        </div>
+        <div style="font-size:66px;font-weight:900;letter-spacing:-0.03em;color:var(--swiss-ink,#111114);text-align:center;">
+          {html.escape(tool_title)}
+        </div>
+        {anchor_html}
+      </div>
+      <div id="{sid}-ch-base" class="swiss-sat-medallion" style="position:absolute;left:410px;top:970px;width:120px;height:120px;z-index:4;">
+        {hub_logo}
+      </div>
+    </div>"""
+    js_lines = [
+        f'    HFMotion.blurReveal(tl, "#{sid}-ch-base", st + 0.02, {{ duration: 0.26, y: -30, blur: 6, sceneStart: st }});',
+        f'    HFMotion.addDrawSVGLine(tl, "#{sid}-ch-stem", {st + 0.12:.2f}, 0.28, "power2.out", st);',
+        f'    HFMotion.blurReveal(tl, "#{sid}-ch-node", {max(st + 0.22, c2 - 0.10):.2f}, {{ duration: 0.34, y: 28, blur: 8, sceneStart: st }});',
+        f'    HFMotion.blurReveal(tl, "#{sid}-anchor-row", {c3:.2f}, {{ duration: 0.28, y: 16, blur: 6, sceneStart: st }});',
+    ]
+    return body_html, "\n".join(js_lines), [c2, c3]
+
+
+def _render_live_media_plus_cascade(
+    sid: str,
+    plan: SwissScenePlan,
+    beat: Dict[str, Any],
+    scroll_capture_rel: str,
+    st: float,
+    en: float,
+    cues: Dict[str, float],
+    resolved_logos: Optional[Dict[str, str]] = None,
+) -> Tuple[str, str, List[float]]:
+    """Top 46% smooth-scrolling tall product capture + Bottom 54% word-synced icon cascade."""
+    span = max(1.2, en - st)
+    brand_title = _clean_ui_label(plan.brand_name or plan.headline, max_words=3) or "Product UI"
+    brand_logo = _render_logo_or_icon(plan.brand_name or brand_title, resolved_logos, size_px=54, fallback_icon=plan.center_icon)
+
+    if scroll_capture_rel:
+        top_inner = (
+            f'<img id="{sid}-scroll-sheet" src="{html.escape(scroll_capture_rel)}" alt="" '
+            f'style="width:100%;height:auto;min-height:100%;display:block;will-change:transform;" />'
+        )
+        scroll_js = (
+            f'    tl.fromTo("#{sid}-scroll-sheet", {{ yPercent: 0, scale: 1.0 }}, '
+            f'{{ yPercent: -44, scale: 1.04, duration: {max(1.0, span - 0.2):.2f}, ease: "sine.inOut" }}, st + 0.08);'
+        )
+    else:
+        top_inner = f"""
+        <div style="width:100%;height:100%;background:linear-gradient(155deg,#FFFFFF,#EEF2FF);padding:44px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:22px;">
+          <div style="width:116px;height:116px;border-radius:30px;background:#FFFFFF;box-shadow:0 20px 50px rgba(15,23,42,0.10);display:flex;align-items:center;justify-content:center;">
+            {brand_logo}
+          </div>
+          <div style="font-size:48px;font-weight:900;color:#111114;letter-spacing:-0.03em;">{html.escape(brand_title)}</div>
+          <div style="font-size:24px;font-weight:700;color:#6B7280;">{html.escape(plan.brand_domain or plan.github_repo or "Open-Source Stack")}</div>
+        </div>"""
+        scroll_js = f'    HFMotion.blurReveal(tl, "#{sid}-scroll-card", st + 0.04, {{ duration: 0.30, y: 20, blur: 8, sceneStart: st }});'
+
+    # Bottom 54%: Word-synced icon cascade (3 to 5 items)
+    raw_items = list(plan.cascade_items[:5])
+    if not raw_items:
+        phrases = _extract_topic_phrases(beat.get("text", ""), beat.get("expected_keywords"), limit=4)
+        mode_default = plan.cascade_mode or "sparkle"
+        raw_items = [
+            SwissCascadeItem(label=p, icon_slug="x_circle" if mode_default == "cross" else "sparkle", mode=mode_default)
+            for p in phrases[:3]
+        ]
+
+    beat_words = beat.get("words") or []
+    rows_html: List[str] = []
+    js_lines: List[str] = [scroll_js]
+    clicks: List[float] = []
+
+    for ri, item in enumerate(raw_items):
+        rid = f"{sid}-cas-{ri}"
+        enter_t = round(
+            _find_word_cue_time(
+                beat_words,
+                item.label.split()[-1] if item.label else "",
+                st + 0.22 + ri * min(0.55, (span * 0.68) / max(1, len(raw_items))),
+            ),
+            2,
+        )
+        enter_t = round(max(st + 0.14, min(en - 0.32, enter_t)), 2)
+        clicks.append(enter_t)
+
+        mode = item.mode or plan.cascade_mode or "sparkle"
+        if mode == "cross":
+            badge = f'<div style="width:52px;height:52px;border-radius:999px;background:#FEE2E2;color:#DC2626;display:flex;align-items:center;justify-content:center;flex-shrink:0;">{get_swiss_icon("x_circle", 30, "#DC2626")}</div>'
+        elif mode == "brands":
+            badge = f'<div style="width:56px;height:56px;border-radius:16px;background:#FFFFFF;box-shadow:0 8px 22px rgba(15,23,42,0.08);display:flex;align-items:center;justify-content:center;padding:8px;flex-shrink:0;">{_render_logo_or_icon(item.icon_slug, resolved_logos, size_px=38, fallback_icon="sparkle")}</div>'
+        else:
+            badge = f'<div style="width:52px;height:52px;border-radius:16px;background:var(--swiss-accent-soft,#DBEAFE);color:var(--swiss-accent,#2563EB);display:flex;align-items:center;justify-content:center;flex-shrink:0;">{get_swiss_icon("sparkle", 28, "currentColor")}</div>'
+
+        rows_html.append(
+            f'<div id="{rid}" class="swiss-cascade-row" style="display:flex;align-items:center;gap:22px;padding:18px 28px;border-radius:22px;'
+            f'background:var(--swiss-card,#FFFFFF);border:1px solid rgba(255,255,255,0.85);box-shadow:0 18px 44px rgba(15,23,42,0.08);">'
+            f'{badge}'
+            f'<span style="font-size:36px;font-weight:800;letter-spacing:-0.02em;color:var(--swiss-ink,#111114);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(_clean_ui_label(item.label, 4))}</span>'
+            f'</div>'
+        )
+        js_lines.append(
+            f'    HFMotion.blurReveal(tl, "#{rid}", {enter_t:.2f}, {{ duration: 0.26, y: 18, blur: 8, sceneStart: st }});'
+        )
+
+    body_html = f"""
+    <div style="width:920px;height:1420px;align-self:center;display:flex;flex-direction:column;justify-content:center;gap:40px;">
+      <div id="{sid}-scroll-card" class="swiss-showcase-card swiss-scroll-card" style="width:920px;height:580px;position:relative;flex-shrink:0;">
+        {top_inner}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:18px;width:920px;">
+        {"".join(rows_html)}
+      </div>
+    </div>"""
+    return body_html, "\n".join(js_lines), clicks
+
+
+def _render_kinetic_type_breather(
+    sid: str,
+    plan: SwissScenePlan,
+    beat: Dict[str, Any],
+    st: float,
+    en: float,
+    cues: Dict[str, float],
+    ink_hex: str = "#111114",
+    muted_hex: str = "#6B7280",
+    accent_hex: str = "#2563EB",
+) -> Tuple[str, str, List[float]]:
+    """Full-screen mixed-weight kinetic typography punchline with animated climax underline sweep (zero boxes)."""
+    spoken = (beat.get("text") or plan.headline or "").strip()
+    beat_words = beat.get("words") or [{"w": t, "t": st + i * 0.22} for i, t in enumerate(spoken.split())]
+    emph_set = {_norm_w(w) for w in (plan.breather_emphasis or plan.highlight_words or []) if _norm_w(w)}
+
+    spans: List[str] = []
+    js_lines: List[str] = []
+    climax_idx = max(0, len(beat_words) - 2)
+    for wi, tok in enumerate(beat_words[:16]):
+        w_str = str(tok.get("w", "")).strip()
+        if not w_str:
+            continue
+        wn = _norm_w(w_str)
+        is_emph = bool(wn in emph_set or re.search(r"[\d$%/]", w_str) or (len(w_str) >= 5 and w_str[0].isupper() and wi > 0))
+        if is_emph:
+            climax_idx = wi
+        t_w = round(st + 0.04 if wi == 0 else max(st + 0.08, min(en - 0.18, float(tok.get("t", st)))), 2)
+        spans.append(
+            f'<span id="{sid}-bw-{wi}" style="display:inline-block;margin:0 9px;font-weight:{800 if is_emph else 500};'
+            f'color:{ink_hex if is_emph else muted_hex};">{html.escape(w_str)}</span>'
+        )
+        js_lines.append(
+            f'    HFMotion.blurReveal(tl, "#{sid}-bw-{wi}", {t_w:.2f}, {{ duration: 0.22, y: 18, blur: 7, sceneStart: st }});'
+        )
+
+    sweep_t = round(max(st + 0.35, min(en - 0.35, float(beat_words[climax_idx].get("t", cues.get("c3", st + 1.0))))), 2) if beat_words else round(st + 0.8, 2)
+    body_html = f"""
+    <div class="swiss-breather-wrap" style="width:900px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:40px 10px;">
+      <div style="font-family:'Plus Jakarta Sans','Inter',sans-serif;font-size:78px;line-height:1.12;letter-spacing:-0.03em;text-align:center;">
+        {"".join(spans)}
+      </div>
+      <div style="width:420px;height:10px;border-radius:999px;background:rgba(15,23,42,0.08);overflow:hidden;">
+        <div id="{sid}-sweep-bar" style="width:100%;height:100%;background:{accent_hex};transform-origin:left center;transform:scaleX(0.05);"></div>
+      </div>
+    </div>"""
+    js_lines.append(
+        f'    tl.fromTo("#{sid}-sweep-bar", {{ scaleX: 0.05 }}, {{ scaleX: 1.0, duration: 0.42, ease: "power3.out" }}, {sweep_t:.2f});'
+    )
+    return body_html, "\n".join(js_lines), [sweep_t]
+
+
+def _render_price_zoom_highlighter(
+    sid: str,
+    plan: SwissScenePlan,
+    beat: Dict[str, Any],
+    st: float,
+    en: float,
+    cues: Dict[str, float],
+    resolved_logos: Optional[Dict[str, str]] = None,
+) -> Tuple[str, str, List[float]]:
+    """Realistic competitor pricing card zooming into the verified price + animated highlighter sweep."""
+    pc = plan.price_callout or SwissPriceZoomSpec(
+        brand_name=plan.competitor_name or plan.brand_name or "SaaS Pro",
+        brand_logo_slug=plan.competitor_logo_slug or "notion",
+        price=plan.pricing.price if plan.pricing else "$10/mo",
+    )
+    logo_html = _render_logo_or_icon(pc.brand_logo_slug or pc.brand_name, resolved_logos, size_px=52, fallback_icon="zap")
+    feats = "".join(
+        f'<div style="display:flex;align-items:center;gap:12px;font-size:26px;font-weight:600;color:#4B5563;">'
+        f'{get_swiss_icon("check_circle", 24, "#2563EB")}<span>{html.escape(f)}</span></div>'
+        for f in (pc.features or ["Per-seat monthly billing", "Cloud workspace limits"])[:3]
+    )
+    span = max(1.2, en - st)
+    zoom_t = round(max(st + 0.35, min(en - 0.55, float(cues.get("c2", st + span * 0.42)))), 2)
+
+    body_html = f"""
+    <div style="width:940px;height:760px;align-self:center;display:flex;align-items:center;justify-content:center;">
+      <div id="{sid}-pz-card" class="swiss-card" style="width:700px;padding:48px 50px;display:flex;flex-direction:column;gap:22px;transform-origin:50% 42%;will-change:transform;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div style="display:flex;align-items:center;gap:16px;">
+            <div style="width:68px;height:68px;border-radius:18px;background:#F5F5F7;display:flex;align-items:center;justify-content:center;padding:8px;">
+              {logo_html}
+            </div>
+            <div>
+              <div style="font-size:30px;font-weight:900;color:#111114;">{html.escape(pc.brand_name)}</div>
+              <div style="font-size:20px;font-weight:700;color:#6B7280;">{html.escape(pc.plan_name)}</div>
+            </div>
+          </div>
+        </div>
+        <div style="position:relative;display:inline-flex;align-self:flex-start;padding:4px 12px;">
+          <div id="{sid}-pz-hl" style="position:absolute;inset:8px 0;border-radius:14px;background:{html.escape(pc.highlight_color)};transform-origin:left center;transform:scaleX(0);"></div>
+          <div style="position:relative;z-index:2;font-size:88px;font-weight:900;letter-spacing:-0.04em;color:#111114;">{html.escape(pc.price)}</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:14px;">{feats}</div>
+      </div>
+    </div>"""
+    js_lines = [
+        f'    HFMotion.blurReveal(tl, "#{sid}-pz-card", st + 0.04, {{ duration: 0.30, y: 22, blur: 8, sceneStart: st }});',
+        f'    tl.to("#{sid}-pz-card", {{ scale: 1.24, duration: 0.44, ease: "power3.inOut" }}, {zoom_t:.2f});',
+        f'    tl.to("#{sid}-pz-hl", {{ scaleX: 1.0, duration: 0.34, ease: "power2.out" }}, {round(zoom_t + 0.10, 2):.2f});',
+    ]
+    return body_html, "\n".join(js_lines), [zoom_t]
+
+
 def compile_swiss_scene(
     sid: str,
     idx: int,
@@ -1688,8 +2035,10 @@ def compile_swiss_scene(
     img_filename: str = "",
     web_img_filename: str = "",
     skin_pack: str = "porcelain_cobalt",
+    resolved_logos: Optional[Dict[str, str]] = None,
+    scroll_capture_rel: str = "",
 ) -> Dict[str, Any]:
-    """Deterministically compile any of 17 Kinetic UI primitives into After-Effects-grade HTML + GSAP."""
+    """Deterministically compile any of 21 Kinetic UI primitives into After-Effects-grade HTML + GSAP."""
     plan = sanitize_swiss_plan(plan, beat)
     st = float(beat["start"])
     en = float(beat["end"])
@@ -1703,28 +2052,46 @@ def compile_swiss_scene(
     muted_hex = sp["contrast_muted"] if is_contrast else sp["muted"]
     accent_hex = sp["accent"]
 
-    kicker_txt = " ".join((plan.kicker or f"STEP {plan.item_number or f'{idx:02d}'}").strip().split()[:3])
-    kicker_badge = f'<div class="{sid}-pill swiss-top-pill">{html.escape(kicker_txt)}</div>'
-
-    phrase_html, phrase_js = render_kinetic_phrase_block(
-        sid=sid,
-        beat_words=beat_words,
-        spoken_text=spoken_text,
-        highlight_words=plan.highlight_words,
-        st=st,
-        en=en,
-        font_size=58 if len(spoken_text.split()) <= 11 else 52,
-        ink_hex=ink_hex,
-        muted_hex=muted_hex,
-        accent_hex=accent_hex,
+    comp = plan.component_type
+    omit_chrome = comp in (
+        "persistent_hub_chapter",
+        "live_media_plus_cascade",
+        "kinetic_type_breather",
+        "price_zoom_highlighter",
     )
+
+    kicker_txt = " ".join((plan.kicker or f"STEP {plan.item_number or f'{idx:02d}'}").strip().split()[:3])
+    kicker_badge = "" if omit_chrome else f'<div class="{sid}-pill swiss-top-pill">{html.escape(kicker_txt)}</div>'
+
+    if omit_chrome:
+        phrase_html, phrase_js = "", ""
+    else:
+        phrase_html, phrase_js = render_kinetic_phrase_block(
+            sid=sid,
+            beat_words=beat_words,
+            spoken_text=spoken_text,
+            highlight_words=plan.highlight_words,
+            st=st,
+            en=en,
+            font_size=58 if len(spoken_text.split()) <= 11 else 52,
+            ink_hex=ink_hex,
+            muted_hex=muted_hex,
+            accent_hex=accent_hex,
+        )
 
     clicks: List[float] = []
     shatters: List[float] = []
-    comp = plan.component_type
 
     if comp == "hub_spoke_intro":
-        comp_html, comp_js, clicks = _render_hub_spoke_intro(sid, plan, st, en, cues)
+        comp_html, comp_js, clicks = _render_hub_spoke_intro(sid, plan, st, en, cues, resolved_logos=resolved_logos)
+    elif comp == "persistent_hub_chapter":
+        comp_html, comp_js, clicks = _render_persistent_hub_chapter(sid, plan, beat, st, en, cues, resolved_logos=resolved_logos)
+    elif comp == "live_media_plus_cascade":
+        comp_html, comp_js, clicks = _render_live_media_plus_cascade(sid, plan, beat, scroll_capture_rel, st, en, cues, resolved_logos=resolved_logos)
+    elif comp == "kinetic_type_breather":
+        comp_html, comp_js, clicks = _render_kinetic_type_breather(sid, plan, beat, st, en, cues, ink_hex=ink_hex, muted_hex=muted_hex, accent_hex=accent_hex)
+    elif comp == "price_zoom_highlighter":
+        comp_html, comp_js, clicks = _render_price_zoom_highlighter(sid, plan, beat, st, en, cues, resolved_logos=resolved_logos)
     elif comp == "hub_connector_transition":
         comp_html, comp_js, clicks = _render_hub_connector_transition(sid, plan, beat, st, en, cues)
     elif comp == "kinetic_checklist_stage":
@@ -1762,7 +2129,12 @@ def compile_swiss_scene(
     if pos == "auto":
         pos = "top" if (idx % 2 == 0 and comp not in ("artifact_3d_cta", "debate_poll_cta")) else "bottom"
 
-    if pos == "top":
+    if omit_chrome:
+        stage_blocks = f"""
+        <div class="swiss-center-stage" style="justify-content: center;">
+          {comp_html}
+        </div>"""
+    elif pos == "top":
         stage_blocks = f"""
         <div class="swiss-header-zone">
           {kicker_badge}
@@ -1791,9 +2163,9 @@ def compile_swiss_scene(
 {stage_blocks}
       </div>"""
 
+    pill_head_tween = "" if omit_chrome else f'    tl.fromTo(".{sid}-pill, .{sid}-head", {{ y: 12 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.14, ease: "power3.out" }}, st);\n'
     gsap_script = f"""
-    tl.fromTo(".{sid}-pill, .{sid}-head", {{ y: 12 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.14, ease: "power3.out" }}, st);
-{phrase_js}
+{pill_head_tween}{phrase_js}
 {comp_js}
 """
     return {

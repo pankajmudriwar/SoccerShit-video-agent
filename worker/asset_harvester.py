@@ -1,0 +1,283 @@
+"""
+Real-Asset Harvester (`worker/asset_harvester.py`).
+
+Resolves crisp local brand/tool/OS logos (`assets/logos/<slug>.(svg|png)`) and captures
+tall scrolling product UI sheets (`assets/captures/<scene_id>.jpg`, up to 1280x2400) via
+Playwright Chromium for smooth GSAP 30fps scrolling inside `live_media_plus_cascade`.
+"""
+
+from __future__ import annotations
+
+import html
+import io
+import re
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import requests
+from PIL import Image, ImageStat
+
+# Built-in crisp brand/OS SVG dictionary (saved locally as standalone .svg files)
+BUILTIN_BRAND_SVGS: Dict[str, str] = {
+    "github": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#111114"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.4-.5-1.6.2-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.7 1.6.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3z"/></svg>',
+    "openai": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#111114"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zm-9.66-4.13a4.47 4.47 0 0 1-.54-3.01l.14.08 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.13-1.64zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0L4.04 14.01A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.85L13.1 8.36l2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.4-.67zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.46a.79.79 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>',
+    "claude": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#D97757"><path d="M12 2.2l2.1 5.8 5.4-3.1-3.1 5.4 5.8 2.1-5.8 2.1 3.1 5.4-5.4-3.1L12 22.6l-2.1-5.8-5.4 3.1 3.1-5.4L1.8 12.4l5.8-2.1-3.1-5.4 5.4 3.1z"/></svg>',
+    "notion": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#111114"><path d="M4.5 3.8l11.2-.8c1.4-.1 1.8.1 2.7.8l2.7 1.9c.4.3.6.5.6 1v12.8c0 .8-.3 1.3-1.3 1.4L7.7 21.7c-.8.1-1.3-.1-1.8-.6l-2.6-3.3c-.4-.5-.6-.9-.6-1.6V5.1c0-.7.3-1.2 1.8-1.3zm1.8 2.6v11.7c0 .5.2.8.8.8l11.6-.7c.6 0 .8-.4.8-.9V7.5L17 5.6l-10.7.8zm2.4 2.4h2.1l4.4 6.7V8.8h1.9v9.4h-2l-4.5-6.9v6.9H8.7V8.8z"/></svg>',
+    "windows": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#0078D4"><path d="M2 5.2l9-1.3v7.5H2V5.2zm10-1.4L22 2.4v9H12V3.8zM2 12.6h9v7.5l-9-1.3v-6.2zm10 0h10v9l-10-1.4v-7.6z"/></svg>',
+    "apple": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#111114"><path d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.7.9-.8 0-1.9-.9-3.1-.9-1.6 0-3.1 1-3.9 2.4-1.7 2.9-.4 7.3 1.2 9.6.8 1.1 1.7 2.4 3 2.3 1.2 0 1.7-.8 3.1-.8s1.8.8 3.1.8c1.3 0 2.1-1.2 2.9-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.4-.9-2.4-3.6zM14 5.1c.7-.8 1.1-1.9 1-3.1-1 .1-2.2.7-2.9 1.5-.6.7-1.1 1.8-1 2.9 1.1.1 2.2-.5 2.9-1.3z"/></svg>',
+    "mac": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#111114"><path d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.7.9-.8 0-1.9-.9-3.1-.9-1.6 0-3.1 1-3.9 2.4-1.7 2.9-.4 7.3 1.2 9.6.8 1.1 1.7 2.4 3 2.3 1.2 0 1.7-.8 3.1-.8s1.8.8 3.1.8c1.3 0 2.1-1.2 2.9-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.4-.9-2.4-3.6zM14 5.1c.7-.8 1.1-1.9 1-3.1-1 .1-2.2.7-2.9 1.5-.6.7-1.1 1.8-1 2.9 1.1.1 2.2-.5 2.9-1.3z"/></svg>',
+    "linux": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#111114" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M7.5 10l3 2.5-3 2.5M12.5 15h4"/></svg>',
+    "android": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#3DDC84"><path d="M17.6 9.48l1.84-3.18a.44.44 0 0 0-.16-.6.44.44 0 0 0-.6.16l-1.88 3.24A11.4 11.4 0 0 0 12 8c-1.72 0-3.34.39-4.8 1.1L5.32 5.86a.44.44 0 0 0-.6-.16.44.44 0 0 0-.16.6L6.4 9.48C3.3 11.25 1.28 14.44 1 18h22c-.28-3.56-2.3-6.75-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>',
+    "ios": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#111114" stroke-width="2"><rect x="6.5" y="2" width="11" height="20" rx="2.8"/><path d="M10.5 5.2h3M11.5 18.8h1" stroke-linecap="round"/></svg>',
+    "docker": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#2496ED"><path d="M13.98 11.08h2.12v-2.1h-2.12v2.1zm-2.9 0h2.12v-2.1h-2.12v2.1zm-2.9 0h2.12v-2.1H8.18v2.1zm-2.9 0h2.12v-2.1H5.28v2.1zm5.8-2.9h2.12v-2.1h-2.12v2.1zm-2.9 0h2.12v-2.1H8.18v2.1zm5.8 0h2.12v-2.1h-2.12v2.1zm-2.9-2.9h2.12V3.18h-2.12v2.1zm11.2 5.67c-.48-.33-1.6-.45-2.46-.28-.1-.9-.6-1.68-1.5-2.32l-.52-.35-.35.52c-.45.68-.6 1.8-.32 2.66.12.36.32.7.58.97-.6.35-1.45.45-2.15.45H2.1l-.08.58c-.18 1.65.18 3.3 1.05 4.72 1.15 1.86 2.9 2.86 5.28 2.86 4.72 0 8.55-2.16 10.42-6.64.75.04 2.38.02 3.22-1.54.05-.1.36-.72.46-.98l-.45-.63z"/></svg>',
+    "slack": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#E01E5A" d="M6 15a2 2 0 1 1-2-2h2v2zm1 0a2 2 0 1 1 4 0v5a2 2 0 1 1-4 0v-5z"/><path fill="#36C5F0" d="M9 6a2 2 0 1 1 2-2v2H9zm0 1a2 2 0 1 1 0 4H4a2 2 0 1 1 0-4h5z"/><path fill="#2EB67D" d="M18 9a2 2 0 1 1 2 2h-2V9zm-1 0a2 2 0 1 1-4 0V4a2 2 0 1 1 4 0v5z"/><path fill="#ECB22E" d="M15 18a2 2 0 1 1-2 2v-2h2zm0-1a2 2 0 1 1 0-4h5a2 2 0 1 1 0 4h-5z"/></svg>',
+    "whatsapp": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#25D366"><path d="M12 2a10 10 0 0 0-8.65 15l-1.3 4.75 4.86-1.27A10 10 0 1 0 12 2zm5.2 14.1c-.22.62-1.28 1.18-1.78 1.25-.46.07-1.03.1-1.66-.1-.4-.13-.9-.3-1.55-.58-2.72-1.18-4.5-3.93-4.64-4.12-.14-.19-1.1-1.46-1.1-2.79s.7-1.98.95-2.25c.24-.27.54-.34.72-.34h.52c.17 0 .4-.06.62.47.22.54.76 1.86.83 2 .07.13.11.29.02.47-.1.18-.14.29-.27.45-.14.16-.29.36-.41.48-.14.14-.28.29-.12.56.16.27.72 1.18 1.54 1.91 1.06.95 1.95 1.24 2.22 1.38.27.14.43.11.59-.07.16-.18.68-.79.86-1.06.18-.27.36-.22.61-.13.25.09 1.58.74 1.85.88.27.14.45.2.52.31.06.12.06.68-.16 1.3z"/></svg>',
+    "postgres": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#336791"><path d="M12 2C7 2 3.5 5.2 3.5 9.8c0 3.7 2.2 6.5 4.8 7.5v3.5c0 .7.6 1.2 1.3 1.2h4.8c.7 0 1.3-.5 1.3-1.2v-3.5c2.6-1 4.8-3.8 4.8-7.5C20.5 5.2 17 2 12 2zm-2.5 8.5a1.2 1.2 0 1 1 0-2.4 1.2 1.2 0 0 1 0 2.4zm5 0a1.2 1.2 0 1 1 0-2.4 1.2 1.2 0 0 1 0 2.4z"/></svg>',
+    "python": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#3776AB" d="M11.9 2C7.4 2 7.7 4 7.7 4v2.1h4.4v.7H5.9S3 6.5 3 10.9c0 4.4 2.5 4.2 2.5 4.2h1.5v-2s-.1-2.5 2.5-2.5h4.3s2.4 0 2.4-2.3V4.4S16.5 2 11.9 2zm-2.4 1.5a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6z"/><path fill="#FFD43B" d="M12.1 22c4.5 0 4.2-2 4.2-2v-2.1h-4.4v-.7h6.2s2.9.3 2.9-4.1c0-4.4-2.5-4.2-2.5-4.2H17v2s.1 2.5-2.5 2.5h-4.3s-2.4 0-2.4 2.3v3.9S7.5 22 12.1 22zm2.4-1.5a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6z"/></svg>',
+    "n8n": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#EA4B71" stroke-width="2.2" stroke-linecap="round"><circle cx="5" cy="12" r="2.5" fill="#EA4B71"/><circle cx="12" cy="7" r="2.5" fill="#EA4B71"/><circle cx="12" cy="17" r="2.5" fill="#EA4B71"/><circle cx="19" cy="12" r="2.5" fill="#EA4B71"/><path d="M7.5 12h2l2-4.5M9.5 12l2 4.5M14.5 7l2.5 5M14.5 17l2.5-5"/></svg>',
+    "ollama": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#111114" stroke-width="2" stroke-linejoin="round"><path d="M7 10V5l2.5 2.5h5L17 5v5c1.5 1.4 2 3.3 2 5.5 0 3.2-2.8 5.5-7 5.5s-7-2.3-7-5.5c0-2.2.5-4.1 2-5.5z"/><circle cx="9.5" cy="13.5" r="1" fill="#111114"/><circle cx="14.5" cy="13.5" r="1" fill="#111114"/></svg>',
+    "figma": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#F24E1E" d="M8.5 2h3.5v6.5H8.5a3.25 3.25 0 1 1 0-6.5z"/><path fill="#FF7262" d="M12 2h3.5a3.25 3.25 0 1 1 0 6.5H12V2z"/><path fill="#A259FF" d="M8.5 8.5H12V15H8.5a3.25 3.25 0 1 1 0-6.5z"/><path fill="#1ABCFE" d="M15.5 8.5a3.25 3.25 0 1 1 0 6.5 3.25 3.25 0 0 1 0-6.5z"/><path fill="#0ACF83" d="M8.5 15H12v3.25a3.25 3.25 0 1 1-3.5-3.25z"/></svg>',
+    "chrome": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#4285F4"/><path fill="#EA4335" d="M12 2a10 10 0 0 1 8.66 5H12a5 5 0 0 0-4.33 2.5L3.34 7A10 10 0 0 1 12 2z"/><path fill="#FBBC05" d="M20.66 7A10 10 0 0 1 12 22l4.33-7.5A5 5 0 0 0 12 7h8.66z"/><path fill="#34A853" d="M12 22A10 10 0 0 1 3.34 7l4.33 7.5A5 5 0 0 0 12 17v5z"/><circle cx="12" cy="12" r="4.2" fill="#FFFFFF"/><circle cx="12" cy="12" r="3.2" fill="#4285F4"/></svg>',
+}
+
+_DOMAIN_DEFAULTS = {
+    "zapier": "zapier.com",
+    "make": "make.com",
+    "airtable": "airtable.com",
+    "linear": "linear.app",
+    "vercel": "vercel.com",
+    "supabase": "supabase.com",
+    "stripe": "stripe.com",
+    "raycast": "raycast.com",
+    "cursor": "cursor.com",
+    "screenstudio": "screen.studio",
+    "appflowy": "appflowy.io",
+    "penpot": "penpot.app",
+    "obsidian": "obsidian.md",
+}
+
+
+def slugify_brand(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "", (name or "").strip().lower())
+    return s or "brand"
+
+
+def _make_monogram_svg(name: str) -> str:
+    clean = (name or "AI").strip()
+    letters = "".join(w[0].upper() for w in re.split(r"[\s\-_]+", clean) if w)[:2] or clean[:2].upper()
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect width="64" height="64" rx="18" fill="#111114"/>'
+        f'<text x="32" y="41" text-anchor="middle" fill="#FFFFFF" font-family="Inter,Arial,sans-serif" '
+        f'font-size="26" font-weight="800">{html.escape(letters)}</text></svg>'
+    )
+
+
+def harvest_logo(
+    name: str,
+    out_dir: Path,
+    domain: str = "",
+    github_repo: str = "",
+) -> Dict[str, Any]:
+    """
+    Resolve a crisp local brand/tool/OS logo saved inside `out_dir/<slug>.(svg|png)`.
+    Priority: built-in SVG -> Simple Icons CDN -> GitHub org avatar -> Google Favicon -> monogram SVG.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    slug = slugify_brand(name)
+
+    for ext in ("svg", "png"):
+        cached = out_dir / f"{slug}.{ext}"
+        if cached.exists() and cached.stat().st_size > 80:
+            return {
+                "ok": True,
+                "slug": slug,
+                "path": str(cached),
+                "rel_path": f"./assets/logos/{cached.name}",
+                "source": "cache",
+            }
+
+    # a. Built-in inline crisp SVG dictionary
+    if slug in BUILTIN_BRAND_SVGS:
+        svg_path = out_dir / f"{slug}.svg"
+        svg_path.write_text(BUILTIN_BRAND_SVGS[slug], encoding="utf-8")
+        return {
+            "ok": True,
+            "slug": slug,
+            "path": str(svg_path),
+            "rel_path": f"./assets/logos/{svg_path.name}",
+            "source": "builtin",
+        }
+
+    # b. Simple Icons CDN
+    try:
+        r = requests.get(f"https://cdn.simpleicons.org/{slug}", timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+        if r.ok and "<svg" in r.text.lower() and len(r.content) > 100:
+            svg_path = out_dir / f"{slug}.svg"
+            svg_path.write_bytes(r.content)
+            return {
+                "ok": True,
+                "slug": slug,
+                "path": str(svg_path),
+                "rel_path": f"./assets/logos/{svg_path.name}",
+                "source": "simpleicons",
+            }
+    except Exception:
+        pass
+
+    # c. GitHub Org/Owner Avatar
+    clean_repo = (github_repo or "").strip().replace("https://github.com/", "").strip("/")
+    owner = clean_repo.split("/")[0] if "/" in clean_repo else clean_repo
+    if owner and re.fullmatch(r"[A-Za-z0-9\-]+", owner):
+        try:
+            r = requests.get(f"https://github.com/{owner}.png?size=256", timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+            if r.ok and len(r.content) > 1000:
+                png_path = out_dir / f"{slug}.png"
+                png_path.write_bytes(r.content)
+                return {
+                    "ok": True,
+                    "slug": slug,
+                    "path": str(png_path),
+                    "rel_path": f"./assets/logos/{png_path.name}",
+                    "source": "github_avatar",
+                }
+        except Exception:
+            pass
+
+    # d. High-Res Favicon Fallback
+    dom = (domain or _DOMAIN_DEFAULTS.get(slug, "")).strip().lower()
+    dom = re.sub(r"^https?://", "", dom).split("/")[0]
+    if dom and "." in dom:
+        try:
+            r = requests.get(
+                f"https://www.google.com/s2/favicons?domain={dom}&sz=256",
+                timeout=5,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            if r.ok and len(r.content) > 500:
+                png_path = out_dir / f"{slug}.png"
+                png_path.write_bytes(r.content)
+                return {
+                    "ok": True,
+                    "slug": slug,
+                    "path": str(png_path),
+                    "rel_path": f"./assets/logos/{png_path.name}",
+                    "source": "google_favicon",
+                }
+        except Exception:
+            pass
+
+    # e. Clean minimalist monogram medallion fallback
+    svg_path = out_dir / f"{slug}.svg"
+    svg_path.write_text(_make_monogram_svg(name), encoding="utf-8")
+    return {
+        "ok": True,
+        "slug": slug,
+        "path": str(svg_path),
+        "rel_path": f"./assets/logos/{svg_path.name}",
+        "source": "monogram",
+    }
+
+
+def _is_blocked_capture_page(url: str, title: str, text_sample: str) -> bool:
+    low_u = (url or "").lower()
+    if any(tok in low_u for tok in ("/login", "/signin", "/auth", "/challenge", "/captcha")):
+        return True
+    blob = f"{title} {text_sample[:2200]}".lower()
+    return any(
+        tok in blob
+        for tok in (
+            "404", "page not found", "not the web page", "verify you are human",
+            "just a moment", "cloudflare", "turnstile", "sign in to github",
+            "access denied", "enable javascript",
+        )
+    )
+
+
+def capture_scroll_card(
+    url: str,
+    out_path: Path,
+    timeout_ms: int = 12000,
+    reuse_existing: bool = True,
+) -> Optional[str]:
+    """
+    Capture a tall scrolling JPEG sheet (up to 1280x2400, device_scale_factor=1.5) via Playwright.
+    Returns `str(out_path)` if valid & non-blank, or `None` if blocked/timed out/blank.
+    """
+    clean_url = (url or "").strip()
+    if not clean_url or not clean_url.startswith(("http://", "https://")):
+        return None
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if reuse_existing and out_path.exists() and out_path.stat().st_size > 15_000:
+        return str(out_path)
+
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True, channel="chrome")
+
+            context = browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                device_scale_factor=1.5,
+                user_agent=(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                ),
+            )
+            page = context.new_page()
+            try:
+                resp = page.goto(clean_url, wait_until="domcontentloaded", timeout=timeout_ms)
+                if resp and resp.status >= 400:
+                    return None
+                page.wait_for_timeout(1200)
+
+                title = page.title() or ""
+                body_txt = page.evaluate("() => (document.body && document.body.innerText) ? document.body.innerText.slice(0, 2200) : ''")
+                if _is_blocked_capture_page(page.url, title, body_txt):
+                    return None
+
+                # Hide cookie/consent banners, sticky chat widgets & login modals
+                page.evaluate("""() => {
+                    const selectors = [
+                        '[id*="cookie" i]', '[class*="cookie" i]', '[id*="consent" i]', '[class*="consent" i]',
+                        '[class*="intercom" i]', '[id*="hubspot" i]', '[role="dialog"]', '[aria-modal="true"]'
+                    ];
+                    for (const sel of selectors) {
+                        document.querySelectorAll(sel).forEach(el => {
+                            const r = el.getBoundingClientRect();
+                            if (r.height > 40 && r.height < 600) el.style.display = 'none';
+                        });
+                    }
+                }""")
+
+                scroll_h = int(page.evaluate("() => Math.max(document.body.scrollHeight || 1200, 1200)") or 1600)
+                clip_h = max(1100, min(2400, scroll_h))
+                png_bytes = page.screenshot(
+                    full_page=True,
+                    clip={"x": 0, "y": 0, "width": 1280, "height": clip_h},
+                )
+            finally:
+                context.close()
+                browser.close()
+
+        img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
+        # Verify non-blank variance
+        stat = ImageStat.Stat(img.convert("L"))
+        if stat.stddev[0] < 4.5:
+            return None
+
+        img.save(out_path, format="JPEG", quality=88, optimize=True)
+        if out_path.stat().st_size < 12_000:
+            out_path.unlink(missing_ok=True)
+            return None
+        return str(out_path)
+    except Exception as exc:
+        print(f"[AssetHarvester] capture_scroll_card('{clean_url}') skipped: {str(exc)[:140]}")
+        return None

@@ -205,6 +205,31 @@
     },
 
     /**
+     * Optical After Effects Blur-to-Sharp entrance reveal
+     */
+    blurReveal(tl, target, atTime, opts = {}) {
+      if (!tl || typeof tl.fromTo !== "function") return;
+      const t = Math.max(0, Number(atTime) || 0);
+      const dur = Number(opts.duration || 0.28);
+      const yFrom = Number(opts.y !== undefined ? opts.y : 20);
+      const blurPx = Number(opts.blur !== undefined ? opts.blur : 8);
+      const ease = opts.ease || "power3.out";
+      const stagger = Number(opts.stagger || 0);
+      const initT = opts.sceneStart !== undefined ? Number(opts.sceneStart) : (typeof tl._hfSceneStart === "number" ? tl._hfSceneStart : Math.max(0, t - 0.05));
+      if (t > initT + 0.04) {
+        tl.set(target, { autoAlpha: 0, y: yFrom, filter: `blur(${blurPx}px)` }, initT);
+      }
+      const toProps = { autoAlpha: 1, y: 0, filter: "blur(0px)", duration: dur, ease };
+      if (stagger > 0) toProps.stagger = stagger;
+      tl.fromTo(
+        target,
+        { autoAlpha: 0, y: yFrom, filter: `blur(${blurPx}px)` },
+        toProps,
+        t
+      );
+    },
+
+    /**
      * Rhythmic beat kick synced to key spoken numbers (`scale: 1.0 -> 1.06 -> 1.0`)
      */
     addBeatPunch(tl, selector, cueTime, peakScale = 1.06) {

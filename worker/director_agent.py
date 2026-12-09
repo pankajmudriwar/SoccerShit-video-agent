@@ -294,15 +294,13 @@ def pass1_generate_script(
 
 
 TTS_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
-    (r"\bn8n\b", "en eight en"),
+    (r"\bn8n\b", "en-eight-en"),
     (r"\bSaaS\b", "sass"),
     (r"\bOllama\b", "oh-lah-mah"),
     (r"\bPostgreSQL\b", "Post gress Q L"),
     (r"\bPostgres\b", "Post gress"),
     (r"\bSQL\b", "sequel"),
     (r"\bCLI\b", "C L I"),
-    (r"\bAPIs\b", "A P I s"),
-    (r"\bAPI\b", "A P I"),
     (r"\bGitHub\b", "Git Hub"),
     (r"\bNetworkChuck\b", "Network Chuck"),
     (r"\bDocker\b", "Docker"),
@@ -325,7 +323,7 @@ async def _run_edge_tts(text: str, out_mp3: Path, voice: str, rate: str) -> None
 
 
 def select_tts_voice_and_rate(narration: str) -> tuple[str, str]:
-    """Auto-select authoritative Indian English Edge-TTS voice and snappy Shorts +12% cadence."""
+    """Auto-select authoritative Indian English Edge-TTS voice and crisp Shorts +15% cadence."""
     explicit_voice = os.getenv("TTS_VOICE", "").strip()
     explicit_rate = os.getenv("TTS_RATE", "").strip()
     india_pattern = re.compile(
@@ -333,10 +331,10 @@ def select_tts_voice_and_rate(narration: str) -> tuple[str, str]:
         re.IGNORECASE,
     )
     if explicit_voice:
-        return explicit_voice, explicit_rate or "+12%"
+        return explicit_voice, explicit_rate or "+15%"
     if india_pattern.search(narration or ""):
-        return "en-IN-PrabhatNeural", explicit_rate or "+12%"
-    return "en-US-AndrewMultilingualNeural", explicit_rate or "+12%"
+        return "en-IN-PrabhatNeural", explicit_rate or "+15%"
+    return "en-US-AndrewMultilingualNeural", explicit_rate or "+15%"
 
 
 def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
