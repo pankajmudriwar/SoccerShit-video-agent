@@ -266,18 +266,20 @@ def pass1_generate_script(
             )
 
     user_prompt = (
-        f"Create a punchy, high-stakes English short-form script strictly 105-135 spoken words (~42-52 seconds, 8-10 scenes).\n"
+        f"Create a conversational, high-retention English short-form script strictly 95-125 spoken words (~38-44 seconds, 8-10 scenes).\n"
         f"Channel Watermark: {watermark or 'None'}\n"
-        f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers & vivid visual metaphors.'}\n"
+        f"User Director Instructions: {instructions or 'Tell a vivid human story at an 8th-grade reading level with concrete everyday examples.'}\n"
         f"{anti_repetition_clause}"
         f"{strategy_memory_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
-        "3-Hook Selector & 3-Beat Narrative Rhythm:\n"
-        "1. First draft 3 sharp 0-3s curiosity-gap hooks in `hook_candidates` (each explicitly answering: What happened + Who is threatened).\n"
-        "2. Open `spoken_narration` directly with the strongest hook, then follow a tight 3-Beat Loop per tool/concept:\n"
-        "   - Beat A (Anchor): Tool name + familiar paid equivalent or concrete problem (e.g., 'free open-source replacement for Notion').\n"
-        "   - Beat B (Rapid Visual Cascade): 3-5 crisp nouns, features, or OS/platforms spoken cleanly in sequence (e.g., 'Windows, Mac, Linux, Android, and iOS').\n"
-        "   - Beat C (Staccato Payoff): 2-3 short punchlines (e.g., 'No subscription. No cloud. Zero limits.').\n\n"
+        "3-Hook Selector & Mandatory 5-Beat Story Arc:\n"
+        "1. First draft 3 sharp 0-3s curiosity-gap hooks in `hook_candidates` (tension, money, or disbelief).\n"
+        "2. Open `spoken_narration` directly with the strongest hook, then follow this exact 5-Beat Story Arc:\n"
+        "   - Beat 1 (0-3s Conflict / Pattern-Interrupt): Open with tension, money, or disbelief (e.g., 'Every time AI tries to Google something, websites block it.').\n"
+        "   - Beat 2 (3-10s The Twist / Reveal): Name the real tool/person and what they actually built in plain English.\n"
+        "   - Beat 3 (10-25s Concrete Human Proof): Show what it does with a tangible everyday example—never abstract tech specs.\n"
+        "   - Beat 4 (25-34s Escalation / Contrast): Compare old pain vs new power using ONLY verified facts from SOURCE MATERIAL (NEVER invent fake GitHub repos or unverified stats).\n"
+        "   - Beat 5 (34-42s Staccato Payoff + Comment Trigger): 2-3 short punchlines + binary debate or keyword CTA.\n\n"
         "Requirements for `theme_recommendation`:\n"
         "- Choose the exact matching theme_id:\n"
         "  * `warm_documentary` for biography, history, legendary investors, psychology, storytelling.\n"
@@ -286,14 +288,12 @@ def pass1_generate_script(
         "  * `swiss_brutalist` for contrarian takes, debates, rankings, bold critiques.\n"
         "  * `blueprint_lab` for engineering, hardware architecture, silicon, how-it-works breakdowns.\n"
         "  * `editorial_matte` for modern SaaS/startup business metrics.\n\n"
-        "STRICT Requirements for `spoken_narration`:\n"
-        "- Strictly 105-135 words total (~42-52s snappy retention pacing—never pad past 54s!).\n"
-        "- Every middle sentence MUST introduce a NEW concrete proof, workflow step, real tool name, or sharp number—NEVER restate the same pain point twice.\n"
-        "- NEVER invent unverified statistics, percentages, or fake metrics not explicitly present in SOURCE MATERIAL.\n"
-        "- BANNED FILLER PHRASES (zero tolerance): 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
-        "- Use crisp 7-12 word sentences with clean `. ? !` endings so visual cuts fire every 2.8s-4.5s.\n"
+        "STRICT Human Storytelling & Anti-Jargon Rules:\n"
+        "- Write at an 8th-grade conversational curiosity level (max 12-15 words per sentence, clean `. ? !` endings).\n"
+        "- HARD-BANNED CORPORATE PR BUZZWORDS (never use): 'latency barrier', 'heavy neural tasks', 'silicon accelerators', 'enterprise APIs', 'raw embeddings', 'context windows', 'seamless integration', 'game-changer', 'paradigm shift', 'revolutionizing'.\n"
+        "- BANNED FILLER PHRASES: 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
         "- Zero markdown, zero sound-effect brackets.\n"
-        "- FINAL SENTENCE RULE: Alternate between a Keyword Resource Trigger (e.g., 'Comment STACK and subscribe—I pinned the complete free setup list below.') and a Binary A/B Debate Trigger (e.g., 'Would you pay $100 a month or self-host your own AI stack?'), NEVER a generic 'subscribe for more' line."
+        "- FINAL SENTENCE RULE: Alternate between a Keyword Resource Trigger (e.g., 'Comment STACK and subscribe—I pinned the complete free setup list below.') and a Binary A/B Debate Trigger (e.g., 'Would you pay $100 a month or self-host your own AI stack?')."
     )
 
     return call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
@@ -314,8 +314,14 @@ TTS_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
 
 
 def normalize_text_for_tts(narration: str) -> str:
-    """Normalize tech acronyms & brand names strictly for Edge-TTS audio (keeps original spelling on screen)."""
+    """Normalize currency & tech acronyms strictly for TTS audio (keeps original spelling on screen)."""
     out = narration or ""
+    # Currency normalization BEFORE acronym map so $500 million -> "500 million dollars"
+    out = re.sub(r"\$(\d+(?:\.\d+)?)\s*(million|billion|trillion)\b", r"\1 \2 dollars", out, flags=re.IGNORECASE)
+    out = re.sub(r"\$(\d+(?:\.\d+)?)M\b", r"\1 million dollars", out)
+    out = re.sub(r"\$(\d+(?:\.\d+)?)B\b", r"\1 billion dollars", out)
+    out = re.sub(r"\$(\d+(?:\.\d+)?)/mo\b", r"\1 dollars a month", out, flags=re.IGNORECASE)
+    out = re.sub(r"\$0\b", "zero dollars", out)
     for pattern, spoken_form in TTS_PRONUNCIATION_MAP:
         out = re.sub(pattern, spoken_form, out, flags=re.IGNORECASE)
     return out

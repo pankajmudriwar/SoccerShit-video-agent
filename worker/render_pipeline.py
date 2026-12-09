@@ -436,7 +436,22 @@ def compile_qa_and_render(
             shutil.copy2(qa_shots[0], thumb_png)
 
     poster_jpg = work_dir / f"{job_id}_poster.jpg"
-    has_poster = extract_cover_poster(out_mp4, poster_jpg, timestamp_sec=0.25)
+    from worker.thumbnail_designer import generate_shorts_cover
+
+    res_items = (sb_dict.get("meta") or {}).get("resource_bundle", {}).get("items") or []
+    first_item = res_items[0] if res_items else {}
+    logo_dir = hf_dir / "assets" / "logos"
+    first_logo = next(iter(sorted(logo_dir.glob("*"))), None) if logo_dir.exists() else None
+    has_poster = generate_shorts_cover(
+        out_jpg=poster_jpg,
+        hook_title=sb_dict.get("title") or (scenes_list[0].get("headline") if scenes_list else "TECH BREAKDOWN"),
+        badge_text=(scenes_list[0].get("eyebrow") if scenes_list else "2026 BREAKDOWN") or "2026 BREAKDOWN",
+        brand_name=str(first_item.get("name") or ""),
+        logo_path=first_logo,
+        github_stars=str(first_item.get("github_stars") or ""),
+    )
+    if not has_poster:
+        has_poster = extract_cover_poster(out_mp4, poster_jpg, timestamp_sec=0.25)
 
     # 5. Upload MP4, Thumbnail & Cover Poster to Supabase Storage `job-exports`
     update_job_status(
@@ -498,6 +513,7 @@ def compile_qa_and_render(
     return {
         "local_mp4": out_mp4,
         "local_thumb": thumb_png if thumb_png.exists() else None,
+        "local_cover": poster_jpg if has_poster else None,
         "file_size_mb": round(file_size_mb, 2),
         "video_storage_path": video_storage_path,
         "video_public_url": video_public_url,

@@ -471,7 +471,12 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         except Exception as j_exc:
             print(f"[TrendStrategist] Non-fatal video_jobs DNA join warning: {str(j_exc)[:120]}")
 
+    from worker.monetization_agent import compute_monetization_status, read_autopilot_settings
+
     digest = build_channel_performance_digest(insights_rows, jobs_by_id=jobs_by_id)
+    monetization_goal = compute_monetization_status(insights_rows)
+    prev_autopilot = read_autopilot_settings(sb)
+    digest["channel_metrics"]["monetization_goal"] = monetization_goal
 
     # 2. Live Internet & YouTube Breakout Signals
     google_trends = fetch_live_google_trends(genai_client, digest["inferred_niches"])
@@ -481,6 +486,9 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "You are an elite YouTube Shorts Growth Strategist & Executive Producer.\n"
         "Combine the channel's REAL Studio retention/subscriber performance with live 24-72h Google Search "
         "trends and YouTube Shorts breakout formats.\n"
+        "Rank pitches by VIRAL BREAKOUT POTENTIAL (broad curiosity + high shareability + high sub conversion) "
+        "to beat the Feb 1, 2027 monetization deadline (1,000 subs + 10M 90-day engaged views). "
+        "Double down on winning topic clusters and retire formats below 35% hook hold.\n"
         "Output STRICT JSON matching StrategyBriefOutput:\n"
         "- `summary_diagnosis`: exact 3 sentences diagnosing what works right now and the single biggest lever to unlock reach.\n"
         "- `winning_patterns`: 4-6 actionable rules grounded in the top videos & retention curves.\n"
@@ -497,6 +505,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     )
 
     user_prompt = (
+        f"FEB-2027 MONETIZATION GOAL STATUS:\n{json.dumps(monetization_goal, indent=2)}\n\n"
         f"CHANNEL PERFORMANCE DIGEST:\n{json.dumps(digest, indent=2)}\n\n"
         f"LIVE GOOGLE SEARCH TRENDS (LAST 24-72H):\n{google_trends.get('brief', 'Unavailable')}\n"
         f"GROUNDING CITATIONS:\n{json.dumps(google_trends.get('citations', []), indent=2)}\n\n"
@@ -512,6 +521,9 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     )
 
     # 3. Persist to Supabase `yt_strategy_runs` & `yt_content_ideas`
+    raw_brief_payload = brief.model_dump()
+    raw_brief_payload["monetization_goal"] = monetization_goal
+    raw_brief_payload["autopilot_settings"] = prev_autopilot
     run_payload = {
         "channel_id": channel_id,
         "videos_analyzed": digest["videos_analyzed"],
@@ -524,7 +536,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
             "google_citations": google_trends.get("citations", []),
             "youtube_breakouts": yt_breakouts[:10],
         },
-        "raw_brief": brief.model_dump(),
+        "raw_brief": raw_brief_payload,
     }
     run_res = sb.table("yt_strategy_runs").insert(run_payload).execute()
     run_row = (run_res.data or [{}])[0]

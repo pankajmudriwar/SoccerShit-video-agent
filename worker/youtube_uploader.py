@@ -159,12 +159,65 @@ def build_youtube_upload_body(
     }
 
 
+def set_shorts_custom_thumbnail(
+    youtube: Any,
+    video_id: str,
+    cover_path: Optional[Path] = None,
+    poster_url: str = "",
+    work_dir: Optional[Path] = None,
+    poll_interval_sec: float = 15.0,
+) -> bool:
+    """
+    Poll processingDetails up to 4 times until 'succeeded', then upload custom cover via thumbnails.set.
+    Non-fatal on 403/429 so video upload always succeeds.
+    """
+    import time
+    import requests
+    from googleapiclient.http import MediaFileUpload
+
+    target_cover = cover_path if (cover_path and cover_path.exists()) else None
+    if target_cover is None and poster_url and work_dir is not None:
+        try:
+            r = requests.get(poster_url, timeout=12)
+            if r.ok and len(r.content) > 5000:
+                work_dir.mkdir(parents=True, exist_ok=True)
+                dl_path = work_dir / f"{video_id}_cover.jpg"
+                dl_path.write_bytes(r.content)
+                target_cover = dl_path
+        except Exception:
+            target_cover = None
+
+    if target_cover is None or not target_cover.exists():
+        return False
+
+    try:
+        for attempt in range(4):
+            det = youtube.videos().list(part="processingDetails", id=video_id).execute()
+            items = det.get("items") or []
+            proc_status = ((items[0].get("processingDetails") or {}).get("processingStatus") if items else "") or ""
+            if proc_status == "succeeded" or attempt == 3:
+                break
+            if poll_interval_sec > 0:
+                time.sleep(poll_interval_sec)
+
+        youtube.thumbnails().set(
+            videoId=video_id,
+            media_body=MediaFileUpload(str(target_cover), mimetype="image/jpeg"),
+        ).execute()
+        print(f"[YouTube] Custom 1080x1920 Shorts thumbnail set for {video_id}.")
+        return True
+    except Exception as thumb_err:
+        print(f"[YouTube] Non-fatal custom thumbnail warning for {video_id}: {thumb_err}")
+        return False
+
+
 def upload_job_to_youtube(
     sb: Any,
     job: Dict[str, Any],
     work_dir: Path,
     local_mp4_path: Optional[Path] = None,
     privacy_override: Optional[str] = None,
+    local_cover_path: Optional[Path] = None,
 ) -> Dict[str, str]:
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
@@ -208,21 +261,38 @@ def upload_job_to_youtube(
     video_id = response["id"]
     yt_url = f"https://youtube.com/shorts/{video_id}"
 
+    # Set custom 1080x1920 Shorts thumbnail if available (best-effort, non-fatal)
+    sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
+    sb_meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
+    poster_url = str(sb_meta.get("poster_url") or "")
+    custom_thumb_ok = set_shorts_custom_thumbnail(
+        youtube,
+        video_id,
+        cover_path=local_cover_path,
+        poster_url=poster_url,
+        work_dir=work_dir,
+    )
+
     # Post engagement / keyword CTA as top-level comment (best-effort)
     pinned_comment = (job.get("yt_pinned_comment") or "").strip()
-    res_bundle = ((job.get("storyboard_json") or {}).get("meta") or {}).get("resource_bundle")
+    res_bundle = sb_meta.get("resource_bundle")
     if pinned_comment and (privacy_status in ("public", "unlisted") or scheduled_at):
         posted = post_cta_comment(youtube, video_id, pinned_comment, job_id=job_id, resource_bundle=res_bundle)
         if not posted and scheduled_at:
             print(f"[YouTube] Comment deferred on scheduled private video {video_id} until publish time.")
 
     final_msg = f"Scheduled for {scheduled_at} at {yt_url}" if scheduled_at else f"Published live at {yt_url}"
+    extra_payload: Dict[str, Any] = {"yt_video_id": video_id, "yt_url": yt_url}
+    if sb_json:
+        next_meta = dict(sb_meta)
+        next_meta["custom_thumbnail_set"] = custom_thumb_ok
+        extra_payload["storyboard_json"] = {**sb_json, "meta": next_meta}
     update_job_status(
         sb,
         job_id,
         status="published",
         progress_percent=100,
         step_log=final_msg,
-        extra={"yt_video_id": video_id, "yt_url": yt_url},
+        extra=extra_payload,
     )
     return {"yt_video_id": video_id, "yt_url": yt_url}

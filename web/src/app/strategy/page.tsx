@@ -61,6 +61,10 @@ export default function StrategyPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedHooks, setSelectedHooks] = useState<Record<string, string>>({});
   const [queuingIdeaId, setQueuingIdeaId] = useState<string | null>(null);
+  const [autopilotMode, setAutopilotMode] = useState<"off" | "draft_only" | "auto_publish">("off");
+  const [autopilotInterval, setAutopilotInterval] = useState<2 | 4 | 6 | 8>(4);
+  const [autopilotSaving, setAutopilotSaving] = useState(false);
+  const [autopilotMsg, setAutopilotMsg] = useState<string | null>(null);
 
   const loadStrategy = useCallback(async () => {
     setLoading(true);
@@ -91,7 +95,39 @@ export default function StrategyPage() {
 
   useEffect(() => {
     void loadStrategy();
+    fetch("/api/autopilot", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((ap: { settings?: { mode?: "off" | "draft_only" | "auto_publish"; interval_hours?: 2 | 4 | 6 | 8 } }) => {
+        if (ap.settings?.mode) setAutopilotMode(ap.settings.mode);
+        if (ap.settings?.interval_hours) setAutopilotInterval(ap.settings.interval_hours);
+      })
+      .catch(() => {});
   }, [loadStrategy]);
+
+  async function saveAutopilot(
+    nextMode: "off" | "draft_only" | "auto_publish",
+    nextInterval: 2 | 4 | 6 | 8,
+    runNow = false
+  ) {
+    setAutopilotSaving(true);
+    setAutopilotMsg(null);
+    setAutopilotMode(nextMode);
+    setAutopilotInterval(nextInterval);
+    try {
+      const res = await fetch("/api/autopilot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: nextMode, interval_hours: nextInterval, runNow }),
+      });
+      const json = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(json.error || "Failed to update autopilot.");
+      setAutopilotMsg(json.message || "Autopilot updated.");
+    } catch (err) {
+      setAutopilotMsg(err instanceof Error ? err.message : "Autopilot update failed.");
+    } finally {
+      setAutopilotSaving(false);
+    }
+  }
 
   async function handleRefreshStrategy() {
     setRefreshing(true);
@@ -210,6 +246,125 @@ export default function StrategyPage() {
           Sync Studio &amp; Refresh Trends
         </button>
       </div>
+
+      {/* Feb 1, 2027 Monetization Mission Card & Autopilot Control Bar */}
+      {(() => {
+        const deadlineMs = Date.UTC(2027, 1, 1, 0, 0, 0);
+        const daysLeft = Math.max(0, Math.floor((deadlineMs - Date.now()) / (1000 * 60 * 60 * 24)));
+        const rawBrief = ((run as { raw_brief?: Record<string, unknown> } | null)?.raw_brief) || {};
+        const goal = (rawBrief.monetization_goal as Record<string, unknown> | undefined) || {};
+        const curSubs = Number(goal.current_subscribers ?? netSubs ?? 0);
+        const curViews = Number(goal.current_engaged_views_90d ?? totalEngaged ?? 0);
+        const subsPct = Math.min(100, Math.round((curSubs / 1000) * 100));
+        const viewsPct = Math.min(100, Math.round((curViews / 10_000_000) * 100));
+        const diagnosis =
+          typeof goal.bottleneck_diagnosis === "string" && goal.bottleneck_diagnosis
+            ? goal.bottleneck_diagnosis
+            : avgHookHold < 65
+              ? `Hook Hold ${avgHookHold.toFixed(1)}% is below viral 65% breakout threshold—prioritize shock/money hooks & broad mass-appeal AI/tech stories.`
+              : "Hook Hold is strong—scale daily upload cadence to hit 10M engaged views.";
+
+        return (
+          <section className="studio-card space-y-4 border-2 border-[#111114]/15 bg-white p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DC2626] px-3 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
+                  Feb 1, 2027 YPP Mission • {daysLeft} Days Left
+                </span>
+                <h2 className="mt-1.5 text-base font-black text-[#111114]">
+                  Monetization Target: 1,000 Subs + 10M Engaged Views
+                </h2>
+              </div>
+              <div className="text-right font-mono text-xs font-bold text-[#4B5563]">
+                Hook {avgHookHold.toFixed(1)}% / 65%+ • Ret {avgRetention.toFixed(1)}% / 100%+
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-2xl bg-[#F5F5F7] p-3">
+                <div className="mb-1 flex justify-between text-xs font-extrabold">
+                  <span>Subscribers</span>
+                  <span className="font-mono">{formatCompact(curSubs)} / 1,000 ({subsPct}%)</span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/10">
+                  <div className="h-full rounded-full bg-[#2563EB]" style={{ width: `${Math.max(2, subsPct)}%` }} />
+                </div>
+              </div>
+              <div className="rounded-2xl bg-[#F5F5F7] p-3">
+                <div className="mb-1 flex justify-between text-xs font-extrabold">
+                  <span>90-Day Engaged Views</span>
+                  <span className="font-mono">{formatCompact(curViews)} / 10M ({viewsPct}%)</span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/10">
+                  <div className="h-full rounded-full bg-[#047857]" style={{ width: `${Math.max(2, viewsPct)}%` }} />
+                </div>
+              </div>
+            </div>
+
+            <p className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-[#92400E]">
+              <strong>Bottleneck Diagnosis:</strong> {diagnosis}
+            </p>
+
+            {/* Autopilot Control Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/10 bg-[#FAFAFA] p-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-xs font-extrabold text-[#111114]">Autopilot:</span>
+                {(
+                  [
+                    ["off", "Manual"],
+                    ["draft_only", "Auto-Draft"],
+                    ["auto_publish", "Full Auto-Publish"],
+                  ] as const
+                ).map(([mKey, mLabel]) => (
+                  <button
+                    key={mKey}
+                    type="button"
+                    disabled={autopilotSaving}
+                    onClick={() => void saveAutopilot(mKey, autopilotInterval, false)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+                      autopilotMode === mKey
+                        ? "bg-[#111114] text-white"
+                        : "border border-black/10 bg-white text-[#4B5563]"
+                    }`}
+                  >
+                    {mLabel}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([2, 4, 6] as const).map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    disabled={autopilotSaving}
+                    onClick={() => void saveAutopilot(autopilotMode, hrs, false)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+                      autopilotInterval === hrs
+                        ? "bg-[#2563EB] text-white"
+                        : "border border-black/10 bg-white text-[#4B5563]"
+                    }`}
+                  >
+                    {hrs === 4 ? "Every 4h (Rec)" : `Every ${hrs}h`}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={autopilotSaving}
+                  onClick={() => void saveAutopilot(autopilotMode, autopilotInterval, true)}
+                  className="rounded-full bg-[#047857] px-3.5 py-1.5 text-xs font-extrabold text-white disabled:opacity-50"
+                >
+                  {autopilotSaving ? "Running..." : "Run Autopilot Cycle Now"}
+                </button>
+              </div>
+              <p className="w-full text-[11px] font-medium text-[#6B7280]">
+                Note: 4h cadence (6 Shorts/day) is recommended; &gt;6/day on small channels can dilute reach.
+                {autopilotMsg ? ` • ${autopilotMsg}` : ""}
+              </p>
+            </div>
+          </section>
+        );
+      })()}
 
       {data?.schemaPending && (
         <div className="studio-card border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">

@@ -194,10 +194,30 @@ def process_render_job(job_id: str) -> None:
             if is_job_cancelled(sb, job_id):
                 print(f"[Worker:{job_id[:8]}] Job cancelled before auto-upload; halting cleanly.")
                 return
-            stage = "youtube_publish"
-            update_job_status(sb, job_id, progress_percent=91, step_log="Auto-publishing to YouTube...", extra=meta_updates)
             refreshed = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data
-            upload_job_to_youtube(sb, refreshed, work_dir, local_mp4_path=render_out["local_mp4"])
+            qa_rep = ((refreshed.get("storyboard_json") or {}).get("meta") or {}).get("qa_report") or {}
+            qa_score = int(qa_rep.get("score") if qa_rep.get("score") is not None else 100)
+            min_qa = int(os.getenv("AUTOPILOT_MIN_QA_SCORE", "88"))
+            if qa_score < min_qa:
+                print(f"[Worker:{job_id[:8]}] QA score {qa_score} < {min_qa}; holding in awaiting_review instead of auto-publishing.")
+                update_job_status(
+                    sb, job_id,
+                    status="awaiting_review",
+                    progress_percent=90,
+                    step_log=f"QA score {qa_score}/100 below {min_qa}; held for manual review.",
+                    extra=meta_updates,
+                )
+            else:
+                stage = "youtube_publish"
+                update_job_status(sb, job_id, progress_percent=91, step_log="Auto-publishing to YouTube...", extra=meta_updates)
+                refreshed = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data
+                upload_job_to_youtube(
+                    sb,
+                    refreshed,
+                    work_dir,
+                    local_mp4_path=render_out["local_mp4"],
+                    local_cover_path=render_out.get("local_cover"),
+                )
 
     except Exception as exc:
         err_trace = traceback.format_exc()

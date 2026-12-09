@@ -107,6 +107,18 @@ def _is_scope_or_auth_error(exc: Exception) -> bool:
     )
 
 
+def fetch_channel_subscriber_count(youtube: Any) -> int:
+    """Fetch live channel subscriberCount via YouTube Data API v3."""
+    try:
+        ch_res = youtube.channels().list(mine=True, part="statistics").execute()
+        items = ch_res.get("items") or []
+        if items:
+            return int((items[0].get("statistics") or {}).get("subscriberCount") or 0)
+    except Exception:
+        pass
+    return 0
+
+
 def _fetch_channel_videos_and_comments(youtube: Any, max_videos: int = 50) -> Tuple[Optional[str], List[Dict[str, Any]]]:
     ch_res = youtube.channels().list(mine=True, part="contentDetails,snippet").execute()
     items = ch_res.get("items") or []

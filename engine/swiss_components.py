@@ -634,10 +634,13 @@ def sanitize_swiss_plan(plan: SwissScenePlan, beat: Dict[str, Any]) -> SwissScen
 
     if plan.cascade_items:
         cleaned_cas: List[SwissCascadeItem] = []
+        single_word_count = sum(1 for item in plan.cascade_items if len(_clean_ui_label(item.label, max_words=4).split()) <= 1)
+        is_split_name = (len(plan.cascade_items) >= 2 and single_word_count >= len(plan.cascade_items) - 1 and plan.cascade_mode != "brands")
+        multi_phrases = [p for p in phrases if len(p.split()) >= 2] or ["Local Execution", "Zero Cloud Lock", "Direct Tool Access"]
         for idx, item in enumerate(plan.cascade_items):
             lbl = _clean_ui_label(item.label, max_words=4)
-            if _contains_banned_placeholder(lbl) or not lbl:
-                lbl = phrases[idx % len(phrases)]
+            if _contains_banned_placeholder(lbl) or not lbl or (is_split_name and len(lbl.split()) <= 1):
+                lbl = multi_phrases[idx % len(multi_phrases)]
             cleaned_cas.append(item.model_copy(update={"label": lbl}))
         updates["cascade_items"] = cleaned_cas
 
@@ -971,26 +974,26 @@ def _render_before_after_wipe_slider(
         after_items = (sl.after_items or fallback_after)[:3]
 
         before_rows_html = "".join(
-            f'<div style="display:flex;align-items:center;gap:14px;padding:20px 26px;border-radius:16px;'
-            f'background:rgba(255,255,255,0.86);border:1px solid rgba(153,27,27,0.18);max-width:100%;overflow:hidden;">'
+            f'<div style="display:flex;align-items:center;gap:14px;padding:20px 28px;border-radius:16px;'
+            f'background:rgba(255,255,255,0.88);border:1px solid rgba(153,27,27,0.18);max-width:100%;box-sizing:border-box;overflow:hidden;">'
             f'{get_swiss_icon("x_circle", 28, "#DC2626")}'
-            f'<span style="font-size:26px;font-weight:800;color:#7F1D1D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(r.split()[:4]))}</span></div>'
+            f'<span style="max-width:calc(100% - 52px);font-size:25px;font-weight:800;color:#7F1D1D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(r.split()[:4]))}</span></div>'
             for r in before_items
         )
         before_layer = f"""
-        <div style="width:100%;height:100%;background:linear-gradient(155deg,#FEF2F2,#F3F4F6);padding:96px 56px 46px 56px;display:flex;flex-direction:column;justify-content:center;gap:20px;box-sizing:border-box;">
+        <div style="width:100%;height:100%;background:linear-gradient(155deg,#FEF2F2,#F3F4F6);padding:96px 44px 46px 44px;display:flex;flex-direction:column;justify-content:center;gap:20px;box-sizing:border-box;">
           {before_rows_html}
         </div>"""
 
         after_rows_html = "".join(
-            f'<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:20px 26px;'
-            f'border-radius:16px;background:#EEF2FF;border:1px solid rgba(15,23,42,0.10);max-width:100%;overflow:hidden;">'
-            f'<span style="font-size:26px;font-weight:800;color:#0F172A !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(r.split()[:4]))}</span>'
+            f'<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:20px 28px;'
+            f'border-radius:16px;background:#EEF2FF;border:1px solid rgba(15,23,42,0.10);max-width:100%;box-sizing:border-box;overflow:hidden;">'
+            f'<span style="max-width:calc(100% - 52px);font-size:25px;font-weight:800;color:#0F172A !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(r.split()[:4]))}</span>'
             f'{get_swiss_icon("check_circle", 28, "#10B981")}</div>'
             for r in after_items
         )
         after_layer = f"""
-        <div style="width:100%;height:100%;background:#FFFFFF;padding:96px 56px 46px 56px;display:flex;flex-direction:column;justify-content:center;gap:20px;box-sizing:border-box;">
+        <div style="width:100%;height:100%;background:#FFFFFF;padding:96px 44px 46px 44px;display:flex;flex-direction:column;justify-content:center;gap:20px;box-sizing:border-box;">
           {after_rows_html}
         </div>"""
 
@@ -2104,10 +2107,10 @@ def _render_kinetic_type_breather(
     sweep_t = round(max(st + 0.35, min(en - 0.35, float(beat_words[climax_idx].get("t", cues.get("c3", st + 1.0))))), 2) if beat_words else round(st + 0.8, 2)
     body_html = f"""
     <div class="swiss-breather-wrap" style="width:900px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:40px 10px;">
-      <div style="font-family:'Plus Jakarta Sans','Inter',sans-serif;font-size:78px;line-height:1.12;letter-spacing:-0.03em;text-align:center;">
-        {"".join(spans)}
+      <div style="font-family:'Plus Jakarta Sans','Inter',sans-serif;font-size:78px;line-height:1.14;letter-spacing:-0.025em;text-align:center;">
+        {" ".join(spans)}
       </div>
-      <div style="width:420px;height:10px;border-radius:999px;background:rgba(15,23,42,0.08);overflow:hidden;">
+      <div style="width:420px;height:10px;border-radius:999px;background:rgba(148,163,184,0.22);overflow:hidden;">
         <div id="{sid}-sweep-bar" style="width:100%;height:100%;background:{accent_hex};transform-origin:left center;transform:scaleX(0.05);"></div>
       </div>
     </div>"""
@@ -2192,11 +2195,14 @@ def compile_swiss_scene(
 
     sp = resolve_skin_pack(skin_pack)
     is_contrast = (plan.surface_mode == "contrast_slate")
-    ink_hex = sp["contrast_ink"] if is_contrast else sp["ink"]
-    muted_hex = sp["contrast_muted"] if is_contrast else sp["muted"]
+    ink_hex = "#FFFFFF" if is_contrast else sp["ink"]
+    muted_hex = "#CBD5E1" if is_contrast else sp["muted"]
     accent_hex = sp["accent"]
 
     comp = plan.component_type
+    if comp == "github_repo_proof_card" and (not github_stats or int(github_stats.get("stars_count") or 0) <= 0):
+        comp = "live_media_plus_cascade"
+
     omit_chrome = comp in (
         "persistent_hub_chapter",
         "live_media_plus_cascade",
@@ -2206,7 +2212,11 @@ def compile_swiss_scene(
         "artifact_3d_cta",
     )
 
-    kicker_txt = " ".join((plan.kicker or f"STEP {plan.item_number or f'{idx:02d}'}").strip().split()[:3])
+    raw_kicker = (plan.kicker or "").strip()
+    if comp == "price_odometer_drop" and (not raw_kicker or raw_kicker.upper().startswith("STEP")):
+        kicker_txt = "COST SHIFT"
+    else:
+        kicker_txt = " ".join((raw_kicker or f"STEP {plan.item_number or f'{idx:02d}'}").split()[:3])
     kicker_badge = "" if omit_chrome else f'<div class="{sid}-pill swiss-top-pill">{html.escape(kicker_txt)}</div>'
 
     if omit_chrome:

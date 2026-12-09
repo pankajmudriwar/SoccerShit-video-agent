@@ -428,18 +428,35 @@ export default function JobDetailPage({
       {job.video_public_url && (
         <section className="studio-card space-y-4 p-5">
           <h2 className="text-center text-xs font-extrabold uppercase tracking-wider text-[#6B7280]">
-            Mobile 9:16 Master Preview
+            Mobile 9:16 Master Preview &amp; High-CTR Cover
           </h2>
-          <div className="mx-auto max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-black shadow-2xl">
-            <video
-              src={job.video_public_url}
-              poster={job.thumbnail_public_url || undefined}
-              controls
-              playsInline
-              preload="metadata"
-              className="aspect-[9/16] w-full object-contain"
-            />
-          </div>
+          {(() => {
+            const sbMetaCover = (job.storyboard_json as { meta?: { poster_url?: string } } | null)?.meta;
+            const coverUrl = sbMetaCover?.poster_url;
+            return (
+              <div className={`mx-auto grid gap-4 ${coverUrl ? "max-w-[680px] grid-cols-1 sm:grid-cols-2" : "max-w-[330px] grid-cols-1"}`}>
+                <div className="mx-auto w-full max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-black shadow-2xl">
+                  <video
+                    src={job.video_public_url || undefined}
+                    poster={coverUrl || job.thumbnail_public_url || undefined}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="aspect-[9/16] w-full object-contain"
+                  />
+                </div>
+                {coverUrl && (
+                  <div className="mx-auto w-full max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-[#0B0D14] shadow-2xl">
+                    <img
+                      src={coverUrl}
+                      alt="YouTube Shorts High-CTR Cover"
+                      className="aspect-[9/16] w-full object-cover"
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 1-Tap Cross-Post Pack (Reels / Shorts) */}
           {(() => {
