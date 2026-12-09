@@ -1,0 +1,334 @@
+"""
+Phase 2 verification suite:
+1. 3-tier TTS cascade produces a valid MP3, respects TAIL_PAD_SEC >= 0.55, preserves n8n -> en-eight-en & intact API,
+   and falls back cleanly when Kokoro weights are not cached locally.
+2. Curated BGM + typed sfx_events (tick, whoosh, marker, shatter, page_flip) mix into stereo master where BGM RMS
+   during a silent speech pause is > -45 dBFS (audible, zero silent-BGM regressions).
+3. All 4 Phase 1 primitives + upgraded artifact_3d_cta emit valid timestamped sfx_events.
+4. Playwright 1080x1920 DOM check on upgraded artifact_3d_cta confirms zero overflow & clean 3D cover + CTA pill.
+"""
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from engine.compile_hyperframes import compile_composition
+from engine.swiss_components import (
+    Swiss3DCtaSpec,
+    SwissCascadeItem,
+    SwissPriceZoomSpec,
+    SwissScenePlan,
+    compile_swiss_scene,
+    sanitize_swiss_plan,
+)
+from worker.audio_mix import TAIL_PAD_SEC, mix_studio_audio
+from worker.director_agent import normalize_text_for_tts, synthesize_and_clean_audio
+from worker.sfx_synth import ensure_bgm_loops, ensure_sfx_pack
+
+
+def _make_beat(text: str, start: float, end: float):
+    tokens = text.split()
+    step = (end - start) / max(1, len(tokens))
+    words = [
+        {"word": tok, "start": round(start + i * step, 2), "end": round(start + (i + 1) * step, 2)}
+        for i, tok in enumerate(tokens)
+    ]
+    return {
+        "text": text,
+        "start": start,
+        "end": end,
+        "word_timings": words,
+        "words": [{"w": w["word"], "t": w["start"]} for w in words],
+        "expected_keywords": [w.strip(".,!?") for w in tokens if len(w.strip(".,!?")) >= 4][:4],
+    }
+
+
+def _measure_pcm_rms_dbfs(wav_path: Path, start_sec: float, dur_sec: float) -> float:
+    with wave.open(str(wav_path), "rb") as wf:
+        sr = wf.getframerate()
+        n_ch = wf.getnchannels()
+        wf.setpos(int(start_sec * sr))
+        raw = wf.readframes(int(dur_sec * sr))
+    samples = struct.unpack(f"<{len(raw) // 2}h", raw)
+    if not samples:
+        return -120.0
+    sq = sum((s / 32768.0) ** 2 for s in samples) / len(samples)
+    rms = math.sqrt(max(sq, 1e-12))
+    return 20.0 * math.log10(rms)
+
+
+class TestPhase2AudioAndCTA(unittest.TestCase):
+    def test_tts_cascade_and_pronunciation(self):
+        self.assertGreaterEqual(TAIL_PAD_SEC, 0.55)
+        spoken = normalize_text_for_tts("Self-host n8n and connect your API today.")
+        self.assertIn("en-eight-en", spoken)
+        self.assertIn("API", spoken)
+
+        old_auto = os.environ.get("KOKORO_AUTO_DOWNLOAD")
+        old_el = os.environ.get("ELEVENLABS_API_KEY")
+        os.environ["KOKORO_AUTO_DOWNLOAD"] = "false"
+        os.environ.pop("ELEVENLABS_API_KEY", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out_mp3 = synthesize_and_clean_audio("Self-host n8n and connect your API today.", Path(tmp))
+                self.assertTrue(out_mp3.exists())
+                self.assertGreater(out_mp3.stat().st_size, 5_000)
+        finally:
+            if old_auto is None:
+                os.environ.pop("KOKORO_AUTO_DOWNLOAD", None)
+            else:
+                os.environ["KOKORO_AUTO_DOWNLOAD"] = old_auto
+            if old_el is not None:
+                os.environ["ELEVENLABS_API_KEY"] = old_el
+
+    def test_bgm_audible_during_pause_and_all_five_sfx_mix(self):
+        bgm_list = ensure_bgm_loops(ROOT_DIR / "assets" / "bgm")
+        sfx_map = ensure_sfx_pack(ROOT_DIR / "assets" / "sfx")
+        self.assertGreaterEqual(len(bgm_list), 3)
+        for key in ("tick", "whoosh", "marker", "shatter", "page_flip"):
+            self.assertIn(key, sfx_map)
+            self.assertTrue(sfx_map[key].exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            # 1s tone + 3s silence + 1s tone so we can measure BGM RMS in the 1.5s..3.5s silence window
+            synth_voice = tmp_dir / "voice_with_pause.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "sine=frequency=220:duration=1.0:sample_rate=48000",
+                    "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=3.0",
+                    "-f", "lavfi", "-i", "sine=frequency=220:duration=1.0:sample_rate=48000",
+                    "-filter_complex", "[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-6dB[a0];[2:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-6dB[a2];[a0][1:a][a2]concat=n=3:v=0:a=1[out]",
+                    "-map", "[out]", "-ar", "48000", "-ac", "2",
+                    str(synth_voice),
+                ],
+                check=True,
+                capture_output=True,
+            )
+
+            events = [
+                {"t": 0.4, "type": "tick"},
+                {"t": 0.9, "type": "whoosh"},
+                {"t": 1.2, "type": "marker"},
+                {"t": 3.8, "type": "shatter"},
+                {"t": 4.2, "type": "page_flip"},
+            ]
+            master_mp3 = mix_studio_audio(
+                voiceover_mp3=synth_voice,
+                cut_times=[1.0, 4.0],
+                pop_times=[],
+                work_dir=tmp_dir,
+                theme_id="swiss_studio",
+                render_style="swiss_studio",
+                sfx_events=events,
+            )
+            self.assertTrue(master_mp3.exists())
+
+            master_wav = tmp_dir / "master_probe.wav"
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", str(master_mp3), "-ar", "48000", "-ac", "2", str(master_wav)],
+                check=True,
+                capture_output=True,
+            )
+            pause_rms_db = _measure_pcm_rms_dbfs(master_wav, start_sec=1.6, dur_sec=1.8)
+            self.assertGreater(pause_rms_db, -45.0, f"BGM too quiet during voice pause: {pause_rms_db:.2f} dBFS")
+
+    def test_primitives_and_3d_cta_emit_sfx_events_and_playwright_dom(self):
+        from playwright.sync_api import sync_playwright
+
+        logos = {
+            "brand": "./assets/logos/n8n.svg",
+            "competitor": "./assets/logos/notion.svg",
+        }
+        plans_beats = [
+            (
+                "scene1",
+                1,
+                SwissScenePlan(
+                    component_type="persistent_hub_chapter",
+                    surface_mode="primary",
+                    headline="AppFlowy",
+                    item_number="01",
+                    brand_name="n8n",
+                    competitor_name="Notion",
+                ),
+                _make_beat("Number one is AppFlowy, a free replacement for Notion.", 0.0, 3.0),
+                {"whoosh", "tick"},
+            ),
+            (
+                "scene2",
+                2,
+                SwissScenePlan(
+                    component_type="live_media_plus_cascade",
+                    surface_mode="elevated_white",
+                    headline="Local Stack",
+                    brand_name="n8n",
+                    cascade_mode="cross",
+                    cascade_items=[
+                        SwissCascadeItem(label="No subscription", icon_slug="x_circle", mode="cross"),
+                        SwissCascadeItem(label="No cloud lock", icon_slug="x_circle", mode="cross"),
+                    ],
+                ),
+                _make_beat("No subscription and no cloud lock.", 3.0, 6.0),
+                {"tick"},
+            ),
+            (
+                "scene3",
+                3,
+                SwissScenePlan(
+                    component_type="kinetic_type_breather",
+                    surface_mode="primary",
+                    headline="Zero Limits",
+                    breather_emphasis=["device"],
+                ),
+                _make_beat("Your data stays on your device.", 6.0, 8.8),
+                {"marker"},
+            ),
+            (
+                "scene4",
+                4,
+                SwissScenePlan(
+                    component_type="price_zoom_highlighter",
+                    surface_mode="elevated_white",
+                    headline="Notion Plus",
+                    brand_name="Notion",
+                    price_callout=SwissPriceZoomSpec(brand_name="Notion Plus", price="$12/mo"),
+                ),
+                _make_beat("Stop paying $12 per month forever.", 8.8, 11.8),
+                {"marker"},
+            ),
+            (
+                "scene5",
+                5,
+                SwissScenePlan(
+                    component_type="artifact_3d_cta",
+                    surface_mode="primary",
+                    headline="Free Setup",
+                    cta_3d=Swiss3DCtaSpec(
+                        book_title="FREE GITHUB STACK",
+                        book_subtitle="2026 SETUP GUIDE",
+                        inside_heading="Inside This List",
+                        inside_points=["Docker Compose YAML", "Local Ollama Config", "Zero SaaS Fees"],
+                        cta_pill='Comment "STACK" + Subscribe',
+                        icon="book",
+                    ),
+                ),
+                _make_beat("Comment STACK and subscribe for the complete free setup list.", 11.8, 15.2),
+                {"page_flip", "tick"},
+            ),
+        ]
+
+        compiled_scenes = []
+        all_words = []
+        for sid, idx, plan, beat, expected_types in plans_beats:
+            cs = compile_swiss_scene(
+                sid=sid,
+                idx=idx,
+                plan=sanitize_swiss_plan(plan, beat),
+                beat=beat,
+                resolved_logos=logos,
+            )
+            ev_types = {ev["type"] for ev in cs.get("sfx_events", [])}
+            for et in expected_types:
+                self.assertIn(et, ev_types, f"{sid} missing sfx_event '{et}': {cs.get('sfx_events')}")
+            if plan.component_type == "artifact_3d_cta":
+                self.assertNotIn("swiss-top-pill", cs["html_content"])
+                self.assertNotIn("swiss-phrase-zone", cs["html_content"])
+            all_words.extend(beat["word_timings"])
+            compiled_scenes.append(
+                {
+                    "scene_id": sid,
+                    "headline": plan.headline,
+                    "eyebrow": plan.kicker or f"STEP {idx:02d}",
+                    "visual_grammar": plan.component_type,
+                    "start_sec": beat["start"],
+                    "end_sec": beat["end"],
+                    "cut_sec": beat["end"],
+                    "transition_type": "whip_pan_left",
+                    "surface_mode": plan.surface_mode,
+                    "spoken_text": beat["text"],
+                    "html_content": cs["html_content"],
+                    "gsap_script": cs["gsap_script"],
+                }
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hf_dir = Path(tmp) / "hf_project"
+            hf_dir.mkdir(parents=True, exist_ok=True)
+            sb_path = Path(tmp) / "storyboard.json"
+            ts_path = Path(tmp) / "timestamps.json"
+            html_path = hf_dir / "index.html"
+            sb_path.write_text(
+                json.dumps(
+                    {
+                        "title": "Phase 2 CTA Check",
+                        "theme_id": "swiss_studio",
+                        "render_style": "swiss_studio",
+                        "skin_pack": "porcelain_cobalt",
+                        "watermark": "",
+                        "scenes": compiled_scenes,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ts_path.write_text(json.dumps({"words": all_words, "duration": 15.8}), encoding="utf-8")
+            compile_composition(
+                storyboard_path=sb_path,
+                timestamps_path=ts_path,
+                audio_src="",
+                out_html_path=html_path,
+                watermark_override="",
+            )
+
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(headless=True)
+                except Exception:
+                    browser = p.chromium.launch(headless=True, channel="chrome")
+                page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                page.goto(html_path.as_uri(), wait_until="load")
+                page.wait_for_function('() => Boolean(window.__timelines && window.__timelines["main"])', timeout=15000)
+
+                cta_check = page.evaluate(
+                    """() => {
+                        window.__timelines["main"].seek(14.0, false);
+                        const s5 = document.querySelector('#scene5');
+                        const cover = document.querySelector('#scene5-book-cover');
+                        const pill = document.querySelector('#scene5-cta-pill');
+                        const offenders = Array.from(s5.querySelectorAll('*'))
+                            .filter(el => !String(el.className || '').includes('scene-backdrop'))
+                            .map(el => ({
+                                id: el.id,
+                                right: Math.round(el.getBoundingClientRect().right),
+                                left: Math.round(el.getBoundingClientRect().left),
+                                bottom: Math.round(el.getBoundingClientRect().bottom),
+                            }))
+                            .filter(x => x.right > 1082 || x.left < -2 || x.bottom > 1922);
+                        return {
+                            coverOk: Boolean(cover),
+                            pillText: pill ? pill.innerText.trim() : '',
+                            pillOpacity: pill ? parseFloat(getComputedStyle(pill).opacity) : 0,
+                            offenders,
+                        };
+                    }"""
+                )
+                self.assertTrue(cta_check["coverOk"])
+                self.assertIn("STACK", cta_check["pillText"])
+                self.assertGreater(cta_check["pillOpacity"], 0.8)
+                self.assertEqual(cta_check["offenders"], [], f"CTA overflow: {cta_check['offenders']}")
+                browser.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

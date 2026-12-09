@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+
+from worker.sfx_synth import ensure_bgm_loops, ensure_sfx_pack
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
@@ -113,17 +115,20 @@ def _synthesize_micro_sfx(sfx_dir: Path) -> dict[str, Path]:
     }
 
 
-def _find_bgm_track(theme_id: str) -> Optional[Path]:
-    """Look for optional royalty-free music bed in assets/bgm/ (ignoring heavy horror drones)."""
+def _find_bgm_track(theme_id: str) -> Path:
+    """Ensure curated minimal-tech BGM loops exist in assets/bgm/ and select one."""
     bgm_dir = ROOT_DIR / "assets" / "bgm"
+    tracks = ensure_bgm_loops(bgm_dir)
     if bgm_dir.exists():
-        tracks = sorted([p for p in bgm_dir.iterdir() if p.suffix.lower() in (".mp3", ".wav", ".m4a")])
-        if tracks:
-            for t in tracks:
+        all_tracks = sorted([p for p in bgm_dir.iterdir() if p.suffix.lower() in (".mp3", ".wav", ".m4a")])
+        if all_tracks:
+            for t in all_tracks:
                 if theme_id in t.stem.lower():
                     return t
-            return tracks[0]
-    return None
+            if "swiss" in theme_id.lower():
+                return all_tracks[0]
+            return all_tracks[1 % len(all_tracks)]
+    return tracks[0]
 
 
 def _probe_duration(audio_path: Path) -> float:
@@ -151,14 +156,17 @@ def mix_studio_audio(
     render_style: str = "cinematic_flux",
     click_times: Optional[List[float]] = None,
     shatter_times: Optional[List[float]] = None,
+    sfx_events: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
     """
-    Mix studio voiceover + micro-SFX (hook thumps, scene whooshes, stat pops, plus Swiss `ui_click` &
-    `glass_shatter` SFX when `render_style == 'swiss_studio'`) + ambient pad, mastered to -14 LUFS.
+    Mix studio voiceover + typed micro-SFX (`tick`, `whoosh`, `marker`, `shatter`, `page_flip`)
+    + curated minimal-tech BGM loop (-20dB under speech, -14dB in pauses/outro with 0.35s fade-out),
+    mastered to -14 LUFS with +0.60s tail padding.
     """
     target_out = out_path or (work_dir / "voiceover_master.mp3")
     sfx_dir = work_dir / "sfx"
-    sfx = _synthesize_micro_sfx(sfx_dir)
+    legacy_sfx = _synthesize_micro_sfx(sfx_dir)
+    typed_sfx = ensure_sfx_pack(ROOT_DIR / "assets" / "sfx")
     raw_dur = _probe_duration(voiceover_mp3)
     total_dur = round(raw_dur + TAIL_PAD_SEC, 2)
     is_swiss = (render_style == "swiss_studio" or theme_id == "swiss_studio")
@@ -173,80 +181,70 @@ def mix_studio_audio(
     filter_parts: List[str] = [
         f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur={TAIL_PAD_SEC:.2f}[voice]"
     ]
-    mix_labels: List[str] = ["[voice]"]
     input_idx = 1
 
-    # Add optional ambient music bed (from assets/bgm/ or subtle warm/minimalist pad)
+    # Always mix curated minimal-tech BGM loop (-14dB base -> ducked to ~-20dB under speech -> -14dB in pauses/outro)
     bgm_track = _find_bgm_track(theme_id)
-    if bgm_track:
-        inputs.extend(["-stream_loop", "-1", "-i", str(bgm_track)])
-        filter_parts.append(
-            f"[{input_idx}:a]atrim=duration={total_dur:.2f},aresample=48000,"
-            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-21dB[bgm_raw]"
-        )
-        filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
-        filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.02:ratio=5:attack=20:release=240[bgm_ducked]")
-        mix_labels = ["[voice_main]", "[bgm_ducked]"]
-        input_idx += 1
-    else:
-        # Clean subtle minimal bed (-21 dB for swiss_studio rhythmic punch, -28 dB room pad for documentary) ducked under speech
-        bed_freq = 130 if is_swiss else 110
-        bed_vol = "-21dB" if is_swiss else "-28dB"
-        inputs.extend([
-            "-f", "lavfi",
-            "-i", f"sine=frequency={bed_freq}:duration={total_dur:.2f}:sample_rate=48000",
-        ])
-        filter_parts.append(
-            f"[{input_idx}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"lowpass=f=260,afade=t=in:st=0:d=0.4,afade=t=out:st={max(0.5, total_dur - 0.6):.2f}:d=0.6,volume={bed_vol}[pad_raw]"
-        )
-        filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
-        filter_parts.append("[pad_raw][voice_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=220[pad_ducked]")
-        mix_labels = ["[voice_main]", "[pad_ducked]"]
-        input_idx += 1
+    fade_out_st = max(0.4, total_dur - 0.35)
+    inputs.extend(["-stream_loop", "-1", "-i", str(bgm_track)])
+    filter_parts.append(
+        f"[{input_idx}:a]atrim=duration={total_dur:.2f},aresample=48000,"
+        f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
+        f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_st:.2f}:d=0.35,volume=-14dB[bgm_raw]"
+    )
+    filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
+    filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.015:ratio=4:attack=18:release=220[bgm_ducked]")
+    mix_labels: List[str] = ["[voice_main]", "[bgm_ducked]"]
+    input_idx += 1
 
     # 1. Hook thumps at 0.00s and 0.35s
     for thump_t in (0.0, 0.35):
         delay_ms = int(round(thump_t * 1000))
-        inputs.extend(["-i", str(sfx["hook_thump"])])
+        inputs.extend(["-i", str(legacy_sfx["hook_thump"])])
         lbl = f"[sfx_{input_idx}]"
         filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
         mix_labels.append(lbl)
         input_idx += 1
 
-    # 2. Scene cut whooshes
+    # 2. Typed sfx_events (tick, whoosh, marker, shatter, page_flip) + cut whooshes
+    gain_map = {
+        "tick": "-14dB",
+        "marker": "-14dB",
+        "page_flip": "-14dB",
+        "whoosh": "-11dB",
+        "shatter": "-11dB",
+    }
+    scheduled: Dict[tuple[str, float], str] = {}
+    for ev in (sfx_events or []):
+        ev_type = str(ev.get("type", "tick")).strip().lower()
+        if ev_type not in typed_sfx:
+            continue
+        t_val = round(float(ev.get("t", 0.0)), 2)
+        if 0.0 <= t_val < total_dur - 0.12:
+            scheduled[(ev_type, t_val)] = ev_type
+
     for ct in clean_cuts:
-        delay_ms = max(0, int(round((ct - 0.08) * 1000)))
-        inputs.extend(["-i", str(sfx["whoosh_soft"])])
-        lbl = f"[sfx_{input_idx}]"
-        filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
-        mix_labels.append(lbl)
-        input_idx += 1
+        t_w = round(max(0.0, ct - 0.08), 2)
+        scheduled.setdefault(("whoosh", t_w), "whoosh")
 
-    # 3. Stat / Beat 2 pops (or Swiss UI clicks)
     if is_swiss:
         for clk_t in clean_clicks:
-            delay_ms = max(0, int(round(clk_t * 1000)))
-            inputs.extend(["-i", str(sfx["ui_click"])])
-            lbl = f"[sfx_{input_idx}]"
-            filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
-            mix_labels.append(lbl)
-            input_idx += 1
+            scheduled.setdefault(("tick", clk_t), "tick")
         for sh_t in clean_shatters:
-            delay_ms = max(0, int(round(sh_t * 1000)))
-            inputs.extend(["-i", str(sfx["glass_shatter"])])
-            lbl = f"[sfx_{input_idx}]"
-            filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
-            mix_labels.append(lbl)
-            input_idx += 1
+            scheduled.setdefault(("shatter", sh_t), "shatter")
     else:
         for pt in clean_pops:
-            delay_ms = max(0, int(round(pt * 1000)))
-            inputs.extend(["-i", str(sfx["stat_pop"])])
-            lbl = f"[sfx_{input_idx}]"
-            filter_parts.append(f"[{input_idx}:a]adelay={delay_ms}|{delay_ms}{lbl}")
-            mix_labels.append(lbl)
-            input_idx += 1
+            scheduled.setdefault(("tick", pt), "tick")
+
+    ordered_events = sorted(scheduled.items(), key=lambda kv: kv[0][1])[:48]
+    for (ev_type, ev_t), _ in ordered_events:
+        delay_ms = max(0, int(round(ev_t * 1000)))
+        gain_db = gain_map.get(ev_type, "-14dB")
+        inputs.extend(["-i", str(typed_sfx[ev_type])])
+        lbl = f"[sfx_{input_idx}]"
+        filter_parts.append(f"[{input_idx}:a]volume={gain_db},adelay={delay_ms}|{delay_ms}{lbl}")
+        mix_labels.append(lbl)
+        input_idx += 1
 
     n_mix = len(mix_labels)
     filter_parts.append(
@@ -267,8 +265,7 @@ def mix_studio_audio(
         raise RuntimeError(f"Audio mix failed:\n{res.stderr[-700:]}")
 
     print(
-        f"[AudioMix] Mastered {target_out.name} (-14 LUFS, style={render_style}) with 2 hook thumps, "
-        f"{len(clean_cuts)} cut whooshes, {len(clean_clicks) if is_swiss else len(clean_pops)} {'ui_clicks' if is_swiss else 'beat pops'}, "
-        f"{len(clean_shatters)} glass shatters."
+        f"[AudioMix] Mastered {target_out.name} (-14 LUFS, style={render_style}, bgm={bgm_track.name}) with "
+        f"2 hook thumps, {len(ordered_events)} typed SFX events."
     )
     return target_out

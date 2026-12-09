@@ -95,6 +95,7 @@ class BespokeScene(BaseModel):
     web_image_filename: str = Field(default="", description="Optional captured desktop screenshot inside assets/")
     sfx_click_times: List[float] = Field(default_factory=list, description="Exact UI click SFX timestamps")
     sfx_shatter_times: List[float] = Field(default_factory=list, description="Exact shatter SFX timestamps")
+    sfx_events: List[Dict[str, Any]] = Field(default_factory=list, description="Typed micro-SFX events")
     stat_context_label: str = Field(default="", description="Mandatory 3-5 word plain-English metric descriptor")
     start_keyword: str = Field(..., description="Verbatim opening phrase from aligned timestamps")
     end_keyword: str = Field(..., description="Verbatim closing phrase from aligned timestamps")
@@ -2096,6 +2097,7 @@ def generate_swiss_storyboard(
                 web_image_filename=web_img_name,
                 sfx_click_times=compiled["sfx_click_times"],
                 sfx_shatter_times=compiled["sfx_shatter_times"],
+                sfx_events=compiled.get("sfx_events", []),
                 start_keyword=beat["start_kw"],
                 end_keyword=beat["end_kw"],
                 start_sec=beat["start"],

@@ -1728,37 +1728,40 @@ def _render_artifact_3d_cta(
 ) -> Tuple[str, str, List[float]]:
     cta = plan.cta_3d or Swiss3DCtaSpec()
     c2 = round(min(cues.get("c2", st + 0.5), max(st + 0.35, en - 1.25)), 2)
+    pill_t = round(min(en - 0.35, c2 + 0.55), 2)
     pts_html = "".join(
-        f'<div style="display:flex;align-items:center;gap:12px;font-size:25px;font-weight:700;color:#111114;">'
-        f'{get_swiss_icon("check_circle", 24, "#2563EB")}<span>{html.escape(p)}</span></div>'
+        f'<div style="display:flex;align-items:center;gap:14px;font-size:26px;font-weight:700;color:#111114;">'
+        f'{get_swiss_icon("check_circle", 24, "#2563EB")}<span>{html.escape(_clean_ui_label(p, 5))}</span></div>'
         for p in cta.inside_points[:3]
     )
 
     body_html = f"""
-    <div style="width:920px;height:660px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:38px;align-self:center;">
-      <div style="perspective: 1400px; width: 470px; height: 430px; position: relative;">
-        <div class="swiss-book-page">
+    <div style="position:relative;width:920px;height:860px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;align-self:center;">
+      <div class="swiss-halo-patch" style="left:230px;top:160px;"></div>
+      <div style="perspective: 1600px; width: 440px; height: 470px; position: relative; z-index: 4; margin-left: 320px;">
+        <div class="swiss-book-page" style="border-radius:26px;border:1px solid rgba(255,255,255,0.85);box-shadow:0 28px 70px rgba(15,23,42,0.12),0 6px 20px rgba(15,23,42,0.06);">
           <div style="font-size:30px;font-weight:900;color:#111114;letter-spacing:-0.02em;">{html.escape(cta.inside_heading)}</div>
-          <div style="display:flex;flex-direction:column;gap:14px;">{pts_html}</div>
+          <div style="display:flex;flex-direction:column;gap:16px;">{pts_html}</div>
         </div>
-        <div id="{sid}-book-cover" class="swiss-book-cover">
-          {get_swiss_icon(cta.icon or "book", 62, "#FFFFFF")}
-          <div style="font-size:36px;font-weight:900;color:#FFFFFF;letter-spacing:-0.02em;text-align:center;">{html.escape(cta.book_title)}</div>
-          <div style="font-size:18px;font-weight:700;color:#9CA3AF;letter-spacing:0.12em;">{html.escape(cta.book_subtitle)}</div>
+        <div id="{sid}-book-cover" class="swiss-book-cover" style="border-radius:26px;background:linear-gradient(155deg,#18181B,#0B0B0E);box-shadow:inset 16px 0 28px rgba(255,255,255,0.06),0 30px 70px rgba(15,23,42,0.28);transform-origin:left center;">
+          {get_swiss_icon(cta.icon or "book", 64, "#FFFFFF")}
+          <div style="font-size:36px;font-weight:900;color:#FFFFFF;letter-spacing:-0.02em;text-align:center;line-height:1.12;">{html.escape(cta.book_title)}</div>
+          <div style="font-size:18px;font-weight:700;color:#9CA3AF;letter-spacing:0.14em;">{html.escape(cta.book_subtitle)}</div>
         </div>
       </div>
-      <div id="{sid}-cta-pill" class="swiss-pill-3d" style="font-size: 34px; padding: 22px 46px;">
+      <div id="{sid}-cta-pill" class="swiss-pill-3d" style="position:relative;z-index:5;font-size:34px;padding:22px 48px;">
         {get_swiss_icon(cta.icon or "arrow_right", 30, "currentColor")}
         <span>{html.escape(cta.cta_pill)}</span>
       </div>
     </div>"""
 
     js_lines = [
-        f'    tl.fromTo("#{sid}-book-cover", {{ rotateY: 0 }}, {{ rotateY: -135, duration: 0.55, ease: "power2.inOut" }}, {c2:.2f});',
-        f'    tl.fromTo("#{sid}-cta-pill", {{ y: 20, scale: 0.9 }}, {{ y: 0, scale: 1.0, autoAlpha: 1, duration: 0.30, ease: "back.out(1.6)" }}, {c2:.2f});',
-        f'    HFMotion.addBeatPunch(tl, "#{sid}-cta-pill", {min(en - 0.35, c2 + 0.55):.2f});',
+        f'    HFMotion.blurReveal(tl, "#{sid}-book-cover", st + 0.04, {{ duration: 0.28, y: 20, blur: 8, sceneStart: st }});',
+        f'    tl.fromTo("#{sid}-book-cover", {{ rotateY: 0 }}, {{ rotateY: -145, duration: 0.60, ease: "power2.inOut" }}, {c2:.2f});',
+        f'    HFMotion.blurReveal(tl, "#{sid}-cta-pill", {c2:.2f}, {{ duration: 0.30, y: 20, blur: 8, sceneStart: st }});',
+        f'    HFMotion.addBeatPunch(tl, "#{sid}-cta-pill", {pill_t:.2f});',
     ]
-    return body_html, "\n".join(js_lines), [c2]
+    return body_html, "\n".join(js_lines), [c2, pill_t]
 
 
 # ==================== 4 INSIDERFORCE-GRADE KINETIC PRIMITIVES ====================
@@ -2058,6 +2061,7 @@ def compile_swiss_scene(
         "live_media_plus_cascade",
         "kinetic_type_breather",
         "price_zoom_highlighter",
+        "artifact_3d_cta",
     )
 
     kicker_txt = " ".join((plan.kicker or f"STEP {plan.item_number or f'{idx:02d}'}").strip().split()[:3])
@@ -2168,9 +2172,29 @@ def compile_swiss_scene(
 {pill_head_tween}{phrase_js}
 {comp_js}
 """
+    sfx_events: List[Dict[str, Any]] = []
+    if comp == "persistent_hub_chapter":
+        sfx_events.append({"t": round(st + 0.12, 2), "type": "whoosh"})
+        for ct in clicks[:1]:
+            sfx_events.append({"t": round(float(ct), 2), "type": "tick"})
+    elif comp in ("kinetic_type_breather", "price_zoom_highlighter"):
+        for ct in clicks:
+            sfx_events.append({"t": round(float(ct), 2), "type": "marker"})
+    elif comp == "artifact_3d_cta":
+        if len(clicks) >= 1:
+            sfx_events.append({"t": round(float(clicks[0]), 2), "type": "page_flip"})
+        if len(clicks) >= 2:
+            sfx_events.append({"t": round(float(clicks[1]), 2), "type": "tick"})
+    else:
+        for ct in clicks:
+            sfx_events.append({"t": round(float(ct), 2), "type": "tick"})
+        for sht in shatters:
+            sfx_events.append({"t": round(float(sht), 2), "type": "shatter"})
+
     return {
         "html_content": full_html,
         "gsap_script": gsap_script,
         "sfx_click_times": clicks,
         "sfx_shatter_times": shatters,
+        "sfx_events": sfx_events,
     }

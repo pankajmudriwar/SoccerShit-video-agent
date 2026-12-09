@@ -60,7 +60,7 @@ def generate_youtube_strategy(
         "- `title`: High-CTR curiosity/authority hook <= 65 characters. Never use all-caps clickbait.\n"
         "- `description`: 2-line punchy hook, 3 short bullet takeaways, then `#Shorts` and 3-5 focused hashtags.\n"
         "- `tags`: 12-18 targeted broad + long-tail search tags, combined character length under 480 characters.\n"
-        "- `pinned_comment`: Open-ended polarizing debate question encouraging viewers to reply.\n"
+        "- `pinned_comment`: If the narration ends with a keyword CTA (e.g., 'Comment STACK'), deliver the promised resource list/links or setup summary matching that exact keyword; otherwise write an open-ended polarizing A/B debate question encouraging replies.\n"
         "- `category_id`: Numeric YouTube category ID string (e.g., '28' for Science & Technology, '27' for Education)."
     )
     return call_gemini_structured(client, model, system_prompt, user_prompt, YouTubeMetadata)

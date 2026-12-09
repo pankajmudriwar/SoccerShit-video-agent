@@ -263,15 +263,18 @@ def pass1_generate_script(
             )
 
     user_prompt = (
-        f"Create a punchy, high-stakes English short-form script strictly 95-125 spoken words (~38-46 seconds, 8-10 scenes).\n"
+        f"Create a punchy, high-stakes English short-form script strictly 105-135 spoken words (~42-52 seconds, 8-10 scenes).\n"
         f"Channel Watermark: {watermark or 'None'}\n"
         f"User Director Instructions: {instructions or 'Extract the sharpest, highest-retention angle with concrete numbers & vivid visual metaphors.'}\n"
         f"{anti_repetition_clause}"
         f"{strategy_memory_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
-        "3-Hook Selector & Narrative Arc:\n"
+        "3-Hook Selector & 3-Beat Narrative Rhythm:\n"
         "1. First draft 3 sharp 0-3s curiosity-gap hooks in `hook_candidates` (each explicitly answering: What happened + Who is threatened).\n"
-        "2. Open `spoken_narration` directly with the strongest hook, then follow a tight 8-10 beat arc: Conflict -> Concrete Proof #1 -> Workflow Step / Tool #2 -> Contrast / Cost -> Binary Debate Question.\n\n"
+        "2. Open `spoken_narration` directly with the strongest hook, then follow a tight 3-Beat Loop per tool/concept:\n"
+        "   - Beat A (Anchor): Tool name + familiar paid equivalent or concrete problem (e.g., 'free open-source replacement for Notion').\n"
+        "   - Beat B (Rapid Visual Cascade): 3-5 crisp nouns, features, or OS/platforms spoken cleanly in sequence (e.g., 'Windows, Mac, Linux, Android, and iOS').\n"
+        "   - Beat C (Staccato Payoff): 2-3 short punchlines (e.g., 'No subscription. No cloud. Zero limits.').\n\n"
         "Requirements for `theme_recommendation`:\n"
         "- Choose the exact matching theme_id:\n"
         "  * `warm_documentary` for biography, history, legendary investors, psychology, storytelling.\n"
@@ -281,13 +284,13 @@ def pass1_generate_script(
         "  * `blueprint_lab` for engineering, hardware architecture, silicon, how-it-works breakdowns.\n"
         "  * `editorial_matte` for modern SaaS/startup business metrics.\n\n"
         "STRICT Requirements for `spoken_narration`:\n"
-        "- Strictly 95-125 words total (~42-46s snappy retention pacing—never pad past 48s!).\n"
+        "- Strictly 105-135 words total (~42-52s snappy retention pacing—never pad past 54s!).\n"
         "- Every middle sentence MUST introduce a NEW concrete proof, workflow step, real tool name, or sharp number—NEVER restate the same pain point twice.\n"
         "- NEVER invent unverified statistics, percentages, or fake metrics not explicitly present in SOURCE MATERIAL.\n"
         "- BANNED FILLER PHRASES (zero tolerance): 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
-        "- Use crisp 8-12 word sentences with clean `. ? !` endings so visual cuts fire every 2.8s-4.5s.\n"
+        "- Use crisp 7-12 word sentences with clean `. ? !` endings so visual cuts fire every 2.8s-4.5s.\n"
         "- Zero markdown, zero sound-effect brackets.\n"
-        "- FINAL SENTENCE RULE: End with a sharp binary debate question tied directly to this specific topic (e.g., 'Would you pay $100 a month or self-host your own AI stack?'), NEVER a generic subscribe line."
+        "- FINAL SENTENCE RULE: Alternate between a Keyword Resource Trigger (e.g., 'Comment STACK and subscribe—I pinned the complete free setup list below.') and a Binary A/B Debate Trigger (e.g., 'Would you pay $100 a month or self-host your own AI stack?'), NEVER a generic 'subscribe for more' line."
     )
 
     return call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
@@ -337,29 +340,148 @@ def select_tts_voice_and_rate(narration: str) -> tuple[str, str]:
     return "en-US-AndrewMultilingualNeural", explicit_rate or "+15%"
 
 
+def _synthesize_elevenlabs(text: str, out_mp3: Path) -> bool:
+    """Tier 1 TTS: Optional ElevenLabs API if ELEVENLABS_API_KEY is configured."""
+    api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if not api_key:
+        return False
+    voice_id = os.getenv("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB").strip() or "pNInz6obpgDQGcFmaJgB"
+    model_id = os.getenv("ELEVENLABS_MODEL_ID", "eleven_turbo_v2_5").strip() or "eleven_turbo_v2_5"
+    try:
+        import requests
+
+        resp = requests.post(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+            headers={
+                "xi-api-key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "audio/mpeg",
+            },
+            json={
+                "text": text,
+                "model_id": model_id,
+                "voice_settings": {"stability": 0.45, "similarity_boost": 0.78},
+            },
+            timeout=25,
+        )
+        if resp.status_code == 200 and len(resp.content) > 2000:
+            out_mp3.write_bytes(resp.content)
+            return True
+        print(f"[AudioTTS] ElevenLabs HTTP {resp.status_code}; falling back to Tier 2.")
+    except Exception as exc:
+        print(f"[AudioTTS] ElevenLabs failed ({type(exc).__name__}: {str(exc)[:120]}); falling back to Tier 2.")
+    return False
+
+
+def _ensure_kokoro_weights(cache_dir: Path) -> tuple[Path, Path]:
+    """Locate or download quantized Kokoro-82M ONNX weights into cache_dir (never committed to git)."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    model_path = cache_dir / "kokoro-v1.0.int8.onnx"
+    voices_path = cache_dir / "voices-v1.0.bin"
+    if model_path.exists() and model_path.stat().st_size > 1_000_000 and voices_path.exists() and voices_path.stat().st_size > 100_000:
+        return model_path, voices_path
+
+    if os.getenv("KOKORO_AUTO_DOWNLOAD", "true").strip().lower() == "false":
+        raise FileNotFoundError("Kokoro weights not cached and KOKORO_AUTO_DOWNLOAD=false")
+
+    import requests
+
+    urls = {
+        model_path: os.getenv(
+            "KOKORO_MODEL_URL",
+            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx",
+        ),
+        voices_path: os.getenv(
+            "KOKORO_VOICES_URL",
+            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+        ),
+    }
+    for dest, url in urls.items():
+        if dest.exists() and dest.stat().st_size > 100_000:
+            continue
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        with requests.get(url, stream=True, timeout=45) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(chunk_size=1024 * 256):
+                    if chunk:
+                        f.write(chunk)
+        tmp.replace(dest)
+    return model_path, voices_path
+
+
+def _synthesize_kokoro(text: str, out_wav: Path) -> bool:
+    """Tier 2 TTS: Free CPU-friendly Kokoro-82M neural voice via kokoro-onnx."""
+    try:
+        import wave
+        import numpy as np
+        from kokoro_onnx import Kokoro
+    except Exception as exc:
+        print(f"[AudioTTS] kokoro-onnx unavailable ({type(exc).__name__}); falling back to Tier 3 Edge-TTS.")
+        return False
+
+    try:
+        cache_dir = Path(os.getenv("KOKORO_CACHE_DIR", str(Path.home() / ".cache" / "kokoro-onnx"))).expanduser()
+        model_path, voices_path = _ensure_kokoro_weights(cache_dir)
+        voice = os.getenv("KOKORO_VOICE", "am_michael").strip() or "am_michael"
+        speed = float(os.getenv("KOKORO_SPEED", "1.14"))
+        kokoro = Kokoro(str(model_path), str(voices_path))
+        samples, sr = kokoro.create(text, voice=voice, speed=speed, lang="en-us")
+        pcm = np.clip(np.asarray(samples, dtype=np.float32) * 32767.0, -32768, 32767).astype(np.int16)
+        with wave.open(str(out_wav), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(int(sr))
+            wf.writeframes(pcm.tobytes())
+        return out_wav.exists() and out_wav.stat().st_size > 2000
+    except Exception as exc:
+        print(f"[AudioTTS] Kokoro synthesis failed ({type(exc).__name__}: {str(exc)[:120]}); falling back to Tier 3 Edge-TTS.")
+        return False
+
+
 def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
-    """Generate clean normalized voiceover preserving original spelling on screen."""
+    """
+    Generate clean broadcast-EQ voiceover via 3-tier TTS chain:
+    Tier 1: ElevenLabs (if ELEVENLABS_API_KEY set) -> Tier 2: Kokoro-82M -> Tier 3: Edge-TTS (+15%).
+    Preserves original spelling on screen by normalizing only the TTS input string.
+    """
     work_dir.mkdir(parents=True, exist_ok=True)
     raw_mp3 = work_dir / "voiceover_raw.mp3"
+    raw_wav = work_dir / "voiceover_raw.wav"
     clean_mp3 = work_dir / "voiceover_en_clean.mp3"
 
     tts_narration = normalize_text_for_tts(narration)
     voice, rate = select_tts_voice_and_rate(narration)
-    print(f"[AudioTTS] Selected voice={voice} rate={rate} (tts_normalized={tts_narration != narration})")
+    raw_input: Optional[Path] = None
+    engine_used = "edge-tts"
 
-    try:
-        asyncio.run(_run_edge_tts(tts_narration, raw_mp3, voice, rate))
-    except Exception:
-        fallback_voice = "en-IN-NeerjaNeural" if "en-IN" in voice else "en-US-AndrewNeural"
-        asyncio.run(_run_edge_tts(tts_narration, raw_mp3, fallback_voice, rate))
+    if _synthesize_elevenlabs(tts_narration, raw_mp3):
+        raw_input = raw_mp3
+        engine_used = "elevenlabs"
+    elif _synthesize_kokoro(tts_narration, raw_wav):
+        raw_input = raw_wav
+        engine_used = f"kokoro-onnx:{os.getenv('KOKORO_VOICE', 'am_michael')}"
+    else:
+        try:
+            asyncio.run(_run_edge_tts(tts_narration, raw_mp3, voice, rate))
+        except Exception:
+            fallback_voice = "en-IN-NeerjaNeural" if "en-IN" in voice else "en-US-BrianMultilingualNeural"
+            asyncio.run(_run_edge_tts(tts_narration, raw_mp3, fallback_voice, rate))
+        raw_input = raw_mp3
+        engine_used = f"edge-tts:{voice}@{rate}"
+
+    print(f"[AudioTTS] Engine={engine_used} (tts_normalized={tts_narration != narration})")
 
     filter_chain = (
         "silenceremove=start_periods=1:start_threshold=-45dB:"
         "stop_periods=-1:stop_duration=0.14:stop_threshold=-45dB,"
-        "loudnorm=I=-16:TP=-1.5:LRA=11"
+        "highpass=f=80,"
+        "equalizer=f=3200:width_type=q:width=1.2:g=2.5,"
+        "acompressor=threshold=-18dB:ratio=3:attack=5:release=60,"
+        "loudnorm=I=-14:TP=-1.5:LRA=7"
     )
     cmd = [
-        "ffmpeg", "-y", "-i", str(raw_mp3),
+        "ffmpeg", "-y", "-i", str(raw_input),
         "-af", filter_chain,
         "-ar", "48000", "-ac", "2", "-b:a", "192k",
         str(clean_mp3),

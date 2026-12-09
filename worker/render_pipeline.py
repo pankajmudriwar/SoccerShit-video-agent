@@ -270,9 +270,11 @@ def compile_qa_and_render(
     pop_times = [float(s.get("cues", {}).get("c2") or s.get("pop_sec") or s.get("mid_sec") or 0.0) for s in scenes_list if (s.get("cues", {}).get("c2") or s.get("pop_sec") or s.get("mid_sec"))]
     click_times: list[float] = []
     shatter_times: list[float] = []
+    sfx_events: list[dict] = []
     for s in scenes_list:
         click_times.extend(float(t) for t in (s.get("sfx_click_times") or []))
         shatter_times.extend(float(t) for t in (s.get("sfx_shatter_times") or []))
+        sfx_events.extend(ev for ev in (s.get("sfx_events") or []) if isinstance(ev, dict))
 
     master_audio_path = mix_studio_audio(
         voiceover_mp3=audio_path,
@@ -283,6 +285,7 @@ def compile_qa_and_render(
         render_style=render_style,
         click_times=click_times,
         shatter_times=shatter_times,
+        sfx_events=sfx_events,
     )
     shutil.copy2(master_audio_path, hf_dir / "assets" / "voiceover_en_clean.mp3")
 

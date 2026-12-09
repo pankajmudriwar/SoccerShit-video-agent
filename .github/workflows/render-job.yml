@@ -38,6 +38,8 @@ jobs:
       CHANNEL_WATERMARK: ${{ vars.CHANNEL_WATERMARK || '' }}
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+      KOKORO_CACHE_DIR: ~/.cache/kokoro-onnx
       PRODUCER_LOW_MEMORY_MODE: "false"
       JOB_RENDER_STYLE: ${{ github.event.client_payload.render_style || '' }}
 
@@ -95,7 +97,8 @@ jobs:
             ~/.cache/huggingface
             ~/.cache/hyperframes
             ~/.cache/ms-playwright
-          key: ${{ runner.os }}-reelshort-media-v1
+            ~/.cache/kokoro-onnx
+          key: ${{ runner.os }}-reelshort-media-v2
 
       - name: Install Playwright Chromium & Pre-warm HyperFrames CLI
         if: steps.params.outputs.action == 'render'
