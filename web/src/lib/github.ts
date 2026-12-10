@@ -60,7 +60,8 @@ export async function dispatchGitHubWorkflow(
 
 export async function dispatchWorkflowFile(
   workflowFile: string,
-  ref = "main"
+  ref = "main",
+  inputs?: Record<string, string>
 ): Promise<DispatchResult> {
   const owner = process.env.GITHUB_OWNER;
   const repo = process.env.GITHUB_REPO;
@@ -84,7 +85,7 @@ export async function dispatchWorkflowFile(
       "X-GitHub-Api-Version": "2022-11-28",
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ ref }),
+    body: JSON.stringify(inputs ? { ref, inputs } : { ref }),
   });
 
   if (res.status === 204 || res.ok) {

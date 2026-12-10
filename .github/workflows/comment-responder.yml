@@ -1,0 +1,49 @@
+name: Multilingual YouTube Comment Auto-Reply Agent
+
+on:
+  schedule:
+    # Every 30 minutes on off-minute ticks (:11 and :41)
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Reply mode override (auto or draft_only)"
+        required: false
+        default: ""
+
+concurrency:
+  group: comment-responder
+  cancel-in-progress: false
+
+jobs:
+  respond-comments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
+      COMMENT_AUTO_REPLY_MODE: ${{ github.event.inputs.mode || vars.COMMENT_AUTO_REPLY_MODE || 'auto' }}
+      MAX_COMMENT_REPLIES_PER_DAY: ${{ vars.MAX_COMMENT_REPLIES_PER_DAY || '50' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight responder dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install google-api-python-client google-auth google-genai supabase requests python-dotenv pydantic
+
+      - name: Poll & Dispatch Multilingual Comment Replies
+        run: python -m worker.comment_responder

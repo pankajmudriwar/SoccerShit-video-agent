@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Clapperboard, Download, Layers, Settings, Share, TrendingUp } from "lucide-react";
+import { Clapperboard, Download, Layers, MessageSquare, Settings, Share, TrendingUp } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -130,6 +130,12 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
       label: "Strategy",
       icon: TrendingUp,
       match: (p: string) => p.startsWith("/strategy"),
+    },
+    {
+      href: "/comments",
+      label: "Comments",
+      icon: MessageSquare,
+      match: (p: string) => p.startsWith("/comments"),
     },
     {
       href: "/jobs",

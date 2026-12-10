@@ -3,6 +3,7 @@ import { SESSION_COOKIE_NAME, verifySignedToken } from "@/lib/auth";
 
 const PUBLIC_PATHS = new Set([
   "/login",
+  "/r",
   "/manifest.webmanifest",
   "/sw.js",
   "/favicon.ico",

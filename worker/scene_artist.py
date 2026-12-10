@@ -2112,13 +2112,30 @@ def generate_swiss_storyboard(
             )
             if r_name and r_key not in seen_res_names and r_url.startswith(("http://", "https://")) and not is_blocked_or_invented_url(r_url):
                 seen_res_names.add(r_key)
+                from urllib.parse import urlparse
+                parsed_domain = (plan.brand_domain or urlparse(r_url).netloc or "").replace("www.", "").strip()
+                gh_repo_clean = (gh_stats.get("full_name") if gh_stats else "") or (gh_ref.strip("/") if gh_ref and "/" in gh_ref else "")
+                beat_low = (beat.get("text", "") + " " + (script_text or "")).lower()
+                stars_val = gh_stats.get("stars_formatted") if gh_stats else None
+                lic_val = gh_stats.get("license") if gh_stats else None
+                free_paid = "Free & Open Source" if (lic_val or any(k in beat_low for k in ("open source", "open-source", "free", "self-host", "$0"))) else "Check official site"
+                plats = [p for p, kw in (("Windows", "windows"), ("macOS", "mac"), ("Linux", "linux"), ("Android", "android"), ("iOS", "ios"), ("Docker", "docker")) if kw in beat_low]
+                platforms_str = ", ".join(plats) if plats else "Web / Cross-platform"
+                how_to = f"github.com/{gh_repo_clean}" if gh_repo_clean else (parsed_domain or r_url)
                 resource_items.append({
                     "name": r_name,
+                    "official_domain": parsed_domain,
                     "url": r_url,
+                    "github_repo": gh_repo_clean or None,
                     "description": (gh_stats.get("description") if gh_stats else "") or " ".join(beat.get("text", "").split()[:14]),
-                    "github_stars": gh_stats.get("stars_formatted") if gh_stats else None,
-                    "license": gh_stats.get("license") if gh_stats else None,
+                    "github_stars": stars_val,
+                    "stars_formatted": stars_val,
+                    "license": lic_val,
+                    "free_or_paid": free_paid,
+                    "platforms": platforms_str,
                     "quick_command": plan.terminal.command if (plan.terminal and plan.terminal.command) else None,
+                    "replaces_paid_tool": None,
+                    "how_to_get": how_to,
                 })
 
         gen_out: Optional[Dict[str, Any]] = None
@@ -2201,16 +2218,38 @@ def generate_swiss_storyboard(
 
     kw_match = re.search(r'\bcomment\s+["\']?([A-Z]{3,12})["\']?', script_text or "", re.IGNORECASE)
     cta_kw = kw_match.group(1).upper() if kw_match else "STACK"
-    resource_bundle = (
-        {
+    if resource_items:
+        _sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', (script_text or "").strip()) if s.strip()]
+        _recap = " ".join(_sentences[:2])[:280] if _sentences else f"Covers {', '.join(i['name'] for i in resource_items[:3])}."
+        _names_str = ", ".join(i["name"] for i in resource_items[:3])
+        _first = resource_items[0]
+        _common_qa = [
+            {
+                "q": "Is it really free?",
+                "a": f"{_first['name']} is listed as {_first.get('free_or_paid', 'Free & Open Source')}" + (f" ({_first['license']} license)." if _first.get("license") else "."),
+            },
+            {
+                "q": "Where do I download or access it?",
+                "a": f"Official source: {_first.get('how_to_get') or _first.get('official_domain') or _first['url']}. All clickable links are in our channel profile bio.",
+            },
+            {
+                "q": "Which platforms are supported?",
+                "a": f"Supported platforms mentioned: {_first.get('platforms', 'Web / Cross-platform')} (tools covered: {_names_str}).",
+            },
+        ]
+        resource_bundle = {
             "title": title or "Featured Free Stack",
             "keyword": cta_kw,
             "summary": "Verified tools and repositories mentioned in this Short.",
             "items": resource_items,
+            "resource_knowledge": {
+                "video_summary": _recap,
+                "items": resource_items,
+                "common_qa": _common_qa,
+            },
         }
-        if resource_items
-        else {}
-    )
+    else:
+        resource_bundle = {}
 
     return BespokeStoryboard(
         title=title or "Swiss Studio Kinetic UI",
