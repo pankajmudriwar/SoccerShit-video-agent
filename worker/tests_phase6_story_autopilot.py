@@ -265,7 +265,7 @@ class TestPhase6StoryAndAutopilot(unittest.TestCase):
                 slider_ok = page.evaluate(
                     """() => {
                         window.__timelines["main"].seek(4.6, false);
-                        const card = document.querySelector('#scene2-slider-card');
+                        const card = document.querySelector('#scene2-split-card, #scene2-slider-card');
                         const cr = card.getBoundingClientRect();
                         const spans = Array.from(card.querySelectorAll('span'));
                         return spans.every(s => {

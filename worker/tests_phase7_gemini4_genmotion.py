@@ -8,6 +8,7 @@ Phase 7 verification suite (`worker/tests_phase7_gemini4_genmotion.py`):
    the 960x1080 YouTube+Instagram safe box, handles image-model 403/429 fallback cleanly, and outputs JPEG < 1.8MB.
 4. asset_harvester never attaches a GitHub logo to a non-GitHub product like 'Claude Explore'.
 """
+import json
 import os
 import sys
 import tempfile
@@ -383,6 +384,138 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
         self.assertEqual(len(grammars), len(set(grammars)), f"Duplicate grammars in fallback: {grammars}")
         events = get_model_telemetry()["fallback_events"]
         self.assertTrue(any(e.get("reason") == "503_exhausted_local_swiss_fallback" for e in events))
+
+    def test_phase73_purge_saas_placeholders_qa_gate_and_caption_spacing(self):
+        from engine.compile_hyperframes import compile_composition
+        from engine.swiss_components import SWISS_COMPONENT_TYPES, SwissScenePlan, compile_swiss_scene
+        from worker.qa_gate import evaluate_storyboard_semantics
+        from worker.scene_artist import generate_swiss_storyboard
+
+        banned = (
+            "Open-Source Stack",
+            "Local Execution",
+            "Zero Cloud Lock",
+            "Direct Tool Access",
+            "Task Run Limits",
+            "Paid Seat Lock",
+            "Cloud Latency",
+            "Pay Cloud SaaS",
+            "Self-Host Security",
+            "OPEN SOURCE $0",
+        )
+        # 1. Zero legacy SaaS placeholder strings in swiss_components.py or scene_artist.py
+        for fpath in (ROOT_DIR / "engine" / "swiss_components.py", ROOT_DIR / "worker" / "scene_artist.py"):
+            src = fpath.read_text(encoding="utf-8")
+            for b in banned:
+                self.assertNotIn(b, src, f"Banned SaaS placeholder '{b}' found in {fpath.name}")
+
+        # 2. before_after_wipe_slider retired from selection
+        self.assertNotIn("before_after_wipe_slider", SWISS_COMPONENT_TYPES)
+
+        # 3. Non-SaaS Apple news topic with failing LLM yields zero SaaS placeholders & no wipe slider
+        ts_apple = {
+            "duration": 12.0,
+            "words": [
+                {"word": w, "start": i * 0.32, "end": (i + 1) * 0.32}
+                for i, w in enumerate(
+                    "Apple Managed Financing locks apps on missed payments. "
+                    "Instagram YouTube and Safari show App Not Allowed immediately. "
+                    "Is this a fair security measure or corporate overreach?".split()
+                )
+            ],
+        }
+        apple_script = (
+            "Apple Managed Financing locks apps on missed payments. "
+            "Instagram YouTube and Safari show App Not Allowed immediately. "
+            "Is this a fair security measure or corporate overreach?"
+        )
+        sb = generate_swiss_storyboard(
+            client=None,
+            script_text=apple_script,
+            timestamps_data=ts_apple,
+            title="Apple Managed Financing",
+            recent_history=[],
+        )
+        all_html = "\n".join(s.html_content for s in sb.scenes)
+        for b in banned:
+            self.assertNotIn(b, all_html, f"Apple storyboard leaked '{b}'")
+        for s in sb.scenes:
+            self.assertNotEqual(s.visual_grammar, "before_after_wipe_slider")
+
+        # 4. qa_gate semantic check drops score < 65 & sets passed=False on leaked placeholder
+        sem_bad = evaluate_storyboard_semantics({
+            "render_style": "swiss_studio",
+            "gen_motion_report": {"bespoke_count": 0, "emergency_fallback_count": 3},
+            "scenes": [
+                {"spoken_text": "Apple Managed Financing locks apps.", "html_content": "<div>Pay Cloud SaaS</div><div>OPEN SOURCE $0</div>"}
+            ],
+        })
+        self.assertFalse(sem_bad["passed"])
+        self.assertLess(100 - sem_bad["penalty"], 65)
+
+        # 5. Playwright innerText check confirms spaces between words ("corporate overreach?", never "corporateoverreach?")
+        plan = SwissScenePlan(
+            component_type="kinetic_type_breather",
+            surface_mode="contrast_slate",
+            headline="Corporate Overreach",
+            highlight_words=["corporate", "overreach?"],
+            breather_emphasis=["corporate", "overreach?"],
+        )
+        beat = {
+            "start": 0.0,
+            "end": 3.0,
+            "mid": 1.5,
+            "cut_sec": 3.0,
+            "text": "Is this corporate overreach?",
+            "words": [
+                {"w": "Is", "t": 0.0},
+                {"w": "this", "t": 0.4},
+                {"w": "corporate", "t": 0.8},
+                {"w": "overreach?", "t": 1.4},
+            ],
+            "cues": {"c1": 0.0, "c2": 0.8, "c3": 1.4},
+        }
+        comp = compile_swiss_scene("scene1", 1, plan, beat)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tp = Path(tmp)
+            sbp = tp / "sb.json"
+            tsp = tp / "ts.json"
+            hp = tp / "index.html"
+            sbp.write_text(json.dumps({
+                "title": "Caption Space Check",
+                "theme_id": "swiss_studio",
+                "render_style": "swiss_studio",
+                "skin_pack": "porcelain_cobalt",
+                "watermark": "",
+                "scenes": [{
+                    "scene_id": "scene1",
+                    "headline": "Corporate Overreach",
+                    "eyebrow": "POLL",
+                    "visual_grammar": "kinetic_type_breather",
+                    "start_sec": 0.0,
+                    "end_sec": 3.0,
+                    "cut_sec": 3.0,
+                    "surface_mode": "contrast_slate",
+                    "spoken_text": beat["text"],
+                    "html_content": comp["html_content"],
+                    "gsap_script": comp["gsap_script"],
+                }],
+            }), encoding="utf-8")
+            tsp.write_text(json.dumps({"words": [], "duration": 3.2}), encoding="utf-8")
+            compile_composition(sbp, tsp, "", hp, watermark_override="")
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(headless=True)
+                except Exception:
+                    browser = p.chromium.launch(headless=True, channel="chrome")
+                page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                page.goto(hp.as_uri(), wait_until="domcontentloaded")
+                page.wait_for_function('() => Boolean(window.__timelines && window.__timelines["main"])', timeout=15000)
+                txt = page.evaluate('() => { window.__timelines["main"].seek(2.2, false); return document.getElementById("scene1").innerText; }')
+                browser.close()
+            self.assertIn("corporate overreach?", " ".join(txt.lower().split()))
+            self.assertNotIn("corporateoverreach?", txt.lower())
 
 
 if __name__ == "__main__":

@@ -121,6 +121,7 @@ class BespokeStoryboard(BaseModel):
     opening_metaphor: str = Field(default="")
     watermark: str = Field(default="")
     resource_bundle: Dict[str, Any] = Field(default_factory=dict)
+    gen_motion_report: Dict[str, Any] = Field(default_factory=dict)
     scenes: List[BespokeScene] = Field(..., min_length=3, max_length=28)
 
 
@@ -1402,14 +1403,20 @@ def _build_default_spec_for_grammar(
     hi = words[:3]
 
     if comp == "hub_spoke_intro":
+        low_txt = text.lower()
+        known_entities = ("apple", "iphone", "instagram", "youtube", "safari", "android", "windows", "linux", "github", "openai", "claude", "docker", "notion", "slack", "python", "n8n")
+        detected_brands = [b for b in known_entities if b in low_txt]
+        mapped_brands = [("apple" if b == "iphone" else b) for b in detected_brands]
+        mapped_brands = list(dict.fromkeys(mapped_brands))[:6]
         return SwissScenePlan(
             component_type="hub_spoke_intro",
             surface_mode=surface_mode,
             kicker=kicker,
             headline=short_hl,
             highlight_words=hi,
-            center_icon="sparkle",
-            orbit_icons=["windows", "apple", "linux", "android", "lock", "zap"],
+            center_icon=("apple" if "apple" in mapped_brands else "sparkle"),
+            orbit_brands=mapped_brands,
+            orbit_icons=(mapped_brands + ["lock", "zap", "shield", "globe", "layers", "sparkle"])[:6],
         )
     if comp == "persistent_hub_chapter":
         return SwissScenePlan(
@@ -1454,7 +1461,7 @@ def _build_default_spec_for_grammar(
             brand_name=short_hl,
             price_callout=SwissPriceZoomSpec(
                 competitor=short_hl,
-                price_text=(nums[0] if nums else "$20/mo"),
+                price_text=(nums[0] if nums else ""),
                 subtitle=phrases[0],
             ),
         )
@@ -1480,7 +1487,8 @@ def _build_default_spec_for_grammar(
         )
     if comp == "price_odometer_drop":
         nums = re.findall(r"\$\d+(?:,\d+)?(?:/\w+)?", text)
-        from_p = nums[0] if nums else "$100/mo"
+        from_p = nums[0] if nums else phrases[0]
+        to_p = nums[1] if len(nums) > 1 else "$0"
         return SwissScenePlan(
             component_type="price_odometer_drop",
             surface_mode=surface_mode,
@@ -1488,31 +1496,34 @@ def _build_default_spec_for_grammar(
             headline=short_hl,
             highlight_words=hi,
             odometer=SwissOdometerSpec(
-                from_price=from_p if from_p != "$0" else "$100/mo",
-                to_price="$0/mo",
+                from_price=from_p,
+                to_price=to_p,
                 label=phrases[0],
-                savings_badge="SELF-HOST FREE",
+                savings_badge="KEY SHIFT",
             ),
         )
     if comp == "shatter_pricing_card":
         nums = re.findall(r"\$\d+(?:,\d+)?(?:/\w+)?", text)
-        paid_p = next((n for n in nums if any(ch in n for ch in "123456789")), "$99/mo")
-        return SwissScenePlan(
-            component_type="shatter_pricing_card",
-            surface_mode=surface_mode,
-            kicker="COST TRAP",
-            headline=short_hl,
-            highlight_words=hi,
-            pricing=SwissPricingSpec(
-                plan_name=phrases[0],
-                price=paid_p,
-                tier_badge="PAID TIER",
-                features=phrases[:3],
-                cta_label="Pay Monthly",
-                effect_mode="shatter_break",
-                replacement_pill="OPEN SOURCE $0",
-            ),
-        )
+        paid_p = next((n for n in nums if any(ch in n for ch in "123456789")), "")
+        if not paid_p:
+            comp = "kinetic_type_breather"
+        else:
+            return SwissScenePlan(
+                component_type="shatter_pricing_card",
+                surface_mode=surface_mode,
+                kicker="COST TRAP",
+                headline=short_hl,
+                highlight_words=hi,
+                pricing=SwissPricingSpec(
+                    plan_name=phrases[0],
+                    price=paid_p,
+                    tier_badge="COST",
+                    features=phrases[:3],
+                    cta_label="Legacy Cost",
+                    effect_mode="shatter_break",
+                    replacement_pill="FREE ALTERNATIVE",
+                ),
+            )
     if comp == "live_node_canvas":
         return SwissScenePlan(
             component_type="live_node_canvas",
@@ -1601,29 +1612,29 @@ def _build_default_spec_for_grammar(
         return SwissScenePlan(
             component_type="multi_phone_showcase",
             surface_mode=surface_mode,
-            kicker="ECOSYSTEM",
+            kicker="OVERVIEW",
             headline=short_hl,
             highlight_words=hi,
             phones=SwissPhonesSpec(
                 labels=phrases[:3],
                 phone_cards=[
-                    SwissPhoneCardSpec(title=phrases[0], badge="NODE 1", metric="Active", icon="cpu", accent="#2563EB"),
-                    SwissPhoneCardSpec(title=phrases[1], badge="NODE 2", metric="Connected", icon="zap", accent="#10B981"),
-                    SwissPhoneCardSpec(title=phrases[2], badge="NODE 3", metric="Private", icon="shield", accent="#7C3AED"),
+                    SwissPhoneCardSpec(title=phrases[0], badge="STEP 01", metric=kws[0].title() if kws else "Active", icon="cpu", accent="#2563EB"),
+                    SwissPhoneCardSpec(title=phrases[1], badge="STEP 02", metric=kws[1].title() if len(kws) > 1 else "Verified", icon="zap", accent="#10B981"),
+                    SwissPhoneCardSpec(title=phrases[2], badge="STEP 03", metric=kws[2].title() if len(kws) > 2 else "Ready", icon="shield", accent="#7C3AED"),
                 ],
             ),
         )
-    if comp == "before_after_wipe_slider":
+    if comp in ("before_after_wipe_slider", "vertical_split_comparison"):
         return SwissScenePlan(
-            component_type="before_after_wipe_slider",
+            component_type="vertical_split_comparison",
             surface_mode=surface_mode,
             kicker="SHIFT",
             headline=short_hl,
             highlight_words=hi,
             slider=SwissSliderSpec(
                 after_mode="ui_comparison",
-                before_items=["Task Run Limits", "Paid Seat Lock", "Cloud Latency"],
-                after_items=phrases[:3],
+                before_items=phrases[:3],
+                after_items=(phrases[1:4] or phrases[:3]),
             ),
         )
     if comp == "macos_app_window_demo":
@@ -1636,6 +1647,9 @@ def _build_default_spec_for_grammar(
             window_demo=SwissWindowSpec(mockup_type="auto", mock_heading=short_hl, mock_metrics=phrases[:4]),
         )
     if comp == "debate_poll_cta":
+        from engine.swiss_components import parse_debate_options
+
+        opt_a, opt_b = parse_debate_options(text)
         return SwissScenePlan(
             component_type="debate_poll_cta",
             surface_mode=surface_mode,
@@ -1643,9 +1657,9 @@ def _build_default_spec_for_grammar(
             headline=short_hl,
             highlight_words=words[-3:],
             debate_poll=SwissDebatePollSpec(
-                question=text if len(text) <= 68 else f"{short_hl}: Which Wins?",
-                option_a="A: Pay Cloud SaaS",
-                option_b=f"B: Self-Host {kws[0].title() if kws else 'Free'}",
+                question=text if len(text) <= 78 else f"{short_hl}: Which Wins?",
+                option_a=f"A: {opt_a}",
+                option_b=f"B: {opt_b}",
                 comment_cta="Vote A or B Below",
             ),
         )
@@ -1713,7 +1727,7 @@ def _pick_unused_grammar(
     if any(k in low for k in ("mobile", "phone", "slack", "postgres", "app", "stack", "tools", "database")):
         ordered_prefs.extend(["multi_phone_showcase", "spotlight_command_bar"])
     if any(k in low for k in ("before", "after", "old", "vs", "replace", "compare", "limit")):
-        ordered_prefs.extend(["before_after_wipe_slider", "benchmark_bar_race"])
+        ordered_prefs.extend(["vertical_split_comparison", "benchmark_bar_race"])
     if any(k in low for k in ("alert", "notify", "ping", "message", "reply", "inbox")):
         ordered_prefs.extend(["notification_stack_cascade", "chat_agent_thread"])
 
@@ -1727,7 +1741,7 @@ def _pick_unused_grammar(
         "terminal_command_runner",
         "chat_agent_thread",
         "multi_phone_showcase",
-        "before_after_wipe_slider",
+        "vertical_split_comparison",
         "macos_app_window_demo",
         "spotlight_command_bar",
         "notification_stack_cascade",
@@ -1976,8 +1990,17 @@ def generate_swiss_storyboard(
             opening_grammar=chosen_opener,
             recent_grammar_seq=recent_seq,
         )
-    hero_bespoke_indices = {1, max(2, len(beats) // 2)} if len(beats) >= 2 else {1}
+    if len(beats) >= 4:
+        hero_bespoke_indices = {1, 2, max(3, len(beats) // 2), len(beats) - 1}
+    elif len(beats) >= 2:
+        hero_bespoke_indices = {1, 2}
+    else:
+        hero_bespoke_indices = {1}
     bespoke_calls_made = 0
+    bespoke_count = 0
+    swiss_count = 0
+    emergency_fallback_count = 0
+    rejection_reasons: List[str] = []
     pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "1.5"))
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
     surface_cycle = ("primary", "elevated_white", "contrast_slate")
@@ -1990,6 +2013,8 @@ def generate_swiss_storyboard(
         elif batched_plans is not None and idx - 1 < len(batched_plans):
             plan = batched_plans[idx - 1]
         else:
+            if client is not None and not planned_overrides:
+                emergency_fallback_count += 1
             plan = _fallback_swiss_scene_plan(
                 beat_idx=idx,
                 total_beats=len(beats),
@@ -2173,6 +2198,7 @@ def generate_swiss_storyboard(
             )
 
         if gen_out is not None:
+            bespoke_count += 1
             compiled = {
                 "html_content": gen_out["html_content"],
                 "gsap_script": gen_out["gsap_script"],
@@ -2182,6 +2208,9 @@ def generate_swiss_storyboard(
             }
             prior_metaphors.append(gen_out["layout_metaphor"])
         else:
+            if use_gen_motion and idx in hero_bespoke_indices:
+                rejection_reasons.append(f"{sid}: bespoke coder returned None")
+            swiss_count += 1
             compiled = compile_swiss_scene(
                 sid=sid,
                 idx=idx,
@@ -2277,5 +2306,11 @@ def generate_swiss_storyboard(
         opening_metaphor=prior_metaphors[0] if prior_metaphors else chosen_opener,
         watermark=resolved_watermark,
         resource_bundle=resource_bundle,
+        gen_motion_report={
+            "bespoke_count": bespoke_count,
+            "swiss_count": swiss_count,
+            "emergency_fallback_count": emergency_fallback_count,
+            "rejection_reasons": rejection_reasons[:10],
+        },
         scenes=scenes,
     )

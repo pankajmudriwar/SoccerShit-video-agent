@@ -185,30 +185,37 @@ def validate_generated_scene(
                             })
                             .filter(x => (x.r - x.l > 2 && x.b - x.t > 2) && (x.l < -4 || x.r > 1084 || x.b > 1924));
 
-                        // Check overlapping leaf text nodes
+                        // Check overlapping sibling leaf text nodes (>15% intersection area; ignore hidden/parent-child/decorative)
                         const textRects = [];
                         const walker = document.createTreeWalker(sc, NodeFilter.SHOW_TEXT);
                         let node;
                         while ((node = walker.nextNode())) {
                             if (!node.nodeValue || !node.nodeValue.trim()) continue;
                             const parent = node.parentElement;
-                            if (!parent || getComputedStyle(parent).opacity === '0') continue;
+                            if (!parent) continue;
+                            if (parent.closest('[data-layout-ignore="true"], .scene-backdrop, [aria-hidden="true"]')) continue;
+                            const stStyle = getComputedStyle(parent);
+                            if (stStyle.visibility === 'hidden' || parseFloat(stStyle.opacity || '1') < 0.05) continue;
                             const range = document.createRange();
                             range.selectNodeContents(node);
                             const r = range.getBoundingClientRect();
                             if (r.width > 4 && r.height > 4) {
-                                textRects.push({ txt: node.nodeValue.trim().slice(0, 24), parent, l: r.left, r: r.right, t: r.top, b: r.bottom });
+                                textRects.push({ txt: node.nodeValue.trim().slice(0, 24), parent, l: r.left, r: r.right, t: r.top, b: r.bottom, area: r.width * r.height });
                             }
                         }
                         const overlaps = [];
                         for (let i = 0; i < textRects.length; i++) {
                             for (let j = i + 1; j < textRects.length; j++) {
                                 const a = textRects[i], b = textRects[j];
-                                if (a.parent === b.parent) continue;
+                                if (a.parent === b.parent || a.parent.contains(b.parent) || b.parent.contains(a.parent)) continue;
                                 const xOv = Math.min(a.r, b.r) - Math.max(a.l, b.l);
                                 const yOv = Math.min(a.b, b.b) - Math.max(a.t, b.t);
                                 if (xOv > 6 && yOv > 6) {
-                                    overlaps.push(`${a.txt} <-> ${b.txt}`);
+                                    const ovArea = xOv * yOv;
+                                    const minArea = Math.min(a.area, b.area);
+                                    if (minArea > 0 && (ovArea / minArea) > 0.15) {
+                                        overlaps.push(`${a.txt} <-> ${b.txt}`);
+                                    }
                                 }
                             }
                         }

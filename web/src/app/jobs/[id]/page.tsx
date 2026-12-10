@@ -377,6 +377,12 @@ export default function JobDetailPage({
                 models_used?: string[];
                 fallback_events?: Array<{ from?: string; to?: string; reason?: string }>;
               };
+              gen_motion_report?: {
+                bespoke_count?: number;
+                swiss_count?: number;
+                emergency_fallback_count?: number;
+                rejection_reasons?: string[];
+              };
               timings?: {
                 total_sec?: number;
                 render_sec?: number;
@@ -417,6 +423,11 @@ export default function JobDetailPage({
                 {(meta.model_telemetry.fallback_events?.length ?? 0) > 0 ? " (Fallback)" : ""}
               </span>
             )}
+            {meta.gen_motion_report && (
+              <span className="rounded-full bg-[#E0F2FE] px-3 py-1 font-mono font-bold text-[#0369A1]">
+                Bespoke: {meta.gen_motion_report.bespoke_count ?? 0}/{(meta.gen_motion_report.bespoke_count ?? 0) + (meta.gen_motion_report.swiss_count ?? 0)} scenes
+              </span>
+            )}
             {meta.cover_archetype && (
               <span className="rounded-full bg-[#FEF3C7] px-3 py-1 font-bold text-[#92400E]">
                 Cover: {meta.cover_archetype}
@@ -433,8 +444,14 @@ export default function JobDetailPage({
               </Link>
             )}
             {qa?.warnings && qa.warnings.length > 0 && (
-              <p className="w-full text-[11px] font-semibold text-[#B45309]">
-                Note: {qa.warnings.join(" | ")}
+              <p
+                className={`w-full rounded-xl px-3 py-1.5 text-[11px] font-bold ${
+                  qa.warnings.some((w) => w.includes("CRITICAL"))
+                    ? "bg-[#FEF2F2] text-[#DC2626]"
+                    : "bg-[#FFFBEB] text-[#B45309]"
+                }`}
+              >
+                {qa.warnings.join(" | ")}
               </p>
             )}
           </section>

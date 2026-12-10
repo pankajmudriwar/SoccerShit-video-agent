@@ -415,11 +415,14 @@ def compile_qa_and_render(
         master_audio_path=master_audio_path,
         assets_dir=hf_dir / "assets",
         tts_engine=tts_engine,
+        storyboard=sb_dict,
     )
     sb_dict["meta"] = {
         "tts_engine": tts_engine or "unknown",
         "qa_report": qa_report,
     }
+    if sb_dict.get("gen_motion_report"):
+        sb_dict["meta"]["gen_motion_report"] = sb_dict["gen_motion_report"]
     if sb_dict.get("resource_bundle"):
         sb_dict["meta"]["resource_bundle"] = sb_dict["resource_bundle"]
     update_job_status(sb, job_id, extra={"storyboard_json": sb_dict})

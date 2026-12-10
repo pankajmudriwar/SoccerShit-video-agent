@@ -96,6 +96,86 @@ def _measure_outro_mean_db(media_path: Path, duration_sec: float) -> float:
     return float(m.group(1)) if m else -99.0
 
 
+_BANNED_SAAS_LEAK_TOKENS = (
+    "Open-Source Stack",
+    "Local Execution",
+    "Zero Cloud Lock",
+    "Direct Tool Access",
+    "Task Run Limits",
+    "Paid Seat Lock",
+    "Cloud Latency",
+    "Pay Cloud SaaS",
+    "Self-Host Security",
+    "OPEN SOURCE $0",
+)
+
+
+def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Semantic leakage, emergency fallback, and single-word chop detection on storyboard_json.
+    Returns {"penalty": int, "passed": bool, "warnings": List[str], "leaked_tokens": List[str]}.
+    """
+    if not storyboard or not isinstance(storyboard, dict):
+        return {"penalty": 0, "passed": True, "warnings": [], "leaked_tokens": []}
+
+    scenes = storyboard.get("scenes") or []
+    full_spoken = " ".join(str(s.get("spoken_text") or "") for s in scenes).lower()
+    all_html = "\n".join(str(s.get("html_content") or "") for s in scenes)
+    all_plain = re.sub(r"<[^>]+>", " ", all_html)
+    all_plain = re.sub(r"\s+", " ", all_plain)
+
+    warnings: List[str] = []
+    penalty = 0
+    passed = True
+    leaked: List[str] = []
+
+    for tok in _BANNED_SAAS_LEAK_TOKENS:
+        if tok.lower() in all_plain.lower() and tok.lower() not in full_spoken:
+            leaked.append(tok)
+
+    if leaked:
+        penalty += 40
+        passed = False
+        warnings.append(f"CRITICAL: leaked_placeholder_text ({', '.join(leaked[:5])})")
+
+    gmr = storyboard.get("gen_motion_report") or (storyboard.get("meta") or {}).get("gen_motion_report") or {}
+    if isinstance(gmr, dict) and gmr:
+        em_cnt = int(gmr.get("emergency_fallback_count") or 0)
+        bespoke_cnt = int(gmr.get("bespoke_count") or 0)
+        is_swiss = (storyboard.get("render_style") == "swiss_studio")
+        if em_cnt >= 2 or (is_swiss and bespoke_cnt == 0):
+            penalty += 20
+            reasons = gmr.get("rejection_reasons") or []
+            warnings.append(f"warning: high_template_fallback (emergency={em_cnt}, bespoke={bespoke_cnt}, reasons={reasons[:3]})")
+
+    # Single-word chop detection: 3 consecutive 1-word items matching consecutive words in spoken_text
+    chop_found = False
+    for sc in scenes:
+        sc_html = str(sc.get("html_content") or "")
+        sc_spoken = [w.strip(".,!?;:\"'").lower() for w in str(sc.get("spoken_text") or "").split() if w.strip(".,!?;:\"'")]
+        if len(sc_spoken) < 3:
+            continue
+        # Extract text inside common card/list items
+        items = re.findall(r'<div[^>]*class="[^"]*(?:swiss-cascade-item|swiss-check-row|swiss-phone-title)[^"]*"[^>]*>(.*?)</div>', sc_html, flags=re.DOTALL)
+        plain_items = [re.sub(r"<[^>]+>", " ", it).strip() for it in items]
+        for idx_i in range(len(plain_items) - 2):
+            trip = [re.sub(r"[^a-z0-9]", "", plain_items[idx_i + k].lower()) for k in range(3)]
+            if all(len(t) >= 2 and " " not in plain_items[idx_i + k].strip() for k, t in enumerate(trip)):
+                for s_i in range(len(sc_spoken) - 2):
+                    if [re.sub(r"[^a-z0-9]", "", sc_spoken[s_i + k]) for k in range(3)] == trip:
+                        chop_found = True
+                        break
+            if chop_found:
+                break
+        if chop_found:
+            break
+    if chop_found:
+        penalty += 15
+        warnings.append("warning: single_word_chop")
+
+    return {"penalty": penalty, "passed": passed, "warnings": warnings, "leaked_tokens": leaked}
+
+
 def run_pre_publish_qa(
     mp4_path: Path,
     master_audio_path: Optional[Path] = None,
@@ -103,6 +183,7 @@ def run_pre_publish_qa(
     tts_engine: str = "",
     min_dur: float = 28.0,
     max_dur: float = 65.0,
+    storyboard: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Validate rendered MP4 audio, duration, and visual frames.
@@ -207,9 +288,16 @@ def run_pre_publish_qa(
                 if max(stat.stddev) <= 8.0:
                     raise RuntimeError(f"QA Gate failed: Blank capture image {cap_file.name}")
 
+    sem = evaluate_storyboard_semantics(storyboard)
+    score -= sem["penalty"]
+    warnings.extend(sem["warnings"])
+    if sem["leaked_tokens"]:
+        checks["leaked_placeholder_tokens"] = sem["leaked_tokens"]
+
     score = max(0, min(100, score))
+    passed = bool(sem["passed"] and score >= 60)
     report = {
-        "passed": True,
+        "passed": passed,
         "score": score,
         "tts_engine": tts_engine or "unknown",
         "duration_sec": mp4_dur,
@@ -218,5 +306,5 @@ def run_pre_publish_qa(
         "warnings": warnings,
         "checks": checks,
     }
-    print(f"[QAGate] PASSED score={score}/100 | dur={mp4_dur:.2f}s | lufs={lufs:.1f} | engine={report['tts_engine']} | warnings={len(warnings)}")
+    print(f"[QAGate] {'PASSED' if passed else 'REVIEW_REQUIRED'} score={score}/100 | dur={mp4_dur:.2f}s | lufs={lufs:.1f} | engine={report['tts_engine']} | warnings={len(warnings)}")
     return report

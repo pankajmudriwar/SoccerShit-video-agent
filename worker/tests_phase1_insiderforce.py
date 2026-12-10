@@ -378,7 +378,7 @@ class TestPhase1InsiderForce(unittest.TestCase):
                 after_color = page.evaluate(
                     """() => {
                         window.__timelines["main"].seek(13.6, false);
-                        const row = document.querySelector('#scene5-after-wrap span');
+                        const row = document.querySelector('#scene5-after-panel span, #scene5-after-wrap span');
                         return row ? getComputedStyle(row).color : '';
                     }"""
                 )

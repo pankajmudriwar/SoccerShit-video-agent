@@ -41,7 +41,7 @@ SWISS_COMPONENT_TYPES = (
     "github_repo_proof_card",
     "hub_connector_transition",
     "kinetic_checklist_stage",
-    "before_after_wipe_slider",
+    "vertical_split_comparison",
     "shatter_pricing_card",
     "macos_app_window_demo",
     "multi_phone_showcase",
@@ -282,14 +282,14 @@ class SwissChecklistRow(BaseModel):
 
 
 class SwissPricingSpec(BaseModel):
-    plan_name: str = Field(default="SaaS Tier")
-    price: str = Field(default="$99/mo")
-    tier_badge: str = Field(default="PAID TIER")
-    features: List[str] = Field(default_factory=lambda: ["Monthly seat fee", "Usage task caps", "Cloud lock-in"])
-    cta_label: str = Field(default="Upgrade Plan")
+    plan_name: str = Field(default="Legacy Option")
+    price: str = Field(default="")
+    tier_badge: str = Field(default="COST")
+    features: List[str] = Field(default_factory=list)
+    cta_label: str = Field(default="Compare")
     effect_mode: Literal["shatter_break", "zoom_punch"] = Field(default="shatter_break")
     shatter_trigger_keyword: str = Field(default="free", description="Spoken keyword triggering shatter_break")
-    replacement_pill: str = Field(default="OPEN SOURCE $0")
+    replacement_pill: str = Field(default="FREE ALTERNATIVE")
     dark_card: bool = Field(default=True)
 
 
@@ -297,12 +297,8 @@ class SwissSliderSpec(BaseModel):
     before_label: str = Field(default="BEFORE")
     after_label: str = Field(default="AFTER")
     after_mode: Literal["image", "ui_comparison"] = Field(default="ui_comparison")
-    before_items: List[str] = Field(
-        default_factory=lambda: ["Task Run Limits", "High Monthly Bill", "Manual Glue Code"]
-    )
-    after_items: List[str] = Field(
-        default_factory=lambda: ["Unlimited Local Runs", "Zero Monthly Cost", "Private Execution"]
-    )
+    before_items: List[str] = Field(default_factory=list)
+    after_items: List[str] = Field(default_factory=list)
     comparison_rows: List[str] = Field(default_factory=list)
     image_prompt: str = Field(default="")
 
@@ -339,10 +335,10 @@ class SwissPhonesSpec(BaseModel):
 
 
 class SwissOdometerSpec(BaseModel):
-    from_price: str = Field(default="$100/mo")
-    to_price: str = Field(default="$0/mo")
-    label: str = Field(default="Monthly Stack Cost")
-    savings_badge: str = Field(default="100% SAVED")
+    from_price: str = Field(default="")
+    to_price: str = Field(default="")
+    label: str = Field(default="Cost Shift")
+    savings_badge: str = Field(default="SAVINGS")
 
 
 class SwissNodeSpec(BaseModel):
@@ -394,17 +390,17 @@ class SwissBenchmarkSpec(BaseModel):
 
 
 class SwissDebatePollSpec(BaseModel):
-    question: str = Field(default="Pay Monthly or Self-Host?")
-    option_a: str = Field(default="A: Pay Cloud SaaS")
-    option_b: str = Field(default="B: Self-Host Free")
+    question: str = Field(default="Which side wins?")
+    option_a: str = Field(default="A: Option A")
+    option_b: str = Field(default="B: Option B")
     comment_cta: str = Field(default="Comment A or B")
 
 
 class Swiss3DCtaSpec(BaseModel):
-    book_title: str = Field(default="STACK BLUEPRINT")
-    book_subtitle: str = Field(default="2026 EDITION")
-    inside_heading: str = Field(default="What You Unlock")
-    inside_points: List[str] = Field(default_factory=lambda: ["Docker Compose setup", "Local model routing", "Zero per-task fees"])
+    book_title: str = Field(default="KEY TAKEAWAY")
+    book_subtitle: str = Field(default="2026 SUMMARY")
+    inside_heading: str = Field(default="Key Highlights")
+    inside_points: List[str] = Field(default_factory=list)
     cta_pill: str = Field(default="Comment A or B")
     icon: str = Field(default="book")
 
@@ -416,12 +412,12 @@ class SwissCascadeItem(BaseModel):
 
 
 class SwissPriceZoomSpec(BaseModel):
-    brand_name: str = Field(default="Notion Plus")
-    brand_logo_slug: str = Field(default="notion")
-    plan_name: str = Field(default="Plus Plan")
-    price: str = Field(default="$10/mo")
+    brand_name: str = Field(default="Featured")
+    brand_logo_slug: str = Field(default="sparkle")
+    plan_name: str = Field(default="Overview")
+    price: str = Field(default="")
     highlight_color: str = Field(default="rgba(239, 68, 68, 0.28)")
-    features: List[str] = Field(default_factory=lambda: ["Per-seat monthly billing", "Cloud workspace limits"])
+    features: List[str] = Field(default_factory=list)
 
 
 class SwissScenePlan(BaseModel):
@@ -434,6 +430,7 @@ class SwissScenePlan(BaseModel):
         "github_repo_proof_card",
         "hub_connector_transition",
         "kinetic_checklist_stage",
+        "vertical_split_comparison",
         "before_after_wipe_slider",
         "shatter_pricing_card",
         "macos_app_window_demo",
@@ -568,7 +565,7 @@ def _extract_topic_phrases(spoken_text: str, keywords: Optional[List[str]] = Non
     phrases: List[str] = []
     for kw in (keywords or []):
         ck = _clean_ui_label(kw, max_words=3)
-        if len(ck) >= 3 and not _contains_banned_placeholder(ck):
+        if len(ck.split()) >= 2 and not _contains_banned_placeholder(ck):
             title_ck = ck if any(ch.isupper() for ch in ck[1:]) else ck.title()
             if title_ck not in phrases:
                 phrases.append(title_ck)
@@ -586,13 +583,40 @@ def _extract_topic_phrases(spoken_text: str, keywords: Optional[List[str]] = Non
             if len(phrases) >= limit:
                 break
 
-    defaults = ["Local Execution", "Private Control", "Zero Seat Fees", "Open Architecture"]
-    for d in defaults:
+    if len(phrases) < limit:
+        raw_words = [w.strip(".,!?;:\"'()") for w in (spoken_text or "").split() if w.strip(".,!?;:\"'()")]
+        for start_i in range(0, len(raw_words), 2):
+            chunk = " ".join(raw_words[start_i : start_i + 3])
+            cand = _clean_ui_label(chunk, max_words=4)
+            if len(cand.split()) >= 2 and not _contains_banned_placeholder(cand):
+                cand_t = cand.title()
+                if cand_t not in phrases:
+                    phrases.append(cand_t)
+            if len(phrases) >= limit:
+                break
+
+    neutral_fallbacks = ["Core Highlight", "Key Shift", "Main Takeaway", "Real Impact"]
+    for d in neutral_fallbacks:
         if len(phrases) >= limit:
             break
         if d not in phrases:
             phrases.append(d)
     return phrases[:limit]
+
+
+def parse_debate_options(spoken_text: str) -> Tuple[str, str]:
+    """Extract real two-sided debate options from a closing question like 'Is this X or Y?'."""
+    txt = re.sub(r"[?!.]+$", "", (spoken_text or "").strip())
+    m = re.search(r"\b(?:is this|are these|would you|should|prefer)\s+(.+?)\s+\bor\b\s+(.+)$", txt, flags=re.IGNORECASE)
+    if not m:
+        m = re.search(r"(.{4,42})\s+\bor\b\s+(.{4,42})$", txt, flags=re.IGNORECASE)
+    if m:
+        left = _clean_ui_label(re.sub(r"^(?:a|an|the|just)\s+", "", m.group(1).strip(), flags=re.IGNORECASE), max_words=4)
+        right = _clean_ui_label(re.sub(r"^(?:a|an|the|just)\s+", "", m.group(2).strip(), flags=re.IGNORECASE), max_words=4)
+        if len(left.split()) >= 2 and len(right.split()) >= 2:
+            return left.title(), right.title()
+    phrases = _extract_topic_phrases(spoken_text, limit=2)
+    return phrases[0], (phrases[1] if len(phrases) > 1 else "Alternative View")
 
 
 def derive_topic_checklist_rows(spoken_text: str, keywords: Optional[List[str]] = None) -> List[SwissChecklistRow]:
@@ -636,7 +660,7 @@ def sanitize_swiss_plan(plan: SwissScenePlan, beat: Dict[str, Any]) -> SwissScen
         cleaned_cas: List[SwissCascadeItem] = []
         single_word_count = sum(1 for item in plan.cascade_items if len(_clean_ui_label(item.label, max_words=4).split()) <= 1)
         is_split_name = (len(plan.cascade_items) >= 2 and single_word_count >= len(plan.cascade_items) - 1 and plan.cascade_mode != "brands")
-        multi_phrases = [p for p in phrases if len(p.split()) >= 2] or ["Local Execution", "Zero Cloud Lock", "Direct Tool Access"]
+        multi_phrases = [p for p in phrases if len(p.split()) >= 2] or phrases
         for idx, item in enumerate(plan.cascade_items):
             lbl = _clean_ui_label(item.label, max_words=4)
             if _contains_banned_placeholder(lbl) or not lbl or (is_split_name and len(lbl.split()) <= 1):
@@ -678,21 +702,21 @@ def sanitize_swiss_plan(plan: SwissScenePlan, beat: Dict[str, Any]) -> SwissScen
             if len(after_clean) >= 3:
                 break
         while len(before_clean) < 3:
-            before_clean.append(["Task Run Caps", "Monthly Seat Fee", "Manual Bottleneck"][len(before_clean)])
+            before_clean.append(phrases[len(before_clean) % len(phrases)])
         while len(after_clean) < 3:
-            after_clean.append(phrases[len(after_clean) % len(phrases)])
+            after_clean.append(phrases[(len(after_clean) + 1) % len(phrases)])
         updates["slider"] = sl.model_copy(update={"before_items": before_clean, "after_items": after_clean})
 
     if plan.component_type == "shatter_pricing_card":
         pr = plan.pricing or SwissPricingSpec()
         if _is_zero_or_free_price(pr.price):
-            # Convert $0/free beat out of PAID TIER shatter into price_odometer_drop
+            nums = re.findall(r"\$\d+(?:,\d+)?(?:/\w+)?", spoken)
             updates["component_type"] = "price_odometer_drop"
             updates["odometer"] = SwissOdometerSpec(
-                from_price="$100/mo",
-                to_price="$0/mo",
-                label=plan.headline or "Self-Hosted Stack",
-                savings_badge="FREE & LOCAL",
+                from_price=(nums[0] if nums else "Paid"),
+                to_price="$0",
+                label=plan.headline or phrases[0],
+                savings_badge="FREE",
             )
 
     return plan.model_copy(update=updates) if updates else plan
@@ -956,68 +980,47 @@ def _render_kinetic_checklist_stage(
 def _render_before_after_wipe_slider(
     sid: str, plan: SwissScenePlan, beat: Dict[str, Any], img_filename: str, st: float, en: float, cues: Dict[str, float]
 ) -> Tuple[str, str, List[float]]:
+    """Clean two-panel vertical split comparison card (Before top vs After bottom, zero slider clipping)."""
     sl = plan.slider or SwissSliderSpec()
     before_lbl = html.escape(sl.before_label or "BEFORE")
     after_lbl = html.escape(sl.after_label or "AFTER")
-    use_ui_comparison = (sl.after_mode == "ui_comparison" or not img_filename)
+    topic_phrases = _extract_topic_phrases(beat.get("text", ""), beat.get("expected_keywords"), limit=4)
+    before_items = (sl.before_items or topic_phrases[:3])[:3]
+    after_items = (sl.after_items or topic_phrases[1:4] or topic_phrases[:3])[:3]
 
-    if not use_ui_comparison and img_filename:
-        img_src = f"./assets/{html.escape(img_filename)}"
-        before_layer = (
-            f'<img id="{sid}-before-img" class="swiss-slider-img" src="{img_src}" alt="" '
-            f'style="filter: blur(8px) contrast(0.85) saturate(0.6); transform: scale(1.03);" />'
-        )
-        after_layer = f'<img id="{sid}-after-img" class="swiss-slider-img" src="{img_src}" alt="" />'
-    else:
-        before_items = (sl.before_items or ["Task Run Limits", "High Monthly Bill", "Manual Glue Code"])[:3]
-        fallback_after = _extract_topic_phrases(beat.get("text", ""), beat.get("expected_keywords"), limit=3)
-        after_items = (sl.after_items or fallback_after)[:3]
-
-        before_rows_html = "".join(
-            f'<div style="display:flex;align-items:center;gap:14px;padding:20px 28px;border-radius:16px;'
-            f'background:rgba(255,255,255,0.88);border:1px solid rgba(153,27,27,0.18);max-width:100%;box-sizing:border-box;overflow:hidden;">'
-            f'{get_swiss_icon("x_circle", 28, "#DC2626")}'
-            f'<span style="max-width:calc(100% - 52px);font-size:25px;font-weight:800;color:#7F1D1D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(r.split()[:4]))}</span></div>'
-            for r in before_items
-        )
-        before_layer = f"""
-        <div style="width:100%;height:100%;background:linear-gradient(155deg,#FEF2F2,#F3F4F6);padding:96px 44px 46px 44px;display:flex;flex-direction:column;justify-content:center;gap:20px;box-sizing:border-box;">
-          {before_rows_html}
-        </div>"""
-
-        after_rows_html = "".join(
-            f'<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:20px 28px;'
-            f'border-radius:16px;background:#EEF2FF;border:1px solid rgba(15,23,42,0.10);max-width:100%;box-sizing:border-box;overflow:hidden;">'
-            f'<span style="max-width:calc(100% - 52px);font-size:25px;font-weight:800;color:#0F172A !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(r.split()[:4]))}</span>'
-            f'{get_swiss_icon("check_circle", 28, "#10B981")}</div>'
-            for r in after_items
-        )
-        after_layer = f"""
-        <div style="width:100%;height:100%;background:#FFFFFF;padding:96px 44px 46px 44px;display:flex;flex-direction:column;justify-content:center;gap:20px;box-sizing:border-box;">
-          {after_rows_html}
-        </div>"""
+    before_rows_html = "".join(
+        f'<div style="display:flex;align-items:center;gap:14px;padding:16px 24px;border-radius:16px;'
+        f'background:#FFFFFF;border:1px solid rgba(220,38,38,0.16);">'
+        f'{get_swiss_icon("x_circle", 24, "#DC2626")}'
+        f'<span style="font-size:24px;font-weight:800;color:#7F1D1D;">{html.escape(" ".join(r.split()[:5]))}</span></div>'
+        for r in before_items
+    )
+    after_rows_html = "".join(
+        f'<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 24px;'
+        f'border-radius:16px;background:#FFFFFF;border:1px solid rgba(37,99,235,0.18);">'
+        f'<span style="font-size:24px;font-weight:800;color:#0F172A !important;">{html.escape(" ".join(r.split()[:5]))}</span>'
+        f'{get_swiss_icon("check_circle", 24, "#10B981")}</div>'
+        for r in after_items
+    )
 
     body_html = f"""
-    <div id="{sid}-slider-card" class="swiss-showcase-card" style="width: 940px; height: 620px; align-self: center; position: relative;">
-      {before_layer}
-      <div id="{sid}-after-wrap" style="position: absolute; inset: 0; overflow: hidden; clip-path: inset(0 0 0 50%); will-change: clip-path;">
-        {after_layer}
+    <div id="{sid}-split-card" style="width: 920px; align-self: center; display: flex; flex-direction: column; gap: 20px;">
+      <div id="{sid}-before-panel" class="swiss-card" style="padding: 26px 30px; background: linear-gradient(155deg,#FEF2F2,#F8FAFC); display: flex; flex-direction: column; gap: 14px;">
+        <div style="display:inline-flex;align-self:flex-start;padding:7px 18px;border-radius:999px;background:#991B1B;color:#FFFFFF;font-size:18px;font-weight:900;letter-spacing:0.06em;">{before_lbl}</div>
+        {before_rows_html}
       </div>
-      <div class="swiss-slider-pill" style="left: 26px; top: 24px; background: #991B1B; color: #FFFFFF;">{before_lbl}</div>
-      <div class="swiss-slider-pill" style="right: 26px; top: 24px; background: var(--swiss-accent, #111114); color: #FFFFFF;">{after_lbl}</div>
-      <div id="{sid}-handle" class="swiss-wipe-handle" style="left: 50%; top: 0;">
-        <div class="swiss-wipe-line"></div>
-        <div class="swiss-wipe-knob">
-          {get_swiss_icon("arrow_right", 24, "#111114")}
-        </div>
+      <div id="{sid}-after-panel" class="swiss-card" style="padding: 26px 30px; background: linear-gradient(155deg,#EFF6FF,#FFFFFF); display: flex; flex-direction: column; gap: 14px;">
+        <div style="display:inline-flex;align-self:flex-start;padding:7px 18px;border-radius:999px;background:var(--swiss-accent,#2563EB);color:#FFFFFF;font-size:18px;font-weight:900;letter-spacing:0.06em;">{after_lbl}</div>
+        {after_rows_html}
       </div>
     </div>"""
 
+    c2 = cues.get("c2", round(st + 0.35, 2))
     js_lines = [
-        f'    tl.fromTo("#{sid}-slider-card", {{ y: 24, scale: 0.96 }}, {{ y: 0, scale: 1.0, autoAlpha: 1, duration: 0.28, ease: "power3.out" }}, st);',
-        f'    HFMotion.addWipeSlider(tl, "#{sid}-after-wrap", "#{sid}-handle", {st + 0.14:.2f}, {en - 0.16:.2f});',
+        f'    tl.fromTo("#{sid}-before-panel", {{ y: 20, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.28, ease: "power3.out" }}, {st + 0.04:.2f});',
+        f'    tl.fromTo("#{sid}-after-panel", {{ y: 24, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.30, ease: "power3.out" }}, {c2:.2f});',
     ]
-    return body_html, "\n".join(js_lines), []
+    return body_html, "\n".join(js_lines), [round(st + 0.04, 2), c2]
 
 
 def _render_shatter_pricing_card(
@@ -1137,7 +1140,7 @@ def _render_shatter_pricing_card(
       </div>
       <div id="{sid}-replacement-pill" class="swiss-pill-3d" style="position: absolute; font-size: 42px; padding: 24px 48px; z-index: 12;">
         {get_swiss_icon("sparkle", 38, "currentColor")}
-        <span>{html.escape(pr.replacement_pill or "OPEN SOURCE $0")}</span>
+        <span>{html.escape(pr.replacement_pill or "FREE ALTERNATIVE")}</span>
       </div>
     </div>"""
     return body_html, "\n".join(js_lines), [round(trigger_t + 0.14, 2)], [trigger_t]
@@ -1720,7 +1723,7 @@ def _render_debate_poll_cta(
     dp = plan.debate_poll or SwissDebatePollSpec()
     c2 = round(min(cues.get("c2", st + 0.35 * (en - st)), max(st + 0.30, en - 1.2)), 2)
     c3 = round(min(cues.get("c3", st + 0.65 * (en - st)), max(st + 0.55, en - 0.5)), 2)
-    opt_a_txt = re.sub(r"^A\s*[:\-]\s*", "", (dp.option_a or "Pay Cloud SaaS").strip(), flags=re.IGNORECASE)
+    opt_a_txt = re.sub(r"^A\s*[:\-]\s*", "", (dp.option_a or "Option A").strip(), flags=re.IGNORECASE)
     opt_b_txt = re.sub(r"^B\s*[:\-]\s*", "", (dp.option_b or "Self-Host Free").strip(), flags=re.IGNORECASE)
     body_html = f"""
     <div style="width:940px;display:flex;flex-direction:column;align-items:center;gap:26px;">
@@ -2002,7 +2005,7 @@ def _render_live_media_plus_cascade(
             {brand_logo}
           </div>
           <div style="font-size:48px;font-weight:900;color:#111114;letter-spacing:-0.03em;">{html.escape(brand_title)}</div>
-          <div style="font-size:24px;font-weight:700;color:#6B7280;">{html.escape(plan.brand_domain or plan.github_repo or "Open-Source Stack")}</div>
+          <div style="font-size:24px;font-weight:700;color:#6B7280;">{html.escape(plan.brand_domain or plan.github_repo or (plan.headline or "Featured"))}</div>
         </div>"""
         scroll_js = f'    HFMotion.blurReveal(tl, "#{sid}-scroll-card", st + 0.04, {{ duration: 0.30, y: 20, blur: 8, sceneStart: st }});'
 
@@ -2107,7 +2110,7 @@ def _render_kinetic_type_breather(
     sweep_t = round(max(st + 0.35, min(en - 0.35, float(beat_words[climax_idx].get("t", cues.get("c3", st + 1.0))))), 2) if beat_words else round(st + 0.8, 2)
     body_html = f"""
     <div class="swiss-breather-wrap" style="width:900px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:40px 10px;">
-      <div style="font-family:'Plus Jakarta Sans','Inter',sans-serif;font-size:78px;line-height:1.14;letter-spacing:-0.025em;text-align:center;">
+      <div style="font-family:'Plus Jakarta Sans','Inter',sans-serif;font-size:78px;line-height:1.14;letter-spacing:-0.02em;word-spacing:0.16em;text-align:center;">
         {" ".join(spans)}
       </div>
       <div style="width:420px;height:10px;border-radius:999px;background:rgba(148,163,184,0.22);overflow:hidden;">
@@ -2133,7 +2136,7 @@ def _render_price_zoom_highlighter(
     pc = plan.price_callout or SwissPriceZoomSpec(
         brand_name=plan.competitor_name or plan.brand_name or "SaaS Pro",
         brand_logo_slug=plan.competitor_logo_slug or "notion",
-        price=plan.pricing.price if plan.pricing else "$10/mo",
+        price=plan.pricing.price if plan.pricing else "",
     )
     logo_html = _render_logo_or_icon(pc.brand_logo_slug or pc.brand_name, resolved_logos, size_px=52, fallback_icon="zap")
     feats = "".join(
@@ -2254,7 +2257,7 @@ def compile_swiss_scene(
         comp_html, comp_js, clicks = _render_hub_connector_transition(sid, plan, beat, st, en, cues)
     elif comp == "kinetic_checklist_stage":
         comp_html, comp_js, clicks = _render_kinetic_checklist_stage(sid, plan, beat, st, en, cues)
-    elif comp == "before_after_wipe_slider":
+    elif comp in ("before_after_wipe_slider", "vertical_split_comparison"):
         comp_html, comp_js, clicks = _render_before_after_wipe_slider(sid, plan, beat, img_filename, st, en, cues)
     elif comp == "shatter_pricing_card":
         comp_html, comp_js, clicks, shatters = _render_shatter_pricing_card(sid, plan, beat_words, st, en, cues)
