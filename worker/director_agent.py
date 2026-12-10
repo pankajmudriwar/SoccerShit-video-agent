@@ -258,7 +258,7 @@ def pass1_generate_script(
         "- HARD-BANNED CORPORATE PR BUZZWORDS (never use): 'latency barrier', 'heavy neural tasks', 'silicon accelerators', 'enterprise APIs', 'raw embeddings', 'context windows', 'seamless integration', 'game-changer', 'paradigm shift', 'revolutionizing'.\n"
         "- BANNED FILLER PHRASES: 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
         "- Zero markdown, zero sound-effect brackets.\n"
-        "- FINAL SENTENCE RULE: Alternate between a Keyword Resource Trigger (e.g., 'Comment STACK and subscribe—I pinned the complete free setup list below.') and a Binary A/B Debate Trigger (e.g., 'Would you pay $100 a month or self-host your own AI stack?')."
+        "- FINAL SENTENCE RULE (PLATFORM-NEUTRAL FOR YOUTUBE SHORTS & INSTAGRAM REELS — NEVER say 'and subscribe'): Alternate between a Keyword Resource Trigger (e.g., 'Comment OWN for the full breakdown.') and a Binary A/B Debate Trigger (e.g., 'Comment FAIR or OVERREACH below.' or 'Would you pay $100 a month or self-host your own stack?')."
     )
 
     return call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
@@ -277,9 +277,16 @@ TTS_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
     (r"\bDocker\b", "Docker"),
 )
 
+_ALLCAPS_SPOKEN_WORDS = (
+    "OWN", "STACK", "LOCK", "FREE", "LINK", "HUMAN", "GUIDE", "TOOL",
+    "FAIR", "LIST", "YES", "NO", "APP", "CODE", "SAVE", "TEST",
+    "REAL", "FAKE", "WIN", "DROP", "VOTE", "CHECK", "START", "STOP",
+    "OPEN", "OVERREACH", "PROFIT", "DEBT", "RISK", "SAFE", "BROKE",
+)
+
 
 def normalize_text_for_tts(narration: str) -> str:
-    """Normalize currency & tech acronyms strictly for TTS audio (keeps original spelling on screen)."""
+    """Normalize currency, tech acronyms & ALL-CAPS CTA words strictly for TTS audio (keeps original spelling on screen)."""
     out = narration or ""
     # Currency normalization BEFORE acronym map so $500 million -> "500 million dollars"
     out = re.sub(r"\$(\d+(?:\.\d+)?)\s*(million|billion|trillion)\b", r"\1 \2 dollars", out, flags=re.IGNORECASE)
@@ -287,6 +294,12 @@ def normalize_text_for_tts(narration: str) -> str:
     out = re.sub(r"\$(\d+(?:\.\d+)?)B\b", r"\1 billion dollars", out)
     out = re.sub(r"\$(\d+(?:\.\d+)?)/mo\b", r"\1 dollars a month", out, flags=re.IGNORECASE)
     out = re.sub(r"\$0\b", "zero dollars", out)
+    # Lowercase pronounceable ALL-CAPS CTA words so Kokoro speaks them instead of spelling O-W-N (preserves AI, API, PDF, iOS, MDM)
+    out = re.sub(
+        r"\b(" + "|".join(_ALLCAPS_SPOKEN_WORDS) + r")\b",
+        lambda m: m.group(1).lower(),
+        out,
+    )
     for pattern, spoken_form in TTS_PRONUNCIATION_MAP:
         out = re.sub(pattern, spoken_form, out, flags=re.IGNORECASE)
     return out

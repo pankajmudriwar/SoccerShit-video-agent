@@ -173,6 +173,45 @@ def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[
         penalty += 15
         warnings.append("warning: single_word_chop")
 
+    # Chopped n-gram / dangling stop-word bullet check
+    _DANGLING_BULLET_ENDINGS = {"of", "the", "to", "had", "for", "your", "is", "this", "that"}
+    ngram_chop_found = False
+    for sc in scenes:
+        sc_html = str(sc.get("html_content") or "")
+        raw_items = re.findall(
+            r'<div[^>]*class="[^"]*(?:swiss-cascade-item|swiss-check-row|swiss-phone-title)[^"]*"[^>]*>(.*?)</div>',
+            sc_html,
+            flags=re.DOTALL,
+        )
+        raw_items.extend(re.findall(r"<li[^>]*>(.*?)</li>", sc_html, flags=re.DOTALL))
+        bullet_texts = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", it)).strip() for it in raw_items]
+        bullet_texts = [b for b in bullet_texts if b]
+        for b in bullet_texts:
+            b_words = [w.strip(".,!?;:\"'").lower() for w in b.split() if w.strip(".,!?;:\"'")]
+            if b_words and b_words[-1] in _DANGLING_BULLET_ENDINGS:
+                ngram_chop_found = True
+                break
+        if ngram_chop_found:
+            break
+        for i in range(len(bullet_texts)):
+            w1 = {w.strip(".,!?;:\"'").lower() for w in bullet_texts[i].split() if len(w.strip(".,!?;:\"'")) >= 2}
+            if len(w1) < 2:
+                continue
+            for j in range(i + 1, len(bullet_texts)):
+                w2 = {w.strip(".,!?;:\"'").lower() for w in bullet_texts[j].split() if len(w.strip(".,!?;:\"'")) >= 2}
+                if len(w2) < 2:
+                    continue
+                if len(w1 & w2) / min(len(w1), len(w2)) > 0.60:
+                    ngram_chop_found = True
+                    break
+            if ngram_chop_found:
+                break
+        if ngram_chop_found:
+            break
+    if ngram_chop_found:
+        penalty += 15
+        warnings.append("warning: chopped_ngram_bullets")
+
     return {"penalty": penalty, "passed": passed, "warnings": warnings, "leaked_tokens": leaked}
 
 

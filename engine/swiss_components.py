@@ -550,48 +550,53 @@ _DANGLING_TAIL_WORDS = {
 }
 
 
+_EXTRA_DANGLING = {"of", "the", "to", "had", "is", "are", "was", "were", "a", "an", "in", "on", "at", "for", "your", "this", "that", "who", "what", "with", "by", "from"}
+
+
 def _clean_ui_label(label: str, max_words: int = 4) -> str:
     """Strip dangling trailing stop-words so UI labels never end mid-clause (e.g. 'Workflow Builder That')."""
-    words = [w.strip(".,!?;:-") for w in (label or "").split() if w.strip(".,!?;:-")]
-    while words and words[-1].lower() in _DANGLING_TAIL_WORDS:
+    words = [w.strip(".,!?;:-") for w in (label or "").split() if w.strip(".,!?;:-")][:max_words]
+    while words and (words[-1].lower() in _DANGLING_TAIL_WORDS or words[-1].lower() in _EXTRA_DANGLING):
         words.pop()
-    while words and words[0].lower() in {"and", "or", "but", "that", "which"}:
+    while words and words[0].lower() in {"and", "or", "but", "that", "which", "is", "this"}:
         words.pop(0)
-    return " ".join(words[:max_words])
+    return " ".join(words)
+
+
+def _phrases_overlap_too_much(cand: str, existing: List[str]) -> bool:
+    cw = {w.lower() for w in cand.split() if len(w) >= 2}
+    if not cw:
+        return True
+    for ex in existing:
+        ew = {w.lower() for w in ex.split() if len(w) >= 2}
+        if not ew:
+            continue
+        if len(cw & ew) / max(1, min(len(cw), len(ew))) > 0.60:
+            return True
+    return False
 
 
 def _extract_topic_phrases(spoken_text: str, keywords: Optional[List[str]] = None, limit: int = 4) -> List[str]:
-    """Extract clean 2-4 word noun/action phrases without dangling stop-words or raw n-gram slicing."""
+    """Extract clean, non-overlapping 2-4 word noun/action phrases without sliding n-gram slicing."""
     phrases: List[str] = []
     for kw in (keywords or []):
-        ck = _clean_ui_label(kw, max_words=3)
-        if len(ck.split()) >= 2 and not _contains_banned_placeholder(ck):
+        ck = _clean_ui_label(kw, max_words=4)
+        if len(ck.split()) >= 2 and not _contains_banned_placeholder(ck) and not _phrases_overlap_too_much(ck, phrases):
             title_ck = ck if any(ch.isupper() for ch in ck[1:]) else ck.title()
-            if title_ck not in phrases:
-                phrases.append(title_ck)
+            phrases.append(title_ck)
         if len(phrases) >= limit:
             break
 
     if len(phrases) < limit:
-        parts = [p.strip(" .,!?;:-") for p in re.split(r"[,;—]+|\band\b|\bor\b", spoken_text or "") if p.strip()]
+        parts = [
+            p.strip(" .,!?;:-")
+            for p in re.split(r"[,;—:.?!]+|\band\b|\bor\b|\bbut\b|\bwhile\b|\binstead\b", spoken_text or "", flags=re.IGNORECASE)
+            if p.strip()
+        ]
         for part in parts:
             cand = _clean_ui_label(part, max_words=4)
-            if len(cand.split()) >= 2 and not _contains_banned_placeholder(cand):
-                cand_t = cand.title()
-                if cand_t not in phrases:
-                    phrases.append(cand_t)
-            if len(phrases) >= limit:
-                break
-
-    if len(phrases) < limit:
-        raw_words = [w.strip(".,!?;:\"'()") for w in (spoken_text or "").split() if w.strip(".,!?;:\"'()")]
-        for start_i in range(0, len(raw_words), 2):
-            chunk = " ".join(raw_words[start_i : start_i + 3])
-            cand = _clean_ui_label(chunk, max_words=4)
-            if len(cand.split()) >= 2 and not _contains_banned_placeholder(cand):
-                cand_t = cand.title()
-                if cand_t not in phrases:
-                    phrases.append(cand_t)
+            if len(cand.split()) >= 2 and not _contains_banned_placeholder(cand) and not _phrases_overlap_too_much(cand, phrases):
+                phrases.append(cand.title())
             if len(phrases) >= limit:
                 break
 
@@ -820,6 +825,17 @@ def _render_hub_spoke_intro(
     js_lines: List[str] = []
     clicks: List[float] = []
 
+    hub_slug = plan.brand_name or plan.center_icon or "sparkle"
+    hub_inner = _render_logo_or_icon(hub_slug, resolved_logos, size_px=96, fallback_icon=plan.center_icon)
+
+    seen_logo_srcs: Set[str] = set()
+    hub_src_m = re.search(r'src="([^"]+)"', hub_inner)
+    if hub_src_m:
+        seen_logo_srcs.add(hub_src_m.group(1))
+
+    concept_icons = ["lock", "smartphone", "shield", "credit_card", "terminal", "globe", "sparkle", "zap", "layers"]
+    used_concept_icons: Set[str] = set()
+
     span = max(1.0, en - st)
     for idx, (slug_key, (sx, sy)) in enumerate(zip(orb_list, sat_coords)):
         line_id = f"{sid}-spoke-{idx}"
@@ -831,6 +847,16 @@ def _render_hub_spoke_intro(
             f'stroke="var(--swiss-dot, #CBD5E1)" stroke-width="3.5" stroke-dasharray="9 9" stroke-linecap="round" />'
         )
         sat_inner = _render_logo_or_icon(slug_key, resolved_logos, size_px=52, fallback_icon="zap")
+        sat_src_m = re.search(r'src="([^"]+)"', sat_inner)
+        if sat_src_m:
+            src_val = sat_src_m.group(1)
+            if src_val in seen_logo_srcs:
+                # Never clone the same brand logo onto multiple satellites; pick a distinct concept SVG icon
+                next_ico = next((c for c in concept_icons if c not in used_concept_icons), concept_icons[idx % len(concept_icons)])
+                used_concept_icons.add(next_ico)
+                sat_inner = get_swiss_icon(next_ico, 52, "currentColor")
+            else:
+                seen_logo_srcs.add(src_val)
         sats_html.append(
             f'<div id="{sat_id}" class="swiss-sat-medallion" style="left: {sx - 56}px; top: {sy - 56}px; width: 112px; height: 112px;">'
             f'{sat_inner}</div>'
@@ -841,9 +867,6 @@ def _render_hub_spoke_intro(
         js_lines.append(
             f'    HFMotion.blurReveal(tl, "#{sat_id}", {pop_t:.2f}, {{ duration: 0.28, y: 14, blur: 7, sceneStart: st }});'
         )
-
-    hub_slug = plan.brand_name or plan.center_icon or "github"
-    hub_inner = _render_logo_or_icon(hub_slug, resolved_logos, size_px=96, fallback_icon=plan.center_icon)
     hub_pill_text = plan.headline.strip()[:28] if len(plan.headline.split()) <= 4 else (plan.kicker or "CORE STACK")
     body_html = f"""
     <div class="swiss-hub-stage" style="position: relative; width: 940px; height: 720px; align-self: center; color: var(--swiss-ink, #111114);">
@@ -1664,9 +1687,9 @@ def _render_spotlight_command_bar(
     c2 = round(float(cues.get("c2", st + 0.34 * (en - st))), 2)
     rows_html = "".join(
         f'<div id="{sid}-spot-{ri}" style="display:flex;align-items:center;justify-content:space-between;padding:20px 26px;border-radius:16px;'
-        f'background:{"var(--swiss-accent-soft,#DBEAFE)" if ri == 0 else "transparent"};">'
-        f'<span style="font-size:28px;font-weight:800;">{html.escape(r)}</span>'
-        f'<span style="font-size:18px;font-weight:800;color:var(--swiss-accent,#2563EB);">↵ Run</span></div>'
+        f'background:{"#2563EB" if ri == 0 else "transparent"};color:{"#FFFFFF" if ri == 0 else "var(--swiss-ink,#111114)"};">'
+        f'<span style="font-size:28px;font-weight:800;color:{"#FFFFFF" if ri == 0 else "var(--swiss-ink,#111114)"};">{html.escape(r)}</span>'
+        f'<span style="font-size:18px;font-weight:800;color:{"#DBEAFE" if ri == 0 else "var(--swiss-accent,#2563EB)"};">↵ Run</span></div>'
         for ri, r in enumerate(res_list)
     )
     body_html = f"""
@@ -1913,18 +1936,28 @@ def _render_persistent_hub_chapter(
 ) -> Tuple[str, str, List[float]]:
     """Spatial anchor transition: bottom hub medallion + dashed stem + rising tool logo + competitor anchor."""
     num_txt = plan.kicker or f"Number {plan.item_number or '01'}"
-    tool_title = _clean_ui_label(plan.brand_name or plan.headline, max_words=3) or "Open Tool"
+    tool_title = _clean_ui_label(plan.brand_name or plan.headline, max_words=3) or "Featured"
     tool_logo = _render_logo_or_icon(plan.brand_name or tool_title, resolved_logos, size_px=96, fallback_icon=plan.center_icon)
-    hub_logo = _render_logo_or_icon("github", resolved_logos, size_px=54, fallback_icon="github")
+    has_verified_gh = bool(github_stats) or bool(plan.github_repo and "/" in plan.github_repo)
+    if has_verified_gh:
+        hub_logo = _render_logo_or_icon("github", resolved_logos, size_px=54, fallback_icon="github")
+    else:
+        hub_logo = _render_logo_or_icon(
+            plan.brand_name or plan.center_icon or "layers",
+            resolved_logos,
+            size_px=54,
+            fallback_icon=plan.center_icon or "layers",
+        )
 
     comp_name = (plan.competitor_name or "").strip()
     comp_slug = (plan.competitor_logo_slug or comp_name).strip()
     anchor_html = ""
     if comp_name:
         comp_logo = _render_logo_or_icon(comp_slug, resolved_logos, size_px=34, fallback_icon="sparkle")
+        rel_phrase = "free open-source alternative to" if (has_verified_gh or "free" in (beat.get("text") or "").lower()) else "compared to"
         anchor_html = (
             f'<div id="{sid}-anchor-row" style="display:flex;align-items:center;justify-content:center;gap:14px;font-size:34px;font-weight:500;color:var(--swiss-muted,#6B7280);">'
-            f'<span>free open-source alternative to</span>'
+            f'<span>{rel_phrase}</span>'
             f'<span style="display:inline-flex;align-items:center;gap:10px;padding:8px 18px;border-radius:999px;background:var(--swiss-card,#FFFFFF);'
             f'box-shadow:0 12px 30px rgba(15,23,42,0.08);font-weight:800;color:var(--swiss-ink,#111114);">'
             f'{comp_logo}<span>{html.escape(comp_name)}</span></span></div>'

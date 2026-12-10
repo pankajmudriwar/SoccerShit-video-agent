@@ -1725,7 +1725,9 @@ def _pick_unused_grammar(
     if any(k in low for k in ("workflow", "node", "trigger", "agent", "connect", "pipeline", "automate")):
         ordered_prefs.extend(["live_node_canvas", "chat_agent_thread"])
     if any(k in low for k in ("mobile", "phone", "slack", "postgres", "app", "stack", "tools", "database")):
-        ordered_prefs.extend(["multi_phone_showcase", "spotlight_command_bar"])
+        ordered_prefs.append("multi_phone_showcase")
+    if any(k in low for k in ("cli", "terminal", "command", "shortcut", "workflow", "search", "code", "repo", "api")) and "?" not in low and " or " not in low:
+        ordered_prefs.append("spotlight_command_bar")
     if any(k in low for k in ("before", "after", "old", "vs", "replace", "compare", "limit")):
         ordered_prefs.extend(["vertical_split_comparison", "benchmark_bar_race"])
     if any(k in low for k in ("alert", "notify", "ping", "message", "reply", "inbox")):
@@ -2032,6 +2034,24 @@ def generate_swiss_storyboard(
                 beat=beat,
                 headline=plan.headline,
                 surface_mode="primary",
+            )
+        elif idx == len(beats) and not planned_overrides and ("?" in beat.get("text", "") or " or " in beat.get("text", "").lower()) and plan.component_type not in ("debate_poll_cta", "artifact_3d_cta"):
+            plan = _build_default_spec_for_grammar(
+                comp="debate_poll_cta",
+                beat_idx=idx,
+                total_beats=len(beats),
+                beat=beat,
+                headline=plan.headline,
+                surface_mode=plan.surface_mode,
+            )
+        elif plan.component_type == "spotlight_command_bar" and ("?" in beat.get("text", "") or " or " in beat.get("text", "").lower()):
+            plan = _build_default_spec_for_grammar(
+                comp=("debate_poll_cta" if idx == len(beats) else "kinetic_type_breather"),
+                beat_idx=idx,
+                total_beats=len(beats),
+                beat=beat,
+                headline=plan.headline,
+                surface_mode=plan.surface_mode,
             )
 
         if plan.component_type == "shatter_pricing_card":

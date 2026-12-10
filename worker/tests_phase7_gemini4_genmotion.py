@@ -517,6 +517,80 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
             self.assertIn("corporate overreach?", " ".join(txt.lower().split()))
             self.assertNotIn("corporateoverreach?", txt.lower())
 
+    def test_phase74_hub_dedup_tts_allcaps_debate_routing_and_ngram_qa(self):
+        from engine.swiss_components import SwissScenePlan, compile_swiss_scene
+        from worker.director_agent import normalize_text_for_tts
+        from worker.qa_gate import evaluate_storyboard_semantics
+        from worker.scene_artist import generate_swiss_storyboard
+
+        # 1. ALL-CAPS CTA words lowercased for Kokoro while preserving real acronyms
+        self.assertEqual(normalize_text_for_tts("Comment OWN about AI on iOS"), "Comment own about AI on iOS")
+        self.assertEqual(normalize_text_for_tts("Comment STACK for the API"), "Comment stack for the API")
+
+        # 2. persistent_hub_chapter on non-GitHub Apple story has zero GitHub Octocat SVG
+        apple_hub_plan = SwissScenePlan(
+            component_type="persistent_hub_chapter",
+            surface_mode="primary",
+            headline="Apple Financing",
+            brand_name="Apple",
+            competitor_name="Standard Loan",
+        )
+        beat = {"start": 0.0, "end": 3.0, "mid": 1.5, "cut_sec": 3.0, "text": "Apple Financing locks missed payments.", "words": [], "cues": {"c1": 0.0, "c2": 1.0, "c3": 2.0}}
+        hub_comp = compile_swiss_scene("scene2", 2, apple_hub_plan, beat, resolved_logos={"apple": "./assets/logos/apple.png"})
+        self.assertNotIn("M12 .297", hub_comp["html_content"])  # Octocat SVG path must not appear
+
+        # 3. hub_spoke_intro deduplicates identical satellite logo src
+        spoke_plan = SwissScenePlan(
+            component_type="hub_spoke_intro",
+            surface_mode="primary",
+            headline="Apple Lock",
+            brand_name="Apple",
+            orbit_brands=["apple", "apple", "apple"],
+        )
+        spoke_comp = compile_swiss_scene(
+            "scene1",
+            1,
+            spoke_plan,
+            beat,
+            resolved_logos={"apple": "./assets/logos/apple.png", "orbit:0": "./assets/logos/apple.png", "orbit:1": "./assets/logos/apple.png", "orbit:2": "./assets/logos/apple.png"},
+        )
+        self.assertEqual(spoke_comp["html_content"].count("./assets/logos/apple.png"), 1)
+
+        # 4. Closing debate question routes to debate_poll_cta even if spotlight_command_bar was suggested
+        debate_txt = (
+            "Apple Managed Financing locks apps on missed payments. "
+            "Instagram YouTube and Safari stop opening immediately on your phone. "
+            "Collectors no longer need a tow truck to lock you out. "
+            "Is this fair security or a massive privacy violation?"
+        )
+        ts_debate = {
+            "duration": 14.0,
+            "words": [
+                {"word": w, "start": i * 0.35, "end": (i + 1) * 0.35}
+                for i, w in enumerate(debate_txt.split())
+            ],
+        }
+        sb = generate_swiss_storyboard(
+            client=None,
+            script_text=debate_txt,
+            timestamps_data=ts_debate,
+            title="Apple Lock Debate",
+            recent_history=[],
+        )
+        self.assertEqual(sb.scenes[-1].visual_grammar, "debate_poll_cta")
+
+        # 5. qa_gate catches chopped overlapping/dangling bullets (-15 pts)
+        sem_chop = evaluate_storyboard_semantics({
+            "render_style": "swiss_studio",
+            "gen_motion_report": {"bespoke_count": 2, "emergency_fallback_count": 0},
+            "scenes": [{
+                "spoken_text": "This is the ultimate test of ownership.",
+                "html_content": '<div class="swiss-check-row">This Is The Ultimate</div><div class="swiss-check-row">The Ultimate Test Of</div>',
+            }],
+        })
+        self.assertTrue(any("chopped_ngram_bullets" in w for w in sem_chop["warnings"]))
+        self.assertGreaterEqual(sem_chop["penalty"], 15)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
