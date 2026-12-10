@@ -9,41 +9,58 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Type, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Set, Type, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 T = TypeVar("T", bound=BaseModel)
+
+MAX_503_ROUNDS = 3
 
 ROLE_CASCADES: Dict[str, List[str]] = {
     "motion_coder": [
         "gemini-4-neon",
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ],
     "story_writer": [
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ],
     "deep_strategist": [
         "gemini-4-carbon",
         "gemini-4-neon",
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ],
     "grounded_search": [
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ],
     "fast_utility": [
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.6-flash",
         "gemini-4-hydrogen",
     ],
     "image_gen": [
@@ -58,24 +75,38 @@ ROLE_CASCADES_FREE: Dict[str, List[str]] = {
     "motion_coder": [
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ],
     "story_writer": [
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ],
     "deep_strategist": [
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ],
     "grounded_search": [
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ],
     "fast_utility": [
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.6-flash",
         "gemini-4-hydrogen",
     ],
     "image_gen": [],
@@ -161,6 +192,14 @@ def _simplify_schema(node: Any, is_properties_map: bool = False) -> Any:
     return node
 
 
+def _strips_sampling_params(model_name: str) -> bool:
+    """Google deprecated temperature/top_p/top_k starting with Gemini 3.6 Flash and Gemini 4."""
+    low = (model_name or "").lower()
+    if low.startswith("gemini-4"):
+        return True
+    return any(low.startswith(p) for p in ("gemini-3.6", "gemini-3.7", "gemini-3.8", "gemini-3.9", "gemini-3-flash"))
+
+
 def _classify_error_reason(exc: Exception) -> str:
     code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     low = str(exc).lower()
@@ -172,8 +211,10 @@ def _classify_error_reason(exc: Exception) -> str:
         return "404_not_found"
     if code == 429 or "429" in low or "resource_exhausted" in low or "quota" in low or "rate limit" in low or "rate_limit" in low or "too many requests" in low:
         return "429_rate_or_quota"
-    if code == 503 or "503" in low or "unavailable" in low or "timeout" in low:
+    if code == 503 or "503" in low or "unavailable" in low or "high demand" in low or "timeout" in low:
         return "503_transient"
+    if code == 500 or "500" in low or "internal" in low:
+        return "500_transient"
     return f"error_{type(exc).__name__}"
 
 
@@ -192,6 +233,50 @@ def _record_fallback(from_model: str, to_model: str, reason: str) -> None:
     })
 
 
+def _call_groq_backup(
+    system_instruction: str,
+    user_input: str,
+    schema_cls: Optional[Type[T]] = None,
+    timeout_sec: float = 28.0,
+) -> Optional[Any]:
+    """Optional zero-cost text fallback to Groq llama-3.3-70b-versatile when GROQ_API_KEY is set."""
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not groq_key:
+        return None
+    import requests
+
+    sys_msg = system_instruction
+    payload: Dict[str, Any] = {
+        "model": "llama-3.3-70b-versatile",
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_input},
+        ],
+    }
+    if schema_cls is not None:
+        schema_json = json.dumps(schema_cls.model_json_schema())
+        payload["messages"][0]["content"] = (
+            f"{sys_msg}\n\nReturn ONLY valid JSON matching this JSON schema:\n{schema_json}"
+        )
+        payload["response_format"] = {"type": "json_object"}
+
+    resp = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {groq_key}",
+            "Content-Type": "application/json",
+        },
+        json=payload,
+        timeout=max(10.0, float(timeout_sec)),
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    raw_text = _strip_json_fences(data["choices"][0]["message"]["content"])
+    if schema_cls is not None:
+        return schema_cls.model_validate_json(raw_text)
+    return raw_text
+
+
 def call_with_fallback(
     role: str,
     system_instruction: str,
@@ -200,106 +285,163 @@ def call_with_fallback(
     client: Any = None,
     timeout_sec: float = 28.0,
     use_google_search: bool = False,
+    sampling_params: Optional[Dict[str, Any]] = None,
+    sleep_fn: Optional[Callable[[float], None]] = None,
 ) -> Any:
     """
-    Execute a Gemini API call using role-based Gemini 4 -> 3.8 -> 3.5-flash-lite cascade.
-    Automatically skips 403/404 models for the rest of the process and steps down on 429/503.
+    Execute a Gemini API call using role-based multi-pool cascade with up to 3 jittered backoff rounds
+    for 503/500/429 transient errors, plus optional GROQ_API_KEY backup for text roles.
     """
     from worker.config import get_genai_client
 
     active_client = client or get_genai_client()
     cascade = get_role_cascade(role)
     primary = cascade[0]
-    now = time.monotonic()
 
-    available: List[str] = []
-    for m in cascade:
-        if m in _UNAVAILABLE_MODELS:
-            continue
-        cd_until = _COOLDOWN_MODELS.get(m, 0.0)
-        if cd_until > now:
-            continue
-        available.append(m)
-    if not available:
-        # If all models are in cooldown, try the tail fallback models anyway
-        available = [m for m in cascade if m not in _UNAVAILABLE_MODELS] or list(cascade)
+    try:
+        max_rounds = max(1, int(os.getenv("LLM_MAX_503_ROUNDS", str(MAX_503_ROUNDS))))
+    except Exception:
+        max_rounds = MAX_503_ROUNDS
+    try:
+        backoff_scale = max(0.0, float(os.getenv("LLM_BACKOFF_SCALE", "1.0")))
+    except Exception:
+        backoff_scale = 1.0
+
+    def _sleep(sec: float) -> None:
+        scaled = max(0.0, sec * backoff_scale)
+        if sleep_fn is not None:
+            sleep_fn(scaled)
+        elif scaled > 0:
+            time.sleep(scaled)
 
     schema_dict = schema_cls.model_json_schema() if schema_cls else None
     gemini_schema = _simplify_schema(schema_dict) if schema_dict else None
     errors: List[str] = []
+    _TRANSIENT_REASONS = {"503_transient", "500_transient", "429_rate_or_quota"}
+    last_tried_model = primary
 
-    for idx, model in enumerate(available):
-        next_model = available[idx + 1] if idx + 1 < len(available) else "none"
-        try:
-            raw_text = ""
-            if use_google_search:
-                from google.genai import types
+    for round_idx in range(max_rounds):
+        now = time.monotonic()
+        available: List[str] = []
+        for m in cascade:
+            if m in _UNAVAILABLE_MODELS:
+                continue
+            if round_idx == 0 and _COOLDOWN_MODELS.get(m, 0.0) > now:
+                continue
+            available.append(m)
+        if not available:
+            available = [m for m in cascade if m not in _UNAVAILABLE_MODELS] or list(cascade)
 
-                resp = active_client.models.generate_content(
-                    model=model,
-                    contents=f"{system_instruction}\n\n{user_input}",
-                    config=types.GenerateContentConfig(
-                        tools=[types.Tool(google_search=types.GoogleSearch())],
-                    ),
-                )
-                _record_success(model, primary)
-                return resp
+        round_reasons: List[str] = []
 
-            # Try Interactions API first
+        for idx, model in enumerate(available):
+            last_tried_model = model
+            next_model = available[idx + 1] if idx + 1 < len(available) else "none"
             try:
-                kwargs: Dict[str, Any] = {
-                    "model": model,
-                    "system_instruction": system_instruction,
-                    "input": user_input,
-                    "timeout": timeout_sec,
-                }
-                if gemini_schema is not None:
-                    kwargs["response_format"] = gemini_schema
-                interaction = active_client.interactions.create(**kwargs)
-                raw_text = _strip_json_fences(getattr(interaction, "output_text", "") or "")
-            except Exception as inter_exc:
-                reason = _classify_error_reason(inter_exc)
-                if reason in ("403_permission_denied", "404_not_found", "429_rate_or_quota", "503_transient"):
-                    raise inter_exc
-                # Interactions unavailable -> standard generate_content
-                from google.genai import types
+                raw_text = ""
+                if use_google_search:
+                    from google.genai import types
 
-                cfg_kwargs: Dict[str, Any] = {}
+                    resp = active_client.models.generate_content(
+                        model=model,
+                        contents=f"{system_instruction}\n\n{user_input}",
+                        config=types.GenerateContentConfig(
+                            tools=[types.Tool(google_search=types.GoogleSearch())],
+                        ),
+                    )
+                    _record_success(model, primary)
+                    return resp
+
+                # Prepare optional sampling params, stripping temperature/top_p/top_k on Gemini 3.6+ and Gemini 4
+                filtered_sampling: Dict[str, Any] = {}
+                if sampling_params and not _strips_sampling_params(model):
+                    for k in ("temperature", "top_p", "top_k"):
+                        if k in sampling_params and sampling_params[k] is not None:
+                            filtered_sampling[k] = sampling_params[k]
+
+                # Try Interactions API first
+                try:
+                    kwargs: Dict[str, Any] = {
+                        "model": model,
+                        "system_instruction": system_instruction,
+                        "input": user_input,
+                        "timeout": timeout_sec,
+                    }
+                    if gemini_schema is not None:
+                        kwargs["response_format"] = gemini_schema
+                    if filtered_sampling:
+                        kwargs.update(filtered_sampling)
+                    interaction = active_client.interactions.create(**kwargs)
+                    raw_text = _strip_json_fences(getattr(interaction, "output_text", "") or "")
+                except Exception as inter_exc:
+                    reason = _classify_error_reason(inter_exc)
+                    if reason in ("403_permission_denied", "404_not_found", "429_rate_or_quota", "503_transient", "500_transient"):
+                        raise inter_exc
+                    # Interactions unavailable -> standard generate_content
+                    from google.genai import types
+
+                    cfg_kwargs: Dict[str, Any] = {}
+                    if schema_cls is not None:
+                        cfg_kwargs["response_mime_type"] = "application/json"
+                        cfg_kwargs["response_schema"] = schema_cls
+                    if filtered_sampling:
+                        cfg_kwargs.update(filtered_sampling)
+                    think_lvl = get_thinking_level(model, role=role)
+                    if think_lvl and hasattr(types, "ThinkingConfig"):
+                        try:
+                            cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=think_lvl)
+                        except Exception:
+                            pass
+                    resp = active_client.models.generate_content(
+                        model=model,
+                        contents=f"{system_instruction}\n\n{user_input}",
+                        config=types.GenerateContentConfig(**cfg_kwargs),
+                    )
+                    raw_text = _strip_json_fences(getattr(resp, "text", "") or "")
+
+                _record_success(model, primary)
                 if schema_cls is not None:
-                    cfg_kwargs["response_mime_type"] = "application/json"
-                    cfg_kwargs["response_schema"] = schema_cls
-                think_lvl = get_thinking_level(model, role=role)
-                if think_lvl and hasattr(types, "ThinkingConfig"):
-                    try:
-                        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=think_lvl)
-                    except Exception:
-                        pass
-                resp = active_client.models.generate_content(
-                    model=model,
-                    contents=f"{system_instruction}\n\n{user_input}",
-                    config=types.GenerateContentConfig(**cfg_kwargs),
-                )
-                raw_text = _strip_json_fences(getattr(resp, "text", "") or "")
+                    return schema_cls.model_validate_json(raw_text)
+                return raw_text
 
-            _record_success(model, primary)
-            if schema_cls is not None:
-                return schema_cls.model_validate_json(raw_text)
-            return raw_text
+            except ValidationError as val_err:
+                errors.append(f"{model}: ValidationError {str(val_err)[:120]}")
+                round_reasons.append("validation_error")
+                _record_fallback(model, next_model, "validation_error")
+                continue
+            except Exception as exc:
+                reason = _classify_error_reason(exc)
+                errors.append(f"{model}: {reason} ({str(exc)[:100]})")
+                round_reasons.append(reason)
+                if reason in ("403_permission_denied", "404_not_found"):
+                    _UNAVAILABLE_MODELS.add(model)
+                elif reason == "429_rate_or_quota":
+                    _COOLDOWN_MODELS[model] = time.monotonic() + 45.0
+                _record_fallback(model, next_model, reason)
+                print(f"[LLMRouter:{role}] {model} -> {next_model} ({reason})")
+                if reason == "503_transient" and idx + 1 < len(available):
+                    _sleep(random.uniform(0.8, 1.8))
+                continue
 
-        except ValidationError as val_err:
-            errors.append(f"{model}: ValidationError {str(val_err)[:120]}")
-            _record_fallback(model, next_model, "validation_error")
+        # Retry another round only if all failures in this round were transient (503/500/429)
+        if round_idx < max_rounds - 1 and round_reasons and all(r in _TRANSIENT_REASONS for r in round_reasons):
+            wait_sec = random.uniform(6.0, 10.0) if round_idx == 0 else random.uniform(16.0, 24.0)
+            print(f"[LLMRouter:{role}] All models hit transient capacity; backoff round {round_idx + 2}/{max_rounds} in {wait_sec * backoff_scale:.1f}s...")
+            _sleep(wait_sec)
             continue
-        except Exception as exc:
-            reason = _classify_error_reason(exc)
-            errors.append(f"{model}: {reason} ({str(exc)[:100]})")
-            if reason in ("403_permission_denied", "404_not_found"):
-                _UNAVAILABLE_MODELS.add(model)
-            elif reason == "429_rate_or_quota":
-                _COOLDOWN_MODELS[model] = time.monotonic() + 45.0
-            _record_fallback(model, next_model, reason)
-            print(f"[LLMRouter:{role}] {model} -> {next_model} ({reason})")
-            continue
+        break
+
+    # Optional zero-cost text backup via GROQ_API_KEY
+    if not use_google_search and role in ("story_writer", "fast_utility", "motion_coder") and os.getenv("GROQ_API_KEY", "").strip():
+        try:
+            groq_res = _call_groq_backup(system_instruction, user_input, schema_cls=schema_cls, timeout_sec=timeout_sec)
+            if groq_res is not None:
+                _record_fallback(last_tried_model, "groq:llama-3.3-70b-versatile", "all_gemini_exhausted")
+                _record_success("groq:llama-3.3-70b-versatile", primary)
+                print(f"[LLMRouter:{role}] Gemini exhausted -> groq:llama-3.3-70b-versatile")
+                return groq_res
+        except Exception as groq_exc:
+            errors.append(f"groq:llama-3.3-70b-versatile: {str(groq_exc)[:100]}")
 
     raise RuntimeError(f"All models failed for role '{role}': {' | '.join(errors[-4:])}")
 

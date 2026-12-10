@@ -103,7 +103,10 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
             self.assertEqual(get_role_cascade("motion_coder")[0], "gemini-4-hydrogen")
             self.assertEqual(get_role_cascade("story_writer")[0], "gemini-4-hydrogen")
             self.assertEqual(get_role_cascade("deep_strategist")[0], "gemini-4-hydrogen")
-            self.assertEqual(get_role_cascade("grounded_search"), ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
+            self.assertEqual(
+                get_role_cascade("grounded_search"),
+                ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+            )
             self.assertEqual(get_role_cascade("image_gen"), [])
 
             # image_gen skips immediately on free tier with zero API calls
@@ -253,6 +256,80 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertNotEqual(res["slug"], "github")
             self.assertNotIn("github", res["rel_path"].lower())
+
+    def test_phase72_503_six_model_cascade_backoff_sampling_and_groq(self):
+        expected_free_6 = [
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+        ]
+        with patch.dict(os.environ, {"GEMINI_ENABLE_PAID_MODELS": "false", "LLM_BACKOFF_SCALE": "1.0"}):
+            self.assertEqual(get_role_cascade("story_writer"), expected_free_6)
+            self.assertEqual(get_role_cascade("motion_coder"), expected_free_6)
+            self.assertEqual(get_role_cascade("deep_strategist"), expected_free_6)
+
+            # 1. Pass 1 hits 503 on all 6 models; Pass 2 succeeds on gemini-4-hydrogen (proving 503 does not ban)
+            # Also verify sampling_params (temperature/top_p/top_k) are stripped on 3.6+, 3.8, and 4.
+            attempts = []
+            sleeps = []
+            seen_sampling_models = []
+
+            def _fake_503_then_recover(**kwargs):
+                m = kwargs["model"]
+                attempts.append(m)
+                if any(k in kwargs for k in ("temperature", "top_p", "top_k")):
+                    seen_sampling_models.append(m)
+                if len(attempts) <= 6:
+                    err = RuntimeError("503 UNAVAILABLE: currently experiencing high demand")
+                    err.status_code = 503  # type: ignore[attr-defined]
+                    raise err
+                resp = MagicMock()
+                resp.output_text = "RECOVERED_ROUND_2_HYDROGEN"
+                return resp
+
+            c1 = MagicMock()
+            c1.interactions.create.side_effect = _fake_503_then_recover
+            out = call_with_fallback(
+                "story_writer",
+                "sys",
+                "usr",
+                client=c1,
+                sampling_params={"temperature": 0.7, "top_p": 0.9, "top_k": 40},
+                sleep_fn=sleeps.append,
+            )
+            self.assertEqual(out, "RECOVERED_ROUND_2_HYDROGEN")
+            self.assertEqual(attempts[:6], expected_free_6)
+            self.assertEqual(attempts[6], "gemini-4-hydrogen")
+            # 5 per-model jitter sleeps (0.8..1.8) + 1 round backoff sleep (6.0..10.0)
+            self.assertEqual(len(sleeps), 6)
+            self.assertTrue(6.0 <= sleeps[-1] <= 10.0)
+            # Only pre-3.6 models (3-flash-preview, 3.5-flash-lite, 3.1-flash-lite) could ever receive sampling params
+            for bad_m in ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"):
+                self.assertNotIn(bad_m, seen_sampling_models)
+
+            # 2. If all 3 rounds exhaust on 503 and GROQ_API_KEY is set, fallback to groq:llama-3.3-70b-versatile
+            reset_router_state()
+            c2 = MagicMock()
+            def _always_503(**kwargs):
+                err = RuntimeError("503 UNAVAILABLE")
+                err.status_code = 503  # type: ignore[attr-defined]
+                raise err
+            c2.interactions.create.side_effect = _always_503
+
+            mock_groq_resp = MagicMock()
+            mock_groq_resp.raise_for_status.return_value = None
+            mock_groq_resp.json.return_value = {"choices": [{"message": {"content": "GROQ_BACKUP_OK"}}]}
+
+            with patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test_123"}):
+                with patch("requests.post", return_value=mock_groq_resp) as mock_post:
+                    groq_out = call_with_fallback("story_writer", "sys", "usr", client=c2, sleep_fn=lambda _: None)
+            self.assertEqual(groq_out, "GROQ_BACKUP_OK")
+            self.assertEqual(c2.interactions.create.call_count, 18)  # 6 models x 3 rounds before Groq
+            mock_post.assert_called_once()
+            self.assertIn("groq:llama-3.3-70b-versatile", get_model_telemetry()["models_used"])
 
 
 if __name__ == "__main__":
