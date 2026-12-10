@@ -37,6 +37,11 @@ ROLE_CASCADES: Dict[str, List[str]] = {
         "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
     ],
+    "grounded_search": [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
     "fast_utility": [
         "gemini-3.5-flash-lite",
         "gemini-4-hydrogen",
@@ -47,6 +52,33 @@ ROLE_CASCADES: Dict[str, List[str]] = {
         "gemini-3.1-flash-image",
         "gemini-3.1-flash-lite-image",
     ],
+}
+
+ROLE_CASCADES_FREE: Dict[str, List[str]] = {
+    "motion_coder": [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
+    "story_writer": [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
+    "deep_strategist": [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
+    "grounded_search": [
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
+    "fast_utility": [
+        "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen",
+    ],
+    "image_gen": [],
 }
 
 _UNAVAILABLE_MODELS: Set[str] = set()
@@ -76,7 +108,10 @@ def get_model_telemetry() -> Dict[str, Any]:
 
 
 def get_role_cascade(role: str) -> List[str]:
-    base = list(ROLE_CASCADES.get(role, ROLE_CASCADES["story_writer"]))
+    from worker.config import is_paid_gemini_enabled
+
+    table = ROLE_CASCADES if is_paid_gemini_enabled() else ROLE_CASCADES_FREE
+    base = list(table.get(role, table["story_writer"]))
     if role == "story_writer":
         override = os.getenv("GEMINI_STORY_PRIMARY", "").strip()
         if override and not override.startswith(("gemini-2.5", "gemini-2.0", "gemini-1.5", "gemini-4-argon")):
@@ -86,11 +121,11 @@ def get_role_cascade(role: str) -> List[str]:
     return base
 
 
-def get_thinking_level(model_name: str) -> Optional[str]:
-    """`minimal` is ONLY valid on gemini-3.5-flash-lite; Gemini 4 uses `medium`."""
+def get_thinking_level(model_name: str, role: str = "") -> Optional[str]:
+    """`minimal` is ONLY valid on gemini-3.5-flash-lite; Gemini 4 uses `high` for motion_coder and `medium` otherwise."""
     low = (model_name or "").lower()
     if low.startswith("gemini-4"):
-        return "medium"
+        return "high" if role == "motion_coder" else "medium"
     if "3.5-flash-lite" in low:
         return "minimal"
     return None
@@ -129,11 +164,13 @@ def _simplify_schema(node: Any, is_properties_map: bool = False) -> Any:
 def _classify_error_reason(exc: Exception) -> str:
     code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     low = str(exc).lower()
+    if code == 400 or "400" in low or "invalid_argument" in low or "not supported" in low:
+        return "400_bad_request"
     if code == 403 or "403" in low or "permission_denied" in low:
         return "403_permission_denied"
     if code == 404 or "404" in low or "not_found" in low:
         return "404_not_found"
-    if code == 429 or "429" in low or "resource_exhausted" in low or "quota" in low or "rate" in low:
+    if code == 429 or "429" in low or "resource_exhausted" in low or "quota" in low or "rate limit" in low or "rate_limit" in low or "too many requests" in low:
         return "429_rate_or_quota"
     if code == 503 or "503" in low or "unavailable" in low or "timeout" in low:
         return "503_transient"
@@ -231,7 +268,7 @@ def call_with_fallback(
                 if schema_cls is not None:
                     cfg_kwargs["response_mime_type"] = "application/json"
                     cfg_kwargs["response_schema"] = schema_cls
-                think_lvl = get_thinking_level(model)
+                think_lvl = get_thinking_level(model, role=role)
                 if think_lvl and hasattr(types, "ThinkingConfig"):
                     try:
                         cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=think_lvl)
@@ -281,6 +318,8 @@ def generate_image_with_fallback(
 
     active_client = client or get_genai_client()
     cascade = get_role_cascade("image_gen")
+    if not cascade:
+        return None
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     now = time.monotonic()

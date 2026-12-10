@@ -29,8 +29,11 @@ from worker.generative_scene_coder import (
 )
 from worker.llm_router import (
     ROLE_CASCADES,
+    ROLE_CASCADES_FREE,
     call_with_fallback,
+    generate_image_with_fallback,
     get_model_telemetry,
+    get_role_cascade,
     get_thinking_level,
     reset_router_state,
 )
@@ -42,12 +45,14 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
         reset_router_state()
 
     def test_llm_router_cascades_and_no_retired_models(self):
-        for role, models in ROLE_CASCADES.items():
-            for m in models:
-                self.assertFalse(m.startswith("gemini-2.5"), f"Retired model {m} in {role}")
-                self.assertNotEqual(m, "gemini-4-argon", f"Deprecated model {m} in {role}")
+        for table in (ROLE_CASCADES, ROLE_CASCADES_FREE):
+            for role, models in table.items():
+                for m in models:
+                    self.assertFalse(m.startswith("gemini-2.5"), f"Retired model {m} in {role}")
+                    self.assertNotEqual(m, "gemini-4-argon", f"Deprecated model {m} in {role}")
 
-        self.assertEqual(get_thinking_level("gemini-4-neon"), "medium")
+        self.assertEqual(get_thinking_level("gemini-4-neon", role="motion_coder"), "high")
+        self.assertEqual(get_thinking_level("gemini-4-hydrogen", role="story_writer"), "medium")
         self.assertEqual(get_thinking_level("gemini-3.5-flash-lite"), "minimal")
 
         # Simulate 403 on gemini-4-neon and 429 on gemini-4-hydrogen -> should succeed on gemini-3.8-flash
@@ -70,27 +75,98 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
             return resp
 
         mock_client.interactions.create.side_effect = _fake_create
-        out = call_with_fallback("motion_coder", "sys", "usr", client=mock_client)
-        self.assertEqual(out, "OK_FROM_3_8_FLASH")
-        self.assertEqual(call_models, ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"])
+        with patch.dict(os.environ, {"GEMINI_ENABLE_PAID_MODELS": "true"}):
+            out = call_with_fallback("motion_coder", "sys", "usr", client=mock_client)
+            self.assertEqual(out, "OK_FROM_3_8_FLASH")
+            self.assertEqual(call_models, ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"])
 
-        # Subsequent call in same process must skip 403-locked gemini-4-neon immediately
-        call_models.clear()
-        def _fake_create_2(**kwargs):
-            m = kwargs["model"]
-            call_models.append(m)
-            resp = MagicMock()
-            resp.output_text = "OK_SKIPPED_403"
-            return resp
+            # Subsequent call in same process must skip 403-locked gemini-4-neon immediately
+            call_models.clear()
+            def _fake_create_2(**kwargs):
+                m = kwargs["model"]
+                call_models.append(m)
+                resp = MagicMock()
+                resp.output_text = "OK_SKIPPED_403"
+                return resp
 
-        mock_client.interactions.create.side_effect = _fake_create_2
-        out2 = call_with_fallback("motion_coder", "sys", "usr", client=mock_client)
-        self.assertEqual(out2, "OK_SKIPPED_403")
-        self.assertNotIn("gemini-4-neon", call_models)
+            mock_client.interactions.create.side_effect = _fake_create_2
+            out2 = call_with_fallback("motion_coder", "sys", "usr", client=mock_client)
+            self.assertEqual(out2, "OK_SKIPPED_403")
+            self.assertNotIn("gemini-4-neon", call_models)
 
         tele = get_model_telemetry()
         self.assertIn("gemini-3.8-flash", tele["models_used"])
         self.assertGreaterEqual(len(tele["fallback_events"]), 2)
+
+    def test_free_tier_hydrogen_defaults_and_grounded_search_routing(self):
+        with patch.dict(os.environ, {"GEMINI_ENABLE_PAID_MODELS": "false"}):
+            self.assertEqual(get_role_cascade("motion_coder")[0], "gemini-4-hydrogen")
+            self.assertEqual(get_role_cascade("story_writer")[0], "gemini-4-hydrogen")
+            self.assertEqual(get_role_cascade("deep_strategist")[0], "gemini-4-hydrogen")
+            self.assertEqual(get_role_cascade("grounded_search"), ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
+            self.assertEqual(get_role_cascade("image_gen"), [])
+
+            # image_gen skips immediately on free tier with zero API calls
+            img_client = MagicMock()
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                self.assertIsNone(generate_image_with_fallback("hero", Path(tmp) / "x.png", client=img_client))
+            self.assertEqual(img_client.models.generate_content.call_count, 0)
+
+            # Verify generate_content on gemini-4-hydrogen never passes thinking_budget, minimal, or max_output_tokens
+            mock_client = MagicMock()
+            mock_client.interactions.create.side_effect = RuntimeError("use generate_content")
+            captured_cfg = {}
+
+            def _fake_gen(**kwargs):
+                captured_cfg["model"] = kwargs["model"]
+                captured_cfg["config"] = kwargs["config"]
+                r = MagicMock()
+                r.text = "HYDROGEN_OK"
+                return r
+
+            mock_client.models.generate_content.side_effect = _fake_gen
+            res = call_with_fallback("motion_coder", "sys", "usr", client=mock_client)
+            self.assertEqual(res, "HYDROGEN_OK")
+            self.assertEqual(captured_cfg["model"], "gemini-4-hydrogen")
+            cfg = captured_cfg["config"]
+            self.assertIsNone(getattr(cfg, "max_output_tokens", None))
+            tcfg = getattr(cfg, "thinking_config", None)
+            self.assertIsNotNone(tcfg)
+            self.assertEqual(str(getattr(tcfg, "thinking_level", "")).lower().split(".")[-1], "high")
+            self.assertIsNone(getattr(tcfg, "thinking_budget", None))
+
+            # Free-tier grounded_search routes directly to gemini-3.8-flash
+            search_models = []
+            def _fake_search(**kwargs):
+                search_models.append(kwargs["model"])
+                r = MagicMock()
+                r.text = "SEARCH_OK"
+                return r
+
+            mock_client.models.generate_content.side_effect = _fake_search
+            call_with_fallback("grounded_search", "sys", "usr", client=mock_client, use_google_search=True)
+            self.assertEqual(search_models, ["gemini-3.8-flash"])
+
+        # Paid-tier grounded_search tries gemini-4-hydrogen and falls back cleanly on 400 grounding error
+        with patch.dict(os.environ, {"GEMINI_ENABLE_PAID_MODELS": "true"}):
+            paid_client = MagicMock()
+            paid_models = []
+
+            def _fake_paid_search(**kwargs):
+                m = kwargs["model"]
+                paid_models.append(m)
+                if m == "gemini-4-hydrogen":
+                    err = RuntimeError("400 INVALID_ARGUMENT: google_search not supported")
+                    err.status_code = 400  # type: ignore[attr-defined]
+                    raise err
+                r = MagicMock()
+                r.text = "FALLBACK_3_8_OK"
+                return r
+
+            paid_client.models.generate_content.side_effect = _fake_paid_search
+            out_paid = call_with_fallback("grounded_search", "sys", "usr", client=paid_client, use_google_search=True)
+            self.assertEqual(getattr(out_paid, "text", ""), "FALLBACK_3_8_OK")
+            self.assertEqual(paid_models, ["gemini-4-hydrogen", "gemini-3.8-flash"])
 
     def test_generative_scene_validator_and_self_healing_retry(self):
         # 1. External CDN URL caught immediately

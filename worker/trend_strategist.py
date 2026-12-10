@@ -336,7 +336,7 @@ def fetch_live_google_trends(genai_client: Any, niches: List[str]) -> Dict[str, 
         from worker.llm_router import call_with_fallback
 
         resp = call_with_fallback(
-            role="deep_strategist",
+            role="grounded_search",
             system_instruction="Research live trending tech, AI, and finance stories from the last 24-72 hours.",
             user_input=prompt,
             client=genai_client,

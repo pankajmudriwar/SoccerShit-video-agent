@@ -26,6 +26,11 @@ load_dotenv(ROOT_DIR / ".env")
 DEFAULT_PRIMARY_MODEL = "gemini-4-hydrogen"
 DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite"
 
+
+def is_paid_gemini_enabled() -> bool:
+    """Return True only when paid-tier Gemini/Nano Banana models are explicitly enabled."""
+    return os.getenv("GEMINI_ENABLE_PAID_MODELS", "false").strip().lower() == "true"
+
 # Optional schema columns introduced in 002_anti_repetition_memory.sql / 003_render_style.sql / 005_job_cancellation.sql
 _OPTIONAL_MEMORY_COLUMNS = ("theme_id", "transition_pack", "scene_signature", "render_style", "github_run_id", "cancelled_at")
 
