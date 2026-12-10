@@ -1,0 +1,183 @@
+"""
+Phase 7 verification suite (`worker/tests_phase7_gemini4_genmotion.py`):
+1. llm_router uses zero gemini-2.5-* or gemini-4-argon, skips 403 tier-locked models for the rest of
+   the process, and cascades gemini-4-neon -> gemini-4-hydrogen -> gemini-3.8-flash -> gemini-3.5-flash-lite on 429.
+2. validate_generated_scene catches JS syntax errors, external CDN URLs, and overlapping text boxes in
+   Playwright (1080x1920), triggers self-healing retry in generate_bespoke_swiss_scene, and passes valid scenes.
+3. thumbnail_designer rotates across distinct archetypes without repeating the previous 3, locks content inside
+   the 960x1080 YouTube+Instagram safe box, handles image-model 403/429 fallback cleanly, and outputs JPEG < 1.8MB.
+4. asset_harvester never attaches a GitHub logo to a non-GitHub product like 'Claude Explore'.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from PIL import Image
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from worker.asset_harvester import harvest_logo
+from worker.generative_scene_coder import (
+    GeneratedBespokeScene,
+    generate_bespoke_swiss_scene,
+    validate_generated_scene,
+)
+from worker.llm_router import (
+    ROLE_CASCADES,
+    call_with_fallback,
+    get_model_telemetry,
+    get_thinking_level,
+    reset_router_state,
+)
+from worker.thumbnail_designer import choose_cover_archetype, generate_shorts_cover_with_meta
+
+
+class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
+    def setUp(self):
+        reset_router_state()
+
+    def test_llm_router_cascades_and_no_retired_models(self):
+        for role, models in ROLE_CASCADES.items():
+            for m in models:
+                self.assertFalse(m.startswith("gemini-2.5"), f"Retired model {m} in {role}")
+                self.assertNotEqual(m, "gemini-4-argon", f"Deprecated model {m} in {role}")
+
+        self.assertEqual(get_thinking_level("gemini-4-neon"), "medium")
+        self.assertEqual(get_thinking_level("gemini-3.5-flash-lite"), "minimal")
+
+        # Simulate 403 on gemini-4-neon and 429 on gemini-4-hydrogen -> should succeed on gemini-3.8-flash
+        mock_client = MagicMock()
+        call_models = []
+
+        def _fake_create(**kwargs):
+            m = kwargs["model"]
+            call_models.append(m)
+            if m == "gemini-4-neon":
+                err = RuntimeError("403 PERMISSION_DENIED")
+                err.status_code = 403  # type: ignore[attr-defined]
+                raise err
+            if m == "gemini-4-hydrogen":
+                err = RuntimeError("429 RESOURCE_EXHAUSTED")
+                err.status_code = 429  # type: ignore[attr-defined]
+                raise err
+            resp = MagicMock()
+            resp.output_text = "OK_FROM_3_8_FLASH"
+            return resp
+
+        mock_client.interactions.create.side_effect = _fake_create
+        out = call_with_fallback("motion_coder", "sys", "usr", client=mock_client)
+        self.assertEqual(out, "OK_FROM_3_8_FLASH")
+        self.assertEqual(call_models, ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"])
+
+        # Subsequent call in same process must skip 403-locked gemini-4-neon immediately
+        call_models.clear()
+        def _fake_create_2(**kwargs):
+            m = kwargs["model"]
+            call_models.append(m)
+            resp = MagicMock()
+            resp.output_text = "OK_SKIPPED_403"
+            return resp
+
+        mock_client.interactions.create.side_effect = _fake_create_2
+        out2 = call_with_fallback("motion_coder", "sys", "usr", client=mock_client)
+        self.assertEqual(out2, "OK_SKIPPED_403")
+        self.assertNotIn("gemini-4-neon", call_models)
+
+        tele = get_model_telemetry()
+        self.assertIn("gemini-3.8-flash", tele["models_used"])
+        self.assertGreaterEqual(len(tele["fallback_events"]), 2)
+
+    def test_generative_scene_validator_and_self_healing_retry(self):
+        # 1. External CDN URL caught immediately
+        bad_cdn = GeneratedBespokeScene(
+            layout_metaphor="CDN Leak",
+            html='<div id="scene1-box"><img src="https://evil.example.com/a.png" /></div>',
+            css="",
+            gsap_code='tl.set("#scene1-box", { autoAlpha: 1 }, st);',
+        )
+        v_cdn = validate_generated_scene(1, bad_cdn, 0.0, 3.0)
+        self.assertFalse(v_cdn["ok"])
+
+        # 2. Overlapping text boxes caught in Playwright 1080x1920
+        bad_overlap = GeneratedBespokeScene(
+            layout_metaphor="Overlapping Text",
+            html=(
+                '<div id="scene1-wrap" style="position:relative;width:900px;height:600px;">'
+                '<div id="scene1-t1" style="position:absolute;left:100px;top:200px;font-size:48px;color:#111114;">First Line</div>'
+                '<div id="scene1-t2" style="position:absolute;left:100px;top:205px;font-size:48px;color:#111114;">Colliding Line</div>'
+                '</div>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-wrap", { autoAlpha: 1 }, st);',
+        )
+        v_ov = validate_generated_scene(1, bad_overlap, 0.0, 3.0)
+        self.assertFalse(v_ov["ok"])
+        self.assertTrue(any("Overlapping" in e for e in v_ov["errors"]))
+
+        # 3. Self-healing retry fixes bad output -> passes cleanly
+        good_scene = GeneratedBespokeScene(
+            layout_metaphor="Matte Stack Card",
+            html=(
+                '<div id="scene1-wrap" style="width:900px;height:800px;margin:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;">'
+                '<div id="scene1-pill" style="padding:14px 32px;border-radius:999px;background:#111114;color:#FFFFFF;font-size:32px;font-weight:800;">CLAUDE EXPLORE</div>'
+                '<div id="scene1-title" style="font-size:68px;font-weight:900;color:#111114;text-align:center;">Runs Locally Today</div>'
+                '</div>'
+            ),
+            css="#scene1-pill { letter-spacing: 0.04em; }",
+            gsap_code='tl.set("#scene1-pill", { autoAlpha: 1 }, 0); HFMotion.blurReveal(tl, "#scene1-title", 0.2, { blur: 6, sceneStart: st });',
+            sfx_events=[{"t": 0.2, "type": "tick"}],
+        )
+        beat = {"text": "Claude Explore runs locally today.", "start": 0.0, "end": 3.0, "words": [{"w": "Claude", "t": 0.0}]}
+        with patch("worker.generative_scene_coder.call_with_fallback", side_effect=[bad_overlap, good_scene]) as mock_llm:
+            out = generate_bespoke_swiss_scene(
+                client=MagicMock(),
+                scene_idx=1,
+                beat=beat,
+                beat_role="hook",
+                prior_metaphors=[],
+                recent_openings=[],
+            )
+        self.assertEqual(mock_llm.call_count, 2)
+        self.assertIsNotNone(out)
+        self.assertEqual(out["layout_metaphor"], "Matte Stack Card")
+
+    def test_6_archetype_cover_rotation_and_safe_fallback(self):
+        a1 = choose_cover_archetype([], has_github_stars=False, has_captures=False, allow_image_gen=False)
+        a2 = choose_cover_archetype([a1], has_github_stars=False, has_captures=False, allow_image_gen=False)
+        a3 = choose_cover_archetype([a1, a2], has_github_stars=False, has_captures=False, allow_image_gen=False)
+        self.assertEqual(len({a1, a2, a3}), 3)
+
+        # If Nano Banana 3 image_gen fails/returns None, smoothly falls back to unused Playwright archetype
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            cover_jpg = Path(tmp) / "cover.jpg"
+            with patch("worker.llm_router.generate_image_with_fallback", return_value=None):
+                res = generate_shorts_cover_with_meta(
+                    out_jpg=cover_jpg,
+                    hook_title="STOP PAYING $99/MO",
+                    badge_text="OPEN STACK",
+                    brand_name="Coolify",
+                    recent_archetypes=["floating_app_collage"],
+                    allow_image_gen=True,
+                )
+            self.assertTrue(res["ok"])
+            self.assertNotEqual(res["cover_archetype"], "floating_app_collage")
+            self.assertNotEqual(res["cover_archetype"], "nano_banana_editorial_hero")
+            self.assertLess(cover_jpg.stat().st_size, 1_800_000)
+            with Image.open(cover_jpg) as im:
+                self.assertEqual(im.size, (1080, 1920))
+
+    def test_claude_explore_never_gets_github_logo(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            res = harvest_logo("Claude Explore", Path(tmp) / "logos")
+            self.assertTrue(res["ok"])
+            self.assertNotEqual(res["slug"], "github")
+            self.assertNotIn("github", res["rel_path"].lower())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

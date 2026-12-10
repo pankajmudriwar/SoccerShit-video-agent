@@ -371,6 +371,12 @@ export default function JobDetailPage({
                 items?: unknown[];
               };
               poster_url?: string;
+              cover_archetype?: string;
+              model_telemetry?: {
+                primary_model?: string;
+                models_used?: string[];
+                fallback_events?: Array<{ from?: string; to?: string; reason?: string }>;
+              };
               timings?: {
                 total_sec?: number;
                 render_sec?: number;
@@ -403,6 +409,17 @@ export default function JobDetailPage({
             {meta.timings?.total_sec && (
               <span className="rounded-full bg-[#EFEFEF] px-3 py-1 font-mono font-semibold text-[#4B5563]">
                 Build {meta.timings.total_sec}s
+              </span>
+            )}
+            {meta.model_telemetry?.models_used && meta.model_telemetry.models_used.length > 0 && (
+              <span className="rounded-full bg-[#EDE9FE] px-3 py-1 font-bold text-[#5B21B6]">
+                {meta.model_telemetry.models_used[0]}
+                {(meta.model_telemetry.fallback_events?.length ?? 0) > 0 ? " (Fallback)" : ""}
+              </span>
+            )}
+            {meta.cover_archetype && (
+              <span className="rounded-full bg-[#FEF3C7] px-3 py-1 font-bold text-[#92400E]">
+                Cover: {meta.cover_archetype}
               </span>
             )}
             {hasResourceHub && (

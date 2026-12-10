@@ -63,4 +63,4 @@ def generate_youtube_strategy(
         "- `pinned_comment`: If the narration ends with a keyword CTA (e.g., 'Comment STACK'), deliver the promised resource list/links or setup summary matching that exact keyword; otherwise write an open-ended polarizing A/B debate question encouraging replies.\n"
         "- `category_id`: Numeric YouTube category ID string (e.g., '28' for Science & Technology, '27' for Education)."
     )
-    return call_gemini_structured(client, model, system_prompt, user_prompt, YouTubeMetadata)
+    return call_gemini_structured(client, model, system_prompt, user_prompt, YouTubeMetadata, role="story_writer")

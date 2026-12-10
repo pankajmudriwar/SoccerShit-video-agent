@@ -118,6 +118,7 @@ class BespokeStoryboard(BaseModel):
     render_style: str = Field(default="cinematic_flux")
     skin_pack: str = Field(default="")
     opening_grammar: str = Field(default="")
+    opening_metaphor: str = Field(default="")
     watermark: str = Field(default="")
     resource_bundle: Dict[str, Any] = Field(default_factory=dict)
     scenes: List[BespokeScene] = Field(..., min_length=3, max_length=28)
@@ -1160,7 +1161,9 @@ def regenerate_single_scene_with_gemini(
     image_filename = scene_dict.get("image_filename") or f"scene_{idx_num}.jpg"
     image_filename_b = scene_dict.get("image_filename_b") or ""
 
-    model_candidates = [get_fast_model(), "gemini-3.1-flash-lite", "gemini-3.5-flash", get_primary_model()]
+    from worker.llm_router import get_role_cascade
+
+    model_candidates = get_role_cascade("motion_coder")
     prior_list = prior_scenes or []
     prior_headlines = [p["headline"] for p in prior_list if p.get("scene_id") != sid and p.get("headline")]
 
@@ -1216,7 +1219,9 @@ def generate_bespoke_scenes(
     resolved_watermark = get_channel_watermark(watermark)
     beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
     layout_schedule, camera_schedule = _select_layout_and_camera_schedule(beats)
-    model_candidates = [get_fast_model(), "gemini-3.1-flash-lite", "gemini-3.5-flash", get_primary_model()]
+    from worker.llm_router import get_role_cascade
+
+    model_candidates = get_role_cascade("motion_coder")
 
     scenes: List[BespokeScene] = []
     prior_scenes_summary: List[Dict[str, str]] = []
@@ -1930,7 +1935,9 @@ def generate_swiss_storyboard(
 
     resolved_watermark = get_channel_watermark(watermark)
     beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
-    model_candidates = [get_fast_model(), "gemini-3.5-flash", get_primary_model()]
+    from worker.llm_router import get_role_cascade
+
+    model_candidates = get_role_cascade("motion_coder")
 
     history = recent_history if recent_history is not None else _fetch_recent_swiss_history(limit=5)
     chosen_skin_pack, chosen_opener, recent_seq = _choose_next_swiss_dna(history)
@@ -1943,6 +1950,10 @@ def generate_swiss_storyboard(
     gh_cache: Dict[str, Optional[Dict[str, Any]]] = {}
     resource_items: List[Dict[str, Any]] = []
     seen_res_names: Set[str] = set()
+    prior_metaphors: List[str] = []
+    from worker.generative_scene_coder import fetch_recent_opening_metaphors, generate_bespoke_swiss_scene
+    recent_openings = fetch_recent_opening_metaphors(limit=3) if client is not None else []
+    use_gen_motion = (client is not None and not planned_overrides and os.getenv("ENABLE_GENERATIVE_MOTION", "true").strip().lower() != "false")
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
     surface_cycle = ("primary", "elevated_white", "contrast_slate")
 
@@ -2110,18 +2121,46 @@ def generate_swiss_storyboard(
                     "quick_command": plan.terminal.command if (plan.terminal and plan.terminal.command) else None,
                 })
 
-        compiled = compile_swiss_scene(
-            sid=sid,
-            idx=idx,
-            plan=plan,
-            beat=beat,
-            img_filename=img_name,
-            web_img_filename=web_img_name,
-            skin_pack=chosen_skin_pack,
-            resolved_logos=resolved_logos,
-            scroll_capture_rel=scroll_capture_rel,
-            github_stats=gh_stats,
-        )
+        gen_out: Optional[Dict[str, Any]] = None
+        if use_gen_motion:
+            beat_role = "hook" if idx == 1 else ("cta" if idx == len(beats) else ("proof" if idx % 2 == 0 else "contrast"))
+            gen_out = generate_bespoke_swiss_scene(
+                client=client,
+                scene_idx=idx,
+                beat=beat,
+                beat_role=beat_role,
+                prior_metaphors=prior_metaphors,
+                recent_openings=recent_openings,
+                assets_dir=_Path(assets_dir) if assets_dir is not None else None,
+                resolved_logos=resolved_logos,
+                scroll_capture_rel=scroll_capture_rel,
+                github_stats=gh_stats,
+                surface_mode=plan.surface_mode,
+            )
+
+        if gen_out is not None:
+            compiled = {
+                "html_content": gen_out["html_content"],
+                "gsap_script": gen_out["gsap_script"],
+                "sfx_click_times": [float(ev["t"]) for ev in gen_out.get("sfx_events", []) if ev.get("type") == "tick"],
+                "sfx_shatter_times": [float(ev["t"]) for ev in gen_out.get("sfx_events", []) if ev.get("type") == "shatter"],
+                "sfx_events": gen_out.get("sfx_events", []),
+            }
+            prior_metaphors.append(gen_out["layout_metaphor"])
+        else:
+            compiled = compile_swiss_scene(
+                sid=sid,
+                idx=idx,
+                plan=plan,
+                beat=beat,
+                img_filename=img_name,
+                web_img_filename=web_img_name,
+                skin_pack=chosen_skin_pack,
+                resolved_logos=resolved_logos,
+                scroll_capture_rel=scroll_capture_rel,
+                github_stats=gh_stats,
+            )
+            prior_metaphors.append(plan.component_type)
 
         print(
             f"[SwissArtist] Compiled {idx}/{len(beats)} ({plan.component_type} | mode={plan.surface_mode} | "
@@ -2179,6 +2218,7 @@ def generate_swiss_storyboard(
         render_style="swiss_studio",
         skin_pack=chosen_skin_pack,
         opening_grammar=scenes[0].visual_grammar if scenes else chosen_opener,
+        opening_metaphor=prior_metaphors[0] if prior_metaphors else chosen_opener,
         watermark=resolved_watermark,
         resource_bundle=resource_bundle,
         scenes=scenes,

@@ -436,20 +436,25 @@ def compile_qa_and_render(
             shutil.copy2(qa_shots[0], thumb_png)
 
     poster_jpg = work_dir / f"{job_id}_poster.jpg"
-    from worker.thumbnail_designer import generate_shorts_cover
+    from worker.llm_router import get_model_telemetry
+    from worker.thumbnail_designer import generate_shorts_cover_with_meta
 
     res_items = (sb_dict.get("meta") or {}).get("resource_bundle", {}).get("items") or []
     first_item = res_items[0] if res_items else {}
     logo_dir = hf_dir / "assets" / "logos"
+    cap_dir = hf_dir / "assets" / "captures"
     first_logo = next(iter(sorted(logo_dir.glob("*"))), None) if logo_dir.exists() else None
-    has_poster = generate_shorts_cover(
+    cap_list = sorted(cap_dir.glob("*.jpg"))[:3] if cap_dir.exists() else []
+    cover_meta = generate_shorts_cover_with_meta(
         out_jpg=poster_jpg,
         hook_title=sb_dict.get("title") or (scenes_list[0].get("headline") if scenes_list else "TECH BREAKDOWN"),
         badge_text=(scenes_list[0].get("eyebrow") if scenes_list else "2026 BREAKDOWN") or "2026 BREAKDOWN",
         brand_name=str(first_item.get("name") or ""),
         logo_path=first_logo,
+        capture_paths=cap_list,
         github_stars=str(first_item.get("github_stars") or ""),
     )
+    has_poster = bool(cover_meta.get("ok"))
     if not has_poster:
         has_poster = extract_cover_poster(out_mp4, poster_jpg, timestamp_sec=0.25)
 
@@ -506,6 +511,11 @@ def compile_qa_and_render(
         2,
     )
     sb_dict["meta"]["timings"] = timings
+    sb_dict["meta"]["cover_archetype"] = cover_meta.get("cover_archetype", "swiss_magazine_minimal")
+    sb_dict["meta"]["cover_model"] = cover_meta.get("cover_model", "playwright_html")
+    sb_dict["meta"]["model_telemetry"] = get_model_telemetry()
+    if sb_dict.get("opening_metaphor"):
+        sb_dict["meta"]["opening_metaphor"] = sb_dict["opening_metaphor"]
     if poster_public_url:
         sb_dict["meta"]["poster_url"] = poster_public_url
     update_job_status(sb, job_id, extra={"storyboard_json": sb_dict})

@@ -174,52 +174,17 @@ def call_gemini_structured(
     system_instruction: str,
     user_input: str,
     schema_cls: Type[T],
+    role: str = "story_writer",
 ) -> T:
-    """Invoke Gemini Interactions API (v1) with 2 retries + exponential backoff and model fallback."""
-    schema_dict = schema_cls.model_json_schema()
-    gemini_schema = _simplify_schema_for_gemini(schema_dict)
+    """Delegate structured generation to the centralized Gemini 4 auto-fallback router."""
+    from worker.llm_router import call_with_fallback
 
-    candidates: list[str] = []
-    for m in (model, "gemini-3.8-flash", "gemini-3.6-flash", get_fast_model()):
-        if m and m not in candidates:
-            candidates.append(m)
-
-    errors_summary: list[str] = []
-    max_retries = 2
-    for candidate in candidates:
-        for attempt in range(max_retries + 1):
-            try:
-                return _invoke_structured_once(
-                    client, candidate, system_instruction, user_input, gemini_schema, schema_cls
-                )
-            except ValidationError as val_err:
-                errors_summary.append(f"{candidate} validation: {val_err}")
-                repair_prompt = (
-                    f"{user_input}\n\n"
-                    f"IMPORTANT: Return ONLY valid JSON strictly matching this schema:\n"
-                    f"{json.dumps(schema_dict)}\n\n"
-                    f"Validation error: {val_err}"
-                )
-                try:
-                    return _invoke_structured_once(
-                        client, candidate, system_instruction, repair_prompt, gemini_schema, schema_cls
-                    )
-                except Exception as repair_err:
-                    errors_summary.append(f"{candidate} repair: {repair_err}")
-                    print(f"[Gemini] Model '{candidate}' repair failed: {repair_err}")
-            except Exception as exc:
-                status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
-                msg = f"{candidate} (status={status_code}) {type(exc).__name__}: {str(exc)[:180]}"
-                errors_summary.append(msg)
-                print(f"[Gemini] {msg}")
-                err_low = str(exc).lower()
-                if any(tok in err_low for tok in ("404", "not_found", "429", "resource_exhausted", "quota")):
-                    break
-            if attempt < max_retries:
-                time.sleep(1.5 * (2 ** attempt))
-
-    raise RuntimeError(
-        f"All Gemini models failed for {schema_cls.__name__}: {' | '.join(errors_summary[-4:])}"
+    return call_with_fallback(
+        role=role,
+        system_instruction=system_instruction,
+        user_input=user_input,
+        schema_cls=schema_cls,
+        client=client,
     )
 
 

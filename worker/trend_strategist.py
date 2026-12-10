@@ -332,37 +332,38 @@ def fetch_live_google_trends(genai_client: Any, niches: List[str]) -> Dict[str, 
     )
 
     last_err: Optional[Exception] = None
-    for model_name in ("gemini-3.5-flash", "gemini-3.5-flash-lite"):
-        try:
-            resp = genai_client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    tools=[types.Tool(google_search=types.GoogleSearch())],
-                ),
-            )
-            citations: List[Dict[str, str]] = []
-            cands = getattr(resp, "candidates", None) or []
-            if cands:
-                gm = getattr(cands[0], "grounding_metadata", None)
-                chunks = getattr(gm, "grounding_chunks", None) or []
-                seen_urls = set()
-                for ch in chunks:
-                    web = getattr(ch, "web", None)
-                    uri = getattr(web, "uri", None)
-                    title = getattr(web, "title", None) or ""
-                    if uri and uri not in seen_urls:
-                        seen_urls.add(uri)
-                        citations.append({"title": title, "url": uri})
-            return {
-                "ok": True,
-                "model": model_name,
-                "brief": (resp.text or "")[:6000],
-                "citations": citations[:15],
-            }
-        except Exception as exc:
-            last_err = exc
-            print(f"[TrendStrategist] Google Search grounding failed on {model_name}: {str(exc)[:180]}")
+    try:
+        from worker.llm_router import call_with_fallback
+
+        resp = call_with_fallback(
+            role="deep_strategist",
+            system_instruction="Research live trending tech, AI, and finance stories from the last 24-72 hours.",
+            user_input=prompt,
+            client=genai_client,
+            use_google_search=True,
+        )
+        citations: List[Dict[str, str]] = []
+        cands = getattr(resp, "candidates", None) or []
+        if cands:
+            gm = getattr(cands[0], "grounding_metadata", None)
+            chunks = getattr(gm, "grounding_chunks", None) or []
+            seen_urls = set()
+            for ch in chunks:
+                web = getattr(ch, "web", None)
+                uri = getattr(web, "uri", None)
+                title = getattr(web, "title", None) or ""
+                if uri and uri not in seen_urls:
+                    seen_urls.add(uri)
+                    citations.append({"title": title, "url": uri})
+        return {
+            "ok": True,
+            "model": "deep_strategist_cascade",
+            "brief": (getattr(resp, "text", None) or "")[:6000],
+            "citations": citations[:15],
+        }
+    except Exception as exc:
+        last_err = exc
+        print(f"[TrendStrategist] Google Search grounding failed: {str(exc)[:180]}")
 
     print("[TrendStrategist] Falling back to zero-quota live trends (Google News RSS + HN + GitHub Trending)...")
     fallback = _fetch_zero_quota_live_trends()
@@ -489,10 +490,11 @@ def select_unique_pitches_with_backfill(
         try:
             bf_res = call_gemini_structured(
                 genai_client,
-                "gemini-3.5-flash",
+                "gemini-4-carbon",
                 bf_sys,
                 bf_user,
                 BackfillIdeasOutput,
+                role="deep_strategist",
             )
             for idea in sorted(bf_res.ideas, key=lambda x: x.reach_score, reverse=True):
                 verdict = check_topic_uniqueness(idea.model_dump(), batch_ledger)
@@ -615,10 +617,11 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
 
     brief = call_gemini_structured(
         genai_client,
-        "gemini-3.5-flash",
+        "gemini-4-carbon",
         system_prompt,
         user_prompt,
         StrategyBriefOutput,
+        role="deep_strategist",
     )
 
     unique_ideas, filtered_dups = select_unique_pitches_with_backfill(

@@ -150,9 +150,9 @@ def harvest_logo(
     except Exception:
         pass
 
-    # c. GitHub Org/Owner Avatar
+    # c. GitHub Org/Owner Avatar (ONLY when github_repo is explicitly provided)
     clean_repo = (github_repo or "").strip().replace("https://github.com/", "").strip("/")
-    owner = clean_repo.split("/")[0] if "/" in clean_repo else clean_repo
+    owner = clean_repo.split("/")[0] if "/" in clean_repo else ""
     if owner and re.fullmatch(r"[A-Za-z0-9\-]+", owner):
         try:
             r = requests.get(f"https://github.com/{owner}.png?size=256", timeout=5, headers={"User-Agent": "Mozilla/5.0"})
@@ -280,15 +280,50 @@ def _is_blocked_capture_page(url: str, title: str, text_sample: str) -> bool:
     )
 
 
+def fetch_og_image_card(url: str, out_path: Path) -> Optional[str]:
+    """Step A fallback: fetch official og:image or twitter:image preview from page HTML."""
+    clean_url = (url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        return None
+    try:
+        r = requests.get(clean_url, timeout=6, headers={"User-Agent": "Mozilla/5.0"})
+        if not r.ok or len(r.text) < 200:
+            return None
+        m = re.search(
+            r'<meta[^>]+(?:property=["\']og:image["\']|name=["\']twitter:image["\'])[^>]+content=["\']([^"\']+)["\']',
+            r.text,
+            flags=re.IGNORECASE,
+        )
+        if not m:
+            return None
+        img_url = m.group(1).strip()
+        if img_url.startswith("//"):
+            img_url = "https:" + img_url
+        if not img_url.startswith(("http://", "https://")):
+            return None
+        ir = requests.get(img_url, timeout=8, headers={"User-Agent": "Mozilla/5.0"})
+        if ir.ok and len(ir.content) > 10_000:
+            im = Image.open(io.BytesIO(ir.content)).convert("RGB")
+            if ImageStat.Stat(im.convert("L")).stddev[0] >= 5.0:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                im.save(out_path, format="JPEG", quality=88, optimize=True)
+                return str(out_path)
+    except Exception:
+        pass
+    return None
+
+
 def capture_scroll_card(
     url: str,
     out_path: Path,
     timeout_ms: int = 12000,
     reuse_existing: bool = True,
+    fallback_prompt: str = "",
+    github_repo: str = "",
 ) -> Optional[str]:
     """
-    Capture a tall scrolling JPEG sheet (up to 1280x2400, device_scale_factor=1.5) via Playwright.
-    Returns `str(out_path)` if valid & non-blank, or `None` if blocked/timed out/blank.
+    Capture a tall scrolling JPEG sheet via Playwright; if blocked (Cloudflare/403), cascade:
+    Step A: og:image preview -> Step B: GitHub repo visual -> Step C: Nano Banana 3 illustration.
     """
     clean_url = (url or "").strip()
     if not clean_url or not clean_url.startswith(("http://", "https://")):
@@ -364,5 +399,34 @@ def capture_scroll_card(
             return None
         return str(out_path)
     except Exception as exc:
-        print(f"[AssetHarvester] capture_scroll_card('{clean_url}') skipped: {str(exc)[:140]}")
-        return None
+        print(f"[AssetHarvester] capture_scroll_card('{clean_url}') blocked/skipped: {str(exc)[:120]}")
+
+    # Cascade Fallbacks when Playwright capture is blocked/blank
+    og_hit = fetch_og_image_card(clean_url, out_path)
+    if og_hit:
+        return og_hit
+
+    if github_repo and "/" in github_repo and "github.com" not in clean_url.lower():
+        gh_hit = capture_scroll_card(
+            f"https://github.com/{github_repo.strip('/')}",
+            out_path,
+            timeout_ms=timeout_ms,
+            reuse_existing=False,
+        )
+        if gh_hit:
+            return gh_hit
+
+    if fallback_prompt:
+        try:
+            from worker.llm_router import generate_image_with_fallback
+
+            gen_res = generate_image_with_fallback(
+                f"Clean editorial software UI visualization for {fallback_prompt}. Strictly no text, no watermarks.",
+                out_path,
+                aspect_ratio="16:9",
+            )
+            if gen_res and out_path.exists():
+                return str(out_path)
+        except Exception:
+            pass
+    return None

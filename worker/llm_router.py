@@ -1,0 +1,327 @@
+"""
+Smart Cascading Gemini 4 + Nano Banana 3 Model Router (`worker/llm_router.py`).
+- Role-based model cascades (zero retired gemini-2.5-* or deprecated gemini-4-argon).
+- Thinking-level safety (`medium` on Gemini 4, `minimal` only on gemini-3.5-flash-lite).
+- Process-level 403/404 skip cache & 429 cooldown step-down + model_telemetry tracking.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Type, TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+T = TypeVar("T", bound=BaseModel)
+
+ROLE_CASCADES: Dict[str, List[str]] = {
+    "motion_coder": [
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
+    "story_writer": [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
+    "deep_strategist": [
+        "gemini-4-carbon",
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
+    "fast_utility": [
+        "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen",
+    ],
+    "image_gen": [
+        "gemini-nano-banana-3",
+        "gemini-nano-banana-2.1",
+        "gemini-3.1-flash-image",
+        "gemini-3.1-flash-lite-image",
+    ],
+}
+
+_UNAVAILABLE_MODELS: Set[str] = set()
+_COOLDOWN_MODELS: Dict[str, float] = {}
+_TELEMETRY: Dict[str, Any] = {
+    "primary_model": "",
+    "models_used": [],
+    "fallback_events": [],
+}
+
+
+def reset_router_state() -> None:
+    """Reset process-level model cache & telemetry (for new job or unit tests)."""
+    _UNAVAILABLE_MODELS.clear()
+    _COOLDOWN_MODELS.clear()
+    _TELEMETRY["primary_model"] = ""
+    _TELEMETRY["models_used"] = []
+    _TELEMETRY["fallback_events"] = []
+
+
+def get_model_telemetry() -> Dict[str, Any]:
+    return {
+        "primary_model": _TELEMETRY.get("primary_model") or "",
+        "models_used": list(_TELEMETRY.get("models_used") or []),
+        "fallback_events": list(_TELEMETRY.get("fallback_events") or []),
+    }
+
+
+def get_role_cascade(role: str) -> List[str]:
+    base = list(ROLE_CASCADES.get(role, ROLE_CASCADES["story_writer"]))
+    if role == "story_writer":
+        override = os.getenv("GEMINI_STORY_PRIMARY", "").strip()
+        if override and not override.startswith(("gemini-2.5", "gemini-2.0", "gemini-1.5", "gemini-4-argon")):
+            if override in base:
+                base.remove(override)
+            base.insert(0, override)
+    return base
+
+
+def get_thinking_level(model_name: str) -> Optional[str]:
+    """`minimal` is ONLY valid on gemini-3.5-flash-lite; Gemini 4 uses `medium`."""
+    low = (model_name or "").lower()
+    if low.startswith("gemini-4"):
+        return "medium"
+    if "3.5-flash-lite" in low:
+        return "minimal"
+    return None
+
+
+def _strip_json_fences(raw: str) -> str:
+    txt = (raw or "").strip()
+    if txt.startswith("```"):
+        lines = txt.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        txt = "\n".join(lines).strip()
+    return txt
+
+
+def _simplify_schema(node: Any, is_properties_map: bool = False) -> Any:
+    constraint_keys = {
+        "maxLength", "minLength", "minimum", "maximum",
+        "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems", "discriminator",
+    }
+    if isinstance(node, dict):
+        if is_properties_map:
+            return {k: _simplify_schema(v, False) for k, v in node.items()}
+        return {
+            k: _simplify_schema(v, k == "properties")
+            for k, v in node.items()
+            if k not in constraint_keys
+        }
+    if isinstance(node, list):
+        return [_simplify_schema(item, False) for item in node]
+    return node
+
+
+def _classify_error_reason(exc: Exception) -> str:
+    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    low = str(exc).lower()
+    if code == 403 or "403" in low or "permission_denied" in low:
+        return "403_permission_denied"
+    if code == 404 or "404" in low or "not_found" in low:
+        return "404_not_found"
+    if code == 429 or "429" in low or "resource_exhausted" in low or "quota" in low or "rate" in low:
+        return "429_rate_or_quota"
+    if code == 503 or "503" in low or "unavailable" in low or "timeout" in low:
+        return "503_transient"
+    return f"error_{type(exc).__name__}"
+
+
+def _record_success(model: str, primary: str) -> None:
+    if not _TELEMETRY["primary_model"]:
+        _TELEMETRY["primary_model"] = primary
+    if model not in _TELEMETRY["models_used"]:
+        _TELEMETRY["models_used"].append(model)
+
+
+def _record_fallback(from_model: str, to_model: str, reason: str) -> None:
+    _TELEMETRY["fallback_events"].append({
+        "from": from_model,
+        "to": to_model,
+        "reason": reason,
+    })
+
+
+def call_with_fallback(
+    role: str,
+    system_instruction: str,
+    user_input: str,
+    schema_cls: Optional[Type[T]] = None,
+    client: Any = None,
+    timeout_sec: float = 28.0,
+    use_google_search: bool = False,
+) -> Any:
+    """
+    Execute a Gemini API call using role-based Gemini 4 -> 3.8 -> 3.5-flash-lite cascade.
+    Automatically skips 403/404 models for the rest of the process and steps down on 429/503.
+    """
+    from worker.config import get_genai_client
+
+    active_client = client or get_genai_client()
+    cascade = get_role_cascade(role)
+    primary = cascade[0]
+    now = time.monotonic()
+
+    available: List[str] = []
+    for m in cascade:
+        if m in _UNAVAILABLE_MODELS:
+            continue
+        cd_until = _COOLDOWN_MODELS.get(m, 0.0)
+        if cd_until > now:
+            continue
+        available.append(m)
+    if not available:
+        # If all models are in cooldown, try the tail fallback models anyway
+        available = [m for m in cascade if m not in _UNAVAILABLE_MODELS] or list(cascade)
+
+    schema_dict = schema_cls.model_json_schema() if schema_cls else None
+    gemini_schema = _simplify_schema(schema_dict) if schema_dict else None
+    errors: List[str] = []
+
+    for idx, model in enumerate(available):
+        next_model = available[idx + 1] if idx + 1 < len(available) else "none"
+        try:
+            raw_text = ""
+            if use_google_search:
+                from google.genai import types
+
+                resp = active_client.models.generate_content(
+                    model=model,
+                    contents=f"{system_instruction}\n\n{user_input}",
+                    config=types.GenerateContentConfig(
+                        tools=[types.Tool(google_search=types.GoogleSearch())],
+                    ),
+                )
+                _record_success(model, primary)
+                return resp
+
+            # Try Interactions API first
+            try:
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "system_instruction": system_instruction,
+                    "input": user_input,
+                    "timeout": timeout_sec,
+                }
+                if gemini_schema is not None:
+                    kwargs["response_format"] = gemini_schema
+                interaction = active_client.interactions.create(**kwargs)
+                raw_text = _strip_json_fences(getattr(interaction, "output_text", "") or "")
+            except Exception as inter_exc:
+                reason = _classify_error_reason(inter_exc)
+                if reason in ("403_permission_denied", "404_not_found", "429_rate_or_quota", "503_transient"):
+                    raise inter_exc
+                # Interactions unavailable -> standard generate_content
+                from google.genai import types
+
+                cfg_kwargs: Dict[str, Any] = {}
+                if schema_cls is not None:
+                    cfg_kwargs["response_mime_type"] = "application/json"
+                    cfg_kwargs["response_schema"] = schema_cls
+                think_lvl = get_thinking_level(model)
+                if think_lvl and hasattr(types, "ThinkingConfig"):
+                    try:
+                        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=think_lvl)
+                    except Exception:
+                        pass
+                resp = active_client.models.generate_content(
+                    model=model,
+                    contents=f"{system_instruction}\n\n{user_input}",
+                    config=types.GenerateContentConfig(**cfg_kwargs),
+                )
+                raw_text = _strip_json_fences(getattr(resp, "text", "") or "")
+
+            _record_success(model, primary)
+            if schema_cls is not None:
+                return schema_cls.model_validate_json(raw_text)
+            return raw_text
+
+        except ValidationError as val_err:
+            errors.append(f"{model}: ValidationError {str(val_err)[:120]}")
+            _record_fallback(model, next_model, "validation_error")
+            continue
+        except Exception as exc:
+            reason = _classify_error_reason(exc)
+            errors.append(f"{model}: {reason} ({str(exc)[:100]})")
+            if reason in ("403_permission_denied", "404_not_found"):
+                _UNAVAILABLE_MODELS.add(model)
+            elif reason == "429_rate_or_quota":
+                _COOLDOWN_MODELS[model] = time.monotonic() + 45.0
+            _record_fallback(model, next_model, reason)
+            print(f"[LLMRouter:{role}] {model} -> {next_model} ({reason})")
+            continue
+
+    raise RuntimeError(f"All models failed for role '{role}': {' | '.join(errors[-4:])}")
+
+
+def generate_image_with_fallback(
+    prompt: str,
+    out_path: Path,
+    aspect_ratio: str = "9:16",
+    client: Any = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Generate bespoke editorial image via Nano Banana 3 -> 2.1 -> 3.1-flash-image cascade.
+    Returns {"path": str(out_path), "model": model} or None if all models fail/quota-blocked.
+    """
+    from worker.config import get_genai_client
+
+    active_client = client or get_genai_client()
+    cascade = get_role_cascade("image_gen")
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.monotonic()
+
+    for idx, model in enumerate(cascade):
+        if model in _UNAVAILABLE_MODELS or _COOLDOWN_MODELS.get(model, 0.0) > now:
+            continue
+        next_model = cascade[idx + 1] if idx + 1 < len(cascade) else "none"
+        try:
+            from google.genai import types
+
+            resp = active_client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_modalities=["IMAGE"],
+                    image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
+                ) if hasattr(types, "ImageConfig") else types.GenerateContentConfig(
+                    response_modalities=["IMAGE"],
+                ),
+            )
+            img_bytes: Optional[bytes] = None
+            for cand in (getattr(resp, "candidates", None) or []):
+                for part in (getattr(getattr(cand, "content", None), "parts", None) or []):
+                    inline = getattr(part, "inline_data", None)
+                    if inline and getattr(inline, "data", None):
+                        img_bytes = inline.data
+                        break
+                if img_bytes:
+                    break
+            if img_bytes and len(img_bytes) > 5_000:
+                out_path.write_bytes(img_bytes)
+                _record_success(model, cascade[0])
+                return {"path": str(out_path), "model": model}
+        except Exception as exc:
+            reason = _classify_error_reason(exc)
+            if reason in ("403_permission_denied", "404_not_found"):
+                _UNAVAILABLE_MODELS.add(model)
+            elif reason == "429_rate_or_quota":
+                _COOLDOWN_MODELS[model] = time.monotonic() + 60.0
+            _record_fallback(model, next_model, reason)
+            print(f"[LLMRouter:image_gen] {model} -> {next_model} ({reason})")
+            continue
+    return None
