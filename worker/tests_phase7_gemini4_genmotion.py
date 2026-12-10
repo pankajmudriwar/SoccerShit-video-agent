@@ -331,6 +331,59 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
             mock_post.assert_called_once()
             self.assertIn("groq:llama-3.3-70b-versatile", get_model_telemetry()["models_used"])
 
+    def test_v1beta_client_batched_swiss_and_503_graceful_fallback(self):
+        from worker.config import get_genai_client
+        from worker.scene_artist import generate_swiss_storyboard
+
+        # 1. Verify get_genai_client passes api_version="v1beta"
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test_key"}):
+            with patch("google.genai.Client") as mock_ctor:
+                get_genai_client()
+                mock_ctor.assert_called_once()
+                http_opts = mock_ctor.call_args.kwargs.get("http_options", {})
+                self.assertEqual(http_opts.get("api_version"), "v1beta")
+
+        # 2. Verify generate_swiss_storyboard batches & recovers gracefully when ALL Gemini models raise 503
+        reset_router_state()
+        mock_client = MagicMock()
+        def _all_503(**kwargs):
+            err = RuntimeError("503 UNAVAILABLE: high demand")
+            err.status_code = 503  # type: ignore[attr-defined]
+            raise err
+        mock_client.interactions.create.side_effect = _all_503
+        mock_client.models.generate_content.side_effect = _all_503
+
+        ts_data = {
+            "duration": 10.5,
+            "words": [
+                {"word": w, "start": i * 0.35, "end": (i + 1) * 0.35}
+                for i, w in enumerate(
+                    "Stop paying ninety nine dollars monthly for remote desktop tools. "
+                    "RustDesk is free open source and self hosted on your server. "
+                    "Comment STACK below to get the repo link right now.".split()
+                )
+            ],
+        }
+        script_txt = (
+            "Stop paying ninety nine dollars monthly for remote desktop tools. "
+            "RustDesk is free open source and self hosted on your server. "
+            "Comment STACK below to get the repo link right now."
+        )
+        with patch.dict(os.environ, {"LLM_BACKOFF_SCALE": "0", "LLM_MAX_503_ROUNDS": "1", "LLM_SCENE_PACING_SEC": "0"}):
+            with patch("worker.generative_scene_coder.fetch_recent_opening_metaphors", return_value=[]):
+                sb = generate_swiss_storyboard(
+                    client=mock_client,
+                    script_text=script_txt,
+                    timestamps_data=ts_data,
+                    title="Free RustDesk Remote Tool",
+                    recent_history=[],
+                )
+        self.assertGreaterEqual(len(sb.scenes), 3)
+        grammars = [s.visual_grammar for s in sb.scenes]
+        self.assertEqual(len(grammars), len(set(grammars)), f"Duplicate grammars in fallback: {grammars}")
+        events = get_model_telemetry()["fallback_events"]
+        self.assertTrue(any(e.get("reason") == "503_exhausted_local_swiss_fallback" for e in events))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

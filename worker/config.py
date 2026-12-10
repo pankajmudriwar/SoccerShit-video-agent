@@ -78,7 +78,7 @@ def get_genai_client():
     from google import genai
 
     api_key = os.environ.get("GEMINI_API_KEY")
-    http_opts = {"api_version": "v1", "timeout": 60000}
+    http_opts = {"api_version": "v1beta", "timeout": 60000}
     client = genai.Client(api_key=api_key, http_options=http_opts) if api_key else genai.Client(http_options=http_opts)
     # Disable Speakeasy multi-minute backoff loops so 503/429 falls back to Flash in <1s
     try:

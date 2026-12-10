@@ -1042,84 +1042,62 @@ def _call_gemini_for_scene(
     gemini_schema = _simplify_schema(schema_dict)
 
     ordered_models: List[str] = []
-    if preferred_model_box.get("healthy"):
-        ordered_models.append(preferred_model_box["healthy"])  # type: ignore[arg-type]
-    for m in model_candidates:
-        if m and m not in ordered_models:
-            ordered_models.append(m)
+    from worker.llm_router import call_with_fallback, record_fallback_event
 
     errors_log: List[str] = []
-    max_validation_retries = 2
     last_soft_payload: Optional[_SingleSceneGeminiPayload] = None
 
-    for candidate in ordered_models:
-        for attempt in range(max_validation_retries + 1):
-            prompt_to_send = user_prompt
-            if attempt > 0 and errors_log:
-                prompt_to_send = (
-                    f"{user_prompt}\n\nPREVIOUS ATTEMPT FAILED VALIDATION:\n{errors_log[-1]}\n"
-                    f"Return ONLY valid JSON strictly matching schema keys: eyebrow, headline, visual_prompt, visual_prompt_b, stat_context_label, stage_html, gsap_script."
-                )
-            parsed: Optional[_SingleSceneGeminiPayload] = None
-            try:
-                from google.genai import types
-                raw_text = ""
-                try:
-                    interaction = client.interactions.create(
-                        model=candidate,
-                        system_instruction=system_prompt,
-                        input=prompt_to_send,
-                        response_format=gemini_schema,
-                        timeout=16.0,
-                    )
-                    raw_text = _strip_json_fences(interaction.output_text or "")
-                except Exception as inter_exc:
-                    err_low_i = str(inter_exc).lower()
-                    if any(tok in err_low_i for tok in ("404", "not_found", "429", "resource_exhausted", "quota", "503", "504", "unavailable", "deadline")):
-                        raise
-                    resp = client.models.generate_content(
-                        model=candidate,
-                        contents=f"{system_prompt}\n\n{prompt_to_send}",
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=_SingleSceneGeminiPayload,
-                        ),
-                    )
-                    raw_text = _strip_json_fences(resp.text or "")
-
-                parsed = _SingleSceneGeminiPayload.model_validate_json(raw_text)
-                _validate_generated_scene(sid, parsed, beat, prior_headlines, layout_mode=layout_mode)
-                preferred_model_box["healthy"] = candidate
-                return parsed
-
-            except (ValidationError, ValueError, json.JSONDecodeError) as val_err:
-                if parsed is not None and _is_soft_validation_error(val_err):
-                    last_soft_payload = parsed
-                msg = f"[{candidate} attempt {attempt + 1}] Validation/JSON error: {type(val_err).__name__}: {str(val_err)[:240]}"
-                errors_log.append(msg)
-                print(f"[SceneArtist:{sid}] {msg}")
-                if attempt < max_validation_retries:
-                    time.sleep(0.8 * (2 ** attempt))
-            except Exception as api_exc:
-                status_code = getattr(api_exc, "status_code", None) or getattr(api_exc, "code", None)
-                msg = f"[{candidate} attempt {attempt + 1}] API error (status={status_code}): {type(api_exc).__name__}: {str(api_exc)[:200]}"
-                errors_log.append(msg)
-                print(f"[SceneArtist:{sid}] {msg}")
-                err_low = str(api_exc).lower()
-                # Immediate switch on permanent 404/429 quota; retry transient 503/504 up to 2 times
-                if any(tok in err_low for tok in ("404", "not_found", "429", "resource_exhausted", "quota")) or attempt >= 2:
-                    if preferred_model_box.get("healthy") == candidate:
-                        preferred_model_box["healthy"] = None
-                    break
-                time.sleep(2.0 * (attempt + 1))
+    for attempt in range(2):
+        prompt_to_send = user_prompt
+        if attempt > 0 and errors_log:
+            prompt_to_send = (
+                f"{user_prompt}\n\nPREVIOUS ATTEMPT FAILED VALIDATION:\n{errors_log[-1]}\n"
+                f"Return ONLY valid JSON strictly matching schema keys: eyebrow, headline, visual_prompt, visual_prompt_b, stat_context_label, stage_html, gsap_script."
+            )
+        parsed: Optional[_SingleSceneGeminiPayload] = None
+        try:
+            parsed = call_with_fallback(
+                role="motion_coder",
+                system_instruction=system_prompt,
+                user_input=prompt_to_send,
+                schema_cls=_SingleSceneGeminiPayload,
+                client=client,
+                timeout_sec=24.0,
+            )
+            _validate_generated_scene(sid, parsed, beat, prior_headlines, layout_mode=layout_mode)
+            return parsed
+        except (ValidationError, ValueError, json.JSONDecodeError) as val_err:
+            if parsed is not None and _is_soft_validation_error(val_err):
+                last_soft_payload = parsed
+            msg = f"[attempt {attempt + 1}] Validation/JSON error: {type(val_err).__name__}: {str(val_err)[:220]}"
+            errors_log.append(msg)
+            print(f"[SceneArtist:{sid}] {msg}")
+        except Exception as api_exc:
+            msg = f"[attempt {attempt + 1}] API error: {type(api_exc).__name__}: {str(api_exc)[:200]}"
+            errors_log.append(msg)
+            print(f"[SceneArtist:{sid}] {msg}")
+            break
 
     if last_soft_payload is not None:
         print(f"[SceneArtist:{sid}] Degrading softly validated payload to qualitative pills instead of failing job.")
         return _sanitize_soft_payload(sid, last_soft_payload, beat, layout_mode)
 
-    raise RuntimeError(
-        f"Gemini scene generation failed for '{sid}' across models {ordered_models}. "
-        f"Errors: {' | '.join(errors_log[-4:])}"
+    record_fallback_event("motion_coder", "local_cinematic_fallback", "503_exhausted_local_cinematic_fallback", scene=sid)
+    print(f"[SceneArtist:{sid}] All Gemini models exhausted; using deterministic local cinematic fallback.")
+    words = [w.strip(".,!?;:\"'") for w in (beat.get("text") or "").split() if w.strip()]
+    fallback_hl = " ".join(words[:4]).upper() or f"KEY BEAT {beat_idx}"
+    return _SingleSceneGeminiPayload(
+        eyebrow=f"STEP {beat_idx:02d}",
+        headline=fallback_hl,
+        visual_prompt=f"cinematic editorial 3D visual representing {' '.join(words[:8])}, dramatic rim lighting, no text",
+        visual_prompt_b="",
+        stat_context_label="KEY INSIGHT",
+        stage_html=(
+            f'<div class="hud-panel" id="{sid}-panel" style="width:860px;padding:32px;border-radius:24px;background:rgba(15,23,42,0.82);color:#FFFFFF;">'
+            f'<div style="font-size:34px;font-weight:800;line-height:1.3;">{" ".join(words[:10])}</div>'
+            f'</div>'
+        ),
+        gsap_script=f'tl.fromTo("#{sid}-panel", {{autoAlpha:0, y:24}}, {{autoAlpha:1, y:0, duration:0.35}}, c2);',
     )
 
 
@@ -1854,48 +1832,20 @@ def _call_gemini_swiss_scene(
         "Output clean JSON matching SwissScenePlan schema only."
     )
 
-    ordered: List[str] = []
-    if _PREFERRED_MODEL_BOX.get("healthy"):
-        ordered.append(_PREFERRED_MODEL_BOX["healthy"])  # type: ignore[arg-type]
-    for m in model_candidates:
-        if m and m not in ordered:
-            ordered.append(m)
+    from worker.llm_router import call_with_fallback, record_fallback_event
 
-    for candidate in ordered:
-        for attempt in range(2):
-            try:
-                from google.genai import types
-                raw_text = ""
-                try:
-                    interaction = client.interactions.create(
-                        model=candidate,
-                        system_instruction=system_prompt,
-                        input=user_prompt,
-                        response_format=gemini_schema,
-                        timeout=18.0,
-                    )
-                    raw_text = _strip_json_fences(interaction.output_text or "")
-                except Exception as inter_exc:
-                    err_low = str(inter_exc).lower()
-                    if any(tok in err_low for tok in ("404", "not_found", "429", "resource_exhausted", "quota", "503", "504", "unavailable")):
-                        raise
-                    resp = client.models.generate_content(
-                        model=candidate,
-                        contents=f"{system_prompt}\n\n{user_prompt}",
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=SwissScenePlan,
-                        ),
-                    )
-                    raw_text = _strip_json_fences(resp.text or "")
-                plan = SwissScenePlan.model_validate_json(raw_text)
-                _PREFERRED_MODEL_BOX["healthy"] = candidate
-                return plan
-            except Exception as exc:
-                print(f"[SwissArtist:scene{beat_idx}] [{candidate} try {attempt + 1}] {type(exc).__name__}: {str(exc)[:180]}")
-                if any(tok in str(exc).lower() for tok in ("404", "not_found", "429", "resource_exhausted", "quota")):
-                    break
-                time.sleep(1.0)
+    try:
+        return call_with_fallback(
+            role="motion_coder",
+            system_instruction=system_prompt,
+            user_input=user_prompt,
+            schema_cls=SwissScenePlan,
+            client=client,
+            timeout_sec=24.0,
+        )
+    except Exception as exc:
+        print(f"[SwissArtist:scene{beat_idx}] Router exhausted ({type(exc).__name__}: {str(exc)[:140]}); using local Swiss fallback.")
+        record_fallback_event("motion_coder", "local_swiss_fallback", "503_exhausted_local_swiss_fallback", scene=f"scene{beat_idx}")
 
     return _fallback_swiss_scene_plan(
         beat_idx=beat_idx,
@@ -1904,6 +1854,69 @@ def _call_gemini_swiss_scene(
         used_grammars=used_set,
         opening_grammar=opening_grammar,
     )
+
+
+def _call_gemini_full_swiss_storyboard(
+    client: Any,
+    beats: List[Dict[str, Any]],
+    full_script: str,
+    opening_grammar: str = "hub_spoke_intro",
+    recent_grammar_seq: Optional[List[str]] = None,
+) -> Optional[List[Any]]:
+    """
+    Plan ALL scenes (scene1..sceneN) in ONE single batched LLM call via `llm_router.call_with_fallback`
+    to slash free-tier RPM usage and 503 exposure. Returns None cleanly on exhaustion.
+    """
+    from engine.swiss_components import SWISS_COMPONENT_TYPES, SwissScenePlan
+    from engine.swiss_icons import ALL_ICON_KEYS
+    from worker.llm_router import call_with_fallback, record_fallback_event
+
+    class _SwissStoryboardBatch(BaseModel):
+        scenes: List[SwissScenePlan]
+
+    beats_summary = [
+        {"scene_idx": idx, "start": round(b["start"], 2), "end": round(b["end"], 2), "spoken_text": b["text"]}
+        for idx, b in enumerate(beats, start=1)
+    ]
+
+    system_prompt = (
+        f"You are an Apple / Linear-grade YouTube Shorts Motion Director (Swiss Minimalist Kinetic UI, year {CURRENT_YEAR}).\n"
+        f"Plan ALL {len(beats)} scenes in ONE JSON object `{{\"scenes\": [...]}}` matching `SwissScenePlan` for each beat in order.\n"
+        f"Available `component_type` values (ZERO REPEATS across the video): {SWISS_COMPONENT_TYPES}\n"
+        f"Recent video sequence to differentiate from: {recent_grammar_seq or []}\n"
+        f"Available monochrome `icon` keys: {ALL_ICON_KEYS}\n\n"
+        "STRICT RULES:\n"
+        f"- Beat 1 MUST use `component_type = '{opening_grammar}'`.\n"
+        f"- Final Beat ({len(beats)}) MUST use `debate_poll_cta` or `artifact_3d_cta` (never before the final beat).\n"
+        "- ZERO REPEATS: Every scene in `scenes` must have a unique `component_type`.\n"
+        "- ZERO DUMMY PLACEHOLDERS & ZERO FABRICATED KPIs: Derive every label/number strictly from the script.\n"
+        "- `shatter_pricing_card` ONLY once max, strictly on a paid cost (> $0). Use `price_odometer_drop` for $0/free.\n"
+        "- Populate `brand_name`, `brand_domain`, `github_repo` (only if verified in script), `capture_url`, and `cascade_items`.\n"
+        "- Keep `headline` crisp 2-3 words Title Case and alternate `surface_mode` (`primary` / `elevated_white` / `contrast_slate`)."
+    )
+    user_prompt = (
+        f"BEATS TO PLAN ({len(beats)} total):\n{json.dumps(beats_summary, ensure_ascii=False)}\n\n"
+        f"FULL SCRIPT:\n{full_script}\n\n"
+        "Return strict JSON `{{\"scenes\": [...]}}` with exact length equal to BEATS TO PLAN."
+    )
+
+    try:
+        batch = call_with_fallback(
+            role="motion_coder",
+            system_instruction=system_prompt,
+            user_input=user_prompt,
+            schema_cls=_SwissStoryboardBatch,
+            client=client,
+            timeout_sec=35.0,
+        )
+        if batch and len(batch.scenes) == len(beats):
+            return list(batch.scenes)
+        print(f"[SwissArtist] Batched call returned {len(batch.scenes) if batch else 0}/{len(beats)} scenes; using local fallback for missing beats.")
+        return list(batch.scenes) if batch and batch.scenes else None
+    except Exception as exc:
+        print(f"[SwissArtist] Batched storyboard call exhausted ({type(exc).__name__}: {str(exc)[:140]}); using deterministic local Swiss fallback.")
+        record_fallback_event("motion_coder", "local_swiss_fallback", "503_exhausted_local_swiss_fallback", scene="batch")
+        return None
 
 
 def generate_swiss_storyboard(
@@ -1954,6 +1967,18 @@ def generate_swiss_storyboard(
     from worker.generative_scene_coder import fetch_recent_opening_metaphors, generate_bespoke_swiss_scene
     recent_openings = fetch_recent_opening_metaphors(limit=3) if client is not None else []
     use_gen_motion = (client is not None and not planned_overrides and os.getenv("ENABLE_GENERATIVE_MOTION", "true").strip().lower() != "false")
+    batched_plans: Optional[List[Any]] = None
+    if client is not None and not planned_overrides:
+        batched_plans = _call_gemini_full_swiss_storyboard(
+            client=client,
+            beats=beats,
+            full_script=script_text,
+            opening_grammar=chosen_opener,
+            recent_grammar_seq=recent_seq,
+        )
+    hero_bespoke_indices = {1, max(2, len(beats) // 2)} if len(beats) >= 2 else {1}
+    bespoke_calls_made = 0
+    pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "1.5"))
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
     surface_cycle = ("primary", "elevated_white", "contrast_slate")
 
@@ -1962,19 +1987,8 @@ def generate_swiss_storyboard(
         if planned_overrides and idx - 1 < len(planned_overrides):
             raw_ov = planned_overrides[idx - 1]
             plan = raw_ov if isinstance(raw_ov, SwissScenePlan) else SwissScenePlan.model_validate(raw_ov)
-        elif client is not None:
-            plan = _call_gemini_swiss_scene(
-                client=client,
-                model_candidates=model_candidates,
-                beat_idx=idx,
-                total_beats=len(beats),
-                beat=beat,
-                full_script=script_text,
-                prior_plans=prior_plans,
-                used_grammars=used_grammars,
-                opening_grammar=chosen_opener,
-                recent_grammar_seq=recent_seq,
-            )
+        elif batched_plans is not None and idx - 1 < len(batched_plans):
+            plan = batched_plans[idx - 1]
         else:
             plan = _fallback_swiss_scene_plan(
                 beat_idx=idx,
@@ -2139,7 +2153,10 @@ def generate_swiss_storyboard(
                 })
 
         gen_out: Optional[Dict[str, Any]] = None
-        if use_gen_motion:
+        if use_gen_motion and idx in hero_bespoke_indices:
+            if bespoke_calls_made > 0 and pacing_sec > 0:
+                time.sleep(pacing_sec)
+            bespoke_calls_made += 1
             beat_role = "hook" if idx == 1 else ("cta" if idx == len(beats) else ("proof" if idx % 2 == 0 else "contrast"))
             gen_out = generate_bespoke_swiss_scene(
                 client=client,

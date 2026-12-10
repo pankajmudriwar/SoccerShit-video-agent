@@ -225,12 +225,19 @@ def _record_success(model: str, primary: str) -> None:
         _TELEMETRY["models_used"].append(model)
 
 
-def _record_fallback(from_model: str, to_model: str, reason: str) -> None:
-    _TELEMETRY["fallback_events"].append({
+def record_fallback_event(from_model: str, to_model: str, reason: str, scene: Optional[str] = None) -> None:
+    ev: Dict[str, Any] = {
         "from": from_model,
         "to": to_model,
         "reason": reason,
-    })
+    }
+    if scene:
+        ev["scene"] = scene
+    _TELEMETRY["fallback_events"].append(ev)
+
+
+def _record_fallback(from_model: str, to_model: str, reason: str) -> None:
+    record_fallback_event(from_model, to_model, reason)
 
 
 def _call_groq_backup(
