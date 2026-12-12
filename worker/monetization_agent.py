@@ -251,13 +251,19 @@ def run_autopilot_cycle(sb: Any = None, now_utc: Optional[datetime] = None) -> D
         print("[Autopilot] No eligible unique suggested pitches available.")
         return {"action": "skipped", "reason": "no_pitches_available"}
 
-    # 4. Mark pitch queued & create video_jobs row
+    # Normalize any legacy suggested rows away from cinematic slideshows to swiss_studio
+    try:
+        sb.table("yt_content_ideas").update({"recommended_style": "swiss_studio"}).eq("status", "suggested").neq("recommended_style", "swiss_studio").execute()
+    except Exception:
+        pass
+
+    # 4. Mark pitch queued & create video_jobs row (always locked to swiss_studio)
     idea_id = chosen.get("id")
     if idea_id:
-        sb.table("yt_content_ideas").update({"status": "queued"}).eq("id", idea_id).execute()
+        sb.table("yt_content_ideas").update({"status": "queued", "recommended_style": "swiss_studio"}).eq("id", idea_id).execute()
 
     publish_mode = "auto_public" if mode == "auto_publish" else "review_before_upload"
-    render_style = chosen.get("recommended_style") or "swiss_studio"
+    render_style = "swiss_studio"
     hooks = chosen.get("hook_options") or []
     source_text = (
         f"TOPIC: {chosen.get('topic_title', '')}\n"

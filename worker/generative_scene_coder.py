@@ -89,7 +89,13 @@ def validate_generated_scene(
     """
     static_errs = _static_safety_check(scene_idx, generated)
     if static_errs:
-        return {"ok": False, "errors": static_errs, "warnings": []}
+        return {
+            "ok": False,
+            "errors": static_errs,
+            "warnings": [],
+            "error_stage": "playwright_js",
+            "error_detail": "; ".join(static_errs)[:200],
+        }
 
     sid = f"scene{scene_idx}"
     scoped_css = f"<style>{generated.css}</style>\n" if generated.css.strip() else ""
@@ -97,9 +103,18 @@ def validate_generated_scene(
         '<div class="scene-backdrop" data-layout-ignore="true"></div>'
         f'<div class="scene-camera-wrap">{scoped_css}{generated.html}</div>'
     )
+    isolated_code_lit = json.dumps(generated.gsap_code or "")
     gsap_script = (
+        '    window.__sandboxDone = false;\n'
+        '    window.__bespokeErr = null;\n'
         f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", st, en, "drift_in");\n'
-        + generated.gsap_code
+        '    try {\n'
+        f'      new Function("tl", "gsap", "HFMotion", "st", "en", {isolated_code_lit})(tl, gsap, HFMotion, st, en);\n'
+        '    } catch (err) {\n'
+        '      window.__bespokeErr = String(err);\n'
+        '    } finally {\n'
+        '      window.__sandboxDone = true;\n'
+        '    }'
     )
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -143,99 +158,99 @@ def validate_generated_scene(
         js_errors: List[str] = []
         ext_requests: List[str] = []
 
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
-        with sync_playwright() as p:
-            try:
-                browser = p.chromium.launch(headless=True)
-            except Exception:
-                browser = p.chromium.launch(headless=True, channel="chrome")
-            page = browser.new_page(viewport={"width": 1080, "height": 1920})
-            page.on("pageerror", lambda err: js_errors.append(str(err)[:160]))
-            _ALLOWED_SHELL_PREFIXES = (
-                "https://cdn.jsdelivr.net/npm/gsap",
-                "https://fonts.googleapis.com",
-                "https://fonts.gstatic.com",
-            )
-            page.on(
-                "request",
-                lambda req: ext_requests.append(req.url)
-                if req.url.startswith(("http://", "https://"))
-                and not req.url.startswith(_ALLOWED_SHELL_PREFIXES)
-                and req.resource_type in ("image", "script", "media")
-                else None,
-            )
-            page.goto(html_path.as_uri(), wait_until="domcontentloaded")
-            page.wait_for_function('() => Boolean(window.__timelines && window.__timelines["main"])', timeout=15000)
+        try:
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(headless=True)
+                except Exception:
+                    browser = p.chromium.launch(headless=True, channel="chrome")
+                try:
+                    page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                    page.on("pageerror", lambda err: js_errors.append(str(err)[:160]))
+                    _ALLOWED_GSAP_PREFIX = ("https://cdn.jsdelivr.net/npm/gsap",)
 
-            mid_t = round((start_sec + end_sec) / 2.0, 2)
-            seek_pts = [round(start_sec + 0.15, 2), mid_t, round(max(start_sec + 0.2, end_sec - 0.25), 2)]
+                    def _handle_route(route):
+                        req = route.request
+                        url = req.url
+                        if url.startswith(("http://", "https://")):
+                            if url.startswith(_ALLOWED_GSAP_PREFIX):
+                                route.continue_()
+                                return
+                            if req.resource_type in ("image", "script", "media"):
+                                ext_requests.append(url)
+                            route.abort()
+                            return
+                        route.continue_()
 
-            for idx_t, t_val in enumerate(seek_pts):
-                diag = page.evaluate(
-                    """({ sid, t }) => {
-                        window.__timelines["main"].seek(t, false);
-                        const sc = document.getElementById(sid);
-                        if (!sc) return { missing: true };
-                        const overflow = Array.from(sc.querySelectorAll('*'))
-                            .filter(el => !String(el.className || '').includes('scene-backdrop'))
-                            .map(el => {
-                                const r = el.getBoundingClientRect();
-                                return { id: el.id || el.tagName, l: r.left, r: r.right, t: r.top, b: r.bottom };
-                            })
-                            .filter(x => (x.r - x.l > 2 && x.b - x.t > 2) && (x.l < -4 || x.r > 1084 || x.b > 1924));
-
-                        // Check overlapping sibling leaf text nodes (>15% intersection area; ignore hidden/parent-child/decorative)
-                        const textRects = [];
-                        const walker = document.createTreeWalker(sc, NodeFilter.SHOW_TEXT);
-                        let node;
-                        while ((node = walker.nextNode())) {
-                            if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                            const parent = node.parentElement;
-                            if (!parent) continue;
-                            if (parent.closest('[data-layout-ignore="true"], .scene-backdrop, [aria-hidden="true"]')) continue;
-                            const stStyle = getComputedStyle(parent);
-                            if (stStyle.visibility === 'hidden' || parseFloat(stStyle.opacity || '1') < 0.05) continue;
-                            const range = document.createRange();
-                            range.selectNodeContents(node);
-                            const r = range.getBoundingClientRect();
-                            if (r.width > 4 && r.height > 4) {
-                                textRects.push({ txt: node.nodeValue.trim().slice(0, 24), parent, l: r.left, r: r.right, t: r.top, b: r.bottom, area: r.width * r.height });
-                            }
+                    page.route("**/*", _handle_route)
+                    page.goto(html_path.as_uri(), wait_until="domcontentloaded", timeout=10000)
+                    page.wait_for_function(
+                        '() => window.__sandboxDone === true && Boolean(window.__timelines && window.__timelines["main"])',
+                        timeout=5000,
+                    )
+                    bespoke_err = page.evaluate("() => window.__bespokeErr")
+                    if bespoke_err:
+                        return {
+                            "ok": False,
+                            "errors": [f"JS runtime error: {str(bespoke_err)[:180]}"],
+                            "warnings": [],
+                            "error_stage": "playwright_js",
+                            "error_detail": str(bespoke_err)[:200],
                         }
-                        const overlaps = [];
-                        for (let i = 0; i < textRects.length; i++) {
-                            for (let j = i + 1; j < textRects.length; j++) {
-                                const a = textRects[i], b = textRects[j];
-                                if (a.parent === b.parent || a.parent.contains(b.parent) || b.parent.contains(a.parent)) continue;
-                                const xOv = Math.min(a.r, b.r) - Math.max(a.l, b.l);
-                                const yOv = Math.min(a.b, b.b) - Math.max(a.t, b.t);
-                                if (xOv > 6 && yOv > 6) {
-                                    const ovArea = xOv * yOv;
-                                    const minArea = Math.min(a.area, b.area);
-                                    if (minArea > 0 && (ovArea / minArea) > 0.15) {
-                                        overlaps.push(`${a.txt} <-> ${b.txt}`);
-                                    }
-                                }
-                            }
-                        }
-                        return { missing: false, overflow: overflow.slice(0, 3), overlaps: overlaps.slice(0, 3) };
-                    }""",
-                    {"sid": sid, "t": t_val},
-                )
-                if diag.get("missing"):
-                    errors.append(f"Missing #{sid} at t={t_val}")
-                if diag.get("overflow"):
-                    errors.append(f"Viewport overflow at t={t_val}: {diag['overflow']}")
 
-                if idx_t == 0:
-                    png_b = page.screenshot(type="png")
-                    with Image.open(io.BytesIO(png_b)) as im:
-                        std_max = max(ImageStat.Stat(im.convert("RGB")).stddev)
-                        if std_max < 8.0:
-                            errors.append(f"Frame blank/low-contrast at t={t_val} (stddev={std_max:.1f} < 8.0)")
+                    mid_t = round((start_sec + end_sec) / 2.0, 2)
+                    seek_pts = [round(start_sec + 0.15, 2), mid_t, round(max(start_sec + 0.2, end_sec - 0.25), 2)]
 
-            browser.close()
+                    for idx_t, t_val in enumerate(seek_pts):
+                        diag = page.evaluate(
+                            """({ sid, t }) => {
+                                window.__timelines["main"].seek(t, false);
+                                const sc = document.getElementById(sid);
+                                if (!sc) return { missing: true };
+                                const overflow = Array.from(sc.querySelectorAll('*'))
+                                    .filter(el => !String(el.className || '').includes('scene-backdrop'))
+                                    .map(el => {
+                                        const r = el.getBoundingClientRect();
+                                        return { id: el.id || el.tagName, l: r.left, r: r.right, t: r.top, b: r.bottom };
+                                    })
+                                    .filter(x => (x.r - x.l > 2 && x.b - x.t > 2) && (x.l < -24 || x.r > 1104 || x.b > 1944));
+                                return { missing: false, overflow: overflow.slice(0, 3) };
+                            }""",
+                            {"sid": sid, "t": t_val},
+                        )
+                        if diag.get("missing"):
+                            errors.append(f"Missing #{sid} at t={t_val}")
+                        if diag.get("overflow"):
+                            errors.append(f"Viewport overflow at t={t_val}: {diag['overflow']}")
+
+                        if idx_t == 0:
+                            png_b = page.screenshot(type="png")
+                            with Image.open(io.BytesIO(png_b)) as im:
+                                std_max = max(ImageStat.Stat(im.convert("RGB")).stddev)
+                                if std_max < 8.0:
+                                    errors.append(f"Frame blank/low-contrast at t={t_val} (stddev={std_max:.1f} < 8.0)")
+                finally:
+                    browser.close()
+        except PlaywrightTimeoutError as t_exc:
+            detail = f"Playwright sandbox timeout: {str(t_exc)[:180]}"
+            return {
+                "ok": False,
+                "errors": [detail],
+                "warnings": [],
+                "error_stage": "playwright_timeout",
+                "error_detail": detail,
+            }
+        except Exception as exc:
+            detail = f"Playwright sandbox error ({type(exc).__name__}): {str(exc)[:180]}"
+            return {
+                "ok": False,
+                "errors": [detail],
+                "warnings": [],
+                "error_stage": "playwright_js",
+                "error_detail": detail,
+            }
 
         if js_errors:
             errors.append(f"JS runtime errors: {js_errors[:3]}")

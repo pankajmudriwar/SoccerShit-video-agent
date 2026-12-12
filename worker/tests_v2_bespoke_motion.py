@@ -155,6 +155,71 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
             with Image.open(out) as im:
                 self.assertEqual(im.size, (960, 520))
 
+    def test_broken_js_fails_fast_and_valid_scene_passes_playwright(self):
+        import time
+        from worker.generative_scene_coder import GeneratedBespokeScene, validate_generated_scene
+
+        bad_js = GeneratedBespokeScene(
+            layout_metaphor="Broken JS",
+            html='<div id="scene1-box" style="width:600px;height:300px;background:#111114;color:#FFFFFF;">Hello</div>',
+            css="",
+            gsap_code="const x = {{{;",
+        )
+        t0 = time.monotonic()
+        res_bad = validate_generated_scene(1, bad_js, 0.0, 4.0)
+        elapsed = time.monotonic() - t0
+        self.assertFalse(res_bad["ok"])
+        self.assertEqual(res_bad["error_stage"], "playwright_js")
+        self.assertLess(elapsed, 14.0)
+
+        good = GeneratedBespokeScene(
+            layout_metaphor="Valid Card",
+            html='<div id="scene1-box" style="width:780px;margin:auto;padding:40px;border-radius:24px;background:#111114;color:#FFFFFF;font-size:48px;">OpenCode CLI</div>',
+            css="",
+            gsap_code='tl.set("#scene1-box", { autoAlpha: 1 }, st); tl.to("#scene1-box", { scale: 1.02, duration: 0.3 }, st + 0.1);',
+        )
+        res_ok = validate_generated_scene(1, good, 0.0, 4.0)
+        self.assertTrue(res_ok["ok"], f"Expected valid scene to pass, got: {res_ok}")
+
+    def test_strategist_and_autopilot_lock_to_swiss_studio(self):
+        from worker.monetization_agent import run_autopilot_cycle
+        from worker.trend_strategist import StrategyIdeaOutput
+
+        # Strategist schema rejects or defaults to swiss_studio
+        idea = StrategyIdeaOutput(
+            topic_title="OpenCode Local AI Coding CLI",
+            angle_brief="Terminal agent for local repos",
+            why_now="Trending on GitHub",
+            hook_options=["Hook 1", "Hook 2", "Hook 3"],
+            reach_score=92,
+        )
+        self.assertEqual(idea.recommended_style, "swiss_studio")
+
+        # Autopilot forces swiss_studio even when suggested row had cinematic_flux
+        mock_sb = MagicMock()
+        mock_sb.table.return_value.select.return_value.in_.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
+        mock_sb.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(
+            data=[{
+                "id": "idea-cin-1",
+                "topic_title": "OpenCode CLI Agent",
+                "angle_brief": "Local AI coding",
+                "why_now": "Viral now",
+                "recommended_style": "cinematic_flux",
+                "hook_options": ["H1", "H2", "H3"],
+                "source_urls": ["https://github.com/opencode-ai/opencode"],
+                "reach_score": 95,
+            }]
+        )
+        mock_sb.table.return_value.insert.return_value.select.return_value.single.return_value.execute.return_value = MagicMock(data={"id": "job-sw-1"})
+
+        with patch.dict(os.environ, {"AUTOPILOT_ENABLED": "true", "AUTOPILOT_MODE": "draft_only", "AUTOPILOT_INTERVAL_HOURS": "0"}):
+            with patch("worker.topic_dedup.build_covered_ledger", return_value={"covered_titles": [], "covered_entities": set(), "raw_items": []}):
+                with patch("worker.topic_dedup.check_topic_uniqueness", return_value={"is_duplicate": False}):
+                    res = run_autopilot_cycle(sb=mock_sb)
+        self.assertEqual(res["action"], "dispatched")
+        inserted_payload = mock_sb.table.return_value.insert.call_args.args[0]
+        self.assertEqual(inserted_payload["render_style"], "swiss_studio")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

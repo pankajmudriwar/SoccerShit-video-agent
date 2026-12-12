@@ -38,7 +38,7 @@ class StrategyIdeaOutput(BaseModel):
     angle_brief: str = Field(..., description="2-3 concrete facts/beats ready to feed directly into the Short generator")
     why_now: str = Field(..., description="Why this topic wins right now combining live internet trend + channel history")
     source_urls: List[str] = Field(default_factory=list)
-    recommended_style: Literal["swiss_studio", "cinematic_flux"] = Field(default="swiss_studio")
+    recommended_style: Literal["swiss_studio"] = Field(default="swiss_studio")
     hook_options: List[str] = Field(..., min_length=3, max_length=3, description="3 sharp 0-3s conflict/curiosity-gap hooks")
     reach_score: int = Field(..., ge=1, le=100)
 
@@ -47,7 +47,7 @@ class StrategyBriefOutput(BaseModel):
     summary_diagnosis: str = Field(..., description="Plain-English 3-sentence audit of what works and the #1 fix to unlock reach")
     winning_patterns: List[str] = Field(..., min_length=4, max_length=6)
     avoid_patterns: List[str] = Field(..., min_length=3, max_length=5)
-    best_render_style: Literal["swiss_studio", "cinematic_flux"] = Field(default="swiss_studio")
+    best_render_style: Literal["swiss_studio"] = Field(default="swiss_studio")
     ideas: List[StrategyIdeaOutput] = Field(..., min_length=5, max_length=12)
 
 
@@ -593,14 +593,14 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "- `summary_diagnosis`: exact 3 sentences diagnosing what works right now and the single biggest lever to unlock reach.\n"
         "- `winning_patterns`: 4-6 actionable rules grounded in the top videos & retention curves.\n"
         "- `avoid_patterns`: 3-5 specific traps backed by the low-retention videos.\n"
-        "- `best_render_style`: 'swiss_studio' (Apple/Linear Kinetic UI for tools/GitHub/SaaS/comparisons/finance explainers) or 'cinematic_flux' (dramatic storytelling).\n"
+        "- `best_render_style`: ALWAYS 'swiss_studio' (bespoke Kinetic UI motion graphics — NEVER 'cinematic_flux').\n"
         "- `ideas`: GENERATE 10 DIVERSE candidate Shorts pitches ordered by `reach_score` (highest first) covering COMPLETELY NEW tools/stories not in the DO NOT REPEAT blocklist "
-        "(weighted 80% Concrete Visual AI/Open-Source Tools with verifiable product URLs/repos and 20% Named Breaking Tech Stories with explicit company/source names), each with:\n"
+        "(weighted 80% Concrete Visual AI/Open-Source Tools with verifiable product URLs/repos and 20% Named Breaking Tech Stories with explicit company/source names; STRICTLY 2025-2026 actionable AI tools, GitHub repos, developer workflows, and fresh launches — NEVER pitch stale historical trivia like 2013 Bitcoin landfills or decade-old anecdotes), each with:\n"
         "  * `topic_title`: clickable Shorts angle title\n"
         "  * `angle_brief`: 2-3 concrete facts/numbers/beats ready to generate the Short\n"
         "  * `why_now`: linking live trend + channel performance\n"
         "  * `source_urls`: real verified URLs from the provided citations/breakouts (never invent fake URLs)\n"
-        "  * `recommended_style`: 'swiss_studio' or 'cinematic_flux'\n"
+        "  * `recommended_style`: ALWAYS 'swiss_studio'\n"
         "  * `hook_options`: exactly 3 sharp 0-3s conflict/curiosity-gap hooks\n"
         "  * `reach_score`: integer 1-100"
     )
@@ -649,7 +649,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "summary_diagnosis": brief.summary_diagnosis,
         "winning_patterns": brief.winning_patterns,
         "avoid_patterns": brief.avoid_patterns,
-        "best_render_style": brief.best_render_style,
+        "best_render_style": "swiss_studio",
         "channel_metrics": digest["channel_metrics"],
         "trend_signals": {
             "google_citations": google_trends.get("citations", []),
@@ -671,7 +671,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
             "angle_brief": idea.angle_brief,
             "why_now": idea.why_now,
             "source_urls": idea.source_urls,
-            "recommended_style": idea.recommended_style,
+            "recommended_style": "swiss_studio",
             "hook_options": idea.hook_options,
             "reach_score": idea.reach_score,
             "status": "suggested",
@@ -690,7 +690,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "ok": True,
         "strategy_run_id": run_id,
         "videos_analyzed": digest["videos_analyzed"],
-        "best_render_style": brief.best_render_style,
+        "best_render_style": "swiss_studio",
         "ideas_count": len(idea_rows),
         "auto_draft_job_id": auto_job_id,
     }
