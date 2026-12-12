@@ -1533,8 +1533,8 @@ def _build_default_spec_for_grammar(
             highlight_words=hi,
             canvas_nodes=[
                 SwissNodeSpec(title=phrases[0], subtitle="Trigger", icon="zap"),
-                SwissNodeSpec(title=phrases[1], subtitle="Route", icon="cpu"),
-                SwissNodeSpec(title=phrases[2], subtitle="Execute", icon="check_circle"),
+                SwissNodeSpec(title=phrases[1 % len(phrases)], subtitle="Route", icon="cpu"),
+                SwissNodeSpec(title=phrases[2 % len(phrases)], subtitle="Execute", icon="check_circle"),
             ],
         )
     if comp == "terminal_command_runner":
@@ -1556,8 +1556,8 @@ def _build_default_spec_for_grammar(
             highlight_words=hi,
             chat_thread=SwissChatSpec(
                 user_prompt=phrases[0],
-                tool_pill=f"{phrases[1]} API",
-                agent_reply=f"Completed: {phrases[2]}",
+                tool_pill=f"{phrases[1 % len(phrases)]} API",
+                agent_reply=f"Completed: {phrases[2 % len(phrases)]}",
             ),
         )
     if comp == "bento_metric_grid":
@@ -1578,8 +1578,8 @@ def _build_default_spec_for_grammar(
             highlight_words=hi,
             notifications=[
                 SwissNotificationItem(app=kws[0].title() if kws else "Runner", message=phrases[0], time_label="now", icon="zap"),
-                SwissNotificationItem(app="Security", message=phrases[1], time_label="1s ago", icon="shield"),
-                SwissNotificationItem(app="Status", message=phrases[2], time_label="2s ago", icon="check_circle"),
+                SwissNotificationItem(app="Security", message=phrases[1 % len(phrases)], time_label="1s ago", icon="shield"),
+                SwissNotificationItem(app="Status", message=phrases[2 % len(phrases)], time_label="2s ago", icon="check_circle"),
             ],
         )
     if comp == "spotlight_command_bar":
@@ -1619,8 +1619,8 @@ def _build_default_spec_for_grammar(
                 labels=phrases[:3],
                 phone_cards=[
                     SwissPhoneCardSpec(title=phrases[0], badge="STEP 01", metric=kws[0].title() if kws else "Active", icon="cpu", accent="#2563EB"),
-                    SwissPhoneCardSpec(title=phrases[1], badge="STEP 02", metric=kws[1].title() if len(kws) > 1 else "Verified", icon="zap", accent="#10B981"),
-                    SwissPhoneCardSpec(title=phrases[2], badge="STEP 03", metric=kws[2].title() if len(kws) > 2 else "Ready", icon="shield", accent="#7C3AED"),
+                    SwissPhoneCardSpec(title=phrases[1 % len(phrases)], badge="STEP 02", metric=kws[1].title() if len(kws) > 1 else "Verified", icon="zap", accent="#10B981"),
+                    SwissPhoneCardSpec(title=phrases[2 % len(phrases)], badge="STEP 03", metric=kws[2].title() if len(kws) > 2 else "Ready", icon="shield", accent="#7C3AED"),
                 ],
             ),
         )
@@ -1712,14 +1712,12 @@ def _pick_unused_grammar(
         ordered_prefs.append("shatter_pricing_card")
     if any(k in low for k in ("github", "stars", "open-source", "open source", "mit", "repo")):
         ordered_prefs.append("github_repo_proof_card")
-    if any(k in low for k in ("replace", "alternative", "instead", "chapter", "number", "tool")):
-        ordered_prefs.append("persistent_hub_chapter")
     if any(k in low for k in ("feature", "app", "website", "dashboard", "windows", "mac", "linux", "android", "ios")):
         ordered_prefs.append("live_media_plus_cascade")
     if any(k in low for k in ("never", "privacy", "local", "always", "secret", "polish", "rule", "truth")):
         ordered_prefs.append("kinetic_type_breather")
     if any(k in low for k in ("$0", "free", "cost", "price", "save", "month", "$")):
-        ordered_prefs.extend(["price_zoom_highlighter", "price_odometer_drop", "benchmark_bar_race"])
+        ordered_prefs.extend(["price_zoom_highlighter", "benchmark_bar_race"])
     if any(k in low for k in ("docker", "compose", "command", "terminal", "install", "cli", "ollama", "deploy", "self-host", "local")):
         ordered_prefs.extend(["terminal_command_runner", "bento_metric_grid"])
     if any(k in low for k in ("workflow", "node", "trigger", "agent", "connect", "pipeline", "automate")):
@@ -1734,7 +1732,6 @@ def _pick_unused_grammar(
         ordered_prefs.extend(["notification_stack_cascade", "chat_agent_thread"])
 
     middle_pool = [
-        "persistent_hub_chapter",
         "live_media_plus_cascade",
         "kinetic_type_breather",
         "price_zoom_highlighter",
@@ -1750,7 +1747,6 @@ def _pick_unused_grammar(
         "benchmark_bar_race",
         "kinetic_checklist_stage",
         "hub_connector_transition",
-        "price_odometer_drop",
     ]
     start_rot = (beat_idx * 3) % len(middle_pool)
     ordered_prefs.extend(middle_pool[start_rot:] + middle_pool[:start_rot])
@@ -1935,6 +1931,45 @@ def _call_gemini_full_swiss_storyboard(
         return None
 
 
+def _generate_art_direction_brief(
+    client: Any,
+    title: str,
+    script_text: str,
+    beats: List[Dict[str, Any]],
+    recent_openings: List[str],
+) -> Dict[str, Any]:
+    """1-call Art Direction pass on `story_writer` (gemini-4-hydrogen, medium thinking) for a unified visual world."""
+    if client is None:
+        return {}
+    from worker.llm_router import call_with_fallback
+
+    class _ArtDirectionBrief(BaseModel):
+        visual_world: str = Field(..., description="Cohesive visual world e.g. Investigative Press & Dark UI Noir")
+        palette: Dict[str, str] = Field(default_factory=dict, description="3-color palette {bg, ink, accent}")
+        opening_metaphor: str = Field(..., description="Distinct opening visual metaphor not in recent_openings")
+        chapter_visual_briefs: List[str] = Field(default_factory=list, description="1 concrete visual object per chapter")
+
+    chapters_txt = [{"chapter": i, "text": b["text"]} for i, b in enumerate(beats, start=1)]
+    sys_p = (
+        "You are an Art Director for top 1% YouTube Shorts (Johnny Harris / Vox / Apple Editorial).\n"
+        "Pick ONE cohesive visual world, a 3-color palette ({bg, ink, accent}), a fresh opening_metaphor "
+        "(NEVER repeating recent_openings), and 1 concrete visual object per chapter (device UI, newspaper clipping, "
+        "live terminal, scrolling docs, message stream — NEVER floating sparkle circles or generic checklists)."
+    )
+    usr_p = (
+        f"TITLE: {title}\n"
+        f"AVOID RECENT OPENING METAPHORS: {json.dumps(recent_openings[-3:])}\n"
+        f"CHAPTERS: {json.dumps(chapters_txt, ensure_ascii=False)}\n"
+        f"FULL SCRIPT: {script_text}"
+    )
+    try:
+        res = call_with_fallback("story_writer", sys_p, usr_p, schema_cls=_ArtDirectionBrief, client=client, timeout_sec=22.0)
+        return res.model_dump()
+    except Exception as exc:
+        print(f"[SwissArtist] Art-direction pass skipped ({type(exc).__name__}: {str(exc)[:100]})")
+        return {}
+
+
 def generate_swiss_storyboard(
     client: Any,
     script_text: str,
@@ -1963,7 +1998,12 @@ def generate_swiss_storyboard(
     from worker.visual_assets import capture_webpage_screenshot, is_blocked_or_invented_url
 
     resolved_watermark = get_channel_watermark(watermark)
-    beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
+    if planned_overrides:
+        beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
+    else:
+        beats = segment_narration_into_beats(timestamps_data, min_sec=5.5, max_sec=8.5)
+        if len(beats) < 3:
+            beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
     from worker.llm_router import get_role_cascade
 
     model_candidates = get_role_cascade("motion_coder")
@@ -1980,8 +2020,9 @@ def generate_swiss_storyboard(
     resource_items: List[Dict[str, Any]] = []
     seen_res_names: Set[str] = set()
     prior_metaphors: List[str] = []
-    from worker.generative_scene_coder import fetch_recent_opening_metaphors, generate_bespoke_swiss_scene
+    from worker.generative_scene_coder import fetch_recent_opening_metaphors, generate_bespoke_swiss_scene_result
     recent_openings = fetch_recent_opening_metaphors(limit=3) if client is not None else []
+    art_direction = _generate_art_direction_brief(client, title, script_text, beats, recent_openings) if (client is not None and not planned_overrides) else {}
     use_gen_motion = (client is not None and not planned_overrides and os.getenv("ENABLE_GENERATIVE_MOTION", "true").strip().lower() != "false")
     batched_plans: Optional[List[Any]] = None
     if client is not None and not planned_overrides:
@@ -1992,18 +2033,13 @@ def generate_swiss_storyboard(
             opening_grammar=chosen_opener,
             recent_grammar_seq=recent_seq,
         )
-    if len(beats) >= 4:
-        hero_bespoke_indices = {1, 2, max(3, len(beats) // 2), len(beats) - 1}
-    elif len(beats) >= 2:
-        hero_bespoke_indices = {1, 2}
-    else:
-        hero_bespoke_indices = {1}
+    hero_bespoke_indices = set(range(1, len(beats) + 1))
     bespoke_calls_made = 0
     bespoke_count = 0
     swiss_count = 0
     emergency_fallback_count = 0
     rejection_reasons: List[str] = []
-    pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "1.5"))
+    pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "1.2"))
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
     surface_cycle = ("primary", "elevated_white", "contrast_slate")
 
@@ -2198,12 +2234,13 @@ def generate_swiss_storyboard(
                 })
 
         gen_out: Optional[Dict[str, Any]] = None
+        gen_err_label = ""
         if use_gen_motion and idx in hero_bespoke_indices:
             if bespoke_calls_made > 0 and pacing_sec > 0:
                 time.sleep(pacing_sec)
             bespoke_calls_made += 1
             beat_role = "hook" if idx == 1 else ("cta" if idx == len(beats) else ("proof" if idx % 2 == 0 else "contrast"))
-            gen_out = generate_bespoke_swiss_scene(
+            gen_res = generate_bespoke_swiss_scene_result(
                 client=client,
                 scene_idx=idx,
                 beat=beat,
@@ -2215,7 +2252,12 @@ def generate_swiss_storyboard(
                 scroll_capture_rel=scroll_capture_rel,
                 github_stats=gh_stats,
                 surface_mode=plan.surface_mode,
+                art_direction=art_direction,
             )
+            if gen_res.get("ok") and gen_res.get("scene"):
+                gen_out = gen_res["scene"]
+            else:
+                gen_err_label = f"{sid} [{gen_res.get('error_stage') or 'unknown'}]: {gen_res.get('error_detail') or 'unknown error'}"
 
         if gen_out is not None:
             bespoke_count += 1
@@ -2229,7 +2271,7 @@ def generate_swiss_storyboard(
             prior_metaphors.append(gen_out["layout_metaphor"])
         else:
             if use_gen_motion and idx in hero_bespoke_indices:
-                rejection_reasons.append(f"{sid}: bespoke coder returned None")
+                rejection_reasons.append(gen_err_label or f"{sid} [unknown]: bespoke coder failed")
             swiss_count += 1
             compiled = compile_swiss_scene(
                 sid=sid,

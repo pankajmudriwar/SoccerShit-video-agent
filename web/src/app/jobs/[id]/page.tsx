@@ -420,7 +420,10 @@ export default function JobDetailPage({
             {meta.model_telemetry?.models_used && meta.model_telemetry.models_used.length > 0 && (
               <span className="rounded-full bg-[#EDE9FE] px-3 py-1 font-bold text-[#5B21B6]">
                 {meta.model_telemetry.models_used[0]}
-                {(meta.model_telemetry.fallback_events?.length ?? 0) > 0 ? " (Fallback)" : ""}
+                {meta.model_telemetry.primary_model &&
+                meta.model_telemetry.models_used[0] !== meta.model_telemetry.primary_model
+                  ? " (Fallback)"
+                  : ""}
               </span>
             )}
             {meta.gen_motion_report && (

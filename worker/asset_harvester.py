@@ -430,3 +430,128 @@ def capture_scroll_card(
         except Exception:
             pass
     return None
+
+
+def render_press_clipping_card(
+    headline: str,
+    publisher: str,
+    date_str: str,
+    out_path: Path,
+) -> Optional[str]:
+    """Render an editorial newspaper clipping card (Johnny Harris / Vox style) locally via Pillow."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        w, h = 960, 520
+        im = Image.new("RGB", (w, h), "#FAF7F2")
+        draw = ImageDraw.Draw(im)
+
+        # Subtle paper border & top masthead rule
+        draw.rectangle([10, 10, w - 11, h - 11], outline="#D6D3D1", width=3)
+        draw.line([(44, 98), (w - 44, 98)], fill="#111114", width=4)
+        draw.line([(44, 106), (w - 44, 106)], fill="#78716C", width=1)
+
+        try:
+            font_pub = ImageFont.truetype("arialbd.ttf", 28)
+            font_date = ImageFont.truetype("arial.ttf", 22)
+            font_hl = ImageFont.truetype("georgia.ttf", 46)
+        except Exception:
+            font_pub = ImageFont.load_default()
+            font_date = font_pub
+            font_hl = font_pub
+
+        draw.text((44, 48), (publisher or "INVESTIGATIVE REPORT").upper()[:36], fill="#111114", font=font_pub)
+        draw.text((w - 240, 52), (date_str or "2026")[:20], fill="#57534E", font=font_date)
+
+        # Wrap headline across up to 4 lines with yellow marker highlight behind line 2
+        words = (headline or "").split()
+        lines: List[str] = []
+        cur = ""
+        for word in words:
+            cand = f"{cur} {word}".strip()
+            if len(cand) > 30 and cur:
+                lines.append(cur)
+                cur = word
+            else:
+                cur = cand
+        if cur:
+            lines.append(cur)
+
+        y = 148
+        for li, line in enumerate(lines[:4]):
+            if li == 1:
+                draw.rectangle([40, y + 6, min(w - 44, 48 + len(line) * 24), y + 54], fill="#FEF08A")
+            draw.text((44, y), line, fill="#111114", font=font_hl)
+            y += 74
+
+        im.save(out_path, format="JPEG", quality=90)
+        return str(out_path)
+    except Exception as exc:
+        print(f"[AssetHarvester] render_press_clipping_card failed: {str(exc)[:100]}")
+        return None
+
+
+def fetch_editorial_photo(query: str, out_path: Path, timeout_sec: float = 8.0) -> Optional[str]:
+    """Fetch a free keyless Wikimedia Commons (or optional PEXELS_API_KEY) editorial photo into assets/editorial/."""
+    import requests
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    clean_q = re.sub(r"[^A-Za-z0-9\s\-]+", " ", query or "").strip()
+    if not clean_q:
+        return None
+
+    pexels_key = os.getenv("PEXELS_API_KEY", "").strip()
+    if pexels_key:
+        try:
+            r = requests.get(
+                "https://api.pexels.com/v1/search",
+                headers={"Authorization": pexels_key},
+                params={"query": clean_q, "per_page": 2, "orientation": "portrait"},
+                timeout=timeout_sec,
+            )
+            if r.status_code == 200:
+                photos = r.json().get("photos") or []
+                if photos:
+                    img_url = photos[0]["src"].get("large2x") or photos[0]["src"].get("large")
+                    if img_url:
+                        ir = requests.get(img_url, timeout=timeout_sec)
+                        if ir.status_code == 200 and len(ir.content) > 8_000:
+                            out_path.write_bytes(ir.content)
+                            return str(out_path)
+        except Exception:
+            pass
+
+    try:
+        wm = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": clean_q,
+                "gsrnamespace": "6",
+                "gsrlimit": "3",
+                "prop": "imageinfo",
+                "iiprop": "url|mime",
+                "iiurlwidth": "1080",
+                "format": "json",
+            },
+            headers={"User-Agent": "ViralReelShortStudio/1.0"},
+            timeout=timeout_sec,
+        )
+        if wm.status_code == 200:
+            pages = ((wm.json().get("query") or {}).get("pages") or {}).values()
+            for p in pages:
+                ii = (p.get("imageinfo") or [{}])[0]
+                mime = (ii.get("mime") or "").lower()
+                url = ii.get("thumburl") or ii.get("url")
+                if url and mime in ("image/jpeg", "image/png", "image/webp"):
+                    ir = requests.get(url, headers={"User-Agent": "ViralReelShortStudio/1.0"}, timeout=timeout_sec)
+                    if ir.status_code == 200 and len(ir.content) > 8_000:
+                        out_path.write_bytes(ir.content)
+                        return str(out_path)
+    except Exception:
+        pass
+    return None

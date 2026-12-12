@@ -107,6 +107,12 @@ _BANNED_SAAS_LEAK_TOKENS = (
     "Pay Cloud SaaS",
     "Self-Host Security",
     "OPEN SOURCE $0",
+    "benchmark.local",
+    "SELF-HOST",
+    "CLOUD: Capped",
+    "Main Takeaway",
+    "Core Highlight",
+    "Key Shift",
 )
 
 
@@ -133,8 +139,12 @@ def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[
         if tok.lower() in all_plain.lower() and tok.lower() not in full_spoken:
             leaked.append(tok)
 
+    # Also catch rogue $0 on non-pricing scripts
+    if "$0" in all_plain and "$0" not in full_spoken and "free" not in full_spoken and "zero dollars" not in full_spoken:
+        leaked.append("$0")
+
     if leaked:
-        penalty += 40
+        penalty += 50
         passed = False
         warnings.append(f"CRITICAL: leaked_placeholder_text ({', '.join(leaked[:5])})")
 
@@ -142,8 +152,16 @@ def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[
     if isinstance(gmr, dict) and gmr:
         em_cnt = int(gmr.get("emergency_fallback_count") or 0)
         bespoke_cnt = int(gmr.get("bespoke_count") or 0)
+        total_sc = max(1, len(scenes))
         is_swiss = (storyboard.get("render_style") == "swiss_studio")
-        if em_cnt >= 2 or (is_swiss and bespoke_cnt == 0):
+        if is_swiss and (bespoke_cnt < 4 or (bespoke_cnt / total_sc) < 0.70):
+            penalty += 50
+            passed = False
+            reasons = gmr.get("rejection_reasons") or []
+            warnings.append(
+                f"CRITICAL: low_bespoke_ratio (bespoke={bespoke_cnt}/{total_sc}, emergency={em_cnt}, reasons={reasons[:3]})"
+            )
+        elif em_cnt >= 2:
             penalty += 20
             reasons = gmr.get("rejection_reasons") or []
             warnings.append(f"warning: high_template_fallback (emergency={em_cnt}, bespoke={bespoke_cnt}, reasons={reasons[:3]})")

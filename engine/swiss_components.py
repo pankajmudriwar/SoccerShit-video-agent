@@ -34,7 +34,6 @@ from engine.swiss_icons import get_swiss_icon
 
 SWISS_COMPONENT_TYPES = (
     "hub_spoke_intro",
-    "persistent_hub_chapter",
     "live_media_plus_cascade",
     "kinetic_type_breather",
     "price_zoom_highlighter",
@@ -45,7 +44,6 @@ SWISS_COMPONENT_TYPES = (
     "shatter_pricing_card",
     "macos_app_window_demo",
     "multi_phone_showcase",
-    "price_odometer_drop",
     "live_node_canvas",
     "terminal_command_runner",
     "chat_agent_thread",
@@ -59,7 +57,6 @@ SWISS_COMPONENT_TYPES = (
 
 SWISS_OPENING_GRAMMARS = (
     "hub_spoke_intro",
-    "price_odometer_drop",
     "bento_metric_grid",
     "live_node_canvas",
     "spotlight_command_bar",
@@ -600,12 +597,9 @@ def _extract_topic_phrases(spoken_text: str, keywords: Optional[List[str]] = Non
             if len(phrases) >= limit:
                 break
 
-    neutral_fallbacks = ["Core Highlight", "Key Shift", "Main Takeaway", "Real Impact"]
-    for d in neutral_fallbacks:
-        if len(phrases) >= limit:
-            break
-        if d not in phrases:
-            phrases.append(d)
+    if not phrases:
+        fallback_lbl = _clean_ui_label(spoken_text, max_words=4).title()
+        phrases.append(fallback_lbl or "Overview")
     return phrases[:limit]
 
 
@@ -1283,26 +1277,22 @@ def _render_native_macos_mockup(
         ]
         return url_label, inner, "\n".join(js), clicks
 
-    # Dynamic topic-specific comparison_table (ZERO hardcoded matrix strings)
-    url_label = "benchmark.local/stack-compare"
+    # Topic-specific summary cards (ZERO benchmark.local / CLOUD / SELF-HOST strings)
+    url_label = html.escape(wd.window_title or "Overview")
     topic_metrics = _extract_topic_phrases(spoken_text, beat.get("expected_keywords"), limit=4)
     metrics = [m for m in (wd.mock_metrics or []) if m and not _contains_banned_placeholder(m)][:4]
-    while len(metrics) < 4:
-        cand = topic_metrics[len(metrics) % len(topic_metrics)]
-        metrics.append(cand)
+    if not metrics:
+        metrics = topic_metrics[:4]
     rows_html = "".join(
-        f'<div id="{sid}-cmp-{ri}" style="display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:12px;align-items:center;'
+        f'<div id="{sid}-cmp-{ri}" style="display:flex;align-items:center;justify-content:space-between;gap:14px;'
         f'padding:20px 24px;border-radius:16px;background:#F9FAFB;border:1px solid rgba(17,17,20,0.06);">'
-        f'<span style="font-size:24px;font-weight:800;color:#111114;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(m.split()[:4]))}</span>'
-        f'<span style="text-align:center;font-size:22px;font-weight:700;color:#EF4444;">Capped</span>'
-        f'<span style="text-align:center;font-size:22px;font-weight:800;color:#16A34A;">Local ✓</span></div>'
+        f'<span style="font-size:25px;font-weight:800;color:#111114;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(m.split()[:5]))}</span>'
+        f'{get_swiss_icon("check_circle", 24, "#2563EB")}</div>'
         for ri, m in enumerate(metrics[:4])
     )
     inner = f"""
-    <div style="padding:30px 32px;display:flex;flex-direction:column;justify-content:center;gap:16px;height:100%;background:#FFFFFF;">
-      <div style="display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:12px;padding:0 24px;font-size:18px;font-weight:800;color:#6B7280;text-transform:uppercase;">
-        <span>Feature</span><span style="text-align:center;">Cloud</span><span style="text-align:center;color:#111114;">Self-Host</span>
-      </div>
+    <div style="padding:32px;display:flex;flex-direction:column;justify-content:center;gap:16px;height:100%;background:#FFFFFF;">
+      <div style="font-size:22px;font-weight:900;color:#111114;letter-spacing:-0.02em;">{html.escape(wd.mock_heading or "Summary")}</div>
       {rows_html}
     </div>"""
     js = [
@@ -1475,8 +1465,8 @@ def _render_live_node_canvas(
     phrases = _extract_topic_phrases(beat.get("text", ""), beat.get("expected_keywords"), limit=3)
     defaults = [
         SwissNodeSpec(title=phrases[0], subtitle="Trigger", icon="zap"),
-        SwissNodeSpec(title=phrases[1], subtitle="Process", icon="cpu"),
-        SwissNodeSpec(title=phrases[2], subtitle="Deliver", icon="check_circle"),
+        SwissNodeSpec(title=phrases[1 % len(phrases)], subtitle="Process", icon="cpu"),
+        SwissNodeSpec(title=phrases[2 % len(phrases)], subtitle="Deliver", icon="check_circle"),
     ]
     nodes = list(plan.canvas_nodes[:3])
     while len(nodes) < 3:
@@ -1639,8 +1629,8 @@ def _render_notification_stack_cascade(
     phrases = _extract_topic_phrases(beat.get("text", ""), beat.get("expected_keywords"), limit=3)
     defaults = [
         SwissNotificationItem(app="Runner", message=phrases[0], time_label="now", icon="zap"),
-        SwissNotificationItem(app="Security", message=phrases[1], time_label="1s ago", icon="shield"),
-        SwissNotificationItem(app="Monitor", message=phrases[2], time_label="2s ago", icon="check_circle"),
+        SwissNotificationItem(app="Security", message=phrases[1 % len(phrases)], time_label="1s ago", icon="shield"),
+        SwissNotificationItem(app="Monitor", message=phrases[2 % len(phrases)], time_label="2s ago", icon="check_circle"),
     ]
     items = list(plan.notifications[:3])
     while len(items) < 3:

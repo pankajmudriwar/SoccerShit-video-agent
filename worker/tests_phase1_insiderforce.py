@@ -68,8 +68,9 @@ class TestPhase1InsiderForce(unittest.TestCase):
                 self.assertGreater(Path(captured).stat().st_size, 10_000)
 
     def test_four_new_primitives_compile_with_blur_reveal_and_no_duplicate_chrome(self):
+        self.assertNotIn("persistent_hub_chapter", SWISS_COMPONENT_TYPES)
         for g in (
-            "persistent_hub_chapter",
+            "hub_spoke_intro",
             "live_media_plus_cascade",
             "kinetic_type_breather",
             "price_zoom_highlighter",

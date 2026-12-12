@@ -256,6 +256,7 @@ def pass1_generate_script(
         "STRICT Human Storytelling & Anti-Jargon Rules:\n"
         "- Write at an 8th-grade conversational curiosity level (max 12-15 words per sentence, clean `. ? !` endings).\n"
         "- HARD-BANNED CORPORATE PR BUZZWORDS (never use): 'latency barrier', 'heavy neural tasks', 'silicon accelerators', 'enterprise APIs', 'raw embeddings', 'context windows', 'seamless integration', 'game-changer', 'paradigm shift', 'revolutionizing'.\n"
+        "- NAMED-PROOF SCRIPT GATE: NEVER write vague unnamed scripts relying on 'a device', 'new reports', or 'extraction tools' without explicitly naming the actual tool, product, company, or source from SOURCE MATERIAL (e.g., Cellebrite, GrayKey, OpenCode, RustDesk).\n"
         "- BANNED FILLER PHRASES: 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
         "- Zero markdown, zero sound-effect brackets.\n"
         "- FINAL SENTENCE RULE (PLATFORM-NEUTRAL FOR YOUTUBE SHORTS & INSTAGRAM REELS — NEVER say 'and subscribe'): Alternate between a Keyword Resource Trigger (e.g., 'Comment OWN for the full breakdown.') and a Binary A/B Debate Trigger (e.g., 'Comment FAIR or OVERREACH below.' or 'Would you pay $100 a month or self-host your own stack?')."

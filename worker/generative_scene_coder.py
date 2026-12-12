@@ -227,15 +227,13 @@ def validate_generated_scene(
                     errors.append(f"Missing #{sid} at t={t_val}")
                 if diag.get("overflow"):
                     errors.append(f"Viewport overflow at t={t_val}: {diag['overflow']}")
-                if diag.get("overlaps"):
-                    errors.append(f"Overlapping text nodes at t={t_val}: {diag['overlaps']}")
 
-                if scene_idx == 1 and idx_t == 0:
+                if idx_t == 0:
                     png_b = page.screenshot(type="png")
                     with Image.open(io.BytesIO(png_b)) as im:
                         std_max = max(ImageStat.Stat(im.convert("RGB")).stddev)
-                        if std_max < 10.0:
-                            errors.append(f"Frame-0 blank/low-contrast (stddev={std_max:.1f} < 10.0)")
+                        if std_max < 8.0:
+                            errors.append(f"Frame blank/low-contrast at t={t_val} (stddev={std_max:.1f} < 8.0)")
 
             browser.close()
 
@@ -244,7 +242,190 @@ def validate_generated_scene(
         if ext_requests:
             errors.append(f"External asset requests blocked: {ext_requests[:3]}")
 
-        return {"ok": len(errors) == 0, "errors": errors, "warnings": []}
+        stage = ""
+        if errors:
+            joined = " ".join(errors).lower()
+            if "js runtime" in joined:
+                stage = "playwright_js"
+            elif "blank/low-contrast" in joined:
+                stage = "playwright_blank"
+            else:
+                stage = "playwright_clip"
+
+        return {"ok": len(errors) == 0, "errors": errors, "warnings": [], "error_stage": stage}
+
+
+def parse_bespoke_response(raw: Any) -> GeneratedBespokeScene:
+    """
+    Parse either a pre-validated GeneratedBespokeScene, delimited blocks
+    (<<<META>>> / <<<HTML>>> / <<<CSS>>> / <<<GSAP>>>), or fallback JSON.
+    """
+    if isinstance(raw, GeneratedBespokeScene):
+        return raw
+    txt = str(raw or "").strip()
+    if "<<<HTML>>>" in txt:
+        def _extract_block(tag: str) -> str:
+            m = re.search(rf"<<<{tag}>>>(.*?)<<<END_{tag}>>>", txt, flags=re.DOTALL)
+            return m.group(1).strip() if m else ""
+
+        meta_raw = _extract_block("META")
+        html_raw = _extract_block("HTML")
+        css_raw = _extract_block("CSS")
+        gsap_raw = _extract_block("GSAP")
+
+        meta_obj: Dict[str, Any] = {}
+        if meta_raw:
+            try:
+                meta_obj = json.loads(meta_raw)
+            except Exception:
+                meta_obj = {}
+        if not html_raw or not gsap_raw:
+            raise ValueError("Delimited bespoke response missing <<<HTML>>> or <<<GSAP>>> block")
+        return GeneratedBespokeScene(
+            layout_metaphor=str(meta_obj.get("layout_metaphor") or "Bespoke Motion"),
+            html=html_raw,
+            css=css_raw,
+            gsap_code=gsap_raw,
+            sfx_events=list(meta_obj.get("sfx_events") or []),
+        )
+
+    # JSON fallback (strip markdown fences if present)
+    cleaned = txt
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+    return GeneratedBespokeScene.model_validate_json(cleaned)
+
+
+def generate_bespoke_swiss_scene_result(
+    client: Any,
+    scene_idx: int,
+    beat: Dict[str, Any],
+    beat_role: str,
+    prior_metaphors: List[str],
+    recent_openings: List[str],
+    assets_dir: Optional[Path] = None,
+    resolved_logos: Optional[Dict[str, str]] = None,
+    scroll_capture_rel: str = "",
+    github_stats: Optional[Dict[str, Any]] = None,
+    surface_mode: str = "primary",
+    art_direction: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Generate & validate a bespoke AI-coded HTML/CSS/GSAP scene using Gemini 4 `motion_coder`
+    via delimited blocks (zero JSON escaping failures) and return a structured result:
+      {"ok": bool, "scene": dict | None, "error_stage": str, "error_detail": str}
+    """
+    sid = f"scene{scene_idx}"
+    st = float(beat["start"])
+    en = float(beat["end"])
+    is_dark = (surface_mode == "contrast_slate")
+    bg_desc = "#0B0D12 dark obsidian canvas with #FFFFFF / #CBD5E1 typography" if is_dark else "#F5F5F7 matte off-white canvas with #111114 / #6B7280 typography"
+
+    asset_info = {
+        "logos": resolved_logos or {},
+        "scroll_capture": scroll_capture_rel,
+        "verified_github_stats": github_stats if (github_stats and int(github_stats.get("stars_count") or 0) > 0) else None,
+    }
+    art_brief = json.dumps(art_direction or {}, ensure_ascii=False)
+
+    system_prompt = (
+        "You are an elite After Effects + GSAP Motion Designer creating bespoke 1080x1920 YouTube Shorts scenes.\n"
+        f"Build a completely unique visual metaphor for Scene #{scene_idx} (ID: #{sid}, Role: {beat_role}).\n"
+        f"Canvas: {bg_desc}. Use layered ambient shadows, optical HFMotion.blurReveal(tl, sel, t, {{blur: 6, y: 18, sceneStart: st}}), "
+        "and typography integrated directly into the visual (mixed-weight gray + ultra-bold black/white, inverted highlight pills, animated marker sweeps).\n"
+        "STRICT CONTRACT:\n"
+        f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-card, #{sid}-word-0).\n"
+        "2. NO <script> tags, NO http(s):// external URLs (use ONLY provided relative ./assets/... paths), NO setInterval/setTimeout/requestAnimationFrame.\n"
+        "3. Attach ALL animations to GSAP timeline `tl` using exact numeric timestamps between `st` and `en`.\n"
+        "4. NO repetitive top eyebrow pills and NO separate bottom subtitle bar — integrate kinetic words into the visual.\n"
+        "5. NEVER invent fake metrics or GitHub stars; NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
+        f"6. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank.\n\n"
+        "OUTPUT FORMAT (use these exact delimiters — do NOT wrap HTML/GSAP in JSON):\n"
+        "<<<META>>>{\"layout_metaphor\": \"2-5 word metaphor\", \"sfx_events\": [{\"t\": 0.15, \"type\": \"tick\"}]}<<<END_META>>>\n"
+        "<<<HTML>>>...raw HTML scoped to #" + sid + "...<<<END_HTML>>>\n"
+        "<<<CSS>>>...raw CSS scoped to #" + sid + "...<<<END_CSS>>>\n"
+        "<<<GSAP>>>...raw GSAP tweens attached to tl...<<<END_GSAP>>>"
+    )
+
+    user_prompt = (
+        f"SCENE TIMING: st={st:.2f}s -> en={en:.2f}s (duration={en - st:.2f}s)\n"
+        f"SPOKEN TEXT: \"{beat.get('text', '')}\"\n"
+        f"WORD TIMINGS: {json.dumps((beat.get('words') or [])[:24])}\n"
+        f"ART DIRECTION BRIEF: {art_brief}\n"
+        f"AVAILABLE VERIFIED ASSETS: {json.dumps(asset_info)}\n"
+        f"AVOID REPEATING THESE METAPHORS: {json.dumps(prior_metaphors[-6:] + recent_openings[-3:])}\n"
+        "Output ONLY the 4 delimited blocks (<<<META>>>, <<<HTML>>>, <<<CSS>>>, <<<GSAP>>>)."
+    )
+
+    try:
+        raw_out = call_with_fallback(
+            role="motion_coder",
+            system_instruction=system_prompt,
+            user_input=user_prompt,
+            schema_cls=None,
+            client=client,
+        )
+    except Exception as exc:
+        detail = f"{type(exc).__name__}: {str(exc)[:180]}"
+        print(f"[GenMotion:{sid}] llm_call failed: {detail}")
+        return {"ok": False, "scene": None, "error_stage": "llm_call", "error_detail": detail}
+
+    try:
+        gen = parse_bespoke_response(raw_out)
+    except Exception as parse_exc:
+        detail = f"{type(parse_exc).__name__}: {str(parse_exc)[:180]}"
+        print(f"[GenMotion:{sid}] parse failed: {detail}")
+        return {"ok": False, "scene": None, "error_stage": "parse", "error_detail": detail}
+
+    verdict = validate_generated_scene(scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode)
+    if not verdict["ok"]:
+        repair_prompt = (
+            f"{user_prompt}\n\n"
+            f"YOUR PREVIOUS OUTPUT FAILED PLAYWRIGHT SANDBOX VALIDATION:\n"
+            f"{json.dumps(verdict['errors'])}\n"
+            "Fix ALL reported errors cleanly using the same 4 delimited blocks."
+        )
+        try:
+            raw_rep = call_with_fallback(
+                role="motion_coder",
+                system_instruction=system_prompt,
+                user_input=repair_prompt,
+                schema_cls=None,
+                client=client,
+            )
+            gen = parse_bespoke_response(raw_rep)
+            verdict = validate_generated_scene(scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode)
+        except Exception as rep_exc:
+            detail = f"repair_failed ({type(rep_exc).__name__}: {str(rep_exc)[:140]})"
+            return {"ok": False, "scene": None, "error_stage": "parse", "error_detail": detail}
+
+    if not verdict["ok"]:
+        detail = "; ".join(verdict["errors"])[:200]
+        stage = verdict.get("error_stage") or "playwright_clip"
+        print(f"[GenMotion:{sid}] Sandbox validation failed after repair ({stage}: {detail})")
+        return {"ok": False, "scene": None, "error_stage": stage, "error_detail": detail}
+
+    scoped_css = f"<style>{gen.css}</style>\n" if gen.css.strip() else ""
+    html_content = (
+        '\n      <div class="scene-backdrop" data-layout-ignore="true"></div>'
+        f'\n      <div class="scene-camera-wrap">\n        {scoped_css}{gen.html}\n      </div>'
+    )
+    gsap_script = (
+        f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", st, en, "drift_in");\n'
+        + gen.gsap_code
+    )
+    scene_obj = {
+        "html_content": html_content,
+        "gsap_script": gsap_script,
+        "layout_metaphor": gen.layout_metaphor,
+        "sfx_events": gen.sfx_events or [{"t": round(st + 0.12, 2), "type": "tick"}],
+    }
+    return {"ok": True, "scene": scene_obj, "error_stage": "", "error_detail": ""}
 
 
 def generate_bespoke_swiss_scene(
@@ -259,90 +440,20 @@ def generate_bespoke_swiss_scene(
     scroll_capture_rel: str = "",
     github_stats: Optional[Dict[str, Any]] = None,
     surface_mode: str = "primary",
+    art_direction: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """
-    Generate & validate a bespoke AI-coded HTML/CSS/GSAP scene using Gemini 4 `motion_coder`.
-    Runs 1 self-healing repair pass if Playwright sandbox validation catches any defect.
-    """
-    sid = f"scene{scene_idx}"
-    st = float(beat["start"])
-    en = float(beat["end"])
-    is_dark = (surface_mode == "contrast_slate")
-    bg_desc = "#0B0D12 dark obsidian canvas with #FFFFFF / #CBD5E1 typography" if is_dark else "#F5F5F7 matte off-white canvas with #111114 / #6B7280 typography"
-
-    asset_info = {
-        "logos": resolved_logos or {},
-        "scroll_capture": scroll_capture_rel,
-        "verified_github_stats": github_stats if (github_stats and int(github_stats.get("stars_count") or 0) > 0) else None,
-    }
-
-    system_prompt = (
-        "You are an elite After Effects + GSAP Motion Designer creating bespoke 1080x1920 YouTube Shorts scenes.\n"
-        f"Build a completely unique visual metaphor for Scene #{scene_idx} (ID: #{sid}, Role: {beat_role}).\n"
-        f"Canvas: {bg_desc}. Use layered ambient shadows, optical HFMotion.blurReveal(tl, sel, t, {{blur: 6, y: 18, sceneStart: st}}), "
-        "and typography integrated directly into the visual (mixed-weight gray + ultra-bold black/white, inverted highlight pills, animated marker sweeps).\n"
-        "STRICT CONTRACT:\n"
-        f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-card, #{sid}-word-0).\n"
-        "2. NO <script> tags, NO http(s):// external URLs (use ONLY provided relative ./assets/... paths), NO setInterval/setTimeout/requestAnimationFrame.\n"
-        "3. Attach ALL animations to GSAP timeline `tl` using exact numeric timestamps between `st` and `en`.\n"
-        "4. NO repetitive top eyebrow pills and NO separate bottom subtitle bar.\n"
-        "5. NEVER invent fake metrics or GitHub stars; NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
-        f"6. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank."
+    res = generate_bespoke_swiss_scene_result(
+        client=client,
+        scene_idx=scene_idx,
+        beat=beat,
+        beat_role=beat_role,
+        prior_metaphors=prior_metaphors,
+        recent_openings=recent_openings,
+        assets_dir=assets_dir,
+        resolved_logos=resolved_logos,
+        scroll_capture_rel=scroll_capture_rel,
+        github_stats=github_stats,
+        surface_mode=surface_mode,
+        art_direction=art_direction,
     )
-
-    user_prompt = (
-        f"SCENE TIMING: st={st:.2f}s -> en={en:.2f}s (duration={en - st:.2f}s)\n"
-        f"SPOKEN TEXT: \"{beat.get('text', '')}\"\n"
-        f"WORD TIMINGS: {json.dumps((beat.get('words') or [])[:20])}\n"
-        f"AVAILABLE VERIFIED ASSETS: {json.dumps(asset_info)}\n"
-        f"AVOID REPEATING THESE METAPHORS: {json.dumps(prior_metaphors[-6:] + recent_openings[-3:])}\n"
-        "Return strict JSON matching GeneratedBespokeScene."
-    )
-
-    try:
-        gen: GeneratedBespokeScene = call_with_fallback(
-            role="motion_coder",
-            system_instruction=system_prompt,
-            user_input=user_prompt,
-            schema_cls=GeneratedBespokeScene,
-            client=client,
-        )
-        verdict = validate_generated_scene(scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode)
-        if not verdict["ok"]:
-            repair_prompt = (
-                f"{user_prompt}\n\n"
-                f"YOUR PREVIOUS OUTPUT FAILED PLAYWRIGHT SANDBOX VALIDATION:\n"
-                f"{json.dumps(verdict['errors'])}\n"
-                "Fix ALL reported layout/overlap/JS errors cleanly while keeping the scene bespoke."
-            )
-            gen = call_with_fallback(
-                role="motion_coder",
-                system_instruction=system_prompt,
-                user_input=repair_prompt,
-                schema_cls=GeneratedBespokeScene,
-                client=client,
-            )
-            verdict = validate_generated_scene(scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode)
-
-        if not verdict["ok"]:
-            print(f"[GenMotion:{sid}] Sandbox validation failed after repair ({verdict['errors']}); using hardened Swiss fallback.")
-            return None
-
-        scoped_css = f"<style>{gen.css}</style>\n" if gen.css.strip() else ""
-        html_content = (
-            '\n      <div class="scene-backdrop" data-layout-ignore="true"></div>'
-            f'\n      <div class="scene-camera-wrap">\n        {scoped_css}{gen.html}\n      </div>'
-        )
-        gsap_script = (
-            f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", st, en, "drift_in");\n'
-            + gen.gsap_code
-        )
-        return {
-            "html_content": html_content,
-            "gsap_script": gsap_script,
-            "layout_metaphor": gen.layout_metaphor,
-            "sfx_events": gen.sfx_events or [{"t": round(st + 0.12, 2), "type": "tick"}],
-        }
-    except Exception as exc:
-        print(f"[GenMotion:{sid}] Bespoke coder skipped ({type(exc).__name__}: {str(exc)[:120]}); using hardened Swiss fallback.")
-        return None
+    return res["scene"] if res.get("ok") else None

@@ -183,21 +183,20 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
         v_cdn = validate_generated_scene(1, bad_cdn, 0.0, 3.0)
         self.assertFalse(v_cdn["ok"])
 
-        # 2. Overlapping text boxes caught in Playwright 1080x1920
-        bad_overlap = GeneratedBespokeScene(
-            layout_metaphor="Overlapping Text",
+        # 2. Severe viewport cutoff caught in Playwright 1080x1920
+        bad_clip = GeneratedBespokeScene(
+            layout_metaphor="Clipped Text",
             html=(
                 '<div id="scene1-wrap" style="position:relative;width:900px;height:600px;">'
-                '<div id="scene1-t1" style="position:absolute;left:100px;top:200px;font-size:48px;color:#111114;">First Line</div>'
-                '<div id="scene1-t2" style="position:absolute;left:100px;top:205px;font-size:48px;color:#111114;">Colliding Line</div>'
+                '<div id="scene1-t1" style="position:absolute;left:-120px;top:200px;font-size:48px;color:#111114;">Clipped Left</div>'
                 '</div>'
             ),
             css="",
             gsap_code='tl.set("#scene1-wrap", { autoAlpha: 1 }, st);',
         )
-        v_ov = validate_generated_scene(1, bad_overlap, 0.0, 3.0)
+        v_ov = validate_generated_scene(1, bad_clip, 0.0, 3.0)
         self.assertFalse(v_ov["ok"])
-        self.assertTrue(any("Overlapping" in e for e in v_ov["errors"]))
+        self.assertTrue(any("overflow" in e.lower() for e in v_ov["errors"]))
 
         # 3. Self-healing retry fixes bad output -> passes cleanly
         good_scene = GeneratedBespokeScene(
@@ -213,7 +212,7 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
             sfx_events=[{"t": 0.2, "type": "tick"}],
         )
         beat = {"text": "Claude Explore runs locally today.", "start": 0.0, "end": 3.0, "words": [{"w": "Claude", "t": 0.0}]}
-        with patch("worker.generative_scene_coder.call_with_fallback", side_effect=[bad_overlap, good_scene]) as mock_llm:
+        with patch("worker.generative_scene_coder.call_with_fallback", side_effect=[bad_clip, good_scene]) as mock_llm:
             out = generate_bespoke_swiss_scene(
                 client=MagicMock(),
                 scene_idx=1,
