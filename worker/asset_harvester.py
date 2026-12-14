@@ -55,6 +55,13 @@ _DOMAIN_DEFAULTS = {
     "appflowy": "appflowy.io",
     "penpot": "penpot.app",
     "obsidian": "obsidian.md",
+    "duckdb": "duckdb.org",
+    "polars": "pola.rs",
+    "sqlite": "sqlite.org",
+    "clickhouse": "clickhouse.com",
+    "bun": "bun.sh",
+    "deno": "deno.com",
+    "uv": "docs.astral.sh",
 }
 
 
@@ -170,9 +177,42 @@ def harvest_logo(
         except Exception:
             pass
 
-    # d. High-Res Favicon Fallback
+    # d1. Official site <link rel="icon"> / apple-touch-icon / og:image
     dom = (domain or _DOMAIN_DEFAULTS.get(slug, "")).strip().lower()
     dom = re.sub(r"^https?://", "", dom).split("/")[0]
+    if dom and "." in dom:
+        try:
+            from urllib.parse import urljoin
+
+            site_r = requests.get(f"https://{dom}/", timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+            if site_r.ok and site_r.text:
+                icon_candidates: list[str] = []
+                for pat in (
+                    r'<link[^>]+rel=["\'][^"\']*apple-touch-icon[^"\']*["\'][^>]+href=["\']([^"\']+)["\']',
+                    r'<link[^>]+rel=["\'][^"\']*icon[^"\']*["\'][^>]+href=["\']([^"\']+)["\']',
+                    r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+                ):
+                    for m in re.finditer(pat, site_r.text, flags=re.IGNORECASE):
+                        icon_candidates.append(urljoin(f"https://{dom}/", m.group(1).strip()))
+                for icon_url in icon_candidates[:4]:
+                    ir = requests.get(icon_url, timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+                    ct = (ir.headers.get("Content-Type") or "").lower()
+                    if ir.ok and len(ir.content) > 400 and ("svg" in ct or "image/" in ct or icon_url.lower().endswith((".svg", ".png", ".jpg", ".webp"))):
+                        ext = "svg" if ("svg" in ct or icon_url.lower().endswith(".svg")) else "png"
+                        out_p = out_dir / f"{slug}.{ext}"
+                        out_p.write_bytes(ir.content)
+                        _save_global(out_p)
+                        return {
+                            "ok": True,
+                            "slug": slug,
+                            "path": str(out_p),
+                            "rel_path": f"./assets/logos/{out_p.name}",
+                            "source": "site_icon",
+                        }
+        except Exception:
+            pass
+
+    # d2. High-Res Google Favicon V2 Fallback
     if dom and "." in dom:
         try:
             r = requests.get(
@@ -183,6 +223,7 @@ def harvest_logo(
             if r.ok and len(r.content) > 500:
                 png_path = out_dir / f"{slug}.png"
                 png_path.write_bytes(r.content)
+                _save_global(png_path)
                 return {
                     "ok": True,
                     "slug": slug,

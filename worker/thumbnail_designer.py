@@ -33,10 +33,40 @@ COVER_ARCHETYPES: tuple[str, ...] = (
 
 def _short_cover_hook(raw_title: str) -> list[str]:
     cleaned = re.sub(r"[^A-Za-z0-9$₹%+\- ]+", " ", raw_title or "").strip()
-    words = [w for w in cleaned.split() if w][:4]
+    stop = {"the", "a", "an", "to", "for", "of", "in", "on", "with", "how", "why", "this", "that", "your", "and", "is"}
+    tokens = [w for w in cleaned.split() if w]
+    punchy = [w for w in tokens if w.lower() not in stop]
+    words = (punchy or tokens)[:3]
     if not words:
-        words = ["STOP", "PAYING", "FOR", "SAAS"]
+        words = ["KILL", "CLOUD", "BILLS"]
     return words
+
+
+def generate_cover_hook_3_words(
+    raw_title: str,
+    script_text: str = "",
+    client: Any = None,
+) -> list[str]:
+    """Generate a punchy 3-word high-CTR cover hook via fast_utility LLM, with deterministic fallback."""
+    if not script_text and client is None:
+        return _short_cover_hook(raw_title)
+    try:
+        from worker.llm_router import call_with_fallback
+
+        sys_p = (
+            "You write viral 3-word YouTube Shorts cover hooks (e.g. 'KILL CLOUD BILLS', '$0 LOCAL SQL', '100X FASTER'). "
+            "Output ONLY 3 uppercase words (no quotes, no punctuation except $ % + x)."
+        )
+        usr_p = f"TITLE: {raw_title}\nSCRIPT: {script_text[:400]}"
+        res = call_with_fallback("fast_utility", sys_p, usr_p, client=client, timeout_sec=10.0)
+        raw = str(getattr(res, "text", res) or "").strip()
+        cleaned = re.sub(r"[^A-Za-z0-9$₹%+\- ]+", " ", raw).strip()
+        words = [w.upper() for w in cleaned.split() if w][:3]
+        if len(words) >= 2:
+            return words
+    except Exception:
+        pass
+    return _short_cover_hook(raw_title)
 
 
 def _file_to_data_uri(path: Optional[Path]) -> str:
@@ -80,10 +110,13 @@ def choose_cover_archetype(
     has_github_stars: bool = False,
     has_captures: bool = False,
     allow_image_gen: bool = True,
+    capture_count: Optional[int] = None,
 ) -> str:
     """Pick a cover archetype not used in `recent_archetypes`, respecting eligibility rules."""
     eligible: List[str] = []
     for arch in COVER_ARCHETYPES:
+        if arch == "floating_app_collage" and capture_count is not None and capture_count < 3:
+            continue
         if arch == "github_starburst_proof" and not has_github_stars:
             continue
         if arch == "nano_banana_editorial_hero" and not allow_image_gen:
@@ -110,28 +143,45 @@ def _build_archetype_html(
     hero_img_uri: str,
     github_stars: str,
     accent_hex: str,
+    visual_world: str = "",
 ) -> str:
+    from worker.generative_scene_coder import get_visual_world_tokens
+
+    tokens = get_visual_world_tokens(visual_world) if visual_world else {
+        "bg": "#0D0E12",
+        "surface": "#181A20",
+        "text": "#FAF7F0",
+        "muted": "#94A3B8",
+        "accent": accent_hex or "#2563EB",
+        "is_dark": True,
+    }
+    world_accent = tokens.get("accent") or accent_hex or "#2563EB"
+    world_bg = tokens["bg"] if visual_world else "#F5F5F7"
+    world_text = tokens["text"] if visual_world else "#111114"
+    world_is_dark = bool(tokens.get("is_dark")) if visual_world else False
+
     power_idx = next(
         (i for i, w in enumerate(words) if any(ch.isdigit() or ch in "$%+" for ch in w)),
         len(words) - 1,
     )
     dark_hook_spans = " ".join(
-        f'<span style="color:{accent_hex if i == power_idx else "#FFFFFF"};">{html.escape(w.upper())}</span>'
+        f'<span style="color:{world_accent if i == power_idx else "#FFFFFF"};">{html.escape(w.upper())}</span>'
         for i, w in enumerate(words)
     )
     light_hook_spans = " ".join(
         (
-            f'<span style="display:inline-block;padding:4px 20px;border-radius:16px;background:#111114;color:#FFFFFF;">{html.escape(w.upper())}</span>'
+            f'<span style="display:inline-block;padding:4px 20px;border-radius:16px;background:{world_accent};color:#FFFFFF;">{html.escape(w.upper())}</span>'
             if i == power_idx
-            else f'<span style="color:#111114;">{html.escape(w.upper())}</span>'
+            else f'<span style="color:{world_text};">{html.escape(w.upper())}</span>'
         )
         for i, w in enumerate(words)
     )
+    hook_spans = dark_hook_spans if world_is_dark else light_hook_spans
     monogram = (brand_name or words[0] or "AI")[:2].upper()
     logo_el = (
-        f'<img src="{logo_uri}" alt="" style="width:132px;height:132px;object-fit:contain;" />'
+        f'<img src="{logo_uri}" alt="" style="width:128px;height:128px;object-fit:contain;" />'
         if logo_uri
-        else f'<span style="font-size:62px;font-weight:900;color:#111114;">{html.escape(monogram)}</span>'
+        else f'<span style="font-size:60px;font-weight:900;color:#111114;">{html.escape(monogram)}</span>'
     )
 
     if archetype == "floating_app_collage":
@@ -171,18 +221,19 @@ def _build_archetype_html(
         </div>"""
 
     elif archetype == "versus_clash_split":
-        bg = "#F5F5F7"
+        bg = world_bg
         safe_inner = f"""
         <div style="width:920px;height:1040px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;">
-          <div style="font-size:86px;font-weight:900;line-height:1.06;letter-spacing:-0.03em;text-align:center;">{light_hook_spans}</div>
+          <div style="font-size:94px;font-weight:900;line-height:1.04;letter-spacing:-0.03em;text-align:center;">{hook_spans}</div>
           <div style="width:880px;display:grid;grid-template-columns:1fr 1fr;gap:24px;">
-            <div style="border-radius:32px;background:#FEE2E2;padding:44px 30px;display:flex;flex-direction:column;align-items:center;gap:18px;border:2px solid #FCA5A5;">
-              <span style="font-size:24px;font-weight:900;color:#991B1B;">OLD PAID WAY</span>
-              <span style="font-size:74px;font-weight:900;color:#DC2626;text-decoration:line-through;">$99/mo</span>
+            <div style="border-radius:32px;background:#FEE2E2;padding:42px 26px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;border:3px solid #EF4444;">
+              <span style="font-size:24px;font-weight:900;color:#991B1B;">CLOUD TAX</span>
+              <span style="font-size:64px;font-weight:900;color:#DC2626;text-decoration:line-through;">$5,000/mo</span>
             </div>
-            <div style="border-radius:32px;background:#111114;padding:44px 30px;display:flex;flex-direction:column;align-items:center;gap:18px;box-shadow:0 24px 60px rgba(37,99,235,0.28);">
-              <span style="font-size:24px;font-weight:900;color:#93C5FD;">{html.escape(brand_name.upper() or "OPEN STACK")}</span>
-              <span style="font-size:82px;font-weight:900;color:#10B981;">$0</span>
+            <div style="border-radius:32px;background:#111114;padding:42px 26px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;border:3px solid {world_accent};box-shadow:0 24px 60px rgba(16,185,129,0.28);">
+              <div style="width:128px;height:128px;border-radius:32px;background:#FFFFFF;display:flex;align-items:center;justify-content:center;padding:12px;">{logo_el}</div>
+              <span style="font-size:24px;font-weight:900;color:#E2E8F0;">{html.escape(brand_name.upper() or "LOCAL STACK")}</span>
+              <span style="font-size:84px;font-weight:900;color:{world_accent};text-shadow:0 0 28px {world_accent}55;">$0</span>
             </div>
           </div>
         </div>"""
@@ -222,12 +273,13 @@ def _build_archetype_html(
 
     else:
         # swiss_magazine_minimal (default fallback)
-        bg = "#FAF8F5"
+        bg = world_bg if visual_world else "#FAF8F5"
+        badge_col = tokens["muted"] if visual_world else "#6B7280"
         safe_inner = f"""
         <div style="width:920px;height:1040px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:42px;">
-          <span style="font-size:26px;font-weight:800;letter-spacing:0.18em;color:#6B7280;text-transform:uppercase;">{html.escape(badge)}</span>
-          <div style="font-size:96px;font-weight:900;line-height:1.05;letter-spacing:-0.035em;text-align:center;">{light_hook_spans}</div>
-          <div style="width:220px;height:220px;border-radius:56px;background:#FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 24px 64px rgba(15,23,42,0.10);">
+          <span style="font-size:26px;font-weight:800;letter-spacing:0.18em;color:{badge_col};text-transform:uppercase;">{html.escape(badge)}</span>
+          <div style="font-size:96px;font-weight:900;line-height:1.05;letter-spacing:-0.035em;text-align:center;">{hook_spans}</div>
+          <div style="width:220px;height:220px;border-radius:56px;background:#FFFFFF;display:flex;align-items:center;justify-content:center;border:3px solid {world_accent};box-shadow:0 24px 64px rgba(15,23,42,0.18);">
             {logo_el}
           </div>
         </div>"""
@@ -276,11 +328,13 @@ def generate_shorts_cover_with_meta(
     accent_hex: str = "#2563EB",
     recent_archetypes: Optional[List[str]] = None,
     allow_image_gen: bool = True,
+    visual_world: str = "",
+    script_text: str = "",
 ) -> Dict[str, Any]:
     """Render a unique 1080x1920 high-CTR Shorts cover JPEG (< 1.8 MB) and return archetype metadata."""
     out_jpg = Path(out_jpg)
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
-    words = _short_cover_hook(hook_title)
+    words = generate_cover_hook_3_words(hook_title, script_text=script_text) if script_text else _short_cover_hook(hook_title)
     badge = (badge_text or "2026 BREAKDOWN").strip().upper()[:24]
 
     recent = recent_archetypes if recent_archetypes is not None else fetch_recent_cover_archetypes(limit=4)
@@ -293,6 +347,7 @@ def generate_shorts_cover_with_meta(
         has_github_stars=bool(github_stars),
         has_captures=bool(cap_uris),
         allow_image_gen=allow_image_gen,
+        capture_count=len(cap_uris),
     )
 
     hero_img_uri = ""
@@ -330,6 +385,7 @@ def generate_shorts_cover_with_meta(
         hero_img_uri=hero_img_uri,
         github_stars=github_stars,
         accent_hex=accent_hex,
+        visual_world=visual_world,
     )
 
     try:

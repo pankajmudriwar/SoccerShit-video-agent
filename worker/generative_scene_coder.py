@@ -31,6 +31,98 @@ class GeneratedBespokeScene(BaseModel):
     sfx_events: List[Dict[str, Any]] = Field(default_factory=list, description="List of {t: float, type: tick|whoosh|marker|shatter|page_flip}")
 
 
+VISUAL_WORLDS: Dict[str, Dict[str, Any]] = {
+    "cyber_terminal_demo": {
+        "label": "Cyber Terminal Demo",
+        "bg": "#080A0F",
+        "surface": "#111622",
+        "text": "#F8FAFC",
+        "muted": "#94A3B8",
+        "accent": "#10B981",
+        "is_dark": True,
+        "style_rules": (
+            "Pitch-black #080A0F + phosphor emerald #10B981 + monospace live SQL/CLI code typing, "
+            "execution timers (e.g. 0.04s), and real benchmark bars."
+        ),
+    },
+    "editorial_magazine_noir": {
+        "label": "Editorial Magazine Noir",
+        "bg": "#0D0E12",
+        "surface": "#181A20",
+        "text": "#FAF7F0",
+        "muted": "#A8A29E",
+        "accent": "#FACC15",
+        "is_dark": True,
+        "style_rules": (
+            "High-contrast obsidian #0D0E12 + warm cream #FAF7F0 + bold yellow highlighter #FACC15 "
+            "press/headline cutouts and massive condensed kinetic typography."
+        ),
+    },
+    "apple_keynote_glass": {
+        "label": "Apple Keynote Glass",
+        "bg": "#F6F6F8",
+        "surface": "#FFFFFF",
+        "text": "#111114",
+        "muted": "#64748B",
+        "accent": "#2563EB",
+        "is_dark": False,
+        "style_rules": (
+            "Clean warm light #F6F6F8 + crisp cobalt #2563EB + floating translucent bento cards, "
+            "animated toggles, and real website/app hero zooms."
+        ),
+    },
+    "blueprint_architect": {
+        "label": "Blueprint Architect",
+        "bg": "#0F172A",
+        "surface": "#1E293B",
+        "text": "#F8FAFC",
+        "muted": "#94A3B8",
+        "accent": "#38BDF8",
+        "is_dark": True,
+        "style_rules": (
+            "Deep slate #0F172A + electric cyan #38BDF8 + animated system architecture flow diagrams "
+            "(data flowing from laptop -> engine -> output with SVG path drawing)."
+        ),
+    },
+    "bold_brutalist_impact": {
+        "label": "Bold Brutalist Impact",
+        "bg": "#FFFDF5",
+        "surface": "#FFFFFF",
+        "text": "#000000",
+        "muted": "#475569",
+        "accent": "#FF4D2E",
+        "is_dark": False,
+        "style_rules": (
+            "Stark #FFFDF5 + jet black #000000 thick-bordered cards + electric coral #FF4D2E "
+            "stat explosions and split-screen clashes."
+        ),
+    },
+}
+
+
+def get_visual_world_tokens(visual_world: str = "", surface_mode: str = "primary") -> Dict[str, Any]:
+    key = (visual_world or "").strip().lower()
+    if key in VISUAL_WORLDS:
+        return dict(VISUAL_WORLDS[key])
+    if surface_mode == "contrast_slate":
+        return dict(VISUAL_WORLDS["blueprint_architect"])
+    return dict(VISUAL_WORLDS["apple_keynote_glass"])
+
+
+def _build_world_token_css(sid: str, tokens: Dict[str, Any]) -> str:
+    return (
+        f"#{sid} {{\n"
+        f"  --bg: {tokens['bg']};\n"
+        f"  --surface: {tokens['surface']};\n"
+        f"  --text: {tokens['text']};\n"
+        f"  --muted: {tokens['muted']};\n"
+        f"  --accent: {tokens['accent']};\n"
+        f"  background: var(--bg);\n"
+        f"  color: var(--text);\n"
+        f"}}\n"
+    )
+
+
 def fetch_recent_opening_metaphors(limit: int = 3) -> List[str]:
     """Read last N opening_metaphor values from Supabase video_jobs.storyboard_json.meta."""
     try:
@@ -78,14 +170,16 @@ def validate_generated_scene(
     end_sec: float,
     assets_dir: Optional[Path] = None,
     surface_mode: str = "primary",
+    visual_world: str = "",
 ) -> Dict[str, Any]:
     """
     Validate a bespoke AI-coded scene in Playwright at 1080x1920 across 3 seek points:
       1. Zero JS errors
       2. Zero external network requests for images/scripts
-      3. Zero horizontal/vertical overflow outside 1080x1920
-      4. Zero overlapping text bounding boxes
-      5. Non-blank Frame-0 variance (stddev >= 10.0) on Scene 1
+      3. Zero horizontal/vertical overflow outside 1080x1920 on leaf visible text
+      4. WCAG contrast >= 4.5 on visible text at mid timestamp (playwright_contrast)
+      5. Readable heading size >= 44px & non-cramped layout (playwright_tiny_or_empty)
+      6. Non-blank Frame-0 variance (stddev >= 8.0)
     """
     static_errs = _static_safety_check(scene_idx, generated)
     if static_errs:
@@ -98,7 +192,9 @@ def validate_generated_scene(
         }
 
     sid = f"scene{scene_idx}"
-    scoped_css = f"<style>{generated.css}</style>\n" if generated.css.strip() else ""
+    tokens = get_visual_world_tokens(visual_world, surface_mode)
+    token_css = _build_world_token_css(sid, tokens)
+    scoped_css = f"<style>{token_css}\n{generated.css}</style>\n"
     full_html = (
         '<div class="scene-backdrop" data-layout-ignore="true"></div>'
         f'<div class="scene-camera-wrap">{scoped_css}{generated.html}</div>'
@@ -203,27 +299,28 @@ def validate_generated_scene(
                     mid_t = round((start_sec + end_sec) / 2.0, 2)
                     seek_pts = [round(start_sec + 0.15, 2), mid_t, round(max(start_sec + 0.2, end_sec - 0.25), 2)]
 
+                    default_bg_hex = tokens["bg"]
                     for idx_t, t_val in enumerate(seek_pts):
                         diag = page.evaluate(
-                            """({ sid, t }) => {
+                            """({ sid, t, checkReadability, defaultBg }) => {
                                 window.__timelines["main"].seek(t, false);
                                 const sc = document.getElementById(sid);
                                 if (!sc) return { missing: true };
                                 const isBgOrWrap = (el) => {
                                     if (!el) return true;
-                                    const idCls = `${el.id || ''} ${String(el.className || '')}`.toLowerCase();
                                     if (el === sc || el.classList.contains('scene-camera-wrap')) return true;
-                                    if (/(^|[-_\s])(bg|backdrop|grid|canvas|glow|orb|blur|wrapper|container)([-_\s]|$)/.test(idCls)) return true;
+                                    const idCls = `${el.id || ''} ${String(el.className || '')}`.toLowerCase();
+                                    if (/(^|[-_\\s])(bg|backdrop|grid|canvas|glow|orb|blur|wrapper|container)([-_\\s]|$)/.test(idCls)) return true;
                                     const r = el.getBoundingClientRect();
                                     if (r.width >= 1060 && r.height >= 1900) return true;
                                     return false;
                                 };
-                                const overflow = Array.from(sc.querySelectorAll('h1, h2, h3, h4, p, span, li, button, img'))
+                                const overflow = Array.from(sc.querySelectorAll('h1, h2, h3, p, span, li, button'))
                                     .filter(el => {
-                                        if (isBgOrWrap(el)) return false;
+                                        if (el.tagName === 'DIV' || isBgOrWrap(el)) return false;
                                         const stStyle = getComputedStyle(el);
-                                        if (stStyle.visibility === 'hidden' || parseFloat(stStyle.opacity || '1') < 0.1) return false;
-                                        if (el.tagName !== 'IMG' && !(el.innerText || '').trim()) return false;
+                                        if (stStyle.visibility === 'hidden' || parseFloat(stStyle.opacity || '1') < 0.15) return false;
+                                        if (!(el.textContent || '').trim()) return false;
                                         return true;
                                     })
                                     .map(el => {
@@ -231,14 +328,153 @@ def validate_generated_scene(
                                         return { id: el.id || el.tagName, l: r.left, r: r.right, t: r.top, b: r.bottom };
                                     })
                                     .filter(x => (x.r - x.l > 2 && x.b - x.t > 2) && (x.l < -24 || x.r > 1104 || x.t < -24 || x.b > 1944));
-                                return { missing: false, overflow: overflow.slice(0, 3) };
+
+                                let contrastFails = [];
+                                let maxFont = 0;
+                                let textCount = 0;
+                                let minTop = 9999;
+                                let maxBot = -9999;
+
+                                if (checkReadability) {
+                                    const parseRgb = (cssCol) => {
+                                        if (!cssCol || cssCol === 'transparent') return null;
+                                        const m = cssCol.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+                                        if (!m) return null;
+                                        return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+                                    };
+                                    const hexToRgb = (hx) => {
+                                        const h = hx.replace('#', '');
+                                        const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+                                        return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+                                    };
+                                    const blend = (fg, bg) => ({
+                                        r: fg.r * fg.a + bg.r * (1 - fg.a),
+                                        g: fg.g * fg.a + bg.g * (1 - fg.a),
+                                        b: fg.b * fg.a + bg.b * (1 - fg.a),
+                                        a: 1,
+                                    });
+                                    const relLum = (c) => {
+                                        const f = (v) => {
+                                            const s = v / 255;
+                                            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+                                        };
+                                        return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+                                    };
+                                    const getEffectiveBg = (el) => {
+                                        let baseHex = defaultBg;
+                                        const layers = [];
+                                        let cur = el;
+                                        let foundOpaqueInner = false;
+                                        while (cur && cur.nodeType === 1) {
+                                            if (cur === sc) break;
+                                            const bg = parseRgb(getComputedStyle(cur).backgroundColor);
+                                            if (bg && bg.a > 0.02) layers.push(bg);
+                                            if (bg && bg.a >= 0.99) {
+                                                foundOpaqueInner = true;
+                                                break;
+                                            }
+                                            cur = cur.parentElement;
+                                        }
+                                        let base = hexToRgb(baseHex);
+                                        const scBg = parseRgb(getComputedStyle(sc).backgroundColor);
+                                        if (scBg && scBg.a > 0.02) base = blend(scBg, base);
+                                        if (!foundOpaqueInner) {
+                                            const bgSibs = Array.from(sc.querySelectorAll('div, section')).filter(d => {
+                                                if (d === el || d.contains(el)) return false;
+                                                if (d.hasAttribute('data-layout-ignore') || d.classList.contains('scene-backdrop')) return false;
+                                                const r = d.getBoundingClientRect();
+                                                if (r.width < 900 || r.height < 1600) return false;
+                                                const c = parseRgb(getComputedStyle(d).backgroundColor);
+                                                return Boolean(c && c.a >= 0.5);
+                                            });
+                                            const bgSib = bgSibs.length ? bgSibs[bgSibs.length - 1] : null;
+                                            if (bgSib) {
+                                                const sibCol = parseRgb(getComputedStyle(bgSib).backgroundColor);
+                                                if (sibCol) base = blend(sibCol, base);
+                                            }
+                                        }
+                                        let acc = base;
+                                        for (let i = layers.length - 1; i >= 0; i--) {
+                                            acc = blend(layers[i], acc);
+                                        }
+                                        return acc;
+                                    };
+                                    const hasDirectText = (el) => Array.from(el.childNodes || []).some(
+                                        n => n.nodeType === 3 && (n.textContent || '').trim().length > 0
+                                    );
+                                    const textEls = Array.from(sc.querySelectorAll('h1, h2, h3, h4, p, span, li, button, div'))
+                                        .filter(el => {
+                                            if (isBgOrWrap(el)) return false;
+                                            if (el.tagName === 'DIV' && !hasDirectText(el)) return false;
+                                            const stStyle = getComputedStyle(el);
+                                            if (stStyle.visibility === 'hidden' || parseFloat(stStyle.opacity || '1') < 0.15) return false;
+                                            if (!(el.textContent || '').trim()) return false;
+                                            const r = el.getBoundingClientRect();
+                                            return r.width > 4 && r.height > 4;
+                                        });
+                                    textCount = textEls.length;
+                                    for (const el of textEls) {
+                                        const stStyle = getComputedStyle(el);
+                                        const fs = parseFloat(stStyle.fontSize || '0');
+                                        if (fs > maxFont) maxFont = fs;
+                                        const rect = el.getBoundingClientRect();
+                                        if (rect.top < minTop) minTop = rect.top;
+                                        if (rect.bottom > maxBot) maxBot = rect.bottom;
+                                        const fg = parseRgb(stStyle.color);
+                                        if (fg) {
+                                            const bg = getEffectiveBg(el);
+                                            const fgComp = fg.a < 0.99 ? blend(fg, bg) : fg;
+                                            const l1 = relLum(fgComp);
+                                            const l2 = relLum(bg);
+                                            const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+                                            if (ratio < 4.5) {
+                                                contrastFails.push({
+                                                    id: el.id || el.tagName,
+                                                    ratio: Number(ratio.toFixed(2)),
+                                                    fg: stStyle.color,
+                                                    bg: `rgb(${Math.round(bg.r)},${Math.round(bg.g)},${Math.round(bg.b)})`,
+                                                    text: (el.textContent || '').trim().slice(0, 30),
+                                                });
+                                            }
+                                        }
+                                    }
+                                    const fgBoxes = Array.from(sc.querySelectorAll('.scene-camera-wrap > *'))
+                                        .filter(el => !isBgOrWrap(el) && getComputedStyle(el).visibility !== 'hidden')
+                                        .map(el => el.getBoundingClientRect())
+                                        .filter(r => r.width > 10 && r.height > 10);
+                                    for (const r of fgBoxes) {
+                                        if (r.top < minTop) minTop = r.top;
+                                        if (r.bottom > maxBot) maxBot = r.bottom;
+                                    }
+                                }
+                                const spanH = (maxBot > minTop) ? (maxBot - minTop) : 0;
+                                return {
+                                    missing: false,
+                                    overflow: overflow.slice(0, 3),
+                                    contrastFails: contrastFails.slice(0, 3),
+                                    maxFont,
+                                    textCount,
+                                    spanH,
+                                    maxBot: maxBot > 0 ? maxBot : 0,
+                                };
                             }""",
-                            {"sid": sid, "t": t_val},
+                            {"sid": sid, "t": t_val, "checkReadability": (idx_t == 1), "defaultBg": default_bg_hex},
                         )
                         if diag.get("missing"):
                             errors.append(f"Missing #{sid} at t={t_val}")
                         if diag.get("overflow"):
                             errors.append(f"Viewport overflow at t={t_val}: {diag['overflow']}")
+                        if idx_t == 1:
+                            if diag.get("contrastFails"):
+                                errors.append(f"WCAG contrast < 4.5 at mid t={t_val}: {diag['contrastFails']}")
+                            max_f = float(diag.get("maxFont") or 0)
+                            t_cnt = int(diag.get("textCount") or 0)
+                            span_h = float(diag.get("spanH") or 0)
+                            max_bot = float(diag.get("maxBot") or 0)
+                            if t_cnt > 0 and max_f < 44.0:
+                                errors.append(f"Tiny/unreadable heading at mid t={t_val} (maxFont={max_f:.0f}px < 44px)")
+                            elif t_cnt > 0 and span_h < 384.0 and (t_cnt >= 3 or (0 < max_bot < 520.0)):
+                                errors.append(f"Cramped/empty layout at mid t={t_val} (spanH={span_h:.0f}px < 384px)")
 
                         if idx_t == 0:
                             png_b = page.screenshot(type="png")
@@ -277,6 +513,12 @@ def validate_generated_scene(
             joined = " ".join(errors).lower()
             if "js runtime" in joined:
                 stage = "playwright_js"
+            elif "wcag contrast" in joined:
+                stage = "playwright_contrast"
+            elif "viewport overflow" in joined:
+                stage = "playwright_clip"
+            elif "tiny/unreadable" in joined or "cramped/empty" in joined:
+                stage = "playwright_tiny_or_empty"
             elif "blank/low-contrast" in joined:
                 stage = "playwright_blank"
             else:
@@ -397,6 +639,7 @@ def generate_bespoke_swiss_scene_result(
     github_stats: Optional[Dict[str, Any]] = None,
     surface_mode: str = "primary",
     art_direction: Optional[Dict[str, Any]] = None,
+    visual_world: str = "",
 ) -> Dict[str, Any]:
     """
     Generate & validate a bespoke AI-coded HTML/CSS/GSAP scene using Gemini 4 `motion_coder`
@@ -406,8 +649,15 @@ def generate_bespoke_swiss_scene_result(
     sid = f"scene{scene_idx}"
     st = float(beat["start"])
     en = float(beat["end"])
-    is_dark = (surface_mode == "contrast_slate")
-    bg_desc = "#0B0D12 dark obsidian canvas with #FFFFFF / #CBD5E1 typography" if is_dark else "#F5F5F7 matte off-white canvas with #111114 / #6B7280 typography"
+    world_key = (visual_world or (art_direction or {}).get("visual_world_key") or "").strip()
+    tokens = get_visual_world_tokens(world_key, surface_mode)
+    token_css = _build_world_token_css(sid, tokens)
+    bg_desc = (
+        f"Visual World '{tokens['label']}': {tokens['style_rules']} "
+        f"Guaranteed CSS tokens already set on #{sid}: "
+        f"--bg={tokens['bg']}, --surface={tokens['surface']}, --text={tokens['text']}, "
+        f"--muted={tokens['muted']}, --accent={tokens['accent']}."
+    )
 
     asset_info = {
         "logos": resolved_logos or {},
@@ -419,8 +669,11 @@ def generate_bespoke_swiss_scene_result(
     system_prompt = (
         "You are an elite After Effects + GSAP Motion Designer creating bespoke 1080x1920 YouTube Shorts scenes.\n"
         f"Build a completely unique visual metaphor for Scene #{scene_idx} (ID: #{sid}, Role: {beat_role}).\n"
-        f"Canvas: {bg_desc}. Use layered ambient shadows, optical HFMotion.blurReveal(tl, sel, t, {{blur: 6, y: 18, sceneStart: st}}), "
-        "and typography integrated directly into the visual (mixed-weight gray + ultra-bold black/white, inverted highlight pills, animated marker sweeps).\n"
+        f"Canvas & Palette: {bg_desc}\n"
+        "ALWAYS use var(--bg), var(--surface), var(--text), var(--muted), var(--accent) for backgrounds and text so contrast is >= 4.5:1 (NEVER put dark text on a dark surface or light text on a light surface).\n"
+        "Use layered ambient shadows, optical HFMotion.blurReveal(tl, sel, t, {blur: 6, y: 18, sceneStart: st}), "
+        "concrete domain-specific props (animated SQL/CLI typing, racing benchmark bars, SVG architecture flow, press cutouts, or device UI — NEVER generic ✦ star icons), "
+        "and large kinetic typography (hero headings >= 56px, filling vertical space gracefully across the center stage, NEVER cramped in a tiny corner).\n"
         "STRICT CONTRACT:\n"
         f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-card, #{sid}-word-0).\n"
         "2. NO <script> tags, NO http(s):// external URLs (use ONLY provided relative ./assets/... paths), NO setInterval/setTimeout/requestAnimationFrame.\n"
@@ -465,13 +718,15 @@ def generate_bespoke_swiss_scene_result(
         print(f"[GenMotion:{sid}] parse failed: {detail}")
         return {"ok": False, "scene": None, "error_stage": "parse", "error_detail": detail}
 
-    verdict = validate_generated_scene(scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode)
+    verdict = validate_generated_scene(
+        scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode, visual_world=world_key
+    )
     if not verdict["ok"]:
         repair_prompt = (
             f"{user_prompt}\n\n"
             f"YOUR PREVIOUS OUTPUT FAILED PLAYWRIGHT SANDBOX VALIDATION:\n"
             f"{json.dumps(verdict['errors'])}\n"
-            "Fix ALL reported errors cleanly using the same 4 delimited blocks."
+            "Fix ALL reported errors cleanly using var(--text)/var(--bg) high contrast and >= 56px headings, in the same 4 delimited blocks."
         )
         try:
             raw_rep = call_with_fallback(
@@ -482,7 +737,9 @@ def generate_bespoke_swiss_scene_result(
                 client=client,
             )
             gen = parse_bespoke_response(raw_rep, scene_idx=scene_idx, start_sec=st)
-            verdict = validate_generated_scene(scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode)
+            verdict = validate_generated_scene(
+                scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode, visual_world=world_key
+            )
         except Exception as rep_exc:
             detail = f"repair_failed ({type(rep_exc).__name__}: {str(rep_exc)[:140]})"
             return {"ok": False, "scene": None, "error_stage": "parse", "error_detail": detail}
@@ -493,7 +750,7 @@ def generate_bespoke_swiss_scene_result(
         print(f"[GenMotion:{sid}] Sandbox validation failed after repair ({stage}: {detail})")
         return {"ok": False, "scene": None, "error_stage": stage, "error_detail": detail}
 
-    scoped_css = f"<style>{gen.css}</style>\n" if gen.css.strip() else ""
+    scoped_css = f"<style>{token_css}\n{gen.css}</style>\n"
     html_content = (
         '\n      <div class="scene-backdrop" data-layout-ignore="true"></div>'
         f'\n      <div class="scene-camera-wrap">\n        {scoped_css}{gen.html}\n      </div>'

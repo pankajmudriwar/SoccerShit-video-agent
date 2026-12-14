@@ -229,7 +229,7 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
             layout_metaphor="Dark Grid Noir",
             html=(
                 '<div id="scene2-bg-grid" style="position:absolute;inset:0;width:1080px;height:1920px;background:#0B0D12;transform:scale(1.06);"></div>'
-                '<div id="scene2-content" style="position:relative;padding:140px 64px;">'
+                '<div id="scene2-content" style="position:relative;padding:260px 64px;min-height:640px;">'
                 '<h1 id="scene2-title" style="font-size:64px;font-weight:900;color:#FFFFFF;">Localhost 11434</h1>'
                 '</div>'
             ),
@@ -282,6 +282,129 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         poll_comp = compile_swiss_scene("scene6", 6, poll_plan, poll_beat)
         opt_b_chunk = poll_comp["html_content"].split("scene6-opt-b")[1].split("scene6-poll-cta")[0]
         self.assertNotIn("M22 11.08V12", opt_b_chunk)  # check_circle SVG must not be on Option B
+
+    def test_full_bleed_zero_offset_contrast_world_rotation_and_outro_bgm(self):
+        import json
+        import re
+        import subprocess
+        import wave
+        import struct
+        from playwright.sync_api import sync_playwright
+        from engine.compile_hyperframes import compile_composition
+        from worker.audio_mix import mix_studio_audio
+        from worker.generative_scene_coder import (
+            VISUAL_WORLDS,
+            GeneratedBespokeScene,
+            validate_generated_scene,
+        )
+        from worker.scene_artist import _choose_next_visual_world
+
+        # 1. .scene-bespoke renders at (0, 0, 1080, 1920) with zero offset and passes validate_generated_scene()
+        full_bleed = GeneratedBespokeScene(
+            layout_metaphor="Zero Offset Terminal",
+            html=(
+                '<div id="scene1-wrap" style="width:1080px;height:1920px;padding:120px 64px;box-sizing:border-box;'
+                'display:flex;flex-direction:column;justify-content:center;gap:32px;background:var(--bg);">'
+                '<h1 id="scene1-h1" style="font-size:68px;font-weight:900;color:var(--text);">DUCKDB LOCAL SQL</h1>'
+                '<p id="scene1-p" style="font-size:44px;color:var(--accent);">0.04s on 10GB Parquet</p>'
+                '</div>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-wrap", { autoAlpha: 1 }, st);',
+        )
+        v_ok = validate_generated_scene(1, full_bleed, 0.0, 4.0, visual_world="cyber_terminal_demo")
+        self.assertTrue(v_ok["ok"], f"Expected full-bleed bespoke scene to pass, got: {v_ok}")
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tmp_p = Path(tmp)
+            sb_p = tmp_p / "sb.json"
+            ts_p = tmp_p / "ts.json"
+            html_p = tmp_p / "index.html"
+            sb_p.write_text(json.dumps({
+                "title": "Zero Offset",
+                "theme_id": "swiss_studio",
+                "render_style": "swiss_studio",
+                "scenes": [{
+                    "scene_id": "scene1",
+                    "headline": "DUCKDB",
+                    "visual_grammar": "generative_bespoke",
+                    "start_sec": 0.0,
+                    "end_sec": 4.0,
+                    "cut_sec": 4.0,
+                    "html_content": f'<div class="scene-camera-wrap">{full_bleed.html}</div>',
+                    "gsap_script": full_bleed.gsap_code,
+                }],
+            }), encoding="utf-8")
+            ts_p.write_text(json.dumps({"words": [], "duration": 4.0}), encoding="utf-8")
+            compile_composition(sb_p, ts_p, "", html_p, watermark_override="")
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(headless=True)
+                except Exception:
+                    browser = p.chromium.launch(headless=True, channel="chrome")
+                page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                page.goto(html_p.as_uri(), wait_until="domcontentloaded")
+                page.wait_for_function('() => Boolean(window.__timelines && window.__timelines["main"])', timeout=5000)
+                rect = page.evaluate("""() => {
+                    window.__timelines["main"].seek(1.0, false);
+                    const sc = document.getElementById("scene1").getBoundingClientRect();
+                    const cw = document.querySelector("#scene1 .scene-camera-wrap").getBoundingClientRect();
+                    return { sc: [sc.left, sc.top, sc.width, sc.height], cw: [cw.left, cw.top, cw.width, cw.height] };
+                }""")
+                browser.close()
+            self.assertEqual(rect["sc"], [0, 0, 1080, 1920])
+            self.assertEqual(rect["cw"], [0, 0, 1080, 1920])
+
+        # 2. Black text (#111) on dark navy (#0B1120) FAILS with error_stage == "playwright_contrast"
+        bad_contrast = GeneratedBespokeScene(
+            layout_metaphor="Dark On Dark",
+            html=(
+                '<div id="scene1-wrap" style="width:1080px;height:1920px;padding:120px 64px;box-sizing:border-box;'
+                'background:#0B1120;display:flex;flex-direction:column;justify-content:center;">'
+                '<h1 id="scene1-bad" style="font-size:64px;color:#111111;">Unreadable Dark Text</h1>'
+                '</div>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-wrap", { autoAlpha: 1 }, st);',
+        )
+        v_con = validate_generated_scene(1, bad_contrast, 0.0, 4.0, visual_world="blueprint_architect")
+        self.assertFalse(v_con["ok"])
+        self.assertEqual(v_con["error_stage"], "playwright_contrast")
+
+        # 3. Visual world rotation picks distinct themes across consecutive jobs
+        w1 = _choose_next_visual_world([])
+        w2 = _choose_next_visual_world([{"visual_world": w1}])
+        w3 = _choose_next_visual_world([{"visual_world": w2}, {"visual_world": w1}])
+        self.assertIn(w1, VISUAL_WORLDS)
+        self.assertEqual(len({w1, w2, w3}), 3)
+
+        # 4. Outro BGM loop stays audible through duration - 1.5s
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tmp_p = Path(tmp)
+            vo_wav = tmp_p / "vo.wav"
+            sr = 24000
+            n_frames = sr * 12  # 12s voiceover (first 2s tone, rest quiet)
+            with wave.open(str(vo_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                samples = [int(4000) if (i < sr * 2 and i % 100 < 50) else 0 for i in range(n_frames)]
+                wf.writeframes(struct.pack(f"<{n_frames}h", *samples))
+            master = mix_studio_audio(
+                voiceover_mp3=vo_wav,
+                cut_times=[4.0, 8.0],
+                pop_times=[2.0, 6.0],
+                work_dir=tmp_p,
+                render_style="swiss_studio",
+                target_duration_sec=14.0,
+            )
+            probe = subprocess.run(
+                ["ffmpeg", "-y", "-ss", "12.50", "-i", str(master), "-t", "0.50", "-af", "volumedetect", "-f", "null", "-"],
+                capture_output=True, text=True,
+            )
+            m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", probe.stderr or "")
+            self.assertIsNotNone(m, f"Expected volumedetect output, got: {probe.stderr[-300:]}")
+            self.assertGreater(float(m.group(1)), -45.0)
 
 
 if __name__ == "__main__":

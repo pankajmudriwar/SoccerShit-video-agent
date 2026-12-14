@@ -117,6 +117,7 @@ class BespokeStoryboard(BaseModel):
     theme_id: str
     render_style: str = Field(default="cinematic_flux")
     skin_pack: str = Field(default="")
+    visual_world: str = Field(default="")
     opening_grammar: str = Field(default="")
     opening_metaphor: str = Field(default="")
     watermark: str = Field(default="")
@@ -1327,17 +1328,33 @@ def _fetch_recent_swiss_history(limit: int = 5) -> List[Dict[str, Any]]:
         history: List[Dict[str, Any]] = []
         for row in res.data or []:
             sb_json = row.get("storyboard_json") or {}
+            meta = (sb_json.get("meta") if isinstance(sb_json, dict) else None) or {}
             sigs = row.get("scene_signature") or []
             if not sigs and isinstance(sb_json, dict):
                 sigs = [s.get("visual_grammar", "") for s in (sb_json.get("scenes") or []) if isinstance(s, dict)]
             history.append({
                 "skin_pack": (sb_json.get("skin_pack") if isinstance(sb_json, dict) else "") or "",
+                "visual_world": str((meta.get("visual_world") if isinstance(meta, dict) else "") or (sb_json.get("visual_world") if isinstance(sb_json, dict) else "") or ""),
                 "opening_grammar": (sb_json.get("opening_grammar") if isinstance(sb_json, dict) else "") or (sigs[0] if sigs else ""),
                 "grammar_sequence": sigs,
             })
         return history
     except Exception:
         return []
+
+
+def _choose_next_visual_world(recent_history: List[Dict[str, Any]]) -> str:
+    """Rotate across the 5 distinct Art-Direction Visual Worlds so consecutive jobs never reuse the same world."""
+    from worker.generative_scene_coder import VISUAL_WORLDS
+
+    worlds = list(VISUAL_WORLDS.keys())
+    recent_worlds = [str(h.get("visual_world") or "").strip() for h in (recent_history or []) if h.get("visual_world")]
+    last_world = recent_worlds[0] if recent_worlds else ""
+    fresh = [w for w in worlds if w not in set(recent_worlds[:4])]
+    if fresh:
+        return fresh[0]
+    non_immediate = [w for w in worlds if w != last_world]
+    return non_immediate[0] if non_immediate else worlds[0]
 
 
 def _choose_next_swiss_dna(
@@ -1937,24 +1954,39 @@ def _generate_art_direction_brief(
     script_text: str,
     beats: List[Dict[str, Any]],
     recent_openings: List[str],
+    visual_world_key: str = "apple_keynote_glass",
 ) -> Dict[str, Any]:
-    """1-call Art Direction pass on `story_writer` (gemini-4-hydrogen, medium thinking) for a unified visual world."""
+    """1-call Art Direction pass on `story_writer` (gemini-4-hydrogen, medium thinking) locked to `visual_world_key`."""
+    from worker.generative_scene_coder import get_visual_world_tokens
+
+    tokens = get_visual_world_tokens(visual_world_key)
+    base_brief = {
+        "visual_world_key": visual_world_key,
+        "visual_world": tokens["label"],
+        "palette": {
+            "bg": tokens["bg"],
+            "surface": tokens["surface"],
+            "ink": tokens["text"],
+            "muted": tokens["muted"],
+            "accent": tokens["accent"],
+        },
+        "style_rules": tokens["style_rules"],
+    }
     if client is None:
-        return {}
+        return base_brief
     from worker.llm_router import call_with_fallback
 
     class _ArtDirectionBrief(BaseModel):
-        visual_world: str = Field(..., description="Cohesive visual world e.g. Investigative Press & Dark UI Noir")
-        palette: Dict[str, str] = Field(default_factory=dict, description="3-color palette {bg, ink, accent}")
         opening_metaphor: str = Field(..., description="Distinct opening visual metaphor not in recent_openings")
-        chapter_visual_briefs: List[str] = Field(default_factory=list, description="1 concrete visual object per chapter")
+        chapter_visual_briefs: List[str] = Field(default_factory=list, description="1 concrete domain-specific visual prop per chapter")
 
     chapters_txt = [{"chapter": i, "text": b["text"]} for i, b in enumerate(beats, start=1)]
     sys_p = (
         "You are an Art Director for top 1% YouTube Shorts (Johnny Harris / Vox / Apple Editorial).\n"
-        "Pick ONE cohesive visual world, a 3-color palette ({bg, ink, accent}), a fresh opening_metaphor "
-        "(NEVER repeating recent_openings), and 1 concrete visual object per chapter (device UI, newspaper clipping, "
-        "live terminal, scrolling docs, message stream — NEVER floating sparkle circles or generic checklists)."
+        f"Assigned Visual World: {tokens['label']} ({tokens['style_rules']}).\n"
+        "Pick a fresh opening_metaphor (NEVER repeating recent_openings), and 1 concrete domain-specific visual prop per chapter "
+        "(e.g. animated SQL query typing, live benchmark racing bars, laptop running locally with Wi-Fi crossed out, "
+        "newspaper clipping, SVG system flow — NEVER generic ✦ star icons or floating sparkle circles)."
     )
     usr_p = (
         f"TITLE: {title}\n"
@@ -1964,10 +1996,12 @@ def _generate_art_direction_brief(
     )
     try:
         res = call_with_fallback("story_writer", sys_p, usr_p, schema_cls=_ArtDirectionBrief, client=client, timeout_sec=22.0)
-        return res.model_dump()
+        out = dict(base_brief)
+        out.update(res.model_dump())
+        return out
     except Exception as exc:
         print(f"[SwissArtist] Art-direction pass skipped ({type(exc).__name__}: {str(exc)[:100]})")
-        return {}
+        return base_brief
 
 
 def generate_swiss_storyboard(
@@ -2010,7 +2044,8 @@ def generate_swiss_storyboard(
 
     history = recent_history if recent_history is not None else _fetch_recent_swiss_history(limit=5)
     chosen_skin_pack, chosen_opener, recent_seq = _choose_next_swiss_dna(history)
-    print(f"[SwissArtist] Selected Visual DNA: skin_pack='{chosen_skin_pack}' opening_grammar='{chosen_opener}'")
+    chosen_visual_world = _choose_next_visual_world(history)
+    print(f"[SwissArtist] Selected Visual DNA: skin_pack='{chosen_skin_pack}' visual_world='{chosen_visual_world}' opening_grammar='{chosen_opener}'")
 
     scenes: List[BespokeScene] = []
     prior_plans: List[Dict[str, str]] = []
@@ -2022,7 +2057,11 @@ def generate_swiss_storyboard(
     prior_metaphors: List[str] = []
     from worker.generative_scene_coder import fetch_recent_opening_metaphors, generate_bespoke_swiss_scene_result
     recent_openings = fetch_recent_opening_metaphors(limit=3) if client is not None else []
-    art_direction = _generate_art_direction_brief(client, title, script_text, beats, recent_openings) if (client is not None and not planned_overrides) else {}
+    art_direction = (
+        _generate_art_direction_brief(client, title, script_text, beats, recent_openings, visual_world_key=chosen_visual_world)
+        if not planned_overrides
+        else {}
+    )
     use_gen_motion = (client is not None and not planned_overrides and os.getenv("ENABLE_GENERATIVE_MOTION", "true").strip().lower() != "false")
     batched_plans: Optional[List[Any]] = None
     if client is not None and not planned_overrides:
@@ -2253,6 +2292,7 @@ def generate_swiss_storyboard(
                 github_stats=gh_stats,
                 surface_mode=plan.surface_mode,
                 art_direction=art_direction,
+                visual_world=chosen_visual_world,
             )
             if gen_res.get("ok") and gen_res.get("scene"):
                 gen_out = gen_res["scene"]
@@ -2364,6 +2404,7 @@ def generate_swiss_storyboard(
         theme_id="swiss_studio",
         render_style="swiss_studio",
         skin_pack=chosen_skin_pack,
+        visual_world=chosen_visual_world,
         opening_grammar=scenes[0].visual_grammar if scenes else chosen_opener,
         opening_metaphor=prior_metaphors[0] if prior_metaphors else chosen_opener,
         watermark=resolved_watermark,

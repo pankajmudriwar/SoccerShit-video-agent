@@ -225,22 +225,31 @@
       }
 
       /* Edge-to-edge full-bleed canvas for AI-coded bespoke scenes */
-      .scene.scene-bespoke {
-        position: absolute;
-        inset: 0;
-        width: 1080px;
-        height: 1920px;
+      .scene.scene-bespoke,
+      html[data-theme-id="swiss_studio"] .scene.scene-bespoke {
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
+        inset: 0 !important;
+        width: 1080px !important;
+        height: 1920px !important;
         padding: 0 !important;
         margin: 0 !important;
         overflow: hidden !important;
-        box-sizing: border-box;
+        box-sizing: border-box !important;
       }
 
-      .scene.scene-bespoke > .scene-camera-wrap {
+      .scene.scene-bespoke > .scene-camera-wrap,
+      html[data-theme-id="swiss_studio"] .scene.scene-bespoke > .scene-camera-wrap {
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
         margin: 0 !important;
         width: 1080px !important;
         height: 1920px !important;
         padding: 0 !important;
+        overflow: hidden !important;
+        box-sizing: border-box !important;
       }
 
 {{ MODE_SCOPED_CSS }}

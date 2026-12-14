@@ -157,10 +157,11 @@ def mix_studio_audio(
     click_times: Optional[List[float]] = None,
     shatter_times: Optional[List[float]] = None,
     sfx_events: Optional[List[Dict[str, Any]]] = None,
+    target_duration_sec: Optional[float] = None,
 ) -> Path:
     """
     Mix studio voiceover + typed micro-SFX (`tick`, `whoosh`, `marker`, `shatter`, `page_flip`)
-    + curated minimal-tech BGM loop (-20dB under speech, -14dB in pauses/outro with 0.35s fade-out),
+    + curated minimal-tech BGM loop (-20dB under speech, -14dB in pauses/outro with gentle 1.2s fade-out),
     mastered to -14 LUFS with +0.60s tail padding.
     """
     target_out = out_path or (work_dir / "voiceover_master.mp3")
@@ -168,7 +169,7 @@ def mix_studio_audio(
     legacy_sfx = _synthesize_micro_sfx(sfx_dir)
     typed_sfx = ensure_sfx_pack(ROOT_DIR / "assets" / "sfx")
     raw_dur = _probe_duration(voiceover_mp3)
-    total_dur = round(raw_dur + TAIL_PAD_SEC, 2)
+    total_dur = round(max(raw_dur + TAIL_PAD_SEC, float(target_duration_sec or 0.0)), 2)
     is_swiss = (render_style == "swiss_studio" or theme_id == "swiss_studio")
 
     # Deduplicate & cap event counts so filter graph stays clean & fast
@@ -178,19 +179,21 @@ def mix_studio_audio(
     clean_shatters = sorted({round(t, 2) for t in (shatter_times or []) if 0.2 < t < total_dur - 0.25})[:6]
 
     inputs = ["-i", str(voiceover_mp3)]
+    pad_samples = max(int(round(TAIL_PAD_SEC * 48000)), int(round((total_dur - raw_dur) * 48000)))
     filter_parts: List[str] = [
-        f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_dur={TAIL_PAD_SEC:.2f}[voice]"
+        f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_len={pad_samples}[voice]"
     ]
     input_idx = 1
 
-    # Always mix curated minimal-tech BGM loop (-14dB base -> ducked to ~-20dB under speech -> -14dB in pauses/outro)
+    # Always mix curated minimal-tech BGM loop across FULL duration (gentle 1.2s fade-out at duration - 1.2s)
     bgm_track = _find_bgm_track(theme_id)
-    fade_out_st = max(0.4, total_dur - 0.35)
+    bgm_trim_dur = round(total_dur + 1.0, 2)
+    fade_out_st = max(0.5, total_dur - 1.2)
     inputs.extend(["-stream_loop", "-1", "-i", str(bgm_track)])
     filter_parts.append(
-        f"[{input_idx}:a]atrim=duration={total_dur:.2f},aresample=48000,"
+        f"[{input_idx}:a]atrim=duration={bgm_trim_dur:.2f},aresample=48000,"
         f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-        f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_st:.2f}:d=0.35,volume=-14dB[bgm_raw]"
+        f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_st:.2f}:d=1.2,atrim=duration={total_dur:.2f},volume=-14dB[bgm_raw]"
     )
     filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
     filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.015:ratio=4:attack=18:release=220[bgm_ducked]")

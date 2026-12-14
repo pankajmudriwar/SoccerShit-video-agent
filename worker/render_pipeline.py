@@ -307,6 +307,7 @@ def compile_qa_and_render(
         shatter_times.extend(float(t) for t in (s.get("sfx_shatter_times") or []))
         sfx_events.extend(ev for ev in (s.get("sfx_events") or []) if isinstance(ev, dict))
 
+    last_scene_end = max((float(s.get("cut_sec") or s.get("end_sec") or 0.0) for s in scenes_list), default=0.0)
     master_audio_path = mix_studio_audio(
         voiceover_mp3=audio_path,
         cut_times=cut_times,
@@ -317,6 +318,7 @@ def compile_qa_and_render(
         click_times=click_times,
         shatter_times=shatter_times,
         sfx_events=sfx_events,
+        target_duration_sec=last_scene_end,
     )
     shutil.copy2(master_audio_path, hf_dir / "assets" / "voiceover_en_clean.mp3")
 
@@ -421,6 +423,8 @@ def compile_qa_and_render(
         "tts_engine": tts_engine or "unknown",
         "qa_report": qa_report,
     }
+    if sb_dict.get("visual_world"):
+        sb_dict["meta"]["visual_world"] = sb_dict["visual_world"]
     if sb_dict.get("gen_motion_report"):
         sb_dict["meta"]["gen_motion_report"] = sb_dict["gen_motion_report"]
     if sb_dict.get("resource_bundle"):
@@ -456,6 +460,8 @@ def compile_qa_and_render(
         logo_path=first_logo,
         capture_paths=cap_list,
         github_stars=str(first_item.get("github_stars") or ""),
+        visual_world=str(sb_dict.get("visual_world") or ""),
+        script_text=" ".join(str(s.get("spoken_text", "")) for s in scenes_list),
     )
     has_poster = bool(cover_meta.get("ok"))
     if not has_poster:
