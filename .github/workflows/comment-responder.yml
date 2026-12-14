@@ -1,15 +1,12 @@
 name: Multilingual YouTube Comment Auto-Reply Agent
 
 on:
-  schedule:
-    # Every 30 minutes on off-minute ticks (:11 and :41)
-    - cron: "11,41 * * * *"
   workflow_dispatch:
     inputs:
       mode:
-        description: "Reply mode override (auto or draft_only)"
+        description: "Reply mode override (disabled, auto, or draft_only)"
         required: false
-        default: ""
+        default: "disabled"
 
 concurrency:
   group: comment-responder
@@ -28,7 +25,7 @@ jobs:
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
       PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
-      COMMENT_AUTO_REPLY_MODE: ${{ github.event.inputs.mode || vars.COMMENT_AUTO_REPLY_MODE || 'auto' }}
+      COMMENT_AUTO_REPLY_MODE: ${{ github.event.inputs.mode || vars.COMMENT_AUTO_REPLY_MODE || 'disabled' }}
       MAX_COMMENT_REPLIES_PER_DAY: ${{ vars.MAX_COMMENT_REPLIES_PER_DAY || '50' }}
 
     steps:

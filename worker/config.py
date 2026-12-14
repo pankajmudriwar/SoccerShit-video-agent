@@ -25,6 +25,8 @@ load_dotenv(ROOT_DIR / ".env")
 # Current non-deprecated Gemini 4 models (substitutes for legacy gemini-2.5-* names)
 DEFAULT_PRIMARY_MODEL = "gemini-4-hydrogen"
 DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite"
+COMMENT_AUTO_REPLY_MODE = os.getenv("COMMENT_AUTO_REPLY_MODE", "disabled").strip().lower() or "disabled"
+DEFAULT_AUTOPILOT_MODE = "paused"
 
 
 def is_paid_gemini_enabled() -> bool:

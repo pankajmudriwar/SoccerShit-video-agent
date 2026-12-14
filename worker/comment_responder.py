@@ -485,6 +485,11 @@ def dispatch_due_replies(
 
 
 def run_comment_responder() -> Dict[str, Any]:
+    mode = os.getenv("COMMENT_AUTO_REPLY_MODE", "disabled").strip().lower()
+    if mode in ("disabled", "off", "false", "0"):
+        print(f"[CommentResponder] COMMENT_AUTO_REPLY_MODE='{mode}'; exiting cleanly without polling.")
+        return {"disabled": True, "mode": mode}
+
     from googleapiclient.discovery import build
     from worker.youtube_uploader import get_oauth_credentials
 

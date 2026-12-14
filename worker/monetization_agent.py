@@ -132,7 +132,9 @@ def read_autopilot_settings(sb: Any) -> Dict[str, Any]:
         pass
 
     env_mode = os.getenv("AUTOPILOT_MODE", "").strip().lower()
-    if env_mode in ("off", "draft_only", "auto_publish"):
+    if env_mode in ("paused", "manual", "disabled"):
+        settings["mode"] = "off"
+    elif env_mode in ("off", "draft_only", "auto_publish"):
         settings["mode"] = env_mode
     env_int = os.getenv("AUTOPILOT_INTERVAL_HOURS", "").strip()
     if env_int.isdigit() and int(env_int) in (2, 4, 6, 8):

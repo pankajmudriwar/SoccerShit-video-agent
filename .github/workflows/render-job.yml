@@ -19,13 +19,13 @@ on:
           - upload-only
 
 concurrency:
-  group: reelshort-${{ github.event.client_payload.job_id || github.event.inputs.job_id || github.run_id }}
+  group: render-video-single
   cancel-in-progress: false
 
 jobs:
   execute-job:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
 
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
