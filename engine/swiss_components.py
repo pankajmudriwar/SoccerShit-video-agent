@@ -1742,16 +1742,13 @@ def _render_debate_poll_cta(
     <div style="width:940px;display:flex;flex-direction:column;align-items:center;gap:26px;">
       <div class="swiss-card" style="width:100%;padding:42px;display:flex;flex-direction:column;gap:20px;">
         <div style="font-size:34px;font-weight:900;text-align:center;">{html.escape(dp.question)}</div>
-        <div id="{sid}-opt-a" style="padding:24px 30px;border-radius:20px;border:2px solid var(--swiss-border,rgba(17,17,20,0.12));font-size:29px;font-weight:800;display:flex;align-items:center;gap:18px;">
-          <span style="width:48px;height:48px;border-radius:999px;background:var(--swiss-canvas,#E5E7EB);color:var(--swiss-ink,#111114);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;flex-shrink:0;">A</span>
+        <div id="{sid}-opt-a" style="padding:24px 30px;border-radius:20px;border:2px solid var(--swiss-border,rgba(17,17,20,0.12));background:var(--swiss-canvas,#F9FAFB);font-size:29px;font-weight:800;display:flex;align-items:center;gap:18px;">
+          <span style="width:48px;height:48px;border-radius:999px;background:#2563EB;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;flex-shrink:0;">A</span>
           <span>{html.escape(opt_a_txt)}</span>
         </div>
-        <div id="{sid}-opt-b" style="padding:24px 30px;border-radius:20px;border:2px solid #10B981;background:rgba(16,185,129,0.12);font-size:29px;font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:18px;">
-          <div style="display:flex;align-items:center;gap:18px;">
-            <span style="width:48px;height:48px;border-radius:999px;background:#10B981;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;flex-shrink:0;">B</span>
-            <span>{html.escape(opt_b_txt)}</span>
-          </div>
-          {get_swiss_icon("check_circle", 32, "#10B981")}
+        <div id="{sid}-opt-b" style="padding:24px 30px;border-radius:20px;border:2px solid var(--swiss-border,rgba(17,17,20,0.12));background:var(--swiss-canvas,#F9FAFB);font-size:29px;font-weight:800;display:flex;align-items:center;gap:18px;">
+          <span style="width:48px;height:48px;border-radius:999px;background:#111114;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;flex-shrink:0;">B</span>
+          <span>{html.escape(opt_b_txt)}</span>
         </div>
       </div>
       <div id="{sid}-poll-cta" class="swiss-pill-3d" style="font-size:34px;padding:22px 48px;">

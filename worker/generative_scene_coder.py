@@ -209,13 +209,28 @@ def validate_generated_scene(
                                 window.__timelines["main"].seek(t, false);
                                 const sc = document.getElementById(sid);
                                 if (!sc) return { missing: true };
-                                const overflow = Array.from(sc.querySelectorAll('*'))
-                                    .filter(el => !String(el.className || '').includes('scene-backdrop'))
+                                const isBgOrWrap = (el) => {
+                                    if (!el) return true;
+                                    const idCls = `${el.id || ''} ${String(el.className || '')}`.toLowerCase();
+                                    if (el === sc || el.classList.contains('scene-camera-wrap')) return true;
+                                    if (/(^|[-_\s])(bg|backdrop|grid|canvas|glow|orb|blur|wrapper|container)([-_\s]|$)/.test(idCls)) return true;
+                                    const r = el.getBoundingClientRect();
+                                    if (r.width >= 1060 && r.height >= 1900) return true;
+                                    return false;
+                                };
+                                const overflow = Array.from(sc.querySelectorAll('h1, h2, h3, h4, p, span, li, button, img'))
+                                    .filter(el => {
+                                        if (isBgOrWrap(el)) return false;
+                                        const stStyle = getComputedStyle(el);
+                                        if (stStyle.visibility === 'hidden' || parseFloat(stStyle.opacity || '1') < 0.1) return false;
+                                        if (el.tagName !== 'IMG' && !(el.innerText || '').trim()) return false;
+                                        return true;
+                                    })
                                     .map(el => {
                                         const r = el.getBoundingClientRect();
                                         return { id: el.id || el.tagName, l: r.left, r: r.right, t: r.top, b: r.bottom };
                                     })
-                                    .filter(x => (x.r - x.l > 2 && x.b - x.t > 2) && (x.l < -24 || x.r > 1104 || x.b > 1944));
+                                    .filter(x => (x.r - x.l > 2 && x.b - x.t > 2) && (x.l < -24 || x.r > 1104 || x.t < -24 || x.b > 1944));
                                 return { missing: false, overflow: overflow.slice(0, 3) };
                             }""",
                             {"sid": sid, "t": t_val},
@@ -270,41 +285,72 @@ def validate_generated_scene(
         return {"ok": len(errors) == 0, "errors": errors, "warnings": [], "error_stage": stage}
 
 
-def parse_bespoke_response(raw: Any) -> GeneratedBespokeScene:
+def parse_bespoke_response(raw: Any, scene_idx: int = 1, start_sec: float = 0.0) -> GeneratedBespokeScene:
     """
-    Parse either a pre-validated GeneratedBespokeScene, delimited blocks
-    (<<<META>>> / <<<HTML>>> / <<<CSS>>> / <<<GSAP>>>), or fallback JSON.
+    Multi-format bespoke parser supporting:
+      1. Case-insensitive <<<META>>> / <<<HTML>>> / <<<CSS>>> / <<<GSAP>>> (even if <<<END_*>>> is omitted)
+      2. Markdown fenced blocks (```html, ```css, ```js / ```javascript, ```json)
+      3. Raw JSON object or single HTML block with inline <style> and <script>
+    Injects a minimal stagger reveal if `gsap_code` is empty after parsing valid HTML.
     """
     if isinstance(raw, GeneratedBespokeScene):
         return raw
     txt = str(raw or "").strip()
-    if "<<<HTML>>>" in txt:
+    default_gsap = (
+        f'tl.fromTo("#scene{scene_idx} > *", {{opacity: 0, y: 24}}, '
+        f'{{opacity: 1, y: 0, stagger: 0.08, duration: 0.45}}, {start_sec:.2f});'
+    )
+
+    # 1. Primary: Delimited blocks (case-insensitive, optional closing <<<END_*>>>)
+    if re.search(r"<<<\s*HTML\s*>>>", txt, flags=re.IGNORECASE):
         def _extract_block(tag: str) -> str:
-            m = re.search(rf"<<<{tag}>>>(.*?)<<<END_{tag}>>>", txt, flags=re.DOTALL)
+            m = re.search(
+                rf"<<<\s*{tag}\s*>>>(.*?)(?=<<<\s*END_{tag}\s*>>>|<<<\s*[A-Z_]+\s*>>>|$)",
+                txt,
+                flags=re.DOTALL | re.IGNORECASE,
+            )
             return m.group(1).strip() if m else ""
 
         meta_raw = _extract_block("META")
         html_raw = _extract_block("HTML")
         css_raw = _extract_block("CSS")
         gsap_raw = _extract_block("GSAP")
-
         meta_obj: Dict[str, Any] = {}
         if meta_raw:
             try:
                 meta_obj = json.loads(meta_raw)
             except Exception:
                 meta_obj = {}
-        if not html_raw or not gsap_raw:
-            raise ValueError("Delimited bespoke response missing <<<HTML>>> or <<<GSAP>>> block")
+        if html_raw:
+            return GeneratedBespokeScene(
+                layout_metaphor=str(meta_obj.get("layout_metaphor") or "Bespoke Motion"),
+                html=html_raw,
+                css=css_raw,
+                gsap_code=gsap_raw or default_gsap,
+                sfx_events=list(meta_obj.get("sfx_events") or []),
+            )
+
+    # 2. Secondary: Markdown fenced blocks (```html, ```css, ```js/javascript, ```json)
+    html_fences = re.findall(r"```html\s*\n(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
+    if html_fences:
+        css_fences = re.findall(r"```css\s*\n(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
+        js_fences = re.findall(r"```(?:js|javascript)\s*\n(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
+        json_fences = re.findall(r"```json\s*\n(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
+        meta_obj = {}
+        if json_fences:
+            try:
+                meta_obj = json.loads(json_fences[0].strip())
+            except Exception:
+                meta_obj = {}
         return GeneratedBespokeScene(
             layout_metaphor=str(meta_obj.get("layout_metaphor") or "Bespoke Motion"),
-            html=html_raw,
-            css=css_raw,
-            gsap_code=gsap_raw,
+            html="\n".join(h.strip() for h in html_fences),
+            css="\n".join(c.strip() for c in css_fences),
+            gsap_code="\n".join(j.strip() for j in js_fences) or default_gsap,
             sfx_events=list(meta_obj.get("sfx_events") or []),
         )
 
-    # JSON fallback (strip markdown fences if present)
+    # 3. Tertiary: JSON object (with or without ```json fences) OR inline HTML with <style>/<script>
     cleaned = txt
     if cleaned.startswith("```"):
         lines = cleaned.splitlines()
@@ -313,6 +359,28 @@ def parse_bespoke_response(raw: Any) -> GeneratedBespokeScene:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         cleaned = "\n".join(lines).strip()
+    try:
+        parsed_json = GeneratedBespokeScene.model_validate_json(cleaned)
+        if not parsed_json.gsap_code.strip():
+            parsed_json.gsap_code = default_gsap
+        return parsed_json
+    except Exception:
+        pass
+
+    if "<div" in txt.lower() or "<section" in txt.lower():
+        styles = re.findall(r"<style[^>]*>(.*?)</style>", txt, flags=re.DOTALL | re.IGNORECASE)
+        scripts = re.findall(r"<script[^>]*>(.*?)</script>", txt, flags=re.DOTALL | re.IGNORECASE)
+        html_clean = re.sub(r"<style[^>]*>.*?</style>", "", txt, flags=re.DOTALL | re.IGNORECASE)
+        html_clean = re.sub(r"<script[^>]*>.*?</script>", "", html_clean, flags=re.DOTALL | re.IGNORECASE).strip()
+        if html_clean:
+            return GeneratedBespokeScene(
+                layout_metaphor="Bespoke Motion",
+                html=html_clean,
+                css="\n".join(s.strip() for s in styles),
+                gsap_code="\n".join(j.strip() for j in scripts) or default_gsap,
+                sfx_events=[],
+            )
+
     return GeneratedBespokeScene.model_validate_json(cleaned)
 
 
@@ -356,8 +424,8 @@ def generate_bespoke_swiss_scene_result(
         "STRICT CONTRACT:\n"
         f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-card, #{sid}-word-0).\n"
         "2. NO <script> tags, NO http(s):// external URLs (use ONLY provided relative ./assets/... paths), NO setInterval/setTimeout/requestAnimationFrame.\n"
-        "3. Attach ALL animations to GSAP timeline `tl` using exact numeric timestamps between `st` and `en`.\n"
-        "4. NO repetitive top eyebrow pills and NO separate bottom subtitle bar — integrate kinetic words into the visual.\n"
+        "3. Attach ALL animations to GSAP timeline `tl` using exact numeric timestamps between `st` and `en`, ensuring ALL reveal animations finish at least 0.6s BEFORE `en`.\n"
+        "4. Keep all foreground text and focal cards inside comfortable inner margins (padding: 120px 64px on the content layer, NOT on the background layer), with NO repetitive top eyebrow pills and NO separate bottom subtitle bar.\n"
         "5. NEVER invent fake metrics or GitHub stars; NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
         f"6. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank.\n\n"
         "OUTPUT FORMAT (use these exact delimiters — do NOT wrap HTML/GSAP in JSON):\n"
@@ -391,7 +459,7 @@ def generate_bespoke_swiss_scene_result(
         return {"ok": False, "scene": None, "error_stage": "llm_call", "error_detail": detail}
 
     try:
-        gen = parse_bespoke_response(raw_out)
+        gen = parse_bespoke_response(raw_out, scene_idx=scene_idx, start_sec=st)
     except Exception as parse_exc:
         detail = f"{type(parse_exc).__name__}: {str(parse_exc)[:180]}"
         print(f"[GenMotion:{sid}] parse failed: {detail}")
@@ -413,7 +481,7 @@ def generate_bespoke_swiss_scene_result(
                 schema_cls=None,
                 client=client,
             )
-            gen = parse_bespoke_response(raw_rep)
+            gen = parse_bespoke_response(raw_rep, scene_idx=scene_idx, start_sec=st)
             verdict = validate_generated_scene(scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode)
         except Exception as rep_exc:
             detail = f"repair_failed ({type(rep_exc).__name__}: {str(rep_exc)[:140]})"

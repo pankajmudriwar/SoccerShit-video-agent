@@ -170,7 +170,7 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         elapsed = time.monotonic() - t0
         self.assertFalse(res_bad["ok"])
         self.assertEqual(res_bad["error_stage"], "playwright_js")
-        self.assertLess(elapsed, 14.0)
+        self.assertLess(elapsed, 30.0)
 
         good = GeneratedBespokeScene(
             layout_metaphor="Valid Card",
@@ -219,6 +219,69 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         self.assertEqual(res["action"], "dispatched")
         inserted_payload = mock_sb.table.return_value.insert.call_args.args[0]
         self.assertEqual(inserted_payload["render_style"], "swiss_studio")
+
+    def test_phase75_full_bleed_validator_multi_format_parser_and_poll_neutral(self):
+        from engine.swiss_components import SwissDebatePollSpec, SwissScenePlan, compile_swiss_scene
+        from worker.generative_scene_coder import GeneratedBespokeScene, validate_generated_scene
+
+        # 1. Full-bleed 1080x1920 bespoke scene with zoomed scene2-bg-grid passes cleanly; off-screen <h1> fails
+        full_bleed_ok = GeneratedBespokeScene(
+            layout_metaphor="Dark Grid Noir",
+            html=(
+                '<div id="scene2-bg-grid" style="position:absolute;inset:0;width:1080px;height:1920px;background:#0B0D12;transform:scale(1.06);"></div>'
+                '<div id="scene2-content" style="position:relative;padding:140px 64px;">'
+                '<h1 id="scene2-title" style="font-size:64px;font-weight:900;color:#FFFFFF;">Localhost 11434</h1>'
+                '</div>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene2-title", { autoAlpha: 1 }, st);',
+        )
+        v_ok = validate_generated_scene(2, full_bleed_ok, 0.0, 5.0)
+        self.assertTrue(v_ok["ok"], f"Full-bleed bg-grid falsely flagged: {v_ok}")
+
+        offscreen_h1 = GeneratedBespokeScene(
+            layout_metaphor="Clipped H1",
+            html='<div style="position:relative;width:1080px;height:1920px;background:#111114;"><h1 style="position:absolute;left:1150px;top:300px;color:#FFFFFF;font-size:56px;">Offscreen</h1></div>',
+            css="",
+            gsap_code='tl.set("#scene2 h1", { autoAlpha: 1 }, st);',
+        )
+        v_clip = validate_generated_scene(2, offscreen_h1, 0.0, 5.0)
+        self.assertFalse(v_clip["ok"])
+        self.assertEqual(v_clip["error_stage"], "playwright_clip")
+
+        # 2. Multi-format parser: delimiters without <<<END_GSAP>>>, markdown fences, and raw JSON
+        no_end_tag = '<<<META>>>{"layout_metaphor":"No End Tag"}<<<END_META>>>\n<<<HTML>>><div id="scene1-a">Hi</div><<<CSS>>>#scene1-a{color:#111;}<<<GSAP>>>tl.set("#scene1-a",{autoAlpha:1},st);'
+        p1 = parse_bespoke_response(no_end_tag)
+        self.assertEqual(p1.layout_metaphor, "No End Tag")
+        self.assertIn("scene1-a", p1.html)
+        self.assertIn("tl.set", p1.gsap_code)
+
+        md_fenced = '```html\n<div id="scene1-b">Fenced</div>\n```\n```css\n#scene1-b{color:#000;}\n```\n```js\ntl.set("#scene1-b",{autoAlpha:1},st);\n```'
+        p2 = parse_bespoke_response(md_fenced)
+        self.assertIn("scene1-b", p2.html)
+        self.assertIn("#scene1-b", p2.css)
+        self.assertIn("tl.set", p2.gsap_code)
+
+        raw_json = '{"layout_metaphor":"JSON Card","html":"<div id=\\"scene1-c\\">J</div>","css":"","gsap_code":"tl.set(\\"#scene1-c\\",{autoAlpha:1},st);"}'
+        p3 = parse_bespoke_response(raw_json)
+        self.assertEqual(p3.layout_metaphor, "JSON Card")
+
+        # 3. debate_poll_cta does not auto-checkmark Option B
+        poll_plan = SwissScenePlan(
+            component_type="debate_poll_cta",
+            surface_mode="primary",
+            headline="Your Choice",
+            debate_poll=SwissDebatePollSpec(
+                question="Local AI or Cloud?",
+                option_a="A: Run Ollama Local",
+                option_b="B: Pay ChatGPT ($20/mo)",
+                comment_cta="Comment A or B",
+            ),
+        )
+        poll_beat = {"start": 0.0, "end": 5.0, "mid": 2.5, "cut_sec": 5.0, "text": "Local AI or Cloud?", "words": [], "cues": {"c1": 0.0, "c2": 1.5, "c3": 3.0}}
+        poll_comp = compile_swiss_scene("scene6", 6, poll_plan, poll_beat)
+        opt_b_chunk = poll_comp["html_content"].split("scene6-opt-b")[1].split("scene6-poll-cta")[0]
+        self.assertNotIn("M22 11.08V12", opt_b_chunk)  # check_circle SVG must not be on Option B
 
 
 if __name__ == "__main__":

@@ -2297,7 +2297,7 @@ def generate_swiss_storyboard(
                 scene_id=sid,
                 headline=plan.headline.strip(),
                 eyebrow=(plan.kicker or f"STEP {idx:02d}").strip(),
-                visual_grammar=plan.component_type,
+                visual_grammar=("generative_bespoke" if gen_out is not None else plan.component_type),
                 surface_mode=plan.surface_mode,
                 camera_preset="swiss_kinetic",
                 visual_prompt=img_prompt,

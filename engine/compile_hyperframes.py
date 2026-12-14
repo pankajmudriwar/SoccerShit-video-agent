@@ -365,8 +365,10 @@ def compile_composition(
         if "html_content" not in sc or "gsap_script" not in sc:
             raise ValueError(f"Scene {sid} is missing required bespoke `html_content` or `gsap_script`.")
 
+        is_bespoke = (sc.get("visual_grammar") == "generative_bespoke" or bool(sc.get("is_bespoke")))
+        scene_cls = "scene scene-bespoke" if is_bespoke else "scene"
         sc_html = f"""
-      <div id="{sid}" class="scene" data-surface-mode="{html.escape(surface_mode)}" data-render-style="{"swiss_studio" if is_swiss else "cinematic_flux"}" data-layout-allow-safe-zone="true">
+      <div id="{sid}" class="{scene_cls}" data-surface-mode="{html.escape(surface_mode)}" data-render-style="{"swiss_studio" if is_swiss else "cinematic_flux"}" data-layout-allow-safe-zone="true">
 {sc['html_content']}
       </div>"""
 

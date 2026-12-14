@@ -188,7 +188,7 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
             layout_metaphor="Clipped Text",
             html=(
                 '<div id="scene1-wrap" style="position:relative;width:900px;height:600px;">'
-                '<div id="scene1-t1" style="position:absolute;left:-120px;top:200px;font-size:48px;color:#111114;">Clipped Left</div>'
+                '<h1 id="scene1-t1" style="position:absolute;left:-120px;top:200px;font-size:48px;color:#111114;">Clipped Left</h1>'
                 '</div>'
             ),
             css="",

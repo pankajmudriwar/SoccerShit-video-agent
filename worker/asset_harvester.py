@@ -363,16 +363,24 @@ def capture_scroll_card(
                 if _is_blocked_capture_page(page.url, title, body_txt):
                     return None
 
-                # Hide cookie/consent banners, sticky chat widgets & login modals
+                # Dismiss & hide cookie/consent banners, sticky chat widgets & login modals
                 page.evaluate("""() => {
+                    const btnRx = /^(accept( all)?|agree|got it|ok|reject all|close)$/i;
+                    document.querySelectorAll('button, [role="button"]').forEach(btn => {
+                        const txt = (btn.innerText || '').trim();
+                        if (btnRx.test(txt) && btn.closest('[class*="cookie" i], [id*="cookie" i], [class*="consent" i], [id*="consent" i], [aria-label*="cookie" i]')) {
+                            try { btn.click(); } catch (e) {}
+                        }
+                    });
                     const selectors = [
-                        '[id*="cookie" i]', '[class*="cookie" i]', '[id*="consent" i]', '[class*="consent" i]',
+                        '[id*="cookie" i]', '[class*="cookie" i]', '[aria-label*="cookie" i]',
+                        '[id*="consent" i]', '[class*="consent" i]',
                         '[class*="intercom" i]', '[id*="hubspot" i]', '[role="dialog"]', '[aria-modal="true"]'
                     ];
                     for (const sel of selectors) {
                         document.querySelectorAll(sel).forEach(el => {
                             const r = el.getBoundingClientRect();
-                            if (r.height > 40 && r.height < 600) el.style.display = 'none';
+                            if (r.height > 40 && r.height < 650) el.style.display = 'none';
                         });
                     }
                 }""")

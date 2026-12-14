@@ -224,6 +224,25 @@
         will-change: transform;
       }
 
+      /* Edge-to-edge full-bleed canvas for AI-coded bespoke scenes */
+      .scene.scene-bespoke {
+        position: absolute;
+        inset: 0;
+        width: 1080px;
+        height: 1920px;
+        padding: 0 !important;
+        margin: 0 !important;
+        overflow: hidden !important;
+        box-sizing: border-box;
+      }
+
+      .scene.scene-bespoke > .scene-camera-wrap {
+        margin: 0 !important;
+        width: 1080px !important;
+        height: 1920px !important;
+        padding: 0 !important;
+      }
+
 {{ MODE_SCOPED_CSS }}
 
       /* Universal Studio Glass/Editorial HUD Overlays */
