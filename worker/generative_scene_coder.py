@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 from pydantic import BaseModel, Field
 
 from engine.compile_hyperframes import compile_composition
@@ -100,6 +100,34 @@ VISUAL_WORLDS: Dict[str, Dict[str, Any]] = {
 }
 
 
+BESPOKE_LAYOUT_SPECS: Dict[str, str] = {
+    "kinetic_hook_hero": (
+        "Oversized mixed-weight headline + harvested brand logo (./assets/logos/...) + dramatic visual hook widget "
+        "(e.g. cost shock gauge, broken lock, or speed clash badge) stacked tightly inside .bespoke-safe-stage."
+    ),
+    "svg_architecture_flow": (
+        "Animated custom SVG node/flow diagram with glowing dashed paths (strokeDashoffset tweened mid-scene) "
+        "showing how data or workflow moves (e.g. Laptop -> Local Engine vs Cloud Roundtrip) inside .bespoke-safe-stage."
+    ),
+    "real_media_spotlight": (
+        "Uses the actual harvested website screenshot or press clipping (./assets/captures/...) inside a subtle 3D tilted "
+        "glass bezel (perspective(1200px) rotateY(-4deg)) with animated zoom/scroll/marker highlight — NEVER plain text-on-navy."
+    ),
+    "live_execution_or_benchmark": (
+        "Interactive terminal command executing line-by-line OR animated horizontal racing bar chart comparing speed/latency/cost "
+        "with live counter growth across the middle 20%-65% beat."
+    ),
+    "kinetic_metric_explosion": (
+        "Massive bold typographic stat reveal (e.g. 0.04s, 10M ROWS, $0) with dynamic counter roll (innerText tween), "
+        "ambient radial glow, and animated highlight pill sweep."
+    ),
+    "safe_zone_debate_poll": (
+        "High-contrast side-by-side binary vote card (A vs B) centered cleanly inside y: 420px-1160px with pulsing CTA pill "
+        "(e.g. Comment CLOUD or LOCAL)."
+    ),
+}
+
+
 def get_visual_world_tokens(visual_world: str = "", surface_mode: str = "primary") -> Dict[str, Any]:
     key = (visual_world or "").strip().lower()
     if key in VISUAL_WORLDS:
@@ -171,6 +199,7 @@ def validate_generated_scene(
     assets_dir: Optional[Path] = None,
     surface_mode: str = "primary",
     visual_world: str = "",
+    check_motion_liveness: bool = False,
 ) -> Dict[str, Any]:
     """
     Validate a bespoke AI-coded scene in Playwright at 1080x1920 across 3 seek points:
@@ -205,7 +234,7 @@ def validate_generated_scene(
         '    window.__bespokeErr = null;\n'
         f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", st, en, "drift_in");\n'
         '    try {\n'
-        f'      new Function("tl", "gsap", "HFMotion", "st", "en", {isolated_code_lit})(tl, gsap, HFMotion, st, en);\n'
+        f'      new Function("tl", "gsap", "HFMotion", "st", "en", {isolated_code_lit})(tl, gsap, HFMotion, {start_sec:.2f}, {end_sec:.2f});\n'
         '    } catch (err) {\n'
         '      window.__bespokeErr = String(err);\n'
         '    } finally {\n'
@@ -447,10 +476,37 @@ def validate_generated_scene(
                                         if (r.bottom > maxBot) maxBot = r.bottom;
                                     }
                                 }
+                                const safeTargets = Array.from(sc.querySelectorAll('h1, h2, h3, h4, p, span, li, button, svg, canvas, div'))
+                                    .filter(el => {
+                                        if (isBgOrWrap(el) || el.hasAttribute('data-layout-ignore')) return false;
+                                        const tag = el.tagName;
+                                        if (tag === 'DIV') {
+                                            const hasTxt = Array.from(el.childNodes || []).some(n => n.nodeType === 3 && (n.textContent || '').trim().length > 0);
+                                            if (!hasTxt) return false;
+                                        }
+                                        const stStyle = getComputedStyle(el);
+                                        if (stStyle.visibility === 'hidden' || parseFloat(stStyle.opacity || '1') < 0.15) return false;
+                                        if (tag !== 'SVG' && tag !== 'CANVAS' && !(el.textContent || '').trim()) return false;
+                                        const r = el.getBoundingClientRect();
+                                        return r.width > 4 && r.height > 4;
+                                    });
+                                const unsafeBottom = safeTargets
+                                    .map(el => ({ id: el.id || el.tagName, b: Math.round(el.getBoundingClientRect().bottom) }))
+                                    .filter(x => x.b > 1280)
+                                    .slice(0, 3);
+                                const unsafeRight = safeTargets
+                                    .map(el => {
+                                        const r = el.getBoundingClientRect();
+                                        return { id: el.id || el.tagName, r: Math.round(r.right), b: Math.round(r.bottom) };
+                                    })
+                                    .filter(x => x.b > 820 && x.r > 910)
+                                    .slice(0, 3);
                                 const spanH = (maxBot > minTop) ? (maxBot - minTop) : 0;
                                 return {
                                     missing: false,
                                     overflow: overflow.slice(0, 3),
+                                    unsafeBottom,
+                                    unsafeRight,
                                     contrastFails: contrastFails.slice(0, 3),
                                     maxFont,
                                     textCount,
@@ -464,6 +520,10 @@ def validate_generated_scene(
                             errors.append(f"Missing #{sid} at t={t_val}")
                         if diag.get("overflow"):
                             errors.append(f"Viewport overflow at t={t_val}: {diag['overflow']}")
+                        if diag.get("unsafeBottom"):
+                            errors.append(f"Unsafe bottom UI overlap (y > 1280px) at t={t_val}: {diag['unsafeBottom']}")
+                        if diag.get("unsafeRight"):
+                            errors.append(f"Unsafe right icon overlap (x > 910px below y=820px) at t={t_val}: {diag['unsafeRight']}")
                         if idx_t == 1:
                             if diag.get("contrastFails"):
                                 errors.append(f"WCAG contrast < 4.5 at mid t={t_val}: {diag['contrastFails']}")
@@ -477,11 +537,30 @@ def validate_generated_scene(
                                 errors.append(f"Cramped/empty layout at mid t={t_val} (spanH={span_h:.0f}px < 384px)")
 
                         if idx_t == 0:
-                            png_b = page.screenshot(type="png")
+                            png_b = page.screenshot(type="jpeg", quality=60, animations="disabled", timeout=10000)
                             with Image.open(io.BytesIO(png_b)) as im:
                                 std_max = max(ImageStat.Stat(im.convert("RGB")).stddev)
                                 if std_max < 8.0:
                                     errors.append(f"Frame blank/low-contrast at t={t_val} (stddev={std_max:.1f} < 8.0)")
+
+                    if check_motion_liveness and (end_sec - start_sec) >= 2.5:
+                        t_early = round(min(end_sec - 0.15, start_sec + 1.5), 2)
+                        t_late = round(max(t_early + 0.25, end_sec - 1.0), 2)
+                        if t_late > t_early + 0.15:
+                            page.evaluate('({ sid, t }) => { window.__timelines["main"].seek(t, false); gsap.set("#" + sid + " .scene-camera-wrap", { scale: 1, x: 0, y: 0 }); }', {"sid": sid, "t": t_early})
+                            b_early = page.screenshot(type="jpeg", quality=60, animations="disabled", timeout=10000)
+                            page.evaluate('({ sid, t }) => { window.__timelines["main"].seek(t, false); gsap.set("#" + sid + " .scene-camera-wrap", { scale: 1, x: 0, y: 0 }); }', {"sid": sid, "t": t_late})
+                            b_late = page.screenshot(type="jpeg", quality=60, animations="disabled", timeout=10000)
+                            with Image.open(io.BytesIO(b_early)) as im1, Image.open(io.BytesIO(b_late)) as im2:
+                                c1 = im1.convert("RGB").crop((56, 250, 896, 1240)).resize((210, 248))
+                                c2 = im2.convert("RGB").crop((56, 250, 896, 1240)).resize((210, 248))
+                                diff = ImageChops.difference(c1, c2)
+                                mean_abs_diff = sum(ImageStat.Stat(diff).mean) / 3.0
+                                if mean_abs_diff < 1.2:
+                                    errors.append(
+                                        f"Frozen scene between t={t_early}s and t={t_late}s "
+                                        f"(mean_abs_diff={mean_abs_diff:.2f} < 1.2)"
+                                    )
                 finally:
                     browser.close()
         except PlaywrightTimeoutError as t_exc:
@@ -515,6 +594,12 @@ def validate_generated_scene(
                 stage = "playwright_js"
             elif "wcag contrast" in joined:
                 stage = "playwright_contrast"
+            elif "unsafe bottom" in joined:
+                stage = "playwright_unsafe_bottom"
+            elif "unsafe right" in joined:
+                stage = "playwright_unsafe_right"
+            elif "frozen scene" in joined:
+                stage = "playwright_frozen_scene"
             elif "viewport overflow" in joined:
                 stage = "playwright_clip"
             elif "tiny/unreadable" in joined or "cramped/empty" in joined:
@@ -640,6 +725,8 @@ def generate_bespoke_swiss_scene_result(
     surface_mode: str = "primary",
     art_direction: Optional[Dict[str, Any]] = None,
     visual_world: str = "",
+    scene_archetype: str = "",
+    canonical_fact_sheet: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Generate & validate a bespoke AI-coded HTML/CSS/GSAP scene using Gemini 4 `motion_coder`
@@ -649,6 +736,10 @@ def generate_bespoke_swiss_scene_result(
     sid = f"scene{scene_idx}"
     st = float(beat["start"])
     en = float(beat["end"])
+    dur = max(0.5, en - st)
+    t_b1_end = round(st + dur * 0.20, 2)
+    t_b2_mid = round(st + dur * 0.48, 2)
+    t_b3_payoff = round(st + dur * 0.72, 2)
     world_key = (visual_world or (art_direction or {}).get("visual_world_key") or "").strip()
     tokens = get_visual_world_tokens(world_key, surface_mode)
     token_css = _build_world_token_css(sid, tokens)
@@ -658,6 +749,8 @@ def generate_bespoke_swiss_scene_result(
         f"--bg={tokens['bg']}, --surface={tokens['surface']}, --text={tokens['text']}, "
         f"--muted={tokens['muted']}, --accent={tokens['accent']}."
     )
+    arch_key = (scene_archetype or "kinetic_hook_hero").strip()
+    arch_spec = BESPOKE_LAYOUT_SPECS.get(arch_key, BESPOKE_LAYOUT_SPECS["kinetic_hook_hero"])
 
     asset_info = {
         "logos": resolved_logos or {},
@@ -665,33 +758,41 @@ def generate_bespoke_swiss_scene_result(
         "verified_github_stats": github_stats if (github_stats and int(github_stats.get("stars_count") or 0) > 0) else None,
     }
     art_brief = json.dumps(art_direction or {}, ensure_ascii=False)
+    fact_json = json.dumps(canonical_fact_sheet or {}, ensure_ascii=False)
 
     system_prompt = (
         "You are an elite After Effects + GSAP Motion Designer creating bespoke 1080x1920 YouTube Shorts scenes.\n"
-        f"Build a completely unique visual metaphor for Scene #{scene_idx} (ID: #{sid}, Role: {beat_role}).\n"
+        f"Build Scene #{scene_idx} (ID: #{sid}, Role: {beat_role}, Assigned Layout Archetype: '{arch_key}').\n"
+        f"LAYOUT ARCHETYPE SPEC: {arch_spec}\n"
         f"Canvas & Palette: {bg_desc}\n"
         "ALWAYS use var(--bg), var(--surface), var(--text), var(--muted), var(--accent) for backgrounds and text so contrast is >= 4.5:1 (NEVER put dark text on a dark surface or light text on a light surface).\n"
-        "Use layered ambient shadows, optical HFMotion.blurReveal(tl, sel, t, {blur: 6, y: 18, sceneStart: st}), "
-        "concrete domain-specific props (animated SQL/CLI typing, racing benchmark bars, SVG architecture flow, press cutouts, or device UI — NEVER generic ✦ star icons), "
-        "and large kinetic typography (hero headings >= 56px, filling vertical space gracefully across the center stage, NEVER cramped in a tiny corner).\n"
-        "STRICT CONTRACT:\n"
-        f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-card, #{sid}-word-0).\n"
-        "2. NO <script> tags, NO http(s):// external URLs (use ONLY provided relative ./assets/... paths), NO setInterval/setTimeout/requestAnimationFrame.\n"
-        "3. Attach ALL animations to GSAP timeline `tl` using exact numeric timestamps between `st` and `en`, ensuring ALL reveal animations finish at least 0.6s BEFORE `en`.\n"
-        "4. Keep all foreground text and focal cards inside comfortable inner margins (padding: 120px 64px on the content layer, NOT on the background layer), with NO repetitive top eyebrow pills and NO separate bottom subtitle bar.\n"
-        "5. NEVER invent fake metrics or GitHub stars; NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
-        f"6. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank.\n\n"
+        "Use .bespoke-glass-card for elevated cards, optical HFMotion.blurReveal(tl, sel, t, {blur: 6, y: 18, sceneStart: st}), "
+        "and large kinetic typography (hero headings >= 56px).\n\n"
+        "STRICT SAFE-ZONE & ANTI-FREEZE CONTRACT:\n"
+        f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-stage, #{sid}-card).\n"
+        "2. Wrap ALL foreground content (cards, headlines, diagrams, terminals, charts, logos, polls) inside ONE unified `<div class=\"bespoke-safe-stage\">` "
+        "(already styled at top: 250px; left: 56px; width: 840px; max-height: 990px;). NEVER place any readable text/button/chart below y=1240px or past x=910px below y=820px, and NEVER leave > 220px empty vertical dead space.\n"
+        "3. MANDATORY 3-BEAT CONTINUOUS CHOREOGRAPHY (NO 5-SECOND FREEZES):\n"
+        f"   - Beat 1 ({st:.2f}s->{t_b1_end:.2f}s, 0%-20%): Spring/optical entrance (power4.out / back.out(1.2)).\n"
+        f"   - Beat 2 ({t_b1_end:.2f}s->{t_b3_payoff:.2f}s, 20%-65%): Live dynamic mid-scene action synced to narration (SVG path strokeDashoffset pulse, live CLI output lines, racing bar width growth, rolling innerText counter, or spotlight/marker sweep at ~{t_b2_mid:.2f}s).\n"
+        f"   - Beat 3 ({t_b3_payoff:.2f}s->{en - 0.35:.2f}s, 65%-95%): Visual payoff morph, badge reveal, or subtle scale push (1 -> 1.05) finishing >= 0.4s before en.\n"
+        "4. CONSISTENT FACTS: Use ONLY numbers, versions, and prices from CANONICAL_FACT_SHEET. NEVER invent contradicting dollar amounts across scenes or outdated versions.\n"
+        "5. If `logos` is non-empty and Scene #1 or #3, render at least one harvested logo visibly (`<img src=\"./assets/logos/...\">`). NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
+        "6. NO <script> tags, NO http(s):// external URLs (use ONLY provided relative ./assets/... paths), NO setInterval/setTimeout/requestAnimationFrame.\n"
+        f"7. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank.\n\n"
         "OUTPUT FORMAT (use these exact delimiters — do NOT wrap HTML/GSAP in JSON):\n"
         "<<<META>>>{\"layout_metaphor\": \"2-5 word metaphor\", \"sfx_events\": [{\"t\": 0.15, \"type\": \"tick\"}]}<<<END_META>>>\n"
-        "<<<HTML>>>...raw HTML scoped to #" + sid + "...<<<END_HTML>>>\n"
+        "<<<HTML>>><div class=\"bespoke-safe-stage\" id=\"" + sid + "-stage\">...</div><<<END_HTML>>>\n"
         "<<<CSS>>>...raw CSS scoped to #" + sid + "...<<<END_CSS>>>\n"
         "<<<GSAP>>>...raw GSAP tweens attached to tl...<<<END_GSAP>>>"
     )
 
     user_prompt = (
-        f"SCENE TIMING: st={st:.2f}s -> en={en:.2f}s (duration={en - st:.2f}s)\n"
+        f"SCENE TIMING: st={st:.2f}s -> en={en:.2f}s (duration={dur:.2f}s)\n"
+        f"ASSIGNED ARCHETYPE: {arch_key}\n"
         f"SPOKEN TEXT: \"{beat.get('text', '')}\"\n"
         f"WORD TIMINGS: {json.dumps((beat.get('words') or [])[:24])}\n"
+        f"CANONICAL_FACT_SHEET: {fact_json}\n"
         f"ART DIRECTION BRIEF: {art_brief}\n"
         f"AVAILABLE VERIFIED ASSETS: {json.dumps(asset_info)}\n"
         f"AVOID REPEATING THESE METAPHORS: {json.dumps(prior_metaphors[-6:] + recent_openings[-3:])}\n"
@@ -719,14 +820,22 @@ def generate_bespoke_swiss_scene_result(
         return {"ok": False, "scene": None, "error_stage": "parse", "error_detail": detail}
 
     verdict = validate_generated_scene(
-        scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode, visual_world=world_key
+        scene_idx,
+        gen,
+        st,
+        en,
+        assets_dir=assets_dir,
+        surface_mode=surface_mode,
+        visual_world=world_key,
+        check_motion_liveness=True,
     )
     if not verdict["ok"]:
         repair_prompt = (
             f"{user_prompt}\n\n"
             f"YOUR PREVIOUS OUTPUT FAILED PLAYWRIGHT SANDBOX VALIDATION:\n"
             f"{json.dumps(verdict['errors'])}\n"
-            "Fix ALL reported errors cleanly using var(--text)/var(--bg) high contrast and >= 56px headings, in the same 4 delimited blocks."
+            "Fix ALL reported errors cleanly: keep ALL content inside <div class=\"bespoke-safe-stage\"> (y=250..1240, x<=880), "
+            "use var(--text)/var(--bg) high contrast, >= 56px headings, and add real mid-scene GSAP animation between st+1.5s and en-1.0s."
         )
         try:
             raw_rep = call_with_fallback(
@@ -738,7 +847,14 @@ def generate_bespoke_swiss_scene_result(
             )
             gen = parse_bespoke_response(raw_rep, scene_idx=scene_idx, start_sec=st)
             verdict = validate_generated_scene(
-                scene_idx, gen, st, en, assets_dir=assets_dir, surface_mode=surface_mode, visual_world=world_key
+                scene_idx,
+                gen,
+                st,
+                en,
+                assets_dir=assets_dir,
+                surface_mode=surface_mode,
+                visual_world=world_key,
+                check_motion_liveness=True,
             )
         except Exception as rep_exc:
             detail = f"repair_failed ({type(rep_exc).__name__}: {str(rep_exc)[:140]})"
@@ -753,7 +869,10 @@ def generate_bespoke_swiss_scene_result(
     scoped_css = f"<style>{token_css}\n{gen.css}</style>\n"
     html_content = (
         '\n      <div class="scene-backdrop" data-layout-ignore="true"></div>'
-        f'\n      <div class="scene-camera-wrap">\n        {scoped_css}{gen.html}\n      </div>'
+        f'\n      <div class="scene-camera-wrap">\n'
+        '        <div class="bespoke-ambient-glow" data-layout-ignore="true"></div>\n'
+        '        <div class="bespoke-film-grain" data-layout-ignore="true"></div>\n'
+        f'        {scoped_css}{gen.html}\n      </div>'
     )
     gsap_script = (
         f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", st, en, "drift_in");\n'
@@ -781,6 +900,9 @@ def generate_bespoke_swiss_scene(
     github_stats: Optional[Dict[str, Any]] = None,
     surface_mode: str = "primary",
     art_direction: Optional[Dict[str, Any]] = None,
+    visual_world: str = "",
+    scene_archetype: str = "",
+    canonical_fact_sheet: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     res = generate_bespoke_swiss_scene_result(
         client=client,
@@ -795,5 +917,8 @@ def generate_bespoke_swiss_scene(
         github_stats=github_stats,
         surface_mode=surface_mode,
         art_direction=art_direction,
+        visual_world=visual_world,
+        scene_archetype=scene_archetype,
+        canonical_fact_sheet=canonical_fact_sheet,
     )
     return res["scene"] if res.get("ok") else None

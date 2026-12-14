@@ -105,10 +105,11 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
                 sid = sid_m.group(1) if sid_m else "scene1"
                 return (
                     f'<<<META>>>{{"layout_metaphor": "Forensic {sid}", "sfx_events": [{{"t": 0.2, "type": "tick"}}]}}<<<END_META>>>\n'
-                    f'<<<HTML>>>\n<div id="{sid}-wrap" style="width:880px;margin:auto;padding:40px;border-radius:28px;background:#111114;color:#FFFFFF;">'
-                    f'<div id="{sid}-hl" style="font-size:58px;font-weight:900;">Cellebrite &amp; GrayKey {sid}</div></div>\n<<<END_HTML>>>\n'
+                    f'<<<HTML>>>\n<div id="{sid}-stage" class="bespoke-safe-stage">'
+                    f'<div id="{sid}-wrap" style="width:740px;min-height:440px;padding:48px;border-radius:28px;background:#111114;color:#FFFFFF;display:flex;align-items:center;">'
+                    f'<div id="{sid}-hl" style="font-size:58px;font-weight:900;">Cellebrite &amp; GrayKey {sid}</div></div></div>\n<<<END_HTML>>>\n'
                     f'<<<CSS>>>\n#{sid}-wrap {{ box-shadow: 0 24px 60px rgba(0,0,0,0.22); }}\n<<<END_CSS>>>\n'
-                    f'<<<GSAP>>>\ntl.set("#{sid}-wrap", {{ autoAlpha: 1 }}, st);\ntl.fromTo("#{sid}-hl", {{ y: 16, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.25 }}, st + 0.05);\n<<<END_GSAP>>>'
+                    f'<<<GSAP>>>\ntl.set("#{sid}-wrap", {{ autoAlpha: 1 }}, st);\ntl.fromTo("#{sid}-hl", {{ y: 16, autoAlpha: 0 }}, {{ y: 0, autoAlpha: 1, duration: 0.25 }}, st + 0.05);\ntl.to("#{sid}-wrap", {{ scale: 1.06, y: -24, duration: 2.4 }}, st + 1.4);\n<<<END_GSAP>>>'
                 )
             return None
 
@@ -174,7 +175,7 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
 
         good = GeneratedBespokeScene(
             layout_metaphor="Valid Card",
-            html='<div id="scene1-box" style="width:780px;margin:auto;padding:40px;border-radius:24px;background:#111114;color:#FFFFFF;font-size:48px;">OpenCode CLI</div>',
+            html='<div id="scene1-box" style="width:640px;margin:auto;padding:40px;border-radius:24px;background:#111114;color:#FFFFFF;font-size:48px;">OpenCode CLI</div>',
             css="",
             gsap_code='tl.set("#scene1-box", { autoAlpha: 1 }, st); tl.to("#scene1-box", { scale: 1.02, duration: 0.3 }, st + 0.1);',
         )
@@ -303,7 +304,7 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         full_bleed = GeneratedBespokeScene(
             layout_metaphor="Zero Offset Terminal",
             html=(
-                '<div id="scene1-wrap" style="width:1080px;height:1920px;padding:120px 64px;box-sizing:border-box;'
+                '<div id="scene1-wrap" style="width:1080px;height:1920px;padding:120px 220px 120px 64px;box-sizing:border-box;'
                 'display:flex;flex-direction:column;justify-content:center;gap:32px;background:var(--bg);">'
                 '<h1 id="scene1-h1" style="font-size:68px;font-weight:900;color:var(--text);">DUCKDB LOCAL SQL</h1>'
                 '<p id="scene1-p" style="font-size:44px;color:var(--accent);">0.04s on 10GB Parquet</p>'
@@ -359,7 +360,7 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         bad_contrast = GeneratedBespokeScene(
             layout_metaphor="Dark On Dark",
             html=(
-                '<div id="scene1-wrap" style="width:1080px;height:1920px;padding:120px 64px;box-sizing:border-box;'
+                '<div id="scene1-wrap" style="width:1080px;height:1920px;padding:120px 220px 120px 64px;box-sizing:border-box;'
                 'background:#0B1120;display:flex;flex-direction:column;justify-content:center;">'
                 '<h1 id="scene1-bad" style="font-size:64px;color:#111111;">Unreadable Dark Text</h1>'
                 '</div>'
@@ -405,6 +406,77 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
             m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", probe.stderr or "")
             self.assertIsNotNone(m, f"Expected volumedetect output, got: {probe.stderr[-300:]}")
             self.assertGreater(float(m.group(1)), -45.0)
+
+    def test_v21_safe_zone_motion_liveness_and_six_layout_diversity(self):
+        from worker.generative_scene_coder import GeneratedBespokeScene, validate_generated_scene
+        from worker.scene_artist import _generate_art_direction_brief
+
+        # 1. Text placed at y=1600px FAILS with error_stage == "playwright_unsafe_bottom"
+        unsafe_bottom = GeneratedBespokeScene(
+            layout_metaphor="Bottom Buried Poll",
+            html=(
+                '<div id="scene1-stage" class="bespoke-safe-stage">'
+                '<h1 id="scene1-h1" style="font-size:64px;color:var(--text);">Top Headline</h1>'
+                '</div>'
+                '<p id="scene1-bot" style="position:absolute;left:60px;top:1600px;font-size:48px;color:var(--text);">Buried Question</p>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-stage", { autoAlpha: 1 }, st);',
+        )
+        v_bot = validate_generated_scene(1, unsafe_bottom, 0.0, 5.0, visual_world="cyber_terminal_demo")
+        self.assertFalse(v_bot["ok"])
+        self.assertEqual(v_bot["error_stage"], "playwright_unsafe_bottom")
+
+        # 2. Text placed inside y=280..1180, x=60..860 PASSES safe-zone validation
+        # 3. Frozen scene (start+1.5s to end-1.0s) FAILS with playwright_frozen_scene, while mid-beat GSAP animation PASSES
+        frozen_safe = GeneratedBespokeScene(
+            layout_metaphor="Frozen Safe Card",
+            html=(
+                '<div id="scene1-stage" class="bespoke-safe-stage" style="top:280px;left:60px;width:800px;height:860px;justify-content:flex-start;">'
+                '<h1 id="scene1-h1" style="font-size:64px;color:var(--text);">DuckDB Local SQL</h1>'
+                '<div id="scene1-bar-bg" style="width:760px;height:84px;background:var(--surface);border-radius:18px;overflow:hidden;">'
+                '<div id="scene1-bar-fill" style="width:680px;height:84px;background:var(--accent);"></div>'
+                '</div>'
+                '<p id="scene1-p" style="font-size:44px;color:var(--muted);">0.04s on 10GB Parquet</p>'
+                '</div>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-stage", { autoAlpha: 1 }, st);',
+        )
+        v_safe_no_live = validate_generated_scene(1, frozen_safe, 0.0, 6.0, visual_world="cyber_terminal_demo", check_motion_liveness=False)
+        self.assertTrue(v_safe_no_live["ok"], f"Expected safe-zone scene to pass, got: {v_safe_no_live}")
+
+        v_frozen = validate_generated_scene(1, frozen_safe, 0.0, 6.0, visual_world="cyber_terminal_demo", check_motion_liveness=True)
+        self.assertFalse(v_frozen["ok"])
+        self.assertEqual(v_frozen["error_stage"], "playwright_frozen_scene")
+
+        animated_safe = GeneratedBespokeScene(
+            layout_metaphor="Live Racing Bar",
+            html=(
+                '<div id="scene1-stage" class="bespoke-safe-stage" style="top:280px;left:60px;width:800px;height:860px;justify-content:flex-start;">'
+                '<h1 id="scene1-h1" style="font-size:64px;color:var(--text);">DuckDB Local SQL</h1>'
+                '<div id="scene1-bar-bg" style="width:760px;height:140px;background:var(--surface);border-radius:18px;overflow:hidden;">'
+                '<div id="scene1-bar-fill" style="width:80px;height:140px;background:var(--accent);"></div>'
+                '</div>'
+                '<p id="scene1-p" style="font-size:44px;color:var(--muted);">0.04s on 10GB Parquet</p>'
+                '</div>'
+            ),
+            css="",
+            gsap_code=(
+                'tl.set("#scene1-stage", { autoAlpha: 1 }, st);'
+                'tl.to("#scene1-bar-fill", { width: 740, duration: 2.8, ease: "power2.out" }, st + 1.4);'
+            ),
+        )
+        v_live = validate_generated_scene(1, animated_safe, 0.0, 6.0, visual_world="cyber_terminal_demo", check_motion_liveness=True)
+        self.assertTrue(v_live["ok"], f"Expected mid-beat animated scene to pass liveness, got: {v_live}")
+
+        # 4. _generate_art_direction_brief() assigns unique scene_archetypes with at most 1 terminal scene
+        beats = [{"text": f"Chapter {i}"} for i in range(1, 7)]
+        brief = _generate_art_direction_brief(None, "DuckDB Local SQL", "DuckDB runs SQL locally.", beats, [])
+        archs = brief.get("scene_archetypes") or []
+        self.assertEqual(len(archs), 6)
+        self.assertEqual(len(set(archs)), 6)
+        self.assertLessEqual(archs.count("live_execution_or_benchmark"), 1)
 
 
 if __name__ == "__main__":

@@ -202,13 +202,17 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
         good_scene = GeneratedBespokeScene(
             layout_metaphor="Matte Stack Card",
             html=(
-                '<div id="scene1-wrap" style="width:900px;height:800px;margin:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;">'
+                '<div id="scene1-wrap" class="bespoke-safe-stage" style="width:740px;height:640px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;">'
                 '<div id="scene1-pill" style="padding:14px 32px;border-radius:999px;background:#111114;color:#FFFFFF;font-size:32px;font-weight:800;">CLAUDE EXPLORE</div>'
                 '<div id="scene1-title" style="font-size:68px;font-weight:900;color:#111114;text-align:center;">Runs Locally Today</div>'
                 '</div>'
             ),
             css="#scene1-pill { letter-spacing: 0.04em; }",
-            gsap_code='tl.set("#scene1-pill", { autoAlpha: 1 }, 0); HFMotion.blurReveal(tl, "#scene1-title", 0.2, { blur: 6, sceneStart: st });',
+            gsap_code=(
+                'tl.set("#scene1-pill", { autoAlpha: 1 }, 0); '
+                'HFMotion.blurReveal(tl, "#scene1-title", 0.2, { blur: 6, sceneStart: st }); '
+                'tl.to("#scene1-title", { scale: 1.06, y: -18, duration: 1.1 }, st + 1.2);'
+            ),
             sfx_events=[{"t": 0.2, "type": "tick"}],
         )
         beat = {"text": "Claude Explore runs locally today.", "start": 0.0, "end": 3.0, "words": [{"w": "Claude", "t": 0.0}]}

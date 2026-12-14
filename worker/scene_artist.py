@@ -1948,6 +1948,65 @@ def _call_gemini_full_swiss_storyboard(
         return None
 
 
+def _assign_distinct_scene_archetypes(
+    n_scenes: int,
+    llm_picks: Optional[List[str]] = None,
+) -> List[str]:
+    """Assign strictly distinct scene_archetype values across scenes, with at most 1 terminal scene."""
+    from worker.generative_scene_coder import BESPOKE_LAYOUT_SPECS
+
+    valid = list(BESPOKE_LAYOUT_SPECS.keys())
+    middle_pool = [
+        "svg_architecture_flow",
+        "real_media_spotlight",
+        "live_execution_or_benchmark",
+        "kinetic_metric_explosion",
+    ]
+    if n_scenes <= 0:
+        return []
+    if n_scenes == 1:
+        return ["kinetic_hook_hero"]
+
+    assigned: List[str] = [""] * n_scenes
+    assigned[0] = "kinetic_hook_hero"
+    assigned[-1] = "safe_zone_debate_poll"
+    used = {"kinetic_hook_hero", "safe_zone_debate_poll"}
+
+    for i in range(1, n_scenes - 1):
+        cand = (llm_picks[i] if (llm_picks and i < len(llm_picks)) else "").strip()
+        if cand in valid and cand not in used:
+            assigned[i] = cand
+            used.add(cand)
+            continue
+        nxt = next((a for a in middle_pool if a not in used), None)
+        if nxt is None:
+            # If > 6 scenes, never repeat live_execution_or_benchmark (terminal)
+            non_term = [a for a in middle_pool if a != "live_execution_or_benchmark" and a != assigned[i - 1]]
+            nxt = non_term[i % len(non_term)]
+        assigned[i] = nxt
+        used.add(nxt)
+    return assigned
+
+
+def _build_canonical_fact_sheet(
+    title: str,
+    script_text: str,
+    resolved_logos: Optional[Dict[str, str]] = None,
+    scroll_capture_rel: str = "",
+) -> Dict[str, Any]:
+    """Extract one consistent fact sheet passed to all 6 scene calls to prevent contradicting prices/versions."""
+    prices = re.findall(r"\$[\d,]+(?:\.\d+)?(?:\s*/\s*(?:mo|month|yr|year))?", script_text or "", flags=re.IGNORECASE)
+    versions = re.findall(r"\bv\d+\.\d+(?:\.\d+)?\b", script_text or "", flags=re.IGNORECASE)
+    return {
+        "topic_title": (title or "").strip()[:80],
+        "verified_version": versions[0] if versions else "OMIT_VERSION_UNVERIFIED",
+        "consistent_script_prices": list(dict.fromkeys(p.strip() for p in prices))[:4],
+        "rule": "Use ONLY these verified prices/versions; NEVER invent contradicting dollar amounts across scenes.",
+        "logo_paths": list((resolved_logos or {}).values())[:3],
+        "capture_path": scroll_capture_rel or "",
+    }
+
+
 def _generate_art_direction_brief(
     client: Any,
     title: str,
@@ -1957,9 +2016,10 @@ def _generate_art_direction_brief(
     visual_world_key: str = "apple_keynote_glass",
 ) -> Dict[str, Any]:
     """1-call Art Direction pass on `story_writer` (gemini-4-hydrogen, medium thinking) locked to `visual_world_key`."""
-    from worker.generative_scene_coder import get_visual_world_tokens
+    from worker.generative_scene_coder import BESPOKE_LAYOUT_SPECS, get_visual_world_tokens
 
     tokens = get_visual_world_tokens(visual_world_key)
+    default_archetypes = _assign_distinct_scene_archetypes(len(beats))
     base_brief = {
         "visual_world_key": visual_world_key,
         "visual_world": tokens["label"],
@@ -1971,6 +2031,7 @@ def _generate_art_direction_brief(
             "accent": tokens["accent"],
         },
         "style_rules": tokens["style_rules"],
+        "scene_archetypes": default_archetypes,
     }
     if client is None:
         return base_brief
@@ -1978,12 +2039,18 @@ def _generate_art_direction_brief(
 
     class _ArtDirectionBrief(BaseModel):
         opening_metaphor: str = Field(..., description="Distinct opening visual metaphor not in recent_openings")
+        scene_archetypes: List[str] = Field(
+            default_factory=list,
+            description=f"Distinct layout archetype per chapter from {list(BESPOKE_LAYOUT_SPECS.keys())}",
+        )
         chapter_visual_briefs: List[str] = Field(default_factory=list, description="1 concrete domain-specific visual prop per chapter")
 
     chapters_txt = [{"chapter": i, "text": b["text"]} for i, b in enumerate(beats, start=1)]
     sys_p = (
         "You are an Art Director for top 1% YouTube Shorts (Johnny Harris / Vox / Apple Editorial).\n"
         f"Assigned Visual World: {tokens['label']} ({tokens['style_rules']}).\n"
+        f"Assign strictly distinct `scene_archetypes` across all {len(beats)} chapters from {list(BESPOKE_LAYOUT_SPECS.keys())} "
+        "(use live_execution_or_benchmark at most ONCE; use kinetic_hook_hero on chapter 1 and safe_zone_debate_poll on the final chapter).\n"
         "Pick a fresh opening_metaphor (NEVER repeating recent_openings), and 1 concrete domain-specific visual prop per chapter "
         "(e.g. animated SQL query typing, live benchmark racing bars, laptop running locally with Wi-Fi crossed out, "
         "newspaper clipping, SVG system flow — NEVER generic ✦ star icons or floating sparkle circles)."
@@ -1997,7 +2064,9 @@ def _generate_art_direction_brief(
     try:
         res = call_with_fallback("story_writer", sys_p, usr_p, schema_cls=_ArtDirectionBrief, client=client, timeout_sec=22.0)
         out = dict(base_brief)
-        out.update(res.model_dump())
+        dumped = res.model_dump()
+        dumped["scene_archetypes"] = _assign_distinct_scene_archetypes(len(beats), dumped.get("scene_archetypes"))
+        out.update(dumped)
         return out
     except Exception as exc:
         print(f"[SwissArtist] Art-direction pass skipped ({type(exc).__name__}: {str(exc)[:100]})")
@@ -2279,6 +2348,9 @@ def generate_swiss_storyboard(
                 time.sleep(pacing_sec)
             bespoke_calls_made += 1
             beat_role = "hook" if idx == 1 else ("cta" if idx == len(beats) else ("proof" if idx % 2 == 0 else "contrast"))
+            ad_archetypes = art_direction.get("scene_archetypes") or _assign_distinct_scene_archetypes(len(beats))
+            assigned_arch = ad_archetypes[idx - 1] if idx - 1 < len(ad_archetypes) else "kinetic_metric_explosion"
+            fact_sheet = _build_canonical_fact_sheet(title, script_text, resolved_logos=resolved_logos, scroll_capture_rel=scroll_capture_rel)
             gen_res = generate_bespoke_swiss_scene_result(
                 client=client,
                 scene_idx=idx,
@@ -2293,6 +2365,8 @@ def generate_swiss_storyboard(
                 surface_mode=plan.surface_mode,
                 art_direction=art_direction,
                 visual_world=chosen_visual_world,
+                scene_archetype=assigned_arch,
+                canonical_fact_sheet=fact_sheet,
             )
             if gen_res.get("ok") and gen_res.get("scene"):
                 gen_out = gen_res["scene"]
