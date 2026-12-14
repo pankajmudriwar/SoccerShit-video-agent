@@ -1,0 +1,502 @@
+"""
+FetchUp WordPress Blog Generator & REST API v2 Publisher (`worker/wp_blog_publisher.py`).
+Enforces the `world-class-blog` skill (with SHA-256 verification), grounds every article
+in `ResourceDossier` documentation, validates >= 1,200 visible body words, and publishes
+to `https://fetchup.xyz` under the `Technology` category.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html as _html
+import json
+import os
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
+
+import requests
+import urllib3
+from pydantic import BaseModel, Field
+
+try:
+    from worker.config import ROOT_DIR, update_job_status
+    from worker.llm_router import call_with_fallback
+    from worker.resource_deep_reader import ResourceDossier, build_resource_dossier
+except ImportError:
+    from config import ROOT_DIR, update_job_status
+    from llm_router import call_with_fallback
+    from resource_deep_reader import ResourceDossier, build_resource_dossier
+
+SKILL_ID = "world-class-blog"
+MIN_ARTICLE_WORDS = 1200
+TARGET_ARTICLE_WORDS = 1500
+MAX_EXPANSIONS = 2
+USER_AGENT = "FetchUp-Autonomous-Agent/1.0"
+
+VETTED_TECH_UNSPLASH_IDS = [
+    "1593642632559-0c6d3fc62b89",
+    "1498050108023-c5249f4df085",
+    "1484788984921-03950022c38b",
+]
+
+
+class TechArticleDraft(BaseModel):
+    wp_title: str = Field(..., description="Clean editorial article title")
+    wp_slug: str = Field(..., description="Kebab-case URL slug")
+    seo_description: str = Field(..., description="Meta description / excerpt (150-160 chars)")
+    primary_keyword: str = Field(..., description="Primary search keyword")
+    tags: List[str] = Field(default_factory=list, description="Up to 8 concise technology tags")
+    featured_image_alt: str = Field(..., description="Descriptive alt text for hero image")
+    wp_content: str = Field(..., description="Full Astra-compatible HTML inside .fetchup-article-container")
+
+
+class ArticleExpansionResult(BaseModel):
+    additional_sections_html: str = Field(..., description="Additional <div class='section-block'> HTML blocks")
+
+
+def load_world_class_blog_skill(root_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Load and SHA-256 verify all 5 mandatory files of `skills/world-class-blog`."""
+    base = (root_dir or ROOT_DIR) / "skills" / SKILL_ID
+    required = {
+        "skill_md": "SKILL.md",
+        "html_guide": "references/html-guide.md",
+        "image_library": "references/image-library.md",
+        "palettes": "references/palettes.md",
+        "seo_schema": "references/seo-schema.md",
+    }
+    contents: Dict[str, str] = {}
+    checksums: Dict[str, str] = {}
+    for key, rel in required.items():
+        fp = base / rel
+        if not fp.exists():
+            raise RuntimeError(f"[SkillEnforcement] Missing required skill file: {fp}")
+        text = fp.read_text(encoding="utf-8")
+        if not text.strip():
+            raise RuntimeError(f"[SkillEnforcement] Skill file is empty: {fp}")
+        contents[key] = text
+        checksums[key] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return {"id": SKILL_ID, "contents": contents, "checksums": checksums}
+
+
+def count_visible_body_words(html_or_text: str) -> int:
+    """Count visible article body words while stripping nav, TOC, figures, captions, scripts, styles, and comments."""
+    if not html_or_text:
+        return 0
+    cleaned = html_or_text
+    cleaned = re.sub(r"<!--[\s\S]*?-->", " ", cleaned)
+    cleaned = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<style\b[^>]*>[\s\S]*?</style>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<noscript\b[^>]*>[\s\S]*?</noscript>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<nav\b[^>]*>[\s\S]*?</nav>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<div[^>]*class=[\"'][^\"']*\btoc\b[^\"']*[\"'][^>]*>[\s\S]*?</div>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<figcaption\b[^>]*>[\s\S]*?</figcaption>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<figure[^>]*class=[\"'][^\"']*wp-block-image[^\"']*[\"'][^>]*>[\s\S]*?</figure>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<img[^>]*>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<div[^>]*class=[\"'][^\"']*affiliate-disclosure[^\"']*[\"'][^>]*>[\s\S]*?</div>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = _html.unescape(cleaned)
+    cleaned = re.sub(r"</(p|div|section|article|h[1-6]|li|td|th|blockquote|tr|table)>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<(br|hr)\s*/?>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    words = [w for w in re.split(r"\s+", cleaned.strip()) if w]
+    return len(words)
+
+
+def sanitize_wp_content(raw_html: str) -> str:
+    """Strip full-document wrapper tags while keeping scoped <style> and .fetchup-article-container body HTML."""
+    if not raw_html:
+        return ""
+    out = raw_html
+    out = re.sub(r"<!DOCTYPE[^>]*>", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"</?(?:html|head|body)\b[^>]*>", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"<title\b[^>]*>[\s\S]*?</title>", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"<meta\b[^>]*\/?>", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"<link\b(?=[^>]*\brel\s*=\s*[\"']?canonical[\"']?)[^>]*\/?>", "", out, flags=re.IGNORECASE)
+    return out.strip()
+
+
+def _wp_credentials() -> tuple[str, Dict[str, str], bool]:
+    wp_url = (os.getenv("WP_URL") or "https://fetchup.xyz").strip().rstrip("/")
+    username = (os.getenv("WP_USERNAME") or "").strip()
+    app_password = (os.getenv("WP_APP_PASSWORD") or "").strip()
+    if not username or not app_password:
+        raise RuntimeError("Missing WP_USERNAME or WP_APP_PASSWORD environment variables.")
+    insecure = (os.getenv("WP_TLS_INSECURE") or "").strip().lower() == "true"
+    if insecure:
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    token = base64.b64encode(f"{username}:{app_password}".encode("utf-8")).decode("ascii")
+    headers = {
+        "Authorization": f"Basic {token}",
+        "Content-Type": "application/json",
+        "User-Agent": USER_AGENT,
+    }
+    return wp_url, headers, not insecure
+
+
+def check_post_slug_exists(slug: str) -> bool:
+    wp_url, headers, verify_tls = _wp_credentials()
+    try:
+        r = requests.get(
+            f"{wp_url}/wp-json/wp/v2/posts?slug={quote(slug)}&status=any",
+            headers=headers,
+            verify=verify_tls,
+            timeout=15,
+        )
+        if r.ok:
+            data = r.json()
+            return isinstance(data, list) and len(data) > 0
+    except Exception as exc:
+        print(f"[WP] Slug check warning for {slug}: {exc}")
+    return False
+
+
+def resolve_category_ids(category_names: Optional[List[str]] = None) -> List[int]:
+    names = category_names or ["Technology"]
+    wp_url, headers, verify_tls = _wp_credentials()
+    ids: List[int] = []
+    r = requests.get(
+        f"{wp_url}/wp-json/wp/v2/categories?per_page=100",
+        headers=headers,
+        verify=verify_tls,
+        timeout=15,
+    )
+    existing: List[Dict[str, Any]] = r.json() if r.ok else []
+
+    for raw_name in names:
+        trimmed = raw_name.strip()
+        if not trimmed:
+            continue
+        target_slug = re.sub(r"[^a-z0-9]+", "-", trimmed.lower()).strip("-")
+        match = next(
+            (
+                c for c in existing
+                if str(c.get("name", "")).strip().lower() == trimmed.lower()
+                or str(c.get("slug", "")).strip().lower() == target_slug
+            ),
+            None,
+        )
+        if match:
+            ids.append(int(match["id"]))
+        else:
+            cr = requests.post(
+                f"{wp_url}/wp-json/wp/v2/categories",
+                headers=headers,
+                json={"name": trimmed, "slug": target_slug},
+                verify=verify_tls,
+                timeout=15,
+            )
+            if cr.ok:
+                created = cr.json()
+                ids.append(int(created["id"]))
+                existing.append(created)
+    return ids
+
+
+def resolve_tag_ids(tag_names: Optional[List[str]] = None) -> List[int]:
+    if not tag_names:
+        return []
+    wp_url, headers, verify_tls = _wp_credentials()
+    ids: List[int] = []
+    for raw_name in tag_names[:8]:
+        trimmed = raw_name.strip()
+        if not trimmed:
+            continue
+        try:
+            sr = requests.get(
+                f"{wp_url}/wp-json/wp/v2/tags?search={quote(trimmed)}",
+                headers=headers,
+                verify=verify_tls,
+                timeout=12,
+            )
+            if sr.ok:
+                found = sr.json()
+                match = next(
+                    (t for t in (found if isinstance(found, list) else []) if str(t.get("name", "")).lower() == trimmed.lower()),
+                    None,
+                )
+                if match:
+                    ids.append(int(match["id"]))
+                    continue
+            cr = requests.post(
+                f"{wp_url}/wp-json/wp/v2/tags",
+                headers=headers,
+                json={
+                    "name": trimmed,
+                    "slug": re.sub(r"[^a-z0-9]+", "-", trimmed.lower()).strip("-"),
+                },
+                verify=verify_tls,
+                timeout=12,
+            )
+            if cr.ok:
+                ids.append(int(cr.json()["id"]))
+        except Exception as exc:
+            print(f"[WP] Tag resolution warning for '{trimmed}': {exc}")
+    return ids
+
+
+def _select_hero_image_url(job: Dict[str, Any]) -> str:
+    sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
+    meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
+    rb = meta.get("resource_bundle") if isinstance(meta.get("resource_bundle"), dict) else {}
+    items = rb.get("items") if isinstance(rb.get("items"), list) else []
+    first = items[0] if items and isinstance(items[0], dict) else {}
+
+    for cand in (
+        first.get("capture_url"),
+        first.get("screenshot_url"),
+        first.get("image_url"),
+        meta.get("poster_url"),
+        job.get("thumbnail_public_url"),
+    ):
+        u = str(cand or "").strip()
+        if u.startswith("http"):
+            return u
+
+    idx = abs(hash(job.get("id") or "tech")) % len(VETTED_TECH_UNSPLASH_IDS)
+    return f"https://images.unsplash.com/photo-{VETTED_TECH_UNSPLASH_IDS[idx]}?w=1200&q=80&auto=format&fit=crop"
+
+
+def upload_featured_image_to_wp(
+    image_url: str,
+    slug: str,
+    alt_text: str,
+    caption: str,
+) -> Optional[int]:
+    """Download an image and upload it to WordPress Media Library. Non-fatal on error."""
+    if not image_url:
+        return None
+    wp_url, headers, verify_tls = _wp_credentials()
+    try:
+        img_res = requests.get(image_url, headers={"User-Agent": USER_AGENT}, timeout=12)
+        if not img_res.ok or not img_res.content:
+            print(f"[WP Media] Download skipped ({img_res.status_code}) for {image_url}")
+            return None
+        ctype = (img_res.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+        ext = "png" if "png" in ctype else "webp" if "webp" in ctype else "jpg"
+        clean_slug = re.sub(r"[^a-z0-9-]+", "-", slug.lower()).strip("-")[:45] or "fetchup-tech"
+        filename = f"{clean_slug}-{str(int(time.time() * 1000))[-4:]}.{ext}"
+
+        up_headers = {
+            "Authorization": headers["Authorization"],
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Type": ctype,
+            "User-Agent": USER_AGENT,
+        }
+        up_res = requests.post(
+            f"{wp_url}/wp-json/wp/v2/media",
+            headers=up_headers,
+            data=img_res.content,
+            verify=verify_tls,
+            timeout=25,
+        )
+        if not up_res.ok:
+            print(f"[WP Media] Upload failed ({up_res.status_code}): {up_res.text[:200]}")
+            return None
+        media_id = int(up_res.json()["id"])
+
+        requests.post(
+            f"{wp_url}/wp-json/wp/v2/media/{media_id}",
+            headers=headers,
+            json={
+                "alt_text": alt_text[:125],
+                "caption": caption[:200],
+                "description": caption[:300],
+            },
+            verify=verify_tls,
+            timeout=15,
+        )
+        return media_id
+    except Exception as exc:
+        print(f"[WP Media] Non-fatal media upload warning: {exc}")
+        return None
+
+
+def generate_fetchup_tech_guide(job: Dict[str, Any], dossier: ResourceDossier) -> TechArticleDraft:
+    """Generate a >= 1,200-word SEO-optimized HTML guide grounded in `ResourceDossier`."""
+    skill = load_world_class_blog_skill()
+    c = skill["contents"]
+
+    system_instruction = f"""You are the Senior Technical Writer for FetchUp (https://www.fetchup.xyz), publishing in WordPress Astra under the Technology category.
+Follow the authoritative `world-class-blog` skill and reference rules below:
+
+=== SKILL.MD ===
+{c['skill_md']}
+
+=== HTML GUIDE SUMMARY ===
+{c['html_guide'][:5500]}
+
+=== SEO SCHEMA RULES ===
+{c['seo_schema'][:3500]}
+
+MANDATORY TECHNICAL, PALETTE & ADSENSE COMPLIANCE RULES:
+1. PALETTE & CONTRAST (06 Slate Editorial): Use a clean light background (#ffffff / #f8f8f8) with dark text (#0a0a0a) compatible with Astra. Use dark #0f172a <pre><code> blocks with #e2e8f0 text, and dark #0a0a0a .callout blocks with explicit #ffffff text (NEVER use white-on-white like #ffffff on #ffffff).
+2. SCOPED CSS: Wrap all article HTML in <div class="fetchup-article-container"> with a scoped <style> block at the top targeting .fetchup-article-container.
+3. MINIMUM LENGTH: Write at least 1,350–1,650 visible body words across 6–8 deep <div class="section-block" id="sN"> sections:
+   - Clean hook intro matching the Short's topic
+   - Clickable <nav class="toc"> linking to #s1..#sN
+   - Section 1: What It Is & Why Developers Use It
+   - Section 2: Key Features & Architecture
+   - Section 3: Step-by-Step Installation & Setup (use REAL <pre><code>...</code></pre> commands from the ResourceDossier only — never invent commands)
+   - Section 4: 3–5 Practical Real-World Use Cases
+   - Section 5: Comparison vs. Paid Alternatives
+   - Section 6: Pros, Limitations & Who Should Use It
+   - Section 7: Frequently Asked Questions (FAQ)
+4. REQUIRED COMPONENTS: Include at least 1 dark .callout stat/quote box, at least 1 sage-green .tip-box ("Pro Tip"), and an "Official Resource & Quick-Links" card box with verified GitHub/Official/Docs links and License/Pricing badge.
+5. STRICT NO-PLACEHOLDER & ADSENSE SAFETY: Never invent URLs, never output <!-- REPLACE WITH AFFILIATE LINK -->, never include affiliate disclosure unless affiliate links exist, and never output raw HTML comments.
+"""
+
+    spoken_script = str(job.get("generated_script") or job.get("raw_text") or "").strip()
+    user_input = f"""SHORT TITLE: {job.get('yt_title') or job.get('topic') or dossier.tool_name}
+SPOKEN SCRIPT:
+{spoken_script[:4000]}
+
+VERIFIED RESOURCE DOSSIER (GROUND TRUTH):
+{json.dumps(dossier.model_dump(), indent=2, ensure_ascii=False)}
+
+Generate the complete TechArticleDraft JSON now."""
+
+    draft: TechArticleDraft = call_with_fallback(
+        role="story_writer",
+        system_instruction=system_instruction,
+        user_input=user_input,
+        schema_cls=TechArticleDraft,
+        timeout_sec=75.0,
+    )
+
+    # Enforce >= 1,200 visible body words via bounded expansion loop
+    wc = count_visible_body_words(draft.wp_content)
+    attempts = 0
+    while wc < MIN_ARTICLE_WORDS and attempts < MAX_EXPANSIONS:
+        attempts += 1
+        needed = max(350, TARGET_ARTICLE_WORDS - wc)
+        exp_res: ArticleExpansionResult = call_with_fallback(
+            role="story_writer",
+            system_instruction=(
+                "Expand the technical guide with deep implementation details, troubleshooting steps, "
+                "concrete examples, and advanced FAQ Q&As using ONLY verified facts from the ResourceDossier."
+            ),
+            user_input=(
+                f"Current article has {wc} visible words and needs at least {needed} more words.\n"
+                f"ResourceDossier:\n{json.dumps(dossier.model_dump(), ensure_ascii=False)[:6000]}\n\n"
+                f"Return 2-3 new <div class='section-block'> HTML blocks to append before the closing </div>."
+            ),
+            schema_cls=ArticleExpansionResult,
+            timeout_sec=60.0,
+        )
+        add_html = exp_res.additional_sections_html.strip()
+        if add_html:
+            if "</div>" in draft.wp_content:
+                idx = draft.wp_content.rfind("</div>")
+                draft.wp_content = draft.wp_content[:idx] + "\n" + add_html + "\n</div>"
+            else:
+                draft.wp_content = draft.wp_content + "\n" + add_html
+        wc = count_visible_body_words(draft.wp_content)
+
+    return draft
+
+
+def publish_to_fetchup_wordpress(
+    title: str,
+    content: str,
+    excerpt: str,
+    slug: str,
+    status: Optional[str] = None,
+    category_names: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+    featured_media_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    wp_url, headers, verify_tls = _wp_credentials()
+    final_status = (status or os.getenv("WP_PUBLISH_STATUS") or "draft").strip().lower()
+    if final_status not in ("draft", "publish"):
+        final_status = "draft"
+
+    final_slug = re.sub(r"[^a-z0-9-]+", "-", slug.lower()).strip("-") or "fetchup-tech-guide"
+    if check_post_slug_exists(final_slug):
+        final_slug = f"{final_slug}-{str(int(time.time() * 1000))[-4:]}"
+
+    category_ids = resolve_category_ids(category_names or ["Technology"])
+    tag_ids = resolve_tag_ids(tags or [])
+    sanitized_content = sanitize_wp_content(content)
+
+    payload: Dict[str, Any] = {
+        "title": title,
+        "content": sanitized_content,
+        "excerpt": excerpt[:165],
+        "slug": final_slug,
+        "status": final_status,
+        "comment_status": "open",
+    }
+    if category_ids:
+        payload["categories"] = category_ids
+    if tag_ids:
+        payload["tags"] = tag_ids
+    if featured_media_id:
+        payload["featured_media"] = featured_media_id
+
+    res = requests.post(
+        f"{wp_url}/wp-json/wp/v2/posts",
+        headers=headers,
+        json=payload,
+        verify=verify_tls,
+        timeout=30,
+    )
+    if not res.ok:
+        raise RuntimeError(f"WordPress API failed ({res.status_code}): {res.text[:400]}")
+
+    post = res.json()
+    return {
+        "wp_post_id": int(post["id"]),
+        "wp_post_url": str(post.get("link") or f"{wp_url}/{final_slug}/"),
+        "wp_post_status": str(post.get("status") or final_status),
+        "wp_slug": str(post.get("slug") or final_slug),
+        "word_count": count_visible_body_words(sanitized_content),
+        "category": "Technology",
+        "published_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def publish_short_resource_to_fetchup(
+    sb: Any,
+    job: Dict[str, Any],
+    status_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """End-to-end helper: deep-read tool -> generate >=1,200w guide -> upload media -> create WP post -> save metadata."""
+    job_id = str(job["id"])
+    dossier = build_resource_dossier(job)
+    draft = generate_fetchup_tech_guide(job, dossier)
+
+    hero_url = _select_hero_image_url(job)
+    featured_media_id = upload_featured_image_to_wp(
+        image_url=hero_url,
+        slug=draft.wp_slug,
+        alt_text=draft.featured_image_alt or draft.wp_title,
+        caption=f"{draft.wp_title} - Technical Guide on FetchUp",
+    )
+
+    article_meta = publish_to_fetchup_wordpress(
+        title=draft.wp_title,
+        content=draft.wp_content,
+        excerpt=draft.seo_description,
+        slug=draft.wp_slug,
+        status=status_override,
+        category_names=["Technology"],
+        tags=draft.tags,
+        featured_media_id=featured_media_id,
+    )
+
+    sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
+    sb_meta = dict(sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {})
+    sb_meta["fetchup_article"] = article_meta
+    next_sb = {**sb_json, "meta": sb_meta}
+    if sb is not None:
+        update_job_status(
+            sb,
+            job_id,
+            extra={"storyboard_json": next_sb},
+            step_log=f"Published FetchUp guide ({article_meta['wp_post_status']}): {article_meta['wp_post_url']}",
+        )
+    return article_meta

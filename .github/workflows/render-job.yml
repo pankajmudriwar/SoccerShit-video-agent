@@ -2,7 +2,7 @@ name: Viral ReelShort Cloud Render & Upload
 
 on:
   repository_dispatch:
-    types: [render_video, upload_video]
+    types: [render_video, upload_video, publish_wp_guide]
   workflow_dispatch:
     inputs:
       job_id:
@@ -10,13 +10,22 @@ on:
         required: true
         type: string
       action:
-        description: "Action to execute (render or upload-only)"
+        description: "Action to execute (render, upload-only, or publish-wp)"
         required: false
         default: "render"
         type: choice
         options:
           - render
           - upload-only
+          - publish-wp
+      wp_status:
+        description: "WordPress post status when action is publish-wp (draft or publish)"
+        required: false
+        default: "draft"
+        type: choice
+        options:
+          - draft
+          - publish
 
 concurrency:
   group: render-video-single
@@ -44,6 +53,12 @@ jobs:
       LOGO_CACHE_DIR: ~/.cache/reelshort-logos
       PRODUCER_LOW_MEMORY_MODE: "false"
       JOB_RENDER_STYLE: ${{ github.event.client_payload.render_style || '' }}
+      WP_URL: ${{ vars.WP_URL || 'https://fetchup.xyz' }}
+      WP_USERNAME: ${{ secrets.WP_USERNAME }}
+      WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+      WP_TLS_INSECURE: ${{ vars.WP_TLS_INSECURE || 'true' }}
+      WP_PUBLISH_STATUS: ${{ github.event.client_payload.wp_status || github.event.inputs.wp_status || vars.WP_PUBLISH_STATUS || 'draft' }}
+      WP_AUTO_PUBLISH_GUIDE: ${{ vars.WP_AUTO_PUBLISH_GUIDE || 'false' }}
 
     steps:
       - name: Checkout repository
@@ -57,6 +72,8 @@ jobs:
             JOB_ID="${{ github.event.client_payload.job_id }}"
             if [ "${{ github.event.action }}" = "upload_video" ]; then
               ACTION="upload-only"
+            elif [ "${{ github.event.action }}" = "publish_wp_guide" ]; then
+              ACTION="publish-wp"
             else
               ACTION="render"
             fi

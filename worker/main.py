@@ -15,6 +15,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from typing import Optional
 
 from config import ROOT_DIR, get_channel_watermark, get_genai_client, get_supabase_admin, update_job_status
 from director_agent import (
@@ -283,10 +284,23 @@ def run_daemon(poll_interval: int = 15) -> None:
         time.sleep(poll_interval)
 
 
+def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None:
+    sb = get_supabase_admin()
+    res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
+    job = res.data
+    if not job:
+        raise RuntimeError(f"Job {job_id} not found.")
+    from wp_blog_publisher import publish_short_resource_to_fetchup
+
+    article_meta = publish_short_resource_to_fetchup(sb, job, status_override=wp_status)
+    print(f"[Worker:{job_id[:8]}] Published FetchUp guide ({article_meta['wp_post_status']}): {article_meta['wp_post_url']}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Viral ReelShort Studio Autonomous Worker")
     parser.add_argument("--job-id", help="Supabase video_jobs UUID")
-    parser.add_argument("--action", choices=["render", "upload-only"], default="render")
+    parser.add_argument("--action", choices=["render", "upload-only", "publish-wp"], default="render")
+    parser.add_argument("--wp-status", choices=["draft", "publish"], default=None)
     parser.add_argument("--daemon", action="store_true", help="Poll queued jobs continuously")
     args = parser.parse_args()
 
@@ -299,6 +313,8 @@ def main() -> int:
 
     if args.action == "upload-only":
         process_upload_only_job(args.job_id)
+    elif args.action == "publish-wp":
+        process_wp_publish_job(args.job_id, wp_status=args.wp_status)
     else:
         process_render_job(args.job_id)
     return 0

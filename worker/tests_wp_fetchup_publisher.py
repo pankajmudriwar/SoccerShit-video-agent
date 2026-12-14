@@ -1,0 +1,219 @@
+"""
+Unit & Integration Tests for FetchUp WordPress Publisher & Deep Reader
+(`worker/tests_wp_fetchup_publisher.py`). All HTTP & Gemini calls are mocked.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "worker") not in sys.path:
+    sys.path.insert(0, str(ROOT / "worker"))
+
+from worker.resource_deep_reader import fetch_github_dossier, fetch_website_dossier
+from worker.wp_blog_publisher import (
+    ArticleExpansionResult,
+    TechArticleDraft,
+    count_visible_body_words,
+    generate_fetchup_tech_guide,
+    load_world_class_blog_skill,
+    publish_to_fetchup_wordpress,
+    resolve_category_ids,
+    sanitize_wp_content,
+    upload_featured_image_to_wp,
+)
+from worker.youtube_uploader import post_cta_comment
+
+
+class MockResp:
+    def __init__(self, ok=True, status_code=200, json_data=None, text="", content=b"", headers=None):
+        self.ok = ok
+        self.status_code = status_code
+        self._json = json_data
+        self.text = text
+        self.content = content
+        self.headers = headers or {}
+
+    def json(self):
+        return self._json
+
+
+class TestWpFetchUpPublisher(unittest.TestCase):
+    def setUp(self):
+        os.environ["WP_URL"] = "https://fetchup.xyz"
+        os.environ["WP_USERNAME"] = "testuser"
+        os.environ["WP_APP_PASSWORD"] = "testpass"
+        os.environ["WP_TLS_INSECURE"] = "true"
+
+    def test_skill_files_and_checksums(self):
+        skill = load_world_class_blog_skill(ROOT)
+        self.assertEqual(skill["id"], "world-class-blog")
+        self.assertEqual(len(skill["checksums"]), 5)
+        for k, digest in skill["checksums"].items():
+            self.assertEqual(len(digest), 64, f"Invalid sha256 for {k}")
+
+    def test_github_readme_and_metadata_extraction(self):
+        readme_md = """# CoolTool
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)]()
+
+Fast open-source remote desktop & automation CLI for Linux, macOS, and Windows.
+
+## Installation
+```bash
+pip install cooltool-cli
+docker run -d ghcr.io/acme/cooltool:latest
+```
+
+## Quick Start
+- Run `cooltool init` to create a config file.
+- Connect nodes securely over peer-to-peer WireGuard tunnels.
+"""
+        with patch("worker.resource_deep_reader.requests.get") as mock_get:
+            mock_get.side_effect = [
+                MockResp(
+                    ok=True,
+                    json_data={
+                        "name": "cooltool",
+                        "description": "Fast remote desktop CLI",
+                        "stargazers_count": 4200,
+                        "license": {"spdx_id": "MIT"},
+                        "language": "Python",
+                        "homepage": "https://cooltool.dev",
+                        "topics": ["cli", "automation"],
+                    },
+                ),
+                MockResp(ok=True, text=readme_md),
+            ]
+            dossier = fetch_github_dossier("https://github.com/acme/cooltool")
+            self.assertEqual(dossier.stars, 4200)
+            self.assertEqual(dossier.license, "MIT")
+            self.assertEqual(dossier.official_url, "https://cooltool.dev")
+            self.assertIn("pip install cooltool-cli", dossier.install_commands)
+            self.assertIn("Linux", dossier.platforms)
+            self.assertGreater(len(dossier.usage_steps), 0)
+            self.assertNotIn("shields.io", dossier.raw_excerpt)
+
+    def test_website_dossier_extraction(self):
+        html = """<html><body><nav>Home Pricing</nav><main><h1>AppName</h1>
+        <p>Available on Windows, macOS, and Web. Free tier includes 100 runs; Pro pricing starts at $9/mo.</p>
+        </main><footer>Copyright</footer></body></html>"""
+        with patch("worker.resource_deep_reader.requests.get", return_value=MockResp(ok=True, text=html, headers={"Content-Type": "text/html"})):
+            dossier = fetch_website_dossier("https://exampletool.io", fallback_name="AppName")
+            self.assertIn("Windows", dossier.platforms)
+            self.assertIn("Freemium", dossier.pricing_tier)
+            self.assertNotIn("Copyright", dossier.raw_excerpt)
+
+    def test_resolve_category_ids_existing_and_autocreate(self):
+        with patch("worker.wp_blog_publisher.requests.get") as m_get, patch("worker.wp_blog_publisher.requests.post") as m_post:
+            # Existing match
+            m_get.return_value = MockResp(ok=True, json_data=[{"id": 9, "name": "Technology", "slug": "technology"}])
+            ids = resolve_category_ids(["Technology"])
+            self.assertEqual(ids, [9])
+            m_post.assert_not_called()
+
+            # Missing -> auto-create
+            m_get.return_value = MockResp(ok=True, json_data=[{"id": 1, "name": "Uncategorized", "slug": "uncategorized"}])
+            m_post.return_value = MockResp(ok=True, json_data={"id": 42, "name": "Technology", "slug": "technology"})
+            ids2 = resolve_category_ids(["Technology"])
+            self.assertEqual(ids2, [42])
+            m_post.assert_called_once()
+            self.assertEqual(m_post.call_args.kwargs["json"], {"name": "Technology", "slug": "technology"})
+
+    def test_visible_word_counter_and_expansion(self):
+        short_html = (
+            "<style>.toc{color:red}</style>"
+            "<nav class='toc'><a href='#s1'>One two three four five six seven</a></nav>"
+            "<div class='fetchup-article-container'><p>" + ("word " * 150) + "</p></div>"
+        )
+        self.assertEqual(count_visible_body_words(short_html), 150)
+
+        dossier = MagicMock()
+        dossier.model_dump.return_value = {"tool_name": "DemoTool"}
+        dossier.tool_name = "DemoTool"
+
+        initial = TechArticleDraft(
+            wp_title="DemoTool Guide",
+            wp_slug="demotool-guide",
+            seo_description="DemoTool complete developer guide.",
+            primary_keyword="DemoTool",
+            tags=["DemoTool"],
+            featured_image_alt="DemoTool screenshot",
+            wp_content="<div class='fetchup-article-container'><p>" + ("alpha " * 300) + "</p></div>",
+        )
+        expansion_1 = ArticleExpansionResult(
+            additional_sections_html="<div class='section-block'><p>" + ("beta " * 950) + "</p></div>"
+        )
+
+        with patch("worker.wp_blog_publisher.call_with_fallback", side_effect=[initial, expansion_1]) as m_llm:
+            out = generate_fetchup_tech_guide({"id": "j1", "topic": "DemoTool"}, dossier)
+            self.assertEqual(m_llm.call_count, 2)
+            self.assertGreaterEqual(count_visible_body_words(out.wp_content), 1200)
+
+    def test_sanitize_wp_content(self):
+        raw = (
+            "<!DOCTYPE html><html><head><title>Bad</title><meta name='x' content='y'>"
+            "<link rel='canonical' href='https://x.com'></head>"
+            "<body><style>.fetchup-article-container{color:#111}</style>"
+            "<div class='fetchup-article-container'><h2>Ok</h2></div></body></html>"
+        )
+        cleaned = sanitize_wp_content(raw)
+        self.assertNotIn("<!DOCTYPE", cleaned)
+        self.assertNotIn("<head>", cleaned)
+        self.assertNotIn("<title>", cleaned)
+        self.assertNotIn("canonical", cleaned)
+        self.assertIn("<style>.fetchup-article-container{color:#111}</style>", cleaned)
+        self.assertIn("<div class='fetchup-article-container'><h2>Ok</h2></div>", cleaned)
+
+    def test_slug_collision_tls_insecure_and_graceful_media_failure(self):
+        # Media failure returns None cleanly
+        with patch("worker.wp_blog_publisher.requests.get", side_effect=RuntimeError("network down")):
+            self.assertIsNone(upload_featured_image_to_wp("https://example.com/a.jpg", "slug", "alt", "cap"))
+
+        # Slug collision + WP_TLS_INSECURE=true -> verify=False + suffix
+        with patch("worker.wp_blog_publisher.requests.get") as m_get, patch("worker.wp_blog_publisher.requests.post") as m_post:
+            m_get.side_effect = [
+                MockResp(ok=True, json_data=[{"id": 99, "slug": "cool-tool"}]),  # slug exists
+                MockResp(ok=True, json_data=[{"id": 9, "name": "Technology", "slug": "technology"}]),  # categories
+                MockResp(ok=True, json_data=[{"id": 15, "name": "Python"}]),  # tag search
+            ]
+            m_post.return_value = MockResp(
+                ok=True,
+                json_data={"id": 500, "link": "https://fetchup.xyz/cool-tool-1234/", "slug": "cool-tool-1234", "status": "draft"},
+            )
+            res = publish_to_fetchup_wordpress(
+                title="Cool Tool",
+                content="<div class='fetchup-article-container'><p>Body</p></div>",
+                excerpt="Desc",
+                slug="cool-tool",
+                status="draft",
+                tags=["Python"],
+                featured_media_id=None,
+            )
+            self.assertTrue(res["wp_slug"].startswith("cool-tool-"))
+            self.assertFalse(m_post.call_args.kwargs["verify"])
+            self.assertNotIn("featured_media", m_post.call_args.kwargs["json"])
+
+    def test_youtube_cta_prefers_fetchup_url(self):
+        yt = MagicMock()
+        post_cta_comment(
+            yt,
+            "vid123",
+            "What do you think?",
+            job_id="job-1",
+            resource_bundle={"items": [{"name": "CoolTool"}]},
+            fetchup_url="https://fetchup.xyz/cool-tool-guide/",
+        )
+        sent_text = yt.commentThreads().insert.call_args.kwargs["body"]["snippet"]["topLevelComment"]["snippet"]["textOriginal"]
+        self.assertIn("https://fetchup.xyz/cool-tool-guide/", sent_text)
+        self.assertNotIn("/r/job-1", sent_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,4 @@
-export type DispatchEventType = "render_video" | "upload_video";
+export type DispatchEventType = "render_video" | "upload_video" | "publish_wp_guide";
 
 export interface DispatchResult {
   ok: boolean;
@@ -9,7 +9,8 @@ export interface DispatchResult {
 export async function dispatchGitHubWorkflow(
   eventType: DispatchEventType,
   jobId: string,
-  renderStyle?: string
+  renderStyle?: string,
+  extraPayload?: Record<string, string>
 ): Promise<DispatchResult> {
   const owner = process.env.GITHUB_OWNER;
   const repo = process.env.GITHUB_REPO;
@@ -38,6 +39,7 @@ export async function dispatchGitHubWorkflow(
       client_payload: {
         job_id: jobId,
         ...(renderStyle ? { render_style: renderStyle } : {}),
+        ...(extraPayload || {}),
       },
     }),
   });

@@ -36,6 +36,7 @@ export default function JobDetailPage({
   const [saving, setSaving] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [customScheduleLocal, setCustomScheduleLocal] = useState("");
+  const [wpStatus, setWpStatus] = useState<"draft" | "publish">("draft");
   const [crossPostCopied, setCrossPostCopied] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -202,6 +203,29 @@ export default function JobDetailPage({
       setFeedback(data.githubMessage || "Render halted.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Cancel failed.");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handlePublishWpGuide = async () => {
+    if (!job || actionLoading) return;
+    setErrorMsg(null);
+    setFeedback(null);
+    setActionLoading("publish_wp_guide");
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/publish-wp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wpStatus }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to dispatch FetchUp guide publish.");
+      }
+      setFeedback(data.message || "FetchUp guide workflow dispatched.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "FetchUp guide dispatch failed.");
     } finally {
       setActionLoading(null);
     }
@@ -751,6 +775,57 @@ export default function JobDetailPage({
             </button>
           </div>
         </div>
+
+        {/* FetchUp.xyz WordPress Technology Guide */}
+        {(() => {
+          const sbMeta = ((job.storyboard_json as Record<string, unknown> | null)?.meta || {}) as Record<string, unknown>;
+          const fetchupArt = (sbMeta.fetchup_article || null) as {
+            wp_post_url?: string;
+            wp_post_status?: string;
+            word_count?: number;
+          } | null;
+          return (
+            <div className="rounded-2xl border border-black/10 bg-[#FAFAFA] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-[#111111]">
+                  FetchUp.xyz Technology Guide
+                </p>
+                {fetchupArt?.wp_post_url && (
+                  <a
+                    href={fetchupArt.wp_post_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-200"
+                  >
+                    <span>Open FetchUp Guide ({fetchupArt.wp_post_status || "saved"})</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="FetchUp publish status"
+                  value={wpStatus}
+                  onChange={(e) => setWpStatus(e.target.value === "publish" ? "publish" : "draft")}
+                  className="studio-input min-h-[40px] w-auto px-3 text-xs font-bold"
+                >
+                  <option value="draft">Draft</option>
+                  <option value="publish">Publish Live</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={Boolean(actionLoading)}
+                  onClick={handlePublishWpGuide}
+                  className="min-h-[40px] flex-1 rounded-full bg-[#0F172A] px-4 py-1.5 text-xs font-extrabold text-white hover:bg-black disabled:opacity-45"
+                >
+                  {actionLoading === "publish_wp_guide"
+                    ? "Dispatching..."
+                    : "Publish Tech Guide to FetchUp.xyz"}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         <button
           type="button"

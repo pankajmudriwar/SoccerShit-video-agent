@@ -72,6 +72,7 @@ def post_cta_comment(
     comment_text: str,
     job_id: str = "",
     resource_bundle: Optional[Dict[str, Any]] = None,
+    fetchup_url: str = "",
 ) -> bool:
     """Post top-level CTA/resource comment on newly uploaded Short (best-effort, non-fatal)."""
     text = (comment_text or "").strip()
@@ -79,7 +80,11 @@ def post_cta_comment(
         return False
     public_url = (os.getenv("PUBLIC_APP_URL") or "").strip().rstrip("/")
     items = (resource_bundle or {}).get("items") or []
-    if public_url and job_id and items:
+    clean_fetchup = (fetchup_url or "").strip()
+    if clean_fetchup:
+        if clean_fetchup not in text:
+            text = f"{text}\n\nFull guide & links: {clean_fetchup}"
+    elif public_url and job_id and items:
         res_link = f"{public_url}/r/{job_id}"
         if res_link not in text:
             text = f"{text}\n\nFree stack & links: {res_link}"
@@ -136,6 +141,9 @@ def build_youtube_upload_body(
 
     title = (job.get("yt_title") or "Untitled Short").strip()[:100]
     description = (job.get("yt_description") or "#Shorts").strip()
+    fetchup_url = str(((meta.get("fetchup_article") or {}) if isinstance(meta, dict) else {}).get("wp_post_url") or "").strip()
+    if fetchup_url and fetchup_url not in description:
+        description = f"{description}\n\nFull guide & links: {fetchup_url}"
     if "#shorts" not in description.lower():
         description = f"{description}\n\n#Shorts"
     tags = job.get("yt_tags") or ["Shorts"]
@@ -276,8 +284,16 @@ def upload_job_to_youtube(
     # Post engagement / keyword CTA as top-level comment (best-effort)
     pinned_comment = (job.get("yt_pinned_comment") or "").strip()
     res_bundle = sb_meta.get("resource_bundle")
+    fetchup_url = str((sb_meta.get("fetchup_article") or {}).get("wp_post_url") or "").strip()
     if pinned_comment and (privacy_status in ("public", "unlisted") or scheduled_at):
-        posted = post_cta_comment(youtube, video_id, pinned_comment, job_id=job_id, resource_bundle=res_bundle)
+        posted = post_cta_comment(
+            youtube,
+            video_id,
+            pinned_comment,
+            job_id=job_id,
+            resource_bundle=res_bundle,
+            fetchup_url=fetchup_url,
+        )
         if not posted and scheduled_at:
             print(f"[YouTube] Comment deferred on scheduled private video {video_id} until publish time.")
 

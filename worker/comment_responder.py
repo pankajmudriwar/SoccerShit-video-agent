@@ -124,15 +124,25 @@ def build_video_context_map(
                 continue
             meta = ((row.get("storyboard_json") or {}).get("meta") or {})
             rb = meta.get("resource_bundle") or {}
-            rk = rb.get("resource_knowledge") or (
-                {
-                    "video_summary": rb.get("summary") or row.get("yt_description") or "",
-                    "items": rb.get("items") or [],
-                    "common_qa": [],
-                }
-                if rb.get("items")
-                else {}
+            fetchup_art = meta.get("fetchup_article") if isinstance(meta.get("fetchup_article"), dict) else {}
+            fetchup_url = str(fetchup_art.get("wp_post_url") or "").strip()
+            rk = dict(
+                rb.get("resource_knowledge")
+                or (
+                    {
+                        "video_summary": rb.get("summary") or row.get("yt_description") or "",
+                        "items": rb.get("items") or [],
+                        "common_qa": [],
+                    }
+                    if (rb.get("items") or fetchup_url)
+                    else {}
+                )
             )
+            if fetchup_url:
+                clean_domain_path = re.sub(r"^https?://(?:www\.)?", "", fetchup_url).rstrip("/")
+                rk["fetchup_guide"] = clean_domain_path or "fetchup.xyz/category/technology"
+                rk["fetchup_guide_url"] = fetchup_url
+                rk["fetchup_category_url"] = "fetchup.xyz/category/technology"
             contexts[vid] = {
                 "video_id": vid,
                 "job_id": row.get("id"),
@@ -224,7 +234,7 @@ def generate_multilingual_reply(
         "   - 1 to 2 short, warm, conversational sentences (MAX 220 characters).\n"
         "   - Vary openings naturally. NEVER say 'Great question!', 'As an AI', or stiff customer-service phrases.\n"
         "3. SMART RESOURCE / LINK ANSWERING (YOUTUBE SHORTS SPAM-SAFE):\n"
-        "   - When asked for the link, app, repo, or how to get it, give ONLY the exact factual tool name and clean searchable domain or GitHub path (e.g., `github.com/rustdesk/rustdesk` or `rustdesk.com`) from `resource_knowledge`.\n"
+        "   - When asked for the link, app, repo, or how to get it, give ONLY the exact factual tool name and clean searchable domain or GitHub path (preferring `fetchup_guide` like `fetchup.xyz/technology` or `fetchup.xyz/<slug>`, or `github.com/<owner>/<repo>` / official domain from `resource_knowledge`).\n"
         "   - NEVER invent tools, URLs, or facts not in the provided context.\n"
         "   - NEVER put raw `https://` or `http://` links in the reply; when helpful, casually add in the viewer's language that all clickable links are also in the channel profile bio.\n"
         "4. SPAM / TROLL FILTER:\n"
