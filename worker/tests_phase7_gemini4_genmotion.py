@@ -594,6 +594,95 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
         self.assertTrue(any("chopped_ngram_bullets" in w for w in sem_chop["warnings"]))
         self.assertGreaterEqual(sem_chop["penalty"], 15)
 
+    def test_llm_router_503_circuit_breaker_skips_for_120s(self):
+        from worker.llm_router import call_with_fallback, reset_router_state
+
+        reset_router_state()
+        calls = []
+
+        def fake_gen(**kwargs):
+            m = kwargs["model"]
+            calls.append(m)
+            if m == "gemini-4-hydrogen":
+                raise RuntimeError("503 UNAVAILABLE: high demand")
+            r = MagicMock()
+            r.text = "FALLBACK_OK"
+            return r
+
+        mock_client = MagicMock()
+        mock_client.interactions.create.side_effect = AttributeError("interactions unsupported")
+        mock_client.models.generate_content.side_effect = fake_gen
+
+        with patch.dict(os.environ, {
+            "GEMINI_ENABLE_PAID_MODELS": "false",
+            "LLM_MAX_503_ROUNDS": "1",
+            "LLM_BACKOFF_SCALE": "0",
+        }):
+            # Call 1 & 2: gemini-4-hydrogen hits 503 twice -> trips 120s circuit breaker
+            self.assertEqual(call_with_fallback("story_writer", "sys", "u1", client=mock_client, sleep_fn=lambda _: None), "FALLBACK_OK")
+            self.assertEqual(call_with_fallback("story_writer", "sys", "u2", client=mock_client, sleep_fn=lambda _: None), "FALLBACK_OK")
+            # Call 3: gemini-4-hydrogen must be skipped immediately
+            calls.clear()
+            self.assertEqual(call_with_fallback("story_writer", "sys", "u3", client=mock_client, sleep_fn=lambda _: None), "FALLBACK_OK")
+            self.assertNotIn("gemini-4-hydrogen", calls)
+            self.assertEqual(calls[0], "gemini-3.8-flash")
+
+    def test_swiss_storyboard_handles_beat_missing_start_kw(self):
+        from worker.scene_artist import generate_swiss_storyboard
+
+        beats_without_start_kw = [
+            {
+                "start": 0.0,
+                "end": 3.5,
+                "cut_sec": 3.5,
+                "mid": 1.75,
+                "text": "DuckDB runs analytics locally in milliseconds.",
+                "words": [
+                    {"word": "DuckDB", "start": 0.0, "end": 0.5},
+                    {"word": "runs", "start": 0.5, "end": 1.0},
+                    {"word": "locally", "start": 1.0, "end": 1.8},
+                ],
+                "cues": {"c1": 0.0, "c2": 1.2, "c3": 2.4},
+            },
+            {
+                "start": 3.5,
+                "end": 7.0,
+                "cut_sec": 7.0,
+                "mid": 5.25,
+                "text": "Cloud warehouses cost hundreds every month.",
+                "words": [
+                    {"word": "Cloud", "start": 3.5, "end": 4.2},
+                    {"word": "warehouses", "start": 4.2, "end": 5.2},
+                    {"word": "cost", "start": 5.2, "end": 6.0},
+                ],
+                "cues": {"c1": 3.5, "c2": 4.5, "c3": 5.8},
+            },
+            {
+                "start": 7.0,
+                "end": 10.5,
+                "cut_sec": 10.5,
+                "mid": 8.75,
+                "text": "Would you switch to local SQL today?",
+                "words": [
+                    {"word": "Would", "start": 7.0, "end": 7.5},
+                    {"word": "you", "start": 7.5, "end": 8.0},
+                    {"word": "switch", "start": 8.0, "end": 8.8},
+                ],
+                "cues": {"c1": 7.0, "c2": 8.0, "c3": 9.3},
+            },
+        ]
+        with patch("worker.scene_artist.segment_narration_into_beats", return_value=beats_without_start_kw), \
+             patch("worker.scene_artist._call_gemini_full_swiss_storyboard", return_value=None):
+            sb = generate_swiss_storyboard(
+                client=None,
+                script_text="DuckDB runs analytics locally in milliseconds. Would you switch to local SQL today?",
+                timestamps_data={"duration": 7.0, "words": []},
+                title="DuckDB Local SQL",
+                recent_history=[],
+            )
+        self.assertGreaterEqual(len(sb.scenes), 2)
+        self.assertEqual(sb.scenes[0].start_keyword, "DuckDB")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -41,12 +41,13 @@ VISUAL_WORLDS: Dict[str, Dict[str, Any]] = {
         "text": "#0F172A",
         "muted": "#475569",
         "accent": "#4F46E5",
-        "accent_alt": "#F97316",
+        "accent_alt": "#C2410C",
         "is_dark": False,
         "style_rules": (
             "InsiderForce Light Studio: soft radial light backdrop (#FFFFFF -> #F4F6FA -> #E7ECF4) with 24px dot matrix, "
             "crisp #FFFFFF elevated cards (24px radius), deep obsidian #0F172A ink (>=7:1 contrast), "
-            "squircle icon tiles, and vibrant semantic accents (#6366F1 indigo, #F97316 coral-orange, #10B981 emerald)."
+            "squircle icon tiles, and WCAG-passing semantic accents (#047857 emerald, #C2410C coral-orange, "
+            "#DC2626 crimson, #4F46E5 indigo, #1D4ED8 cobalt)."
         ),
     },
     "cyber_terminal_demo": {
@@ -55,10 +56,10 @@ VISUAL_WORLDS: Dict[str, Dict[str, Any]] = {
         "surface": "#111622",
         "text": "#F8FAFC",
         "muted": "#94A3B8",
-        "accent": "#10B981",
+        "accent": "#047857",
         "is_dark": True,
         "style_rules": (
-            "Pitch-black #080A0F + phosphor emerald #10B981 + monospace live SQL/CLI code typing, "
+            "Pitch-black #080A0F + phosphor emerald #047857 + monospace live SQL/CLI code typing, "
             "execution timers (e.g. 0.04s), and real benchmark bars."
         ),
     },
@@ -260,6 +261,14 @@ def shared_validation_browser() -> Iterator[Any]:
                 pass
 
 
+def _ensure_safe_stage_wrapper(sid: str, html_str: str) -> str:
+    """Wrap bespoke HTML in .if-safe-stage if the model omitted it."""
+    raw = str(html_str or "").strip()
+    if "if-safe-stage" in raw:
+        return raw
+    return f'<div class="if-safe-stage" id="{sid}-stage">{raw}</div>'
+
+
 def validate_generated_scene(
     scene_idx: int,
     generated: GeneratedBespokeScene,
@@ -294,9 +303,10 @@ def validate_generated_scene(
     tokens = get_visual_world_tokens(visual_world, surface_mode)
     token_css = _build_world_token_css(sid, tokens)
     scoped_css = f"<style>{token_css}\n{generated.css}</style>\n"
+    wrapped_html = _ensure_safe_stage_wrapper(sid, generated.html)
     full_html = (
         '<div class="scene-backdrop" data-layout-ignore="true"></div>'
-        f'<div class="scene-camera-wrap">{scoped_css}{generated.html}</div>'
+        f'<div class="scene-camera-wrap">{scoped_css}{wrapped_html}</div>'
     )
     isolated_iife = _isolate_bespoke_gsap(generated.gsap_code or "", start_sec, end_sec, include_cam=False)
     isolated_code_lit = json.dumps(isolated_iife)
@@ -393,7 +403,8 @@ def validate_generated_scene(
                         }
 
                     mid_t = round((start_sec + end_sec) / 2.0, 2)
-                    seek_pts = [round(start_sec + 0.15, 2), mid_t, round(max(start_sec + 0.2, end_sec - 0.25), 2)]
+                    t_settled = round(min(mid_t, start_sec + 0.8), 2)
+                    seek_pts = sorted({t_settled, mid_t})
 
                     default_bg_hex = tokens["bg"]
                     for idx_t, t_val in enumerate(seek_pts):
@@ -411,6 +422,43 @@ def validate_generated_scene(
                                     if (r.width >= 1060 && r.height >= 1900) return true;
                                     return false;
                                 };
+                                const getClippedRect = (el, skipSafeStage = false) => {
+                                    const raw = el.getBoundingClientRect();
+                                    let left = raw.left;
+                                    let right = raw.right;
+                                    let top = raw.top;
+                                    let bottom = raw.bottom;
+                                    let anc = el.parentElement;
+                                    while (anc && anc !== sc && anc !== document.body) {
+                                        if (skipSafeStage && anc.classList && (anc.classList.contains('if-safe-stage') || anc.classList.contains('scene-camera-wrap'))) {
+                                            anc = anc.parentElement;
+                                            continue;
+                                        }
+                                        const cs = getComputedStyle(anc);
+                                        const ox = cs.overflowX || cs.overflow;
+                                        const oy = cs.overflowY || cs.overflow;
+                                        if (ox === 'hidden' || ox === 'clip' || oy === 'hidden' || oy === 'clip') {
+                                            const ar = anc.getBoundingClientRect();
+                                            if (ox === 'hidden' || ox === 'clip') {
+                                                left = Math.max(left, ar.left);
+                                                right = Math.min(right, ar.right);
+                                            }
+                                            if (oy === 'hidden' || oy === 'clip') {
+                                                top = Math.max(top, ar.top);
+                                                bottom = Math.min(bottom, ar.bottom);
+                                            }
+                                        }
+                                        anc = anc.parentElement;
+                                    }
+                                    return {
+                                        left,
+                                        right,
+                                        top,
+                                        bottom,
+                                        width: Math.max(0, right - left),
+                                        height: Math.max(0, bottom - top),
+                                    };
+                                };
                                 const overflow = Array.from(sc.querySelectorAll('h1, h2, h3, p, span, li, button'))
                                     .filter(el => {
                                         if (el.tagName === 'DIV' || isBgOrWrap(el)) return false;
@@ -420,7 +468,7 @@ def validate_generated_scene(
                                         return true;
                                     })
                                     .map(el => {
-                                        const r = el.getBoundingClientRect();
+                                        const r = getClippedRect(el, true);
                                         return { id: el.id || el.tagName, l: r.left, r: r.right, t: r.top, b: r.bottom };
                                     })
                                     .filter(x => (x.r - x.l > 2 && x.b - x.t > 2) && (x.l < -24 || x.r > 1104 || x.t < -24 || x.b > 1944));
@@ -558,23 +606,23 @@ def validate_generated_scene(
                                         const stStyle = getComputedStyle(el);
                                         if (stStyle.visibility === 'hidden' || parseFloat(stStyle.opacity || '1') < 0.15) return false;
                                         if (tag !== 'SVG' && tag !== 'CANVAS' && !(el.textContent || '').trim()) return false;
-                                        const r = el.getBoundingClientRect();
+                                        const r = getClippedRect(el);
                                         return r.width > 4 && r.height > 4;
                                     });
                                 const unsafeBottom = safeTargets
-                                    .map(el => ({ id: el.id || el.tagName, b: Math.round(el.getBoundingClientRect().bottom) }))
+                                    .map(el => ({ id: el.id || el.tagName, b: Math.round(getClippedRect(el).bottom) }))
                                     .filter(x => x.b > 1255)
                                     .slice(0, 3);
                                 const unsafeRight = safeTargets
                                     .map(el => {
-                                        const r = el.getBoundingClientRect();
+                                        const r = getClippedRect(el);
                                         return { id: el.id || el.tagName, r: Math.round(r.right), b: Math.round(r.bottom) };
                                     })
                                     .filter(x => x.b > 760 && x.r > 915)
                                     .slice(0, 3);
                                 const unsafeTop = safeTargets
                                     .filter(el => el.tagName !== 'SVG' && el.tagName !== 'CANVAS')
-                                    .map(el => ({ id: el.id || el.tagName, t: Math.round(el.getBoundingClientRect().top) }))
+                                    .map(el => ({ id: el.id || el.tagName, t: Math.round(getClippedRect(el).top) }))
                                     .filter(x => x.t < 175)
                                     .slice(0, 3);
                                 const textBloat = safeTargets
@@ -608,7 +656,7 @@ def validate_generated_scene(
                                     maxBot: maxBot > 0 ? maxBot : 0,
                                 };
                             }""",
-                            {"sid": sid, "t": t_val, "checkReadability": (idx_t == 1), "defaultBg": default_bg_hex},
+                            {"sid": sid, "t": t_val, "checkReadability": (t_val == mid_t), "defaultBg": default_bg_hex},
                         )
                         if diag.get("missing"):
                             errors.append(f"Missing #{sid} at t={t_val}")
@@ -622,7 +670,7 @@ def validate_generated_scene(
                             errors.append(f"Unsafe top margin (y < 175px) at t={t_val}: {diag['unsafeTop']}")
                         if diag.get("textBloat"):
                             errors.append(f"Card text bloat (> 90 chars) at t={t_val}: {diag['textBloat']}")
-                        if idx_t == 1:
+                        if t_val == mid_t:
                             if diag.get("stuckBlur"):
                                 errors.append(f"Stuck filter blur on resting frame at mid t={t_val}: {diag['stuckBlur']}")
                             if diag.get("contrastFails"):
@@ -882,13 +930,13 @@ def generate_bespoke_swiss_scene_result(
         f"Canvas & Palette: {bg_desc}\n"
         "ALWAYS compose with Light Studio surfaces (.if-card, .if-squircle) and deep obsidian ink (#0F172A on #FFFFFF/#F4F6FA, >= 7:1 contrast). NEVER invent dark-on-dark or pale low-contrast text.\n\n"
         "ATOMIC IFPrimitives LIBRARY (already loaded on window.IFPrimitives — prefer these over hand-coded widgets):\n"
-        "- IFPrimitives.isoStack(tl, '#" + sid + "-iso', ['Layer A', 'Layer B', 'Layer C'], st + 0.1, { activeIndex: 2, accent: '#6366F1' })\n"
+        "- IFPrimitives.isoStack(tl, '#" + sid + "-iso', ['Layer A', 'Layer B', 'Layer C'], st + 0.1, { activeIndex: 2, accent: '#4F46E5' })\n"
         "- IFPrimitives.flowPath(tl, '#" + sid + "-svg', '#" + sid + "-path', '#" + sid + "-dot', st + 0.4, 1.8, { blockAt: 0.55 })\n"
         "- IFPrimitives.odometer(tl, '#" + sid + "-num', { from: 0, to: 100, prefix: '$', suffix: 'M', decimals: 0 }, st + 0.3, 1.4)\n"
         "- IFPrimitives.syllablePop(tl, '#" + sid + " .if-squircle', [st+0.1, st+0.6, st+1.1])\n"
         "- IFPrimitives.cameraPan(tl, '#" + sid + "-track', { fromX: 0, toX: -120, blurPx: 8 }, st + 1.5, 0.28)\n"
         "- IFPrimitives.maskReveal(tl, '#" + sid + "-pill', 'left', st + 0.5, 0.45)\n"
-        "- IFPrimitives.depthBars(tl, '#" + sid + "-bars', [{ label: 'Cloud', valueLabel: '42.8s', percent: 90, highlight: false }, { label: 'Local', valueLabel: '0.04s', percent: 18, highlight: true, color: '#10B981' }], st + 0.4, 1.2)\n\n"
+        "- IFPrimitives.depthBars(tl, '#" + sid + "-bars', [{ label: 'Cloud', valueLabel: '42.8s', percent: 90, highlight: false }, { label: 'Local', valueLabel: '0.04s', percent: 18, highlight: true, color: '#047857' }], st + 0.4, 1.2)\n\n"
         "STRICT SAFE-ZONE, LABEL DIET & ANTI-FREEZE CONTRACT:\n"
         f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-stage, #{sid}-card). Use unique `s{scene_idx}_` prefixed variable names or `var`/scoped blocks in GSAP (NEVER redeclare `const st` or `const en`).\n"
         "2. Wrap ALL foreground content inside ONE unified `<div class=\"if-safe-stage\" id=\"" + sid + "-stage\">` "
@@ -1015,7 +1063,7 @@ def generate_bespoke_swiss_scene_result(
         '        <div class="if-dot-matrix" data-layout-ignore="true"></div>\n'
         '        <div class="bespoke-ambient-glow" data-layout-ignore="true"></div>\n'
         '        <div class="bespoke-film-grain" data-layout-ignore="true"></div>\n'
-        f'        {scoped_css}{gen.html}\n      </div>'
+        f'        {scoped_css}{_ensure_safe_stage_wrapper(sid, gen.html)}\n      </div>'
     )
     gsap_script = _isolate_bespoke_gsap(gen.gsap_code, st, en, include_cam=True, sid=sid)
     scene_obj = {

@@ -130,6 +130,9 @@ ROLE_CASCADES_FREE: Dict[str, List[str]] = {
 
 _UNAVAILABLE_MODELS: Set[str] = set()
 _COOLDOWN_MODELS: Dict[str, float] = {}
+_CONSECUTIVE_TRANSIENT_FAILS: Dict[str, int] = {}
+TRANSIENT_CIRCUIT_THRESHOLD = 2
+TRANSIENT_COOLDOWN_SEC = 120.0
 _TELEMETRY: Dict[str, Any] = {
     "primary_model": "",
     "models_used": [],
@@ -141,6 +144,7 @@ def reset_router_state() -> None:
     """Reset process-level model cache & telemetry (for new job or unit tests)."""
     _UNAVAILABLE_MODELS.clear()
     _COOLDOWN_MODELS.clear()
+    _CONSECUTIVE_TRANSIENT_FAILS.clear()
     _TELEMETRY["primary_model"] = ""
     _TELEMETRY["models_used"] = []
     _TELEMETRY["fallback_events"] = []
@@ -375,6 +379,8 @@ def call_with_fallback(
                             tools=[types.Tool(google_search=types.GoogleSearch())],
                         ),
                     )
+                    _CONSECUTIVE_TRANSIENT_FAILS.pop(model, None)
+                    _COOLDOWN_MODELS.pop(model, None)
                     _record_success(model, primary)
                     return resp
 
@@ -425,6 +431,8 @@ def call_with_fallback(
                     )
                     raw_text = _strip_json_fences(getattr(resp, "text", "") or "")
 
+                _CONSECUTIVE_TRANSIENT_FAILS.pop(model, None)
+                _COOLDOWN_MODELS.pop(model, None)
                 _record_success(model, primary)
                 if schema_cls is not None:
                     return schema_cls.model_validate_json(raw_text)
@@ -441,8 +449,12 @@ def call_with_fallback(
                 round_reasons.append(reason)
                 if reason in ("403_permission_denied", "404_not_found"):
                     _UNAVAILABLE_MODELS.add(model)
-                elif reason == "429_rate_or_quota":
-                    _COOLDOWN_MODELS[model] = time.monotonic() + 45.0
+                elif reason in ("503_transient", "429_rate_or_quota"):
+                    cnt = _CONSECUTIVE_TRANSIENT_FAILS.get(model, 0) + 1
+                    _CONSECUTIVE_TRANSIENT_FAILS[model] = cnt
+                    if cnt >= TRANSIENT_CIRCUIT_THRESHOLD:
+                        _COOLDOWN_MODELS[model] = time.monotonic() + TRANSIENT_COOLDOWN_SEC
+                        print(f"[LLMRouter:{role}] Circuit breaker: {model} hit {cnt}x {reason}; cooling down {int(TRANSIENT_COOLDOWN_SEC)}s.")
                 _record_fallback(model, next_model, reason)
                 print(f"[LLMRouter:{role}] {model} -> {next_model} ({reason})")
                 if reason == "503_transient" and idx + 1 < len(available):

@@ -451,6 +451,32 @@ class TestV3InsiderForcePrimitives(unittest.TestCase):
             outro_db = _measure_outro_mean_db(res_path, 5.6)
             self.assertGreater(outro_db, -55.0, f"Outro BGM still too quiet ({outro_db} dB)")
 
+    def test_wcag_emerald_orange_pass_caption_locked_and_exit_slide_safe(self):
+        from worker.generative_scene_coder import GeneratedBespokeScene, validate_generated_scene
+
+        gen = GeneratedBespokeScene(
+            layout_metaphor="WCAG Emerald & Orange Check",
+            html=(
+                '<div class="if-safe-stage" id="scene2-stage">'
+                '  <div id="scene2-card" class="if-card" style="padding:36px;">'
+                '    <h1 id="scene2-h1" style="font-size:56px;color:#0F172A;margin:0 0 18px 0;">Zero Cloud Cost</h1>'
+                '    <div id="scene2-em" style="font-size:28px;font-weight:800;color:#047857;margin-bottom:14px;">Local Speed +10x</div>'
+                '    <div id="scene2-or" style="font-size:28px;font-weight:800;color:#C2410C;">Paid API $480/mo</div>'
+                '  </div>'
+                '  <div id="scene2-caption" class="if-caption-line" data-caption="true" style="top:1400px;">Caption Locked Inside Safe Stage</div>'
+                '</div>'
+            ),
+            css="#scene2-card { margin-top: 40px; min-height: 460px; }",
+            gsap_code=(
+                "gsap.fromTo('#scene2-card', { y: 40, opacity: 0.9 }, { y: 0, opacity: 1, duration: 0.5 }, st);\n"
+                "tl.to('#scene2-card', { y: 160, duration: 1.8 }, st + 1.4);\n"
+                "tl.to('#scene2-card', { x: -1200, duration: 0.35 }, en - 0.35);"
+            ),
+            sfx_events=[{"t": 2.2, "type": "tick"}],
+        )
+        res = validate_generated_scene(2, gen, start_sec=2.0, end_sec=6.0, check_motion_liveness=True)
+        self.assertTrue(res["ok"], f"Expected WCAG emerald/orange + exit slide + locked caption to pass, got: {res}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

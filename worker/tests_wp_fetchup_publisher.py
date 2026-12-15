@@ -214,6 +214,74 @@ docker run -d ghcr.io/acme/cooltool:latest
         self.assertIn("https://fetchup.xyz/cool-tool-guide/", sent_text)
         self.assertNotIn("/r/job-1", sent_text)
 
+    def test_301_redirect_resolves_canonical_host_and_preserves_post_auth(self):
+        from unittest.mock import MagicMock, patch
+        import os
+        from worker.wp_blog_publisher import publish_to_fetchup_wordpress
+
+        post_calls = []
+
+        def fake_get(url, **kwargs):
+            resp = MagicMock()
+            resp.ok = True
+            resp.status_code = 200
+            if url.endswith("/wp-json/"):
+                resp.url = "https://www.fetchup.xyz/wp-json/"
+                resp.json.return_value = {"name": "FetchUp"}
+            elif "/categories" in url:
+                resp.url = url
+                resp.json.return_value = [{"id": 7, "name": "Technology", "slug": "technology"}]
+            else:
+                resp.url = url
+                resp.json.return_value = []
+            return resp
+
+        def fake_post(url, **kwargs):
+            post_calls.append((url, dict(kwargs.get("headers") or {}), kwargs.get("allow_redirects")))
+            if len(post_calls) == 1:
+                r301 = MagicMock()
+                r301.ok = False
+                r301.status_code = 301
+                r301.url = url
+                r301.headers = {"Location": "https://www.fetchup.xyz/wp-json/wp/v2/posts"}
+                r301.text = ""
+                return r301
+            r201 = MagicMock()
+            r201.ok = True
+            r201.status_code = 201
+            r201.url = url
+            r201.headers = {}
+            r201.text = '{"id": 999}'
+            r201.json.return_value = {
+                "id": 999,
+                "link": "https://www.fetchup.xyz/cool-tool/",
+                "status": "publish",
+                "slug": "cool-tool",
+            }
+            return r201
+
+        with patch.dict(os.environ, {
+            "WP_URL": "https://fetchup.xyz",
+            "WP_USERNAME": "bot",
+            "WP_APP_PASSWORD": "secret",
+        }), patch("worker.wp_blog_publisher.requests.get", side_effect=fake_get), \
+             patch("worker.wp_blog_publisher.requests.post", side_effect=fake_post):
+            out = publish_to_fetchup_wordpress(
+                title="Cool Tool Guide",
+                content="<div class='fetchup-article-container'><p>Guide</p></div>",
+                excerpt="Short excerpt",
+                slug="cool-tool",
+                status="publish",
+                category_names=["Technology"],
+            )
+
+        self.assertEqual(out["wp_post_id"], 999)
+        self.assertEqual(len(post_calls), 2)
+        self.assertFalse(post_calls[0][2])
+        self.assertFalse(post_calls[1][2])
+        self.assertIn("Basic ", post_calls[1][1].get("Authorization", ""))
+        self.assertTrue(post_calls[1][0].startswith("https://www.fetchup.xyz/"))
+
 
 if __name__ == "__main__":
     unittest.main()

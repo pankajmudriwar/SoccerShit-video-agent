@@ -1275,8 +1275,8 @@ def generate_bespoke_scenes(
                 image_filename=img_name,
                 image_filename_b=img_name_b,
                 stat_context_label=payload.stat_context_label.strip(),
-                start_keyword=beat["start_kw"],
-                end_keyword=beat["end_kw"],
+                start_keyword=(beat.get("start_kw") or beat.get("start_word") or (beat.get("words", [{}])[0].get("word", "") if beat.get("words") else "")),
+                end_keyword=(beat.get("end_kw") or beat.get("end_word") or (beat.get("words", [{}])[-1].get("word", "") if beat.get("words") else "")),
                 start_sec=beat["start"],
                 end_sec=beat["end"],
                 cut_sec=beat["cut_sec"],
@@ -1317,16 +1317,31 @@ def _fetch_recent_swiss_history(limit: int = 5) -> List[Dict[str, Any]]:
     try:
         from worker.config import get_supabase_admin
         sb = get_supabase_admin()
-        res = (
-            sb.table("video_jobs")
-            .select("id, storyboard_json, scene_signature, theme_id")
-            .eq("theme_id", "swiss_studio")
-            .order("created_at", desc=True)
-            .limit(limit)
-            .execute()
-        )
+        try:
+            res = (
+                sb.table("video_jobs")
+                .select("id, storyboard_json, scene_signature, theme_id")
+                .eq("theme_id", "swiss_studio")
+                .order("created_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            rows = res.data or []
+        except Exception:
+            res = (
+                sb.table("video_jobs")
+                .select("id, storyboard_json")
+                .order("created_at", desc=True)
+                .limit(limit * 3)
+                .execute()
+            )
+            rows = [
+                r for r in (res.data or [])
+                if isinstance(r.get("storyboard_json"), dict)
+                and (r["storyboard_json"].get("theme_id") == "swiss_studio" or r["storyboard_json"].get("render_style") == "swiss_studio")
+            ][:limit]
         history: List[Dict[str, Any]] = []
-        for row in res.data or []:
+        for row in rows:
             sb_json = row.get("storyboard_json") or {}
             meta = (sb_json.get("meta") if isinstance(sb_json, dict) else None) or {}
             sigs = row.get("scene_signature") or []
@@ -2122,12 +2137,18 @@ def generate_swiss_storyboard(
                 "end": b["end"],
                 "cut_sec": b.get("cut_sec", b["end"]),
                 "mid": round((a["start"] + b["end"]) / 2.0, 2),
-                "end_kw": b.get("end_kw", a.get("end_kw", "")),
+                "start_kw": (a.get("start_kw") or a.get("start_word") or (a.get("words", [{}])[0].get("word", "") if a.get("words") else "")),
+                "end_kw": (b.get("end_kw") or b.get("end_word") or (b.get("words", [{}])[-1].get("word", "") if b.get("words") else "") or a.get("end_kw", "")),
                 "text": (str(a.get("text") or "").strip() + " " + str(b.get("text") or "").strip()).strip(),
                 "words": merged_words,
                 "cues": a.get("cues"),
             })
             beats[min_i : min_i + 2] = [merged]
+    for _b in beats:
+        if not _b.get("start_kw"):
+            _b["start_kw"] = _b.get("start_word") or (_b.get("words", [{}])[0].get("word", "") if _b.get("words") else "")
+        if not _b.get("end_kw"):
+            _b["end_kw"] = _b.get("end_word") or (_b.get("words", [{}])[-1].get("word", "") if _b.get("words") else "")
     from worker.llm_router import get_role_cascade
 
     model_candidates = get_role_cascade("bespoke_coder")
@@ -2457,8 +2478,8 @@ def generate_swiss_storyboard(
                 sfx_click_times=compiled["sfx_click_times"],
                 sfx_shatter_times=compiled["sfx_shatter_times"],
                 sfx_events=compiled.get("sfx_events", []),
-                start_keyword=beat["start_kw"],
-                end_keyword=beat["end_kw"],
+                start_keyword=(beat.get("start_kw") or beat.get("start_word") or (beat.get("words", [{}])[0].get("word", "") if beat.get("words") else "")),
+                end_keyword=(beat.get("end_kw") or beat.get("end_word") or (beat.get("words", [{}])[-1].get("word", "") if beat.get("words") else "")),
                 start_sec=beat["start"],
                 end_sec=beat["end"],
                 cut_sec=beat["cut_sec"],

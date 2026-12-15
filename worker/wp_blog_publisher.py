@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlparse
 
 import requests
 import urllib3
@@ -137,11 +137,81 @@ def _wp_credentials() -> tuple[str, Dict[str, str], bool]:
     return wp_url, headers, not insecure
 
 
-def check_post_slug_exists(slug: str) -> bool:
-    wp_url, headers, verify_tls = _wp_credentials()
+def _resolve_canonical_wp_url(wp_url: str, verify: bool = True) -> str:
+    """Resolve canonical scheme+host (e.g. fetchup.xyz -> www.fetchup.xyz) via GET /wp-json/."""
+    base = wp_url.strip().rstrip("/")
     try:
         r = requests.get(
-            f"{wp_url}/wp-json/wp/v2/posts?slug={quote(slug)}&status=any",
+            f"{base}/wp-json/",
+            headers={"User-Agent": USER_AGENT},
+            verify=verify,
+            timeout=15,
+            allow_redirects=True,
+        )
+        parsed = urlparse(str(getattr(r, "url", "") or ""))
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    except Exception as exc:
+        print(f"[WP] Canonical URL probe warning for {base}: {exc}")
+    return base
+
+
+def _wp_post(
+    url: str,
+    headers: Dict[str, str],
+    *,
+    verify: bool = True,
+    json_body: Any = None,
+    data: Any = None,
+    timeout: int = 20,
+    max_redirects: int = 5,
+) -> requests.Response:
+    """POST with allow_redirects=False so 301/302/307/308 redirects preserve POST + Authorization."""
+    current_url = url
+    for _ in range(max_redirects + 1):
+        res = requests.post(
+            current_url,
+            headers=headers,
+            json=json_body,
+            data=data,
+            verify=verify,
+            timeout=timeout,
+            allow_redirects=False,
+        )
+        if res.status_code in (301, 302, 303, 307, 308):
+            location = (res.headers or {}).get("Location") or (res.headers or {}).get("location")
+            if location:
+                current_url = urljoin(current_url, location)
+                continue
+        return res
+    raise RuntimeError(f"WordPress POST exceeded {max_redirects} redirects starting at {url}")
+
+
+def _parse_wp_dict_response(res: requests.Response, endpoint_label: str) -> Dict[str, Any]:
+    final_url = str(getattr(res, "url", "") or "")
+    snippet = str(getattr(res, "text", "") or "")[:400]
+    if not res.ok:
+        raise RuntimeError(f"WordPress {endpoint_label} failed ({res.status_code}) at {final_url}: {snippet}")
+    try:
+        payload = res.json()
+    except Exception as exc:
+        raise RuntimeError(
+            f"WordPress {endpoint_label} returned invalid JSON (HTTP {res.status_code}, URL={final_url}): {exc} | {snippet}"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError(
+            f"WordPress {endpoint_label} expected JSON object (dict) but got {type(payload).__name__} "
+            f"(HTTP {res.status_code}, URL={final_url}): {snippet}"
+        )
+    return payload
+
+
+def check_post_slug_exists(slug: str, wp_url_override: Optional[str] = None) -> bool:
+    wp_url, headers, verify_tls = _wp_credentials()
+    base = (wp_url_override or wp_url).rstrip("/")
+    try:
+        r = requests.get(
+            f"{base}/wp-json/wp/v2/posts?slug={quote(slug)}&status=any",
             headers=headers,
             verify=verify_tls,
             timeout=15,
@@ -154,12 +224,16 @@ def check_post_slug_exists(slug: str) -> bool:
     return False
 
 
-def resolve_category_ids(category_names: Optional[List[str]] = None) -> List[int]:
+def resolve_category_ids(
+    category_names: Optional[List[str]] = None,
+    wp_url_override: Optional[str] = None,
+) -> List[int]:
     names = category_names or ["Technology"]
     wp_url, headers, verify_tls = _wp_credentials()
+    base = (wp_url_override or wp_url).rstrip("/")
     ids: List[int] = []
     r = requests.get(
-        f"{wp_url}/wp-json/wp/v2/categories?per_page=100",
+        f"{base}/wp-json/wp/v2/categories?per_page=100",
         headers=headers,
         verify=verify_tls,
         timeout=15,
@@ -182,24 +256,28 @@ def resolve_category_ids(category_names: Optional[List[str]] = None) -> List[int
         if match:
             ids.append(int(match["id"]))
         else:
-            cr = requests.post(
-                f"{wp_url}/wp-json/wp/v2/categories",
+            cr = _wp_post(
+                f"{base}/wp-json/wp/v2/categories",
                 headers=headers,
-                json={"name": trimmed, "slug": target_slug},
+                json_body={"name": trimmed, "slug": target_slug},
                 verify=verify_tls,
                 timeout=15,
             )
             if cr.ok:
-                created = cr.json()
+                created = _parse_wp_dict_response(cr, "POST /categories")
                 ids.append(int(created["id"]))
                 existing.append(created)
     return ids
 
 
-def resolve_tag_ids(tag_names: Optional[List[str]] = None) -> List[int]:
+def resolve_tag_ids(
+    tag_names: Optional[List[str]] = None,
+    wp_url_override: Optional[str] = None,
+) -> List[int]:
     if not tag_names:
         return []
     wp_url, headers, verify_tls = _wp_credentials()
+    base = (wp_url_override or wp_url).rstrip("/")
     ids: List[int] = []
     for raw_name in tag_names[:8]:
         trimmed = raw_name.strip()
@@ -207,7 +285,7 @@ def resolve_tag_ids(tag_names: Optional[List[str]] = None) -> List[int]:
             continue
         try:
             sr = requests.get(
-                f"{wp_url}/wp-json/wp/v2/tags?search={quote(trimmed)}",
+                f"{base}/wp-json/wp/v2/tags?search={quote(trimmed)}",
                 headers=headers,
                 verify=verify_tls,
                 timeout=12,
@@ -221,10 +299,10 @@ def resolve_tag_ids(tag_names: Optional[List[str]] = None) -> List[int]:
                 if match:
                     ids.append(int(match["id"]))
                     continue
-            cr = requests.post(
-                f"{wp_url}/wp-json/wp/v2/tags",
+            cr = _wp_post(
+                f"{base}/wp-json/wp/v2/tags",
                 headers=headers,
-                json={
+                json_body={
                     "name": trimmed,
                     "slug": re.sub(r"[^a-z0-9]+", "-", trimmed.lower()).strip("-"),
                 },
@@ -232,7 +310,8 @@ def resolve_tag_ids(tag_names: Optional[List[str]] = None) -> List[int]:
                 timeout=12,
             )
             if cr.ok:
-                ids.append(int(cr.json()["id"]))
+                created = _parse_wp_dict_response(cr, "POST /tags")
+                ids.append(int(created["id"]))
         except Exception as exc:
             print(f"[WP] Tag resolution warning for '{trimmed}': {exc}")
     return ids
@@ -270,6 +349,7 @@ def upload_featured_image_to_wp(
     if not image_url:
         return None
     wp_url, headers, verify_tls = _wp_credentials()
+    wp_url = _resolve_canonical_wp_url(wp_url, verify=verify_tls)
     try:
         img_res = requests.get(image_url, headers={"User-Agent": USER_AGENT}, timeout=12)
         if not img_res.ok or not img_res.content:
@@ -286,7 +366,7 @@ def upload_featured_image_to_wp(
             "Content-Type": ctype,
             "User-Agent": USER_AGENT,
         }
-        up_res = requests.post(
+        up_res = _wp_post(
             f"{wp_url}/wp-json/wp/v2/media",
             headers=up_headers,
             data=img_res.content,
@@ -296,12 +376,13 @@ def upload_featured_image_to_wp(
         if not up_res.ok:
             print(f"[WP Media] Upload failed ({up_res.status_code}): {up_res.text[:200]}")
             return None
-        media_id = int(up_res.json()["id"])
+        media_obj = _parse_wp_dict_response(up_res, "POST /media")
+        media_id = int(media_obj["id"])
 
-        requests.post(
+        _wp_post(
             f"{wp_url}/wp-json/wp/v2/media/{media_id}",
             headers=headers,
-            json={
+            json_body={
                 "alt_text": alt_text[:125],
                 "caption": caption[:200],
                 "description": caption[:300],
@@ -410,16 +491,17 @@ def publish_to_fetchup_wordpress(
     featured_media_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     wp_url, headers, verify_tls = _wp_credentials()
+    wp_url = _resolve_canonical_wp_url(wp_url, verify=verify_tls)
     final_status = (status or os.getenv("WP_PUBLISH_STATUS") or "draft").strip().lower()
     if final_status not in ("draft", "publish"):
         final_status = "draft"
 
     final_slug = re.sub(r"[^a-z0-9-]+", "-", slug.lower()).strip("-") or "fetchup-tech-guide"
-    if check_post_slug_exists(final_slug):
+    if check_post_slug_exists(final_slug, wp_url_override=wp_url):
         final_slug = f"{final_slug}-{str(int(time.time() * 1000))[-4:]}"
 
-    category_ids = resolve_category_ids(category_names or ["Technology"])
-    tag_ids = resolve_tag_ids(tags or [])
+    category_ids = resolve_category_ids(category_names or ["Technology"], wp_url_override=wp_url)
+    tag_ids = resolve_tag_ids(tags or [], wp_url_override=wp_url)
     sanitized_content = sanitize_wp_content(content)
 
     payload: Dict[str, Any] = {
@@ -437,17 +519,14 @@ def publish_to_fetchup_wordpress(
     if featured_media_id:
         payload["featured_media"] = featured_media_id
 
-    res = requests.post(
+    res = _wp_post(
         f"{wp_url}/wp-json/wp/v2/posts",
         headers=headers,
-        json=payload,
+        json_body=payload,
         verify=verify_tls,
         timeout=20,
     )
-    if not res.ok:
-        raise RuntimeError(f"WordPress API failed ({res.status_code}): {res.text[:400]}")
-
-    post = res.json()
+    post = _parse_wp_dict_response(res, "POST /posts")
     return {
         "wp_post_id": int(post["id"]),
         "wp_post_url": str(post.get("link") or f"{wp_url}/{final_slug}/"),

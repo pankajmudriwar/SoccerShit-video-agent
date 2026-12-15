@@ -31,7 +31,7 @@
       const st = Math.max(0, Number(startSec) || 0);
       const list = Array.isArray(layers) && layers.length ? layers.slice(0, 6) : ["Layer 1", "Layer 2", "Layer 3"];
       const activeIdx = typeof opts.activeIndex === "number" ? opts.activeIndex : list.length - 1;
-      const accent = opts.accent || "#6366F1";
+      const accent = opts.accent || "#4F46E5";
 
       container.innerHTML = "";
       container.style.position = container.style.position || "relative";
@@ -151,7 +151,7 @@
         if (blockAt !== null && blockAt > 0 && blockAt < 1) {
           const hitDur = dur * 0.55;
           tl.to(proxy, { p: blockAt, duration: hitDur, ease: "power2.in", onUpdate: updateDot }, st + 0.1);
-          tl.to(dotEl, { fill: "#EF4444", duration: 0.08 }, st + 0.1 + hitDur);
+          tl.to(dotEl, { fill: "#DC2626", duration: 0.08 }, st + 0.1 + hitDur);
           tl.to(proxy, { p: Math.max(0, blockAt - 0.10), duration: 0.18, ease: "power2.out", onUpdate: updateDot }, st + 0.1 + hitDur);
           tl.to(dotEl, { opacity: 0, duration: 0.20 }, st + 0.1 + hitDur + 0.16);
         } else {
