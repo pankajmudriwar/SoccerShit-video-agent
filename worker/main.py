@@ -17,17 +17,10 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
-from config import ROOT_DIR, get_channel_watermark, get_genai_client, get_supabase_admin, update_job_status
-from director_agent import (
-    extract_word_timestamps,
-    pass1_generate_script,
-    pass2_direct_storyboard,
-    synthesize_and_clean_audio,
-)
-from ingest import ingest_job_source
-from render_pipeline import compile_qa_and_render
-from youtube_strategist import generate_youtube_strategy
-from youtube_uploader import upload_job_to_youtube
+try:
+    from worker.config import ROOT_DIR, get_supabase_admin, update_job_status
+except ImportError:
+    from config import ROOT_DIR, get_supabase_admin, update_job_status
 
 
 def _github_run_url() -> str:
@@ -68,6 +61,31 @@ def is_job_cancelled(sb, job_id: str) -> bool:
 
 
 def process_render_job(job_id: str) -> None:
+    try:
+        from worker.config import get_channel_watermark, get_genai_client
+        from worker.director_agent import (
+            extract_word_timestamps,
+            pass1_generate_script,
+            pass2_direct_storyboard,
+            synthesize_and_clean_audio,
+        )
+        from worker.ingest import ingest_job_source
+        from worker.render_pipeline import compile_qa_and_render
+        from worker.youtube_strategist import generate_youtube_strategy
+        from worker.youtube_uploader import upload_job_to_youtube
+    except ImportError:
+        from config import get_channel_watermark, get_genai_client
+        from director_agent import (
+            extract_word_timestamps,
+            pass1_generate_script,
+            pass2_direct_storyboard,
+            synthesize_and_clean_audio,
+        )
+        from ingest import ingest_job_source
+        from render_pipeline import compile_qa_and_render
+        from youtube_strategist import generate_youtube_strategy
+        from youtube_uploader import upload_job_to_youtube
+
     sb = get_supabase_admin()
     genai_client = get_genai_client()
     work_dir = ROOT_DIR / ".temp" / "jobs" / job_id
@@ -246,6 +264,11 @@ def process_render_job(job_id: str) -> None:
 
 
 def process_upload_only_job(job_id: str) -> None:
+    try:
+        from worker.youtube_uploader import upload_job_to_youtube
+    except ImportError:
+        from youtube_uploader import upload_job_to_youtube
+
     sb = get_supabase_admin()
     work_dir = ROOT_DIR / ".temp" / "jobs" / f"{job_id}_upload"
     try:
@@ -302,7 +325,10 @@ def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None
         if not job:
             raise RuntimeError(f"Job {job_id} not found.")
         save_github_run_id(sb, job_id)
-        from wp_blog_publisher import publish_short_resource_to_fetchup
+        try:
+            from worker.wp_blog_publisher import publish_short_resource_to_fetchup
+        except ImportError:
+            from wp_blog_publisher import publish_short_resource_to_fetchup
 
         article_meta = publish_short_resource_to_fetchup(sb, job, status_override=wp_status)
         elapsed = round(time.monotonic() - t0, 2)

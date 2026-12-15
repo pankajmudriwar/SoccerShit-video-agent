@@ -282,6 +282,23 @@ docker run -d ghcr.io/acme/cooltool:latest
         self.assertIn("Basic ", post_calls[1][1].get("Authorization", ""))
         self.assertTrue(post_calls[1][0].startswith("https://www.fetchup.xyz/"))
 
+    def test_main_publish_wp_imports_cleanly_without_edge_tts(self):
+        import importlib
+        import sys
+        from unittest.mock import patch
+
+        with patch.dict(sys.modules, {"edge_tts": None}):
+            sys.modules.pop("worker.main", None)
+            sys.modules.pop("engine", None)
+            sys.modules.pop("engine.themes", None)
+            import engine.themes  # noqa: F401
+            wmain = importlib.import_module("worker.main")
+            with patch.object(wmain, "process_wp_publish_job") as mock_wp, \
+                 patch.object(sys, "argv", ["worker/main.py", "--job-id", "job-123", "--action", "publish-wp"]):
+                rc = wmain.main()
+            self.assertEqual(rc, 0)
+            mock_wp.assert_called_once_with("job-123", wp_status=None)
+
 
 if __name__ == "__main__":
     unittest.main()

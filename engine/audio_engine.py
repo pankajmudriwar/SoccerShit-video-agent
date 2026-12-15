@@ -5,7 +5,6 @@ import subprocess
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
 
-import edge_tts
 from .config import FFMPEG_PATH, FFPROBE_PATH, MUSIC_DIR, SFX_DIR, TEMP_DIR
 
 
@@ -52,6 +51,8 @@ class AudioEngine:
             output_path = TEMP_DIR / f"voice_{abs(hash(text)) % 100000}.mp3"
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        import edge_tts
 
         comm = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
         
