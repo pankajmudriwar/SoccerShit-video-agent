@@ -372,6 +372,23 @@ def compile_composition(
 {sc['html_content']}
       </div>"""
 
+        raw_gsap = str(sc['gsap_script'])
+        if is_bespoke and raw_gsap.lstrip().startswith("(function("):
+            wrapped_gsap = raw_gsap
+        elif is_bespoke:
+            wrapped_gsap = (
+                "    (function(tl, gsap, HFMotion, IFPrimitives, startSec, endSec) {\n"
+                "      var st = startSec, en = endSec;\n"
+                f"{raw_gsap}\n"
+                "    })(tl, gsap, HFMotion, window.IFPrimitives, __if_start, __if_end);"
+            )
+        else:
+            wrapped_gsap = (
+                "    (function(tl, gsap, HFMotion, IFPrimitives, st, mid, en, c1, c2, c3, c4) {\n"
+                f"{raw_gsap}\n"
+                "    })(tl, gsap, HFMotion, window.IFPrimitives, __if_start, __if_mid, __if_end, __if_c1, __if_c2, __if_c3, __if_c4);"
+            )
+
         # Invert watermark, progress bar, ambient EQ, and root accents cleanly at scene cut
         sc_js = f"""
   // === {sid.upper()} ({sc.get('visual_grammar', 'bespoke')} | {surface_mode}) : {st:.2f}s -> {en:.2f}s (cut @ {cut_en:.2f}s) ===
@@ -381,16 +398,16 @@ def compile_composition(
   tl.to("#progress-fill", {{ backgroundColor: "{pb_fill}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
   tl.to(".ambient-eq-bar", {{ backgroundColor: "{eq_col}", duration: 0.16 }}, {max(0.0, st - 0.04):.2f});
   {{
-    const st = {st:.2f};
-    const mid = {mid:.2f};
-    const en = {en:.2f};
-    const c1 = {c1:.2f};
-    const c2 = {c2:.2f};
-    const c3 = {c3:.2f};
-    const c4 = {c4:.2f};
-    tl.set(["#{sid}", "#{sid} .scene-bg-image"], {{ autoAlpha: 1, opacity: 1 }}, st);
-{sc['gsap_script']}
-    tl.fromTo(["#{sid} .headline-main", ".{sid}-pill", ".{sid}-head"], {{ y: 16 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.22, ease: "power3.out" }}, st + 0.02);
+    const __if_start = {st:.2f};
+    const __if_mid = {mid:.2f};
+    const __if_end = {en:.2f};
+    const __if_c1 = {c1:.2f};
+    const __if_c2 = {c2:.2f};
+    const __if_c3 = {c3:.2f};
+    const __if_c4 = {c4:.2f};
+    tl.set(["#{sid}", "#{sid} .scene-bg-image"], {{ autoAlpha: 1, opacity: 1 }}, __if_start);
+{wrapped_gsap}
+    tl.fromTo(["#{sid} .headline-main", ".{sid}-pill", ".{sid}-head"], {{ y: 16 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.22, ease: "power3.out" }}, __if_start + 0.02);
   }}"""
 
         scenes_html.append(sc_html)

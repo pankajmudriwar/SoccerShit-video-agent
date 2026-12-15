@@ -285,18 +285,21 @@
       }
 
       .if-safe-stage {
-        position: absolute;
-        top: 240px;
-        left: 52px;
-        width: 888px;
-        height: 990px;
-        box-sizing: border-box;
+        position: absolute !important;
+        top: 210px !important;
+        left: 48px !important;
+        width: 830px !important;
+        height: 1010px !important;
+        max-width: 830px !important;
+        max-height: 1010px !important;
+        box-sizing: border-box !important;
+        overflow: hidden !important;
         display: flex;
         flex-direction: column;
         justify-content: flex-start;
-        gap: 22px;
+        gap: 18px;
         z-index: 4;
-        padding-bottom: 120px;
+        padding-bottom: 130px;
       }
 
       .if-card {
@@ -318,13 +321,13 @@
         position: absolute;
         left: 0;
         right: 0;
-        bottom: 0;
+        bottom: 10px;
         height: 110px;
         display: flex;
         align-items: center;
         justify-content: center;
         text-align: center;
-        font-size: 38px;
+        font-size: 36px;
         font-weight: 900;
         line-height: 1.18;
         color: #0F172A;
@@ -488,33 +491,40 @@
         text-shadow: none;
       }
 
-      html[data-theme-id="swiss_studio"] .scene-camera-wrap {
-        margin: 132px 54px 170px 54px;
-        width: 972px;
-        height: 1618px;
+      html[data-theme-id="swiss_studio"] .scene:not(.scene-bespoke) .scene-camera-wrap {
+        position: absolute !important;
+        top: 210px !important;
+        left: 48px !important;
+        width: 830px !important;
+        height: 1010px !important;
+        max-width: 830px !important;
+        max-height: 1010px !important;
+        margin: 0 !important;
         justify-content: space-between;
-        padding: 8px 0 14px 0;
-        gap: 18px;
+        padding: 16px !important;
+        gap: 14px;
+        overflow: hidden !important;
+        box-sizing: border-box !important;
       }
 
       .swiss-header-zone {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 12px;
+        gap: 10px;
       }
 
       .swiss-top-pill {
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        padding: 10px 24px;
+        padding: 8px 20px;
         border-radius: 999px;
         background: var(--swiss-card, #FFFFFF);
         border: 1px solid var(--swiss-border, rgba(17, 17, 20, 0.10));
         box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
         font-family: 'JetBrains Mono', monospace;
-        font-size: 19px;
+        font-size: 17px;
         font-weight: 800;
         letter-spacing: 0.06em;
         text-transform: uppercase;
@@ -525,12 +535,12 @@
         color: var(--swiss-ink, #111114) !important;
         text-shadow: none !important;
         font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
-        font-size: 56px;
+        font-size: 46px;
         font-weight: 800;
         line-height: 1.08;
         letter-spacing: -0.03em;
         text-align: center;
-        max-width: 940px;
+        max-width: 790px;
       }
 
       .swiss-center-stage {
@@ -539,19 +549,22 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        min-height: 640px;
+        width: 100%;
+        min-height: 0;
+        overflow: hidden;
       }
 
       /* Borderless kinetic typography directly on skin canvas (NO heavy box card) */
       .swiss-phrase-zone {
-        padding: 4px 0;
+        padding: 4px 0 8px 0;
         background: transparent;
         border: none;
         box-shadow: none;
         display: flex;
         justify-content: center;
         align-items: center;
-        width: 860px;
+        width: 100%;
+        max-width: 798px;
         margin: 0 auto;
       }
 
@@ -564,8 +577,8 @@
         text-align: left;
         color: var(--swiss-ink, #111114) !important;
         text-shadow: none !important;
-        width: 860px;
-        max-width: 860px;
+        width: 100%;
+        max-width: 798px;
       }
 
       .swiss-kword {
@@ -649,10 +662,11 @@
       }
 
       .swiss-checklist-wrap {
-        width: 930px;
+        width: 100%;
+        max-width: 798px;
         display: flex;
         flex-direction: column;
-        gap: 22px;
+        gap: 14px;
       }
 
       .swiss-checklist-row {

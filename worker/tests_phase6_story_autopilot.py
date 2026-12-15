@@ -260,7 +260,7 @@ class TestPhase6StoryAndAutopilot(unittest.TestCase):
                     }"""
                 )
                 self.assertIn("without internet", dark_check["text"].lower())
-                self.assertIn("rgb(255, 255, 255)", dark_check["colors"])
+                self.assertIn("rgb(15, 23, 42)", dark_check["colors"])
 
                 slider_ok = page.evaluate(
                     """() => {

@@ -2108,12 +2108,25 @@ def generate_swiss_storyboard(
     if planned_overrides:
         beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
     else:
-        beats = segment_narration_into_beats(timestamps_data, min_sec=5.5, max_sec=8.5)
+        beats = segment_narration_into_beats(timestamps_data, min_sec=6.0, max_sec=9.0)
         if len(beats) < 3:
             beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
+        # Keep storyboards at 5-6 chapters to avoid free-tier RPM exhaustion
+        while len(beats) > 6:
+            min_i = min(range(len(beats) - 1), key=lambda i: (beats[i]["end"] - beats[i]["start"]) + (beats[i + 1]["end"] - beats[i + 1]["start"]))
+            a, b = beats[min_i], beats[min_i + 1]
+            merged_words = list(a.get("words") or []) + list(b.get("words") or [])
+            merged = {
+                "start": a["start"],
+                "end": b["end"],
+                "text": (str(a.get("text") or "").strip() + " " + str(b.get("text") or "").strip()).strip(),
+                "words": merged_words,
+                "cues": a.get("cues"),
+            }
+            beats[min_i : min_i + 2] = [merged]
     from worker.llm_router import get_role_cascade
 
-    model_candidates = get_role_cascade("motion_coder")
+    model_candidates = get_role_cascade("bespoke_coder")
 
     history = recent_history if recent_history is not None else _fetch_recent_swiss_history(limit=5)
     chosen_skin_pack, chosen_opener, recent_seq = _choose_next_swiss_dna(history)
@@ -2151,7 +2164,7 @@ def generate_swiss_storyboard(
     swiss_count = 0
     emergency_fallback_count = 0
     rejection_reasons: List[str] = []
-    pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "1.2"))
+    pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "2.0"))
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
     surface_cycle = ("primary", "elevated_white")
 

@@ -185,15 +185,15 @@ def mix_studio_audio(
     ]
     input_idx = 1
 
-    # Always mix curated minimal-tech BGM loop across FULL duration (gentle 1.2s fade-out at duration - 1.2s)
+    # Always mix curated minimal-tech BGM loop across FULL duration (short 0.5s anti-click fade-out at total_dur - 0.6s)
     bgm_track = _find_bgm_track(theme_id)
     bgm_trim_dur = round(total_dur + 1.0, 2)
-    fade_out_st = max(0.5, total_dur - 1.2)
+    fade_out_st = max(0.5, total_dur - 0.6)
     inputs.extend(["-stream_loop", "-1", "-i", str(bgm_track)])
     filter_parts.append(
         f"[{input_idx}:a]atrim=duration={bgm_trim_dur:.2f},aresample=48000,"
         f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-        f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_st:.2f}:d=1.2,atrim=duration={total_dur:.2f},volume=-14dB[bgm_raw]"
+        f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_st:.2f}:d=0.5,atrim=duration={total_dur:.2f},volume=-14dB[bgm_raw]"
     )
     filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
     filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.015:ratio=4:attack=18:release=220[bgm_ducked]")

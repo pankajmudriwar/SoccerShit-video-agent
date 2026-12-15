@@ -194,6 +194,263 @@ class TestV3InsiderForcePrimitives(unittest.TestCase):
             on_block = data.get("on") if "on" in data else data.get(True, {})
             self.assertNotIn("schedule", on_block or {}, f"Unexpected schedule trigger in {wf}")
 
+    def test_isolated_iife_scope_prevents_st_syntax_error(self):
+        from playwright.sync_api import sync_playwright
+        from engine.compile_hyperframes import compile_composition
+        from worker.generative_scene_coder import _isolate_bespoke_gsap
+
+        g1 = _isolate_bespoke_gsap('const st = 0.2; const el = "#s1"; tl.set(el, { opacity: 1 }, st);', 0.0, 2.5, include_cam=True, sid="scene1")
+        g2 = _isolate_bespoke_gsap('const st = 2.6; const el = "#s2"; tl.set(el, { opacity: 1 }, st);', 2.5, 5.0, include_cam=True, sid="scene2")
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tmp_p = Path(tmp)
+            sb_p = tmp_p / "sb.json"
+            ts_p = tmp_p / "ts.json"
+            html_p = tmp_p / "index.html"
+            sb_p.write_text(json.dumps({
+                "title": "IIFE Isolation Test",
+                "theme_id": "swiss_studio",
+                "render_style": "swiss_studio",
+                "scenes": [
+                    {
+                        "scene_id": "scene1",
+                        "headline": "Scene 1",
+                        "visual_grammar": "generative_bespoke",
+                        "start_sec": 0.0,
+                        "end_sec": 2.5,
+                        "cut_sec": 2.5,
+                        "html_content": '<div class="scene-camera-wrap"><div class="if-safe-stage" id="scene1-stage"><h1 id="s1" style="font-size:52px;color:#0F172A;">One</h1></div></div>',
+                        "gsap_script": g1,
+                    },
+                    {
+                        "scene_id": "scene2",
+                        "headline": "Scene 2",
+                        "visual_grammar": "generative_bespoke",
+                        "start_sec": 2.5,
+                        "end_sec": 5.0,
+                        "cut_sec": 5.0,
+                        "html_content": '<div class="scene-camera-wrap"><div class="if-safe-stage" id="scene2-stage"><h1 id="s2" style="font-size:52px;color:#0F172A;">Two</h1></div></div>',
+                        "gsap_script": g2,
+                    },
+                ],
+            }), encoding="utf-8")
+            ts_p.write_text(json.dumps({"words": [], "duration": 5.0}), encoding="utf-8")
+            compile_composition(sb_p, ts_p, "", html_p, watermark_override="")
+
+            js_errs = []
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(headless=True)
+                except Exception:
+                    browser = p.chromium.launch(headless=True, channel="chrome")
+                page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                page.on("pageerror", lambda e: js_errs.append(str(e)))
+                page.goto(html_p.as_uri(), wait_until="domcontentloaded")
+                page.wait_for_function('() => Boolean(window.__timelines && window.__timelines["main"])', timeout=5000)
+                browser.close()
+            self.assertEqual(js_errs, [])
+
+    def test_safe_stage_flush_edges_pass_and_y1350_fails(self):
+        from worker.generative_scene_coder import GeneratedBespokeScene, validate_generated_scene
+
+        flush_ok = GeneratedBespokeScene(
+            layout_metaphor="Flush Safe Stage",
+            html=(
+                '<div class="if-safe-stage" id="scene1-stage">'
+                '  <h1 id="scene1-h1" style="font-size:58px;font-weight:900;color:#0F172A;margin:0;text-align:right;">Flush Right</h1>'
+                '  <div class="if-card" style="padding:28px;min-height:450px;display:flex;align-items:flex-end;justify-content:flex-end;">'
+                '    <span id="scene1-edge" style="font-size:32px;font-weight:800;color:#0F172A;">Edge Ready</span>'
+                '  </div>'
+                '  <div class="if-caption-line" data-caption="true">Bottom of safe stage</div>'
+                '</div>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-stage", { autoAlpha: 1 }, st);',
+        )
+        v_ok = validate_generated_scene(1, flush_ok, 0.0, 4.0, visual_world="insiderforce_studio")
+        self.assertTrue(v_ok["ok"], f"Expected flush 830x1010 safe stage to pass, got: {v_ok}")
+
+        leak_1350 = GeneratedBespokeScene(
+            layout_metaphor="Leak Y1350",
+            html=(
+                '<div class="if-safe-stage" id="scene1-stage">'
+                '  <h1 id="scene1-h1" style="font-size:58px;color:#0F172A;">Title</h1>'
+                '</div>'
+                '<p id="scene1-leak" style="position:absolute;left:60px;top:1350px;font-size:36px;color:#0F172A;">Blocked Zone</p>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-stage", { autoAlpha: 1 }, st);',
+        )
+        v_bad = validate_generated_scene(1, leak_1350, 0.0, 4.0, visual_world="insiderforce_studio")
+        self.assertFalse(v_bad["ok"])
+        self.assertEqual(v_bad["error_stage"], "playwright_unsafe_bottom")
+
+    def test_wcag_large_ui_contrast_pass_and_low_contrast_fail(self):
+        from worker.generative_scene_coder import GeneratedBespokeScene, validate_generated_scene
+
+        # #6366F1 on #FFFFFF is ~4.47:1; large 32px bold UI text must PASS (>= 3.0 threshold)
+        large_ok = GeneratedBespokeScene(
+            layout_metaphor="Large Accent UI",
+            html=(
+                '<div class="if-safe-stage" id="scene1-stage">'
+                '  <h1 id="scene1-h1" style="font-size:56px;font-weight:900;color:#0F172A;margin:0;">Headline</h1>'
+                '  <div class="if-card" style="padding:36px;min-height:420px;background:#FFFFFF;">'
+                '    <span id="scene1-accent" style="font-size:32px;font-weight:800;color:#6366F1;">4.47 Accent Metric</span>'
+                '  </div>'
+                '</div>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-stage", { autoAlpha: 1 }, st);',
+        )
+        v_ok = validate_generated_scene(1, large_ok, 0.0, 4.0, visual_world="insiderforce_studio")
+        self.assertTrue(v_ok["ok"], f"Expected 32px bold 4.47:1 UI text to pass WCAG large threshold, got: {v_ok}")
+
+        # #A1A1AA on #FFFFFF is ~2.59:1 -> must FAIL playwright_contrast
+        low_bad = GeneratedBespokeScene(
+            layout_metaphor="Low Contrast Text",
+            html=(
+                '<div class="if-safe-stage" id="scene1-stage">'
+                '  <h1 id="scene1-h1" style="font-size:56px;font-weight:900;color:#0F172A;margin:0;">Headline</h1>'
+                '  <div class="if-card" style="padding:36px;min-height:420px;background:#FFFFFF;">'
+                '    <span id="scene1-low" style="font-size:32px;font-weight:700;color:#A1A1AA;">Faded Text</span>'
+                '  </div>'
+                '</div>'
+            ),
+            css="",
+            gsap_code='tl.set("#scene1-stage", { autoAlpha: 1 }, st);',
+        )
+        v_bad = validate_generated_scene(1, low_bad, 0.0, 4.0, visual_world="insiderforce_studio")
+        self.assertFalse(v_bad["ok"])
+        self.assertEqual(v_bad["error_stage"], "playwright_contrast")
+
+    def test_legacy_swiss_fallback_scenes_inside_top_65_percent(self):
+        from playwright.sync_api import sync_playwright
+        from engine.compile_hyperframes import compile_composition
+        from engine.swiss_components import SwissDebatePollSpec, SwissScenePlan, compile_swiss_scene
+
+        plans = [
+            SwissScenePlan(component_type="hub_spoke_intro", headline="Agent Jam", kicker="STEP 01", brand_name="Agent Jam"),
+            SwissScenePlan(
+                component_type="vertical_split_comparison",
+                headline="Local vs Cloud",
+                kicker="COMPARE",
+                brand_name="Agent Jam",
+                competitor_name="Cloud SaaS",
+            ),
+            SwissScenePlan(
+                component_type="debate_poll_cta",
+                surface_mode="contrast_slate",
+                headline="Your Pick",
+                debate_poll=SwissDebatePollSpec(question="Which workflow wins?", option_a="Local Free", option_b="Paid Cloud", comment_cta="Comment A or B"),
+            ),
+        ]
+        scenes = []
+        for idx, pl in enumerate(plans, start=1):
+            st = (idx - 1) * 3.0
+            en = st + 3.0
+            beat = {"start": st, "end": en, "text": f"Sample caption line for fallback scene {idx}", "words": []}
+            comp = compile_swiss_scene(f"scene{idx}", idx, pl, beat, skin_pack="porcelain_cobalt")
+            scenes.append({
+                "scene_id": f"scene{idx}",
+                "headline": pl.headline,
+                "visual_grammar": pl.component_type,
+                "surface_mode": pl.surface_mode,
+                "start_sec": st,
+                "end_sec": en,
+                "cut_sec": en,
+                "html_content": comp["html_content"],
+                "gsap_script": comp["gsap_script"],
+            })
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tmp_p = Path(tmp)
+            sb_p = tmp_p / "sb.json"
+            ts_p = tmp_p / "ts.json"
+            html_p = tmp_p / "index.html"
+            sb_p.write_text(json.dumps({
+                "title": "Fallback Safe Zone",
+                "theme_id": "swiss_studio",
+                "render_style": "swiss_studio",
+                "skin_pack": "porcelain_cobalt",
+                "scenes": scenes,
+            }), encoding="utf-8")
+            ts_p.write_text(json.dumps({"words": [], "duration": 9.0}), encoding="utf-8")
+            compile_composition(sb_p, ts_p, "", html_p, watermark_override="")
+
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(headless=True)
+                except Exception:
+                    browser = p.chromium.launch(headless=True, channel="chrome")
+                page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                page.goto(html_p.as_uri(), wait_until="domcontentloaded")
+                page.wait_for_function('() => Boolean(window.__timelines && window.__timelines["main"])', timeout=5000)
+                for idx in range(1, 4):
+                    t_seek = (idx - 1) * 3.0 + 1.5
+                    diag = page.evaluate("""({ sid, t }) => {
+                        window.__timelines["main"].seek(t, false);
+                        const sc = document.getElementById(sid);
+                        const wrap = sc.querySelector(".scene-camera-wrap");
+                        const wr = wrap.getBoundingClientRect();
+                        const bd = sc.querySelector(".scene-backdrop");
+                        const bdBg = bd ? getComputedStyle(bd).backgroundColor : "";
+                        let maxCaptionBottom = 0;
+                        sc.querySelectorAll(".swiss-phrase-zone, .swiss-kphrase").forEach(el => {
+                            const r = el.getBoundingClientRect();
+                            if (r.height > 0 && r.bottom > maxCaptionBottom) maxCaptionBottom = r.bottom;
+                        });
+                        return {
+                            wrapTop: Math.round(wr.top),
+                            wrapBottom: Math.round(wr.bottom),
+                            wrapRight: Math.round(wr.right),
+                            maxCaptionBottom: Math.round(maxCaptionBottom),
+                            bdBg,
+                        };
+                    }""", {"sid": f"scene{idx}", "t": t_seek})
+                    self.assertLessEqual(diag["wrapBottom"], 1250, f"scene{idx} wrapBottom exceeded 1250px: {diag}")
+                    self.assertLessEqual(diag["maxCaptionBottom"], 1250, f"scene{idx} caption leaked into bottom 35%: {diag}")
+                    if idx == 3:
+                        self.assertNotIn("15, 23, 42", diag["bdBg"], f"debate_poll_cta flashed dark navy: {diag}")
+                browser.close()
+
+    def test_audio_mix_outro_bgm_and_qa_gate_no_false_quiet_warning(self):
+        import math
+        import struct
+        import wave
+        from worker.audio_mix import mix_studio_audio
+        from worker.qa_gate import _measure_outro_mean_db
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tmp_p = Path(tmp)
+            voice_wav = tmp_p / "voice.wav"
+            out_mp3 = tmp_p / "mixed.mp3"
+            # Generate 5.0s synthetic 16kHz mono voice WAV (last 1.0s silent outro)
+            sr = 16000
+            n_frames = sr * 5
+            with wave.open(str(voice_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                frames = bytearray()
+                for i in range(n_frames):
+                    val = int(4000 * math.sin(2.0 * math.pi * 220.0 * i / sr)) if i < sr * 4 else 0
+                    frames.extend(struct.pack("<h", val))
+                wf.writeframes(bytes(frames))
+
+            res_path = mix_studio_audio(
+                voiceover_mp3=voice_wav,
+                cut_times=[2.0],
+                pop_times=[],
+                work_dir=tmp_p,
+                theme_id="swiss_studio",
+                out_path=out_mp3,
+                render_style="swiss_studio",
+                target_duration_sec=5.6,
+            )
+            self.assertTrue(res_path.exists(), f"mix_studio_audio failed: {res_path}")
+            outro_db = _measure_outro_mean_db(res_path, 5.6)
+            self.assertGreater(outro_db, -55.0, f"Outro BGM still too quiet ({outro_db} dB)")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

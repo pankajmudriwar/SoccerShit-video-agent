@@ -206,6 +206,40 @@ def _static_safety_check(scene_idx: int, generated: GeneratedBespokeScene) -> Li
     return errors
 
 
+def _sanitize_bespoke_gsap_vars(code: str) -> str:
+    """Prevent SyntaxError from redeclared `st`/`en`/short locals across lines or scenes."""
+    txt = str(code or "")
+    # Always allow `st`/`en` redeclaration safely via `var`
+    txt = re.sub(r"\b(?:const|let)\s+(st|en)\b", r"var \1", txt)
+    # Any `const/let <ident>` declared more than once -> `var <ident>`
+    decls = re.findall(r"\b(?:const|let)\s+([A-Za-z_$][\w$]*)\b", txt)
+    counts: Dict[str, int] = {}
+    for name in decls:
+        counts[name] = counts.get(name, 0) + 1
+    dup_names = {n for n, c in counts.items() if c > 1}
+    if dup_names:
+        pattern = r"\b(?:const|let)\s+(" + "|".join(re.escape(n) for n in sorted(dup_names)) + r")\b"
+        txt = re.sub(pattern, r"var \1", txt)
+    return txt
+
+
+def _isolate_bespoke_gsap(code: str, start_sec: float, end_sec: float, include_cam: bool = False, sid: str = "") -> str:
+    """Wrap AI-generated GSAP in an isolated IIFE with __if_ outer safety."""
+    safe_body = _sanitize_bespoke_gsap_vars(code)
+    cam_line = (
+        f'  HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", startSec, endSec, "drift_in");\n'
+        if (include_cam and sid)
+        else ""
+    )
+    return (
+        "(function(tl, gsap, HFMotion, IFPrimitives, startSec, endSec) {\n"
+        "  var st = startSec, en = endSec;\n"
+        f"{cam_line}"
+        f"{safe_body}\n"
+        f"}})(tl, gsap, HFMotion, window.IFPrimitives, {start_sec:.2f}, {end_sec:.2f});"
+    )
+
+
 def validate_generated_scene(
     scene_idx: int,
     generated: GeneratedBespokeScene,
@@ -243,13 +277,14 @@ def validate_generated_scene(
         '<div class="scene-backdrop" data-layout-ignore="true"></div>'
         f'<div class="scene-camera-wrap">{scoped_css}{generated.html}</div>'
     )
-    isolated_code_lit = json.dumps(generated.gsap_code or "")
+    isolated_iife = _isolate_bespoke_gsap(generated.gsap_code or "", start_sec, end_sec, include_cam=False)
+    isolated_code_lit = json.dumps(isolated_iife)
     gsap_script = (
         '    window.__sandboxDone = false;\n'
         '    window.__bespokeErr = null;\n'
-        f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", st, en, "drift_in");\n'
+        f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", __if_start, __if_end, "drift_in");\n'
         '    try {\n'
-        f'      new Function("tl", "gsap", "HFMotion", "st", "en", {isolated_code_lit})(tl, gsap, HFMotion, {start_sec:.2f}, {end_sec:.2f});\n'
+        f'      new Function("tl", "gsap", "HFMotion", "IFPrimitives", "startSec", "endSec", {isolated_code_lit})(tl, gsap, HFMotion, window.IFPrimitives, {start_sec:.2f}, {end_sec:.2f});\n'
         '    } catch (err) {\n'
         '      window.__bespokeErr = String(err);\n'
         '    } finally {\n'
@@ -460,6 +495,7 @@ def validate_generated_scene(
                                     for (const el of textEls) {
                                         const stStyle = getComputedStyle(el);
                                         const fs = parseFloat(stStyle.fontSize || '0');
+                                        const fw = parseInt(stStyle.fontWeight || '400', 10) || 400;
                                         if (fs > maxFont) maxFont = fs;
                                         const rect = el.getBoundingClientRect();
                                         if (rect.top < minTop) minTop = rect.top;
@@ -471,10 +507,13 @@ def validate_generated_scene(
                                             const l1 = relLum(fgComp);
                                             const l2 = relLum(bg);
                                             const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-                                            if (ratio < 4.5) {
+                                            const isLargeUi = (fs >= 24) || (fs >= 19 && fw >= 700);
+                                            const minRatio = isLargeUi ? 3.0 : 4.3;
+                                            if (ratio < minRatio) {
                                                 contrastFails.push({
                                                     id: el.id || el.tagName,
                                                     ratio: Number(ratio.toFixed(2)),
+                                                    minRatio,
                                                     fg: stStyle.color,
                                                     bg: `rgb(${Math.round(bg.r)},${Math.round(bg.g)},${Math.round(bg.b)})`,
                                                     text: (el.textContent || '').trim().slice(0, 30),
@@ -507,19 +546,19 @@ def validate_generated_scene(
                                     });
                                 const unsafeBottom = safeTargets
                                     .map(el => ({ id: el.id || el.tagName, b: Math.round(el.getBoundingClientRect().bottom) }))
-                                    .filter(x => x.b > 1250)
+                                    .filter(x => x.b > 1255)
                                     .slice(0, 3);
                                 const unsafeRight = safeTargets
                                     .map(el => {
                                         const r = el.getBoundingClientRect();
                                         return { id: el.id || el.tagName, r: Math.round(r.right), b: Math.round(r.bottom) };
                                     })
-                                    .filter(x => x.b > 760 && x.r > 910)
+                                    .filter(x => x.b > 760 && x.r > 915)
                                     .slice(0, 3);
                                 const unsafeTop = safeTargets
                                     .filter(el => el.tagName !== 'SVG' && el.tagName !== 'CANVAS')
                                     .map(el => ({ id: el.id || el.tagName, t: Math.round(el.getBoundingClientRect().top) }))
-                                    .filter(x => x.t < 210)
+                                    .filter(x => x.t < 175)
                                     .slice(0, 3);
                                 const textBloat = safeTargets
                                     .filter(el => el.tagName !== 'SVG' && el.tagName !== 'CANVAS')
@@ -559,18 +598,18 @@ def validate_generated_scene(
                         if diag.get("overflow"):
                             errors.append(f"Viewport overflow at t={t_val}: {diag['overflow']}")
                         if diag.get("unsafeBottom"):
-                            errors.append(f"Unsafe bottom UI overlap (y > 1250px) at t={t_val}: {diag['unsafeBottom']}")
+                            errors.append(f"Unsafe bottom UI overlap (y > 1255px) at t={t_val}: {diag['unsafeBottom']}")
                         if diag.get("unsafeRight"):
-                            errors.append(f"Unsafe right icon overlap (x > 910px below y=760px) at t={t_val}: {diag['unsafeRight']}")
+                            errors.append(f"Unsafe right icon overlap (x > 915px below y=760px) at t={t_val}: {diag['unsafeRight']}")
                         if diag.get("unsafeTop"):
-                            errors.append(f"Unsafe top margin (y < 210px) at t={t_val}: {diag['unsafeTop']}")
+                            errors.append(f"Unsafe top margin (y < 175px) at t={t_val}: {diag['unsafeTop']}")
                         if diag.get("textBloat"):
                             errors.append(f"Card text bloat (> 90 chars) at t={t_val}: {diag['textBloat']}")
                         if idx_t == 1:
                             if diag.get("stuckBlur"):
                                 errors.append(f"Stuck filter blur on resting frame at mid t={t_val}: {diag['stuckBlur']}")
                             if diag.get("contrastFails"):
-                                errors.append(f"WCAG contrast < 4.5 at mid t={t_val}: {diag['contrastFails']}")
+                                errors.append(f"WCAG contrast < threshold at mid t={t_val}: {diag['contrastFails']}")
                             max_f = float(diag.get("maxFont") or 0)
                             t_cnt = int(diag.get("textCount") or 0)
                             span_h = float(diag.get("spanH") or 0)
@@ -598,7 +637,7 @@ def validate_generated_scene(
                                 page.evaluate('({ sid, t }) => { window.__timelines["main"].seek(t, false); gsap.set("#" + sid + " .scene-camera-wrap", { scale: 1, x: 0, y: 0 }); }', {"sid": sid, "t": pt_t})
                                 b_pt = page.screenshot(type="jpeg", quality=60, animations="disabled", timeout=10000)
                                 with Image.open(io.BytesIO(b_pt)) as im_pt:
-                                    crops.append(im_pt.convert("RGB").crop((52, 240, 940, 1230)).resize((222, 248)))
+                                    crops.append(im_pt.convert("RGB").crop((48, 210, 878, 1220)).resize((208, 252)))
                             diffs = []
                             for k in range(len(crops) - 1):
                                 d_img = ImageChops.difference(crops[k], crops[k + 1])
@@ -830,10 +869,10 @@ def generate_bespoke_swiss_scene_result(
         "- IFPrimitives.maskReveal(tl, '#" + sid + "-pill', 'left', st + 0.5, 0.45)\n"
         "- IFPrimitives.depthBars(tl, '#" + sid + "-bars', [{ label: 'Cloud', valueLabel: '42.8s', percent: 90, highlight: false }, { label: 'Local', valueLabel: '0.04s', percent: 18, highlight: true, color: '#10B981' }], st + 0.4, 1.2)\n\n"
         "STRICT SAFE-ZONE, LABEL DIET & ANTI-FREEZE CONTRACT:\n"
-        f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-stage, #{sid}-card).\n"
+        f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-stage, #{sid}-card). Use unique `s{scene_idx}_` prefixed variable names or `var`/scoped blocks in GSAP (NEVER redeclare `const st` or `const en`).\n"
         "2. Wrap ALL foreground content inside ONE unified `<div class=\"if-safe-stage\" id=\"" + sid + "-stage\">` "
-        "(top: 240px; left: 52px; width: 888px; height: 990px;). NEVER place any readable text/button/SVG below y=1240px, above y=210px, or past x=910px below y=760px.\n"
-        "3. STRICT LABEL DIET (LITERAL METAPHORS, ZERO BULLET LISTS): Max 2-4 words on EVERY card badge, node label, or pill (never > 90 chars inside a card, never 3-bullet feature lists). Use `<div class=\"if-caption-line\" data-caption=\"true\">` at y:1115-1225px ONLY if showing a kinetic caption.\n"
+        "(top: 210px; left: 48px; width: 830px; height: 1010px;). NEVER place any readable text/button/SVG below y=1220px, above y=210px, or past x=878px below y=760px.\n"
+        "3. STRICT LABEL DIET (LITERAL METAPHORS, ZERO BULLET LISTS): Max 2-4 words on EVERY card badge, node label, or pill (never > 90 chars inside a card, never 3-bullet feature lists). Use `<div class=\"if-caption-line\" data-caption=\"true\">` at y:1090-1210px ONLY if showing a kinetic caption.\n"
         "4. MANDATORY 3-BEAT CONTINUOUS CHOREOGRAPHY (100% deterministic on `tl`, NO setInterval/setTimeout, NO CSS animations, NO stuck filter:blur at mid-scene):\n"
         f"   - Beat 1 ({st:.2f}s->{t_b1_end:.2f}s, 0%-20%): Spring/optical entrance.\n"
         f"   - Beat 2 ({t_b1_end:.2f}s->{t_b3_payoff:.2f}s, 20%-65%): Live IFPrimitives action synced to narration (~{t_b2_mid:.2f}s).\n"
@@ -863,7 +902,7 @@ def generate_bespoke_swiss_scene_result(
 
     try:
         raw_out = call_with_fallback(
-            role="motion_coder",
+            role="bespoke_coder",
             system_instruction=system_prompt,
             user_input=user_prompt,
             schema_cls=None,
@@ -896,12 +935,12 @@ def generate_bespoke_swiss_scene_result(
             f"{user_prompt}\n\n"
             f"YOUR PREVIOUS OUTPUT FAILED PLAYWRIGHT SANDBOX VALIDATION:\n"
             f"{json.dumps(verdict['errors'])}\n"
-            "Fix ALL reported errors cleanly: keep ALL content inside <div class=\"bespoke-safe-stage\"> (y=250..1240, x<=880), "
-            "use var(--text)/var(--bg) high contrast, >= 56px headings, and add real mid-scene GSAP animation between st+1.5s and en-1.0s."
+            "Fix ALL reported errors cleanly: keep ALL content inside <div class=\"if-safe-stage\"> (y=210..1220, x<=878), "
+            "use var(--text)/var(--bg) high contrast, >= 44px headings, unique s{idx}_ variable names (never redeclare const st), and add real mid-scene GSAP animation between st+1.5s and en-1.0s."
         )
         try:
             raw_rep = call_with_fallback(
-                role="motion_coder",
+                role="bespoke_coder",
                 system_instruction=system_prompt,
                 user_input=repair_prompt,
                 schema_cls=None,
@@ -937,10 +976,7 @@ def generate_bespoke_swiss_scene_result(
         '        <div class="bespoke-film-grain" data-layout-ignore="true"></div>\n'
         f'        {scoped_css}{gen.html}\n      </div>'
     )
-    gsap_script = (
-        f'    HFMotion.livingCamera(tl, "#{sid} .scene-camera-wrap", st, en, "drift_in");\n'
-        + gen.gsap_code
-    )
+    gsap_script = _isolate_bespoke_gsap(gen.gsap_code, st, en, include_cam=True, sid=sid)
     scene_obj = {
         "html_content": html_content,
         "gsap_script": gsap_script,

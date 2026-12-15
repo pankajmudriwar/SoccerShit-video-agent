@@ -22,6 +22,14 @@ T = TypeVar("T", bound=BaseModel)
 MAX_503_ROUNDS = 3
 
 ROLE_CASCADES: Dict[str, List[str]] = {
+    "bespoke_coder": [
+        "gemini-4-hydrogen",
+        "gemini-3-flash-preview",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+    ],
     "motion_coder": [
         "gemini-4-neon",
         "gemini-4-hydrogen",
@@ -72,6 +80,14 @@ ROLE_CASCADES: Dict[str, List[str]] = {
 }
 
 ROLE_CASCADES_FREE: Dict[str, List[str]] = {
+    "bespoke_coder": [
+        "gemini-4-hydrogen",
+        "gemini-3-flash-preview",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+    ],
     "motion_coder": [
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
@@ -156,7 +172,7 @@ def get_thinking_level(model_name: str, role: str = "") -> Optional[str]:
     """`minimal` is ONLY valid on gemini-3.5-flash-lite; Gemini 4 uses `high` for motion_coder and `medium` otherwise."""
     low = (model_name or "").lower()
     if low.startswith("gemini-4"):
-        return "high" if role == "motion_coder" else "medium"
+        return "high" if role in ("motion_coder", "bespoke_coder") else "medium"
     if "3.5-flash-lite" in low:
         return "minimal"
     return None

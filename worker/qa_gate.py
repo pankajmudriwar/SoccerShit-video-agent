@@ -71,7 +71,9 @@ def _measure_loudnorm(media_path: Path) -> Dict[str, float]:
 
 
 def _measure_outro_mean_db(media_path: Path, duration_sec: float) -> float:
-    start_t = max(0.0, duration_sec - 0.40)
+    start_t = max(0.0, duration_sec - 3.5)
+    end_t = max(start_t + 0.38, duration_sec - 0.8)
+    window_t = max(0.38, min(2.70, end_t - start_t))
     res = subprocess.run(
         [
             "ffmpeg",
@@ -81,7 +83,7 @@ def _measure_outro_mean_db(media_path: Path, duration_sec: float) -> float:
             "-i",
             str(media_path),
             "-t",
-            "0.38",
+            f"{window_t:.2f}",
             "-af",
             "volumedetect",
             "-f",

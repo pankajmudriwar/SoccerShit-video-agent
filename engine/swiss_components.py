@@ -863,7 +863,7 @@ def _render_hub_spoke_intro(
         )
     hub_pill_text = plan.headline.strip()[:28] if len(plan.headline.split()) <= 4 else (plan.kicker or "CORE STACK")
     body_html = f"""
-    <div class="swiss-hub-stage" style="position: relative; width: 940px; height: 720px; align-self: center; color: var(--swiss-ink, #111114);">
+    <div class="swiss-hub-stage" style="position: relative; width: 940px; height: 720px; align-self: center; transform: scale(0.82); transform-origin: center center; color: var(--swiss-ink, #111114);">
       <div class="swiss-halo-patch" style="left: {cx - 230}px; top: {cy - 230}px;"></div>
       <svg width="940" height="720" viewBox="0 0 940 720" style="position: absolute; inset: 0; pointer-events: none; z-index: 2;">
         <circle id="{sid}-pulse-ring" cx="{cx}" cy="{cy}" r="145" fill="none" stroke="var(--swiss-accent, #2563EB)" stroke-width="3" stroke-dasharray="14 10" opacity="0.5" />
@@ -909,7 +909,7 @@ def _render_hub_connector_transition(
     clicks = [round(cues.get("c2", st + 0.45), 2)]
 
     body_html = f"""
-    <div style="position: relative; width: 940px; height: 680px; align-self: center; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--swiss-ink, #111114);">
+    <div style="position: relative; width: 940px; height: 680px; align-self: center; transform: scale(0.82); transform-origin: center center; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--swiss-ink, #111114);">
       <svg width="940" height="680" viewBox="0 0 940 680" style="position: absolute; inset: 0; pointer-events: none;">
         <line id="{sid}-vstem" x1="470" y1="560" x2="470" y2="230" stroke="var(--swiss-accent, #2563EB)" stroke-width="4" stroke-dasharray="11 9" stroke-linecap="round" />
       </svg>
@@ -1021,7 +1021,7 @@ def _render_before_after_wipe_slider(
     )
 
     body_html = f"""
-    <div id="{sid}-split-card" style="width: 920px; align-self: center; display: flex; flex-direction: column; gap: 20px;">
+    <div id="{sid}-split-card" style="width: 100%; max-width: 780px; align-self: center; display: flex; flex-direction: column; gap: 20px;">
       <div id="{sid}-before-panel" class="swiss-card" style="padding: 26px 30px; background: linear-gradient(155deg,#FEF2F2,#F8FAFC); display: flex; flex-direction: column; gap: 14px;">
         <div style="display:inline-flex;align-self:flex-start;padding:7px 18px;border-radius:999px;background:#991B1B;color:#FFFFFF;font-size:18px;font-weight:900;letter-spacing:0.06em;">{before_lbl}</div>
         {before_rows_html}
@@ -1087,7 +1087,7 @@ def _render_shatter_pricing_card(
 
     if pr.effect_mode == "zoom_punch":
         body_html = f"""
-        <div style="position: relative; width: 940px; height: 660px; align-self: center; display: flex; align-items: center; justify-content: center;">
+        <div style="position: relative; width: 940px; height: 660px; align-self: center; transform: scale(0.82); transform-origin: center center; display: flex; align-items: center; justify-content: center;">
           <div id="{sid}-price-intact" style="{card_box_style} transform-origin: 50% 34%; will-change: transform;">
             {inner_card}
           </div>
@@ -1147,7 +1147,7 @@ def _render_shatter_pricing_card(
         )
 
     body_html = f"""
-    <div style="position: relative; width: 940px; height: 660px; align-self: center; display: flex; align-items: center; justify-content: center;">
+    <div style="position: relative; width: 940px; height: 660px; align-self: center; transform: scale(0.82); transform-origin: center center; display: flex; align-items: center; justify-content: center;">
       <div data-layout-ignore="true" style="position: relative; width: 680px;">
         <div id="{sid}-price-intact" style="{card_box_style}">
           {inner_card}
@@ -1336,7 +1336,7 @@ def _render_macos_app_window_demo(
         click_t = clicks[-1] if clicks else round(st + span * 0.55, 2)
 
     body_html = f"""
-    <div id="{sid}-mac-wrap" class="swiss-macos-frame" style="width: 940px; height: 660px; align-self: center;">
+    <div id="{sid}-mac-wrap" class="swiss-macos-frame" style="width: 940px; height: 660px; align-self: center; transform: scale(0.82); transform-origin: center center;">
       <div class="swiss-macos-bar">
         <div class="swiss-traffic-dots">
           <span style="background:#FF5F56;"></span>
@@ -1418,7 +1418,7 @@ def _render_multi_phone_showcase(
             f'{{ x: {ox}, y: {oy}, rotation: {rot}, scale: {sc}, autoAlpha: 1, duration: 0.38, ease: "back.out(1.6)" }}, {enter_t:.2f});'
         )
 
-    body_html = f'<div style="position: relative; width: 950px; height: 680px; align-self: center;">{"".join(phones_html)}</div>'
+    body_html = f'<div style="position: relative; width: 950px; height: 680px; align-self: center; transform: scale(0.80); transform-origin: center center;">{"".join(phones_html)}</div>'
     return body_html, "\n".join(js_lines), clicks
 
 
@@ -1431,7 +1431,7 @@ def _render_price_odometer_drop(
     c2 = round(float(cues.get("c2", st + 0.35 * (en - st))), 2)
     c3 = round(float(cues.get("c3", st + 0.62 * (en - st))), 2)
     body_html = f"""
-    <div class="swiss-card" style="width: 940px; padding: 62px 52px; display: flex; flex-direction: column; align-items: center; gap: 32px;">
+    <div class="swiss-card" style="width: 100%; max-width: 780px; padding: 36px 28px; display: flex; flex-direction: column; align-items: center; gap: 32px;">
       <div style="font-size: 26px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--swiss-muted, #6B7280);">
         {html.escape(od.label)}
       </div>
@@ -1514,7 +1514,7 @@ def _render_live_node_canvas(
     )
 
     body_html = f"""
-    <div style="position:relative;width:950px;height:640px;align-self:center;">
+    <div style="position:relative;width:950px;height:640px;align-self:center;transform:scale(0.80);transform-origin:center center;">
       <svg width="950" height="640" viewBox="0 0 950 640" style="position:absolute;inset:0;pointer-events:none;z-index:2;">
         {wires_svg}
       </svg>
@@ -1530,7 +1530,7 @@ def _render_terminal_command_runner(
     c2 = round(float(cues.get("c2", st + 0.35 * (en - st))), 2)
     c3 = round(float(cues.get("c3", st + 0.65 * (en - st))), 2)
     body_html = f"""
-    <div id="{sid}-term-box" style="width:920px;border-radius:26px;overflow:hidden;background:#0D1117;border:1.5px solid rgba(255,255,255,0.14);box-shadow:0 30px 70px rgba(0,0,0,0.28);font-family:'JetBrains Mono',monospace;">
+    <div id="{sid}-term-box" style="width:100%;max-width:780px;border-radius:22px;overflow:hidden;background:#0D1117;border:1.5px solid rgba(255,255,255,0.14);box-shadow:0 30px 70px rgba(0,0,0,0.28);font-family:'JetBrains Mono',monospace;">
       <div style="height:56px;background:#161B22;padding:0 24px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.08);">
         <div class="swiss-traffic-dots"><span style="background:#FF5F56;"></span><span style="background:#FFBD2E;"></span><span style="background:#27C93F;"></span></div>
         <span style="font-size:16px;font-weight:700;color:#8B949E;">bash — local</span>
@@ -1564,7 +1564,7 @@ def _render_chat_agent_thread(
     c2 = round(float(cues.get("c2", st + 0.34 * (en - st))), 2)
     c3 = round(float(cues.get("c3", st + 0.64 * (en - st))), 2)
     body_html = f"""
-    <div style="width:940px;display:flex;flex-direction:column;gap:26px;">
+    <div style="width:100%;max-width:780px;display:flex;flex-direction:column;gap:16px;">
       <div id="{sid}-msg-u" style="align-self:flex-end;max-width:800px;padding:28px 34px;border-radius:28px 28px 8px 28px;background:var(--swiss-accent,#2563EB);color:#FFFFFF;font-size:34px;font-weight:700;box-shadow:0 18px 40px rgba(37,99,235,0.24);">
         {html.escape(ch.user_prompt)}
       </div>
@@ -1599,7 +1599,7 @@ def _render_bento_metric_grid(
         for bi, val in enumerate((bt.trend_bars or [32, 50, 68, 84, 96])[:5])
     )
     body_html = f"""
-    <div style="width:920px;display:grid;grid-template-columns:1fr 1fr;gap:22px;">
+    <div style="width:100%;max-width:780px;display:grid;grid-template-columns:1fr 1fr;gap:16px;">
       <div id="{sid}-bt-1" class="swiss-card" style="padding:32px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;">
         <svg width="130" height="130" viewBox="0 0 120 120">
           <circle cx="60" cy="60" r="46" fill="none" stroke="var(--swiss-dot,#E5E7EB)" stroke-width="12" />
@@ -1646,7 +1646,7 @@ def _render_notification_stack_cascade(
         pop_t = round(st + 0.10 + ni * min(0.45, span * 0.28), 2)
         clicks.append(pop_t)
         cards_html.append(
-            f'<div id="{nid}" class="swiss-card" style="width:900px;padding:24px 30px;display:flex;align-items:center;gap:20px;">'
+            f'<div id="{nid}" class="swiss-card" style="width:100%;max-width:780px;padding:18px 22px;display:flex;align-items:center;gap:20px;">'
             f'  <div style="width:62px;height:62px;border-radius:18px;background:var(--swiss-accent,#2563EB);color:#FFFFFF;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'
             f'    {get_swiss_icon(it.icon or "zap", 32, "#FFFFFF")}'
             f'  </div>'
@@ -1683,7 +1683,7 @@ def _render_spotlight_command_bar(
         for ri, r in enumerate(res_list)
     )
     body_html = f"""
-    <div id="{sid}-spot-box" class="swiss-card" style="width:900px;padding:28px;display:flex;flex-direction:column;gap:16px;">
+    <div id="{sid}-spot-box" class="swiss-card" style="width:100%;max-width:780px;padding:22px;display:flex;flex-direction:column;gap:16px;">
       <div style="display:flex;align-items:center;gap:16px;padding:18px 24px;border-radius:18px;background:var(--swiss-canvas,#F5F5F7);border:1px solid var(--swiss-border,rgba(17,17,20,0.08));">
         {get_swiss_icon("search", 30, "var(--swiss-accent,#2563EB)")}
         <span style="font-size:30px;font-weight:800;font-family:'JetBrains Mono',monospace;">{html.escape(sp.query)}</span>
@@ -1704,7 +1704,7 @@ def _render_benchmark_bar_race(
     c2 = round(float(cues.get("c2", st + 0.32 * (en - st))), 2)
     c3 = round(float(cues.get("c3", st + 0.62 * (en - st))), 2)
     body_html = f"""
-    <div class="swiss-card" style="width:940px;padding:48px 46px;display:flex;flex-direction:column;gap:34px;">
+    <div class="swiss-card" style="width:100%;max-width:780px;padding:30px 28px;display:flex;flex-direction:column;gap:22px;">
       <div style="font-size:32px;font-weight:900;">{html.escape(bm.metric_title)}</div>
       <div style="display:flex;flex-direction:column;gap:14px;">
         <div style="display:flex;justify-content:space-between;font-size:28px;font-weight:800;">
@@ -1739,20 +1739,20 @@ def _render_debate_poll_cta(
     opt_a_txt = re.sub(r"^A\s*[:\-]\s*", "", (dp.option_a or "Option A").strip(), flags=re.IGNORECASE)
     opt_b_txt = re.sub(r"^B\s*[:\-]\s*", "", (dp.option_b or "Self-Host Free").strip(), flags=re.IGNORECASE)
     body_html = f"""
-    <div style="width:940px;display:flex;flex-direction:column;align-items:center;gap:26px;">
-      <div class="swiss-card" style="width:100%;padding:42px;display:flex;flex-direction:column;gap:20px;">
-        <div style="font-size:34px;font-weight:900;text-align:center;">{html.escape(dp.question)}</div>
-        <div id="{sid}-opt-a" style="padding:24px 30px;border-radius:20px;border:2px solid var(--swiss-border,rgba(17,17,20,0.12));background:var(--swiss-canvas,#F9FAFB);font-size:29px;font-weight:800;display:flex;align-items:center;gap:18px;">
-          <span style="width:48px;height:48px;border-radius:999px;background:#2563EB;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;flex-shrink:0;">A</span>
+    <div style="width:100%;max-width:790px;display:flex;flex-direction:column;align-items:center;gap:18px;background:#F4F6FA;border-radius:24px;padding:14px;">
+      <div class="swiss-card" style="width:100%;background:#FFFFFF;color:#0F172A;padding:24px 26px;display:flex;flex-direction:column;gap:14px;border:1px solid #E2E8F0;">
+        <div style="font-size:28px;font-weight:900;text-align:center;color:#0F172A;">{html.escape(dp.question)}</div>
+        <div id="{sid}-opt-a" style="padding:16px 20px;border-radius:16px;border:2px solid #E2E8F0;background:#F4F6FA;color:#0F172A;font-size:24px;font-weight:800;display:flex;align-items:center;gap:14px;">
+          <span style="width:40px;height:40px;border-radius:999px;background:#4F46E5;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;flex-shrink:0;">A</span>
           <span>{html.escape(opt_a_txt)}</span>
         </div>
-        <div id="{sid}-opt-b" style="padding:24px 30px;border-radius:20px;border:2px solid var(--swiss-border,rgba(17,17,20,0.12));background:var(--swiss-canvas,#F9FAFB);font-size:29px;font-weight:800;display:flex;align-items:center;gap:18px;">
-          <span style="width:48px;height:48px;border-radius:999px;background:#111114;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:900;flex-shrink:0;">B</span>
+        <div id="{sid}-opt-b" style="padding:16px 20px;border-radius:16px;border:2px solid #E2E8F0;background:#F4F6FA;color:#0F172A;font-size:24px;font-weight:800;display:flex;align-items:center;gap:14px;">
+          <span style="width:40px;height:40px;border-radius:999px;background:#0F172A;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;flex-shrink:0;">B</span>
           <span>{html.escape(opt_b_txt)}</span>
         </div>
       </div>
-      <div id="{sid}-poll-cta" class="swiss-pill-3d" style="font-size:34px;padding:22px 48px;">
-        {get_swiss_icon("arrow_right", 30, "currentColor")}
+      <div id="{sid}-poll-cta" class="swiss-pill-3d" style="background:#4F46E5;color:#FFFFFF;font-size:26px;padding:14px 34px;box-shadow:0 6px 0 #3730A3,0 14px 28px rgba(79,70,229,0.24);">
+        {get_swiss_icon("arrow_right", 24, "currentColor")}
         <span>{html.escape(dp.comment_cta)}</span>
       </div>
     </div>"""
@@ -1777,9 +1777,9 @@ def _render_artifact_3d_cta(
     )
 
     body_html = f"""
-    <div style="position:relative;width:920px;height:860px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;align-self:center;">
+    <div style="position:relative;width:100%;max-width:780px;height:860px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:36px;align-self:center;transform:scale(0.80);transform-origin:center center;">
       <div class="swiss-halo-patch" style="left:230px;top:160px;"></div>
-      <div style="perspective: 1600px; width: 440px; height: 470px; position: relative; z-index: 4; margin-left: 320px;">
+      <div style="perspective: 1600px; width: 440px; height: 470px; position: relative; z-index: 4; margin-left: 280px;">
         <div class="swiss-book-page" style="border-radius:26px;border:1px solid rgba(255,255,255,0.85);box-shadow:0 28px 70px rgba(15,23,42,0.12),0 6px 20px rgba(15,23,42,0.06);">
           <div style="font-size:30px;font-weight:900;color:#111114;letter-spacing:-0.02em;">{html.escape(cta.inside_heading)}</div>
           <div style="display:flex;flex-direction:column;gap:16px;">{pts_html}</div>
@@ -1870,9 +1870,9 @@ def _render_github_repo_proof_card(
     )
 
     body_html = f"""
-    <div style="position:relative;width:920px;height:780px;align-self:center;display:flex;align-items:center;justify-content:center;">
+    <div style="position:relative;width:100%;max-width:780px;height:640px;align-self:center;display:flex;align-items:center;justify-content:center;">
       <div class="swiss-halo-patch" style="left:230px;top:140px;"></div>
-      <div id="{sid}-gh-card" class="swiss-card" style="position:relative;z-index:4;width:860px;padding:44px 48px;display:flex;flex-direction:column;gap:26px;">
+      <div id="{sid}-gh-card" class="swiss-card" style="position:relative;z-index:4;width:100%;max-width:760px;padding:28px 30px;display:flex;flex-direction:column;gap:26px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:18px;">
           <div style="display:flex;align-items:center;gap:18px;">
             <div style="width:84px;height:84px;border-radius:22px;background:#F5F5F7;display:flex;align-items:center;justify-content:center;overflow:hidden;">
@@ -1959,7 +1959,7 @@ def _render_persistent_hub_chapter(
     c2 = round(float(cues.get("c2", st + 0.30 * (en - st))), 2)
     c3 = round(float(cues.get("c3", st + 0.56 * (en - st))), 2)
     body_html = f"""
-    <div style="position:relative;width:940px;height:1320px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+    <div style="position:relative;width:100%;max-width:780px;height:760px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;">
       <div class="swiss-halo-patch" style="left:240px;top:760px;"></div>
       <svg width="940" height="1320" viewBox="0 0 940 1320" style="position:absolute;inset:0;pointer-events:none;z-index:2;">
         <line id="{sid}-ch-stem" x1="470" y1="980" x2="470" y2="540" stroke="var(--swiss-accent,#2563EB)" stroke-width="4" stroke-dasharray="11 9" stroke-linecap="round" />
@@ -2079,12 +2079,12 @@ def _render_live_media_plus_cascade(
     gh_badge = _render_github_proof_pill(github_stats, resolved_logos)
     gh_top = f'<div style="position:absolute;top:16px;right:18px;z-index:8;">{gh_badge}</div>' if gh_badge else ""
     body_html = f"""
-    <div style="width:920px;height:1420px;align-self:center;display:flex;flex-direction:column;justify-content:center;gap:40px;">
-      <div id="{sid}-scroll-card" class="swiss-showcase-card swiss-scroll-card" style="width:920px;height:580px;position:relative;flex-shrink:0;">
+    <div style="width:100%;max-width:780px;height:760px;align-self:center;display:flex;flex-direction:column;justify-content:center;gap:20px;">
+      <div id="{sid}-scroll-card" class="swiss-showcase-card swiss-scroll-card" style="width:100%;max-width:780px;height:420px;position:relative;flex-shrink:0;">
         {gh_top}
         {top_inner}
       </div>
-      <div style="display:flex;flex-direction:column;gap:18px;width:920px;">
+      <div style="display:flex;flex-direction:column;gap:18px;width:100%;max-width:780px;">
         {"".join(rows_html)}
       </div>
     </div>"""
@@ -2129,12 +2129,12 @@ def _render_kinetic_type_breather(
 
     sweep_t = round(max(st + 0.35, min(en - 0.35, float(beat_words[climax_idx].get("t", cues.get("c3", st + 1.0))))), 2) if beat_words else round(st + 0.8, 2)
     body_html = f"""
-    <div class="swiss-breather-wrap" style="width:900px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:40px 10px;">
-      <div style="font-family:'Plus Jakarta Sans','Inter',sans-serif;font-size:78px;line-height:1.14;letter-spacing:-0.02em;word-spacing:0.16em;text-align:center;">
+    <div class="swiss-breather-wrap" style="width:100%;max-width:790px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:28px 16px;background:#FFFFFF;border-radius:24px;border:1px solid #E2E8F0;box-shadow:0 16px 40px rgba(15,23,42,0.06);">
+      <div style="font-family:'Plus Jakarta Sans','Inter',sans-serif;font-size:56px;line-height:1.14;letter-spacing:-0.02em;word-spacing:0.14em;text-align:center;">
         {" ".join(spans)}
       </div>
-      <div style="width:420px;height:10px;border-radius:999px;background:rgba(148,163,184,0.22);overflow:hidden;">
-        <div id="{sid}-sweep-bar" style="width:100%;height:100%;background:{accent_hex};transform-origin:left center;transform:scaleX(0.05);"></div>
+      <div style="width:360px;height:10px;border-radius:999px;background:#E2E8F0;overflow:hidden;">
+        <div id="{sid}-sweep-bar" style="width:100%;height:100%;background:#4F46E5;transform-origin:left center;transform:scaleX(0.05);"></div>
       </div>
     </div>"""
     js_lines.append(
@@ -2168,7 +2168,7 @@ def _render_price_zoom_highlighter(
     zoom_t = round(max(st + 0.35, min(en - 0.55, float(cues.get("c2", st + span * 0.42)))), 2)
 
     body_html = f"""
-    <div style="width:940px;height:760px;align-self:center;display:flex;align-items:center;justify-content:center;">
+    <div style="width:100%;max-width:780px;height:640px;align-self:center;display:flex;align-items:center;justify-content:center;">
       <div id="{sid}-pz-card" class="swiss-card" style="width:700px;padding:48px 50px;display:flex;flex-direction:column;gap:22px;transform-origin:50% 42%;will-change:transform;">
         <div style="display:flex;align-items:center;justify-content:space-between;">
           <div style="display:flex;align-items:center;gap:16px;">
@@ -2217,14 +2217,21 @@ def compile_swiss_scene(
     spoken_text = beat.get("text", "")
 
     sp = resolve_skin_pack(skin_pack)
-    is_contrast = (plan.surface_mode == "contrast_slate")
-    ink_hex = "#FFFFFF" if is_contrast else sp["ink"]
-    muted_hex = "#CBD5E1" if is_contrast else sp["muted"]
-    accent_hex = sp["accent"]
-
     comp = plan.component_type
     if comp == "github_repo_proof_card" and (not github_stats or int(github_stats.get("stars_count") or 0) <= 0):
         comp = "live_media_plus_cascade"
+
+    # Force Light Studio palette for kinetic_type_breather & debate_poll_cta (never dark navy)
+    if comp in ("kinetic_type_breather", "debate_poll_cta"):
+        is_contrast = False
+        ink_hex = "#0F172A"
+        muted_hex = "#475569"
+        accent_hex = "#4F46E5"
+    else:
+        is_contrast = (plan.surface_mode == "contrast_slate")
+        ink_hex = "#FFFFFF" if is_contrast else sp["ink"]
+        muted_hex = "#CBD5E1" if is_contrast else sp["muted"]
+        accent_hex = sp["accent"]
 
     omit_chrome = comp in (
         "persistent_hub_chapter",
@@ -2252,7 +2259,7 @@ def compile_swiss_scene(
             highlight_words=plan.highlight_words,
             st=st,
             en=en,
-            font_size=58 if len(spoken_text.split()) <= 11 else 52,
+            font_size=44 if len(spoken_text.split()) <= 11 else 38,
             ink_hex=ink_hex,
             muted_hex=muted_hex,
             accent_hex=accent_hex,
@@ -2353,9 +2360,19 @@ def compile_swiss_scene(
           {phrase_html}
         </div>"""
 
+    backdrop_style = (
+        ' style="background:#F4F6FA !important;background-image:none !important;"'
+        if comp in ("kinetic_type_breather", "debate_poll_cta")
+        else ""
+    )
+    cam_wrap_style = (
+        ' style="--swiss-ink:#0F172A;--swiss-muted:#475569;--swiss-card:#FFFFFF;--swiss-accent:#4F46E5;"'
+        if comp in ("kinetic_type_breather", "debate_poll_cta")
+        else ""
+    )
     full_html = f"""
-      <div class="scene-backdrop" data-layout-ignore="true"></div>
-      <div class="scene-camera-wrap">
+      <div class="scene-backdrop" data-layout-ignore="true"{backdrop_style}></div>
+      <div class="scene-camera-wrap"{cam_wrap_style}>
 {stage_blocks}
       </div>"""
 
