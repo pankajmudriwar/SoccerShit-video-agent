@@ -248,24 +248,24 @@ def generate_swiss_skin_css(skin_pack: Optional[str] = None) -> str:
       z-index: 0;
     }}
     .scene[data-surface-mode="contrast_slate"] {{
-      --swiss-canvas: {s['contrast_canvas']};
-      --swiss-card: {s['contrast_card']};
-      --swiss-ink: {s['contrast_ink']};
-      --swiss-muted: {s['contrast_muted']};
-      --swiss-dot: {s['contrast_dot']};
-      --swiss-border: {s['contrast_border']};
-      --swiss-neg-card: {neg_contrast};
-      --ink-primary: {s['contrast_ink']};
-      --ink-secondary: {s['contrast_muted']};
-      --card-bg: {s['contrast_card']};
-      --watermark-color: {wm_contrast};
+      --swiss-canvas: #F4F6FA;
+      --swiss-card: #FFFFFF;
+      --swiss-ink: #0F172A;
+      --swiss-muted: #475569;
+      --swiss-dot: rgba(15, 23, 42, 0.05);
+      --swiss-border: rgba(15, 23, 42, 0.08);
+      --swiss-neg-card: #FFFBFB;
+      --ink-primary: #0F172A;
+      --ink-secondary: #475569;
+      --card-bg: #FFFFFF;
+      --watermark-color: rgba(15, 23, 42, 0.42);
     }}
     .scene[data-surface-mode="contrast_slate"] .scene-backdrop {{
       position: absolute;
       inset: -192px;
-      background-color: {s['contrast_canvas']};
-      background-image: radial-gradient({s['contrast_dot']} 1.5px, transparent 1.5px);
-      background-size: 28px 28px;
+      background: radial-gradient(circle at 50% 30%, #FFFFFF 0%, #F4F6FA 58%, #E7ECF4 100%);
+      background-image: radial-gradient(rgba(15, 23, 42, 0.05) 1.5px, transparent 1.5px), radial-gradient(circle at 50% 30%, #FFFFFF 0%, #F4F6FA 58%, #E7ECF4 100%);
+      background-size: 24px 24px, 100% 100%;
       pointer-events: none;
       z-index: 0;
     }}
@@ -740,46 +740,71 @@ def render_kinetic_phrase_block(
     st: float,
     en: float,
     font_size: int = 58,
-    ink_hex: str = "#111114",
-    muted_hex: str = "#8E929B",
-    accent_hex: str = "#2563EB",
+    ink_hex: str = "#0F172A",
+    muted_hex: str = "#475569",
+    accent_hex: str = "#4F46E5",
 ) -> Tuple[str, str]:
     tokens = beat_words if beat_words else [{"w": tok, "t": st + i * 0.22} for i, tok in enumerate(spoken_text.split())]
-    if len(tokens) > 16:
-        tokens = tokens[:16]
+    if not tokens:
+        return f'<div id="{sid}-kphrase" class="{sid}-head headline-main swiss-kphrase" style="font-size: {font_size}px; color: #0F172A;"></div>', ""
 
+    # Paginate into rolling 6-8 word Whisper-synced chunks so long scenes never truncate mid-sentence
+    chunk_size = 7
+    chunks = [tokens[i : i + chunk_size] for i in range(0, len(tokens), chunk_size)]
     hi_set = {_norm_w(hw) for hw in (highlight_words or []) if _norm_w(hw)}
-    spans: List[str] = []
+    page_htmls: List[str] = []
     js_lines: List[str] = []
+    global_wi = 0
 
-    for wi, tok in enumerate(tokens):
-        word_str = str(tok.get("w", "")).strip()
-        if not word_str:
-            continue
-        wn = _norm_w(word_str)
-        is_power = bool(
-            wn in hi_set
-            or re.search(r"[\d$₹%]", word_str)
-            or (len(word_str) >= 4 and word_str[0].isupper() and wi > 0)
+    for p_idx, chunk in enumerate(chunks):
+        chunk_start_t = round(st if p_idx == 0 else max(st + 0.08, float(chunk[0].get("t", st))), 2)
+        next_chunk_t = (
+            round(max(chunk_start_t + 0.15, float(chunks[p_idx + 1][0].get("t", en))), 2)
+            if p_idx + 1 < len(chunks)
+            else None
         )
-        cls = "swiss-kword is-power" if is_power else "swiss-kword"
-        spans.append(f'<span id="{sid}-kw-{wi}" class="{cls}">{html.escape(word_str)}</span>')
+        page_id = f"{sid}-kpage-{p_idx}"
+        init_disp = "inline" if p_idx == 0 else "none"
+        spans: List[str] = []
 
-        raw_t = float(tok.get("t", st))
-        t_word = round(st + 0.02 if wi == 0 else max(st + 0.06, min(en - 0.16, raw_t)), 2)
-        if wi > 1 and t_word > st + 0.05:
-            js_lines.append(f'    tl.set("#{sid}-kw-{wi}", {{ autoAlpha: 0, y: 16 }}, st);')
-        target_color = accent_hex if is_power else ink_hex
-        js_lines.append(
-            f'    tl.fromTo("#{sid}-kw-{wi}", {{ y: 16, autoAlpha: 0, color: "{muted_hex}", fontWeight: 500 }}, '
-            f'{{ y: 0, autoAlpha: 1, color: "{target_color}", '
-            f'fontWeight: {800 if is_power else 700}, scale: {1.03 if is_power else 1.0}, '
-            f'duration: 0.18, ease: "power3.out" }}, {t_word:.2f});'
-        )
+        if p_idx > 0:
+            js_lines.append(f'    tl.set("#{page_id}", {{ display: "none", autoAlpha: 0 }}, st);')
+            js_lines.append(f'    tl.set("#{page_id}", {{ display: "inline", autoAlpha: 1 }}, {chunk_start_t:.2f});')
+        if next_chunk_t is not None:
+            js_lines.append(f'    tl.set("#{page_id}", {{ display: "none", autoAlpha: 0 }}, {next_chunk_t:.2f});')
+
+        for local_i, tok in enumerate(chunk):
+            word_str = str(tok.get("w", "")).strip()
+            if not word_str:
+                continue
+            wn = _norm_w(word_str)
+            is_power = bool(
+                wn in hi_set
+                or re.search(r"[\d$₹%]", word_str)
+                or (len(word_str) >= 4 and word_str[0].isupper() and global_wi > 0)
+            )
+            cls = "swiss-kword is-power" if is_power else "swiss-kword"
+            spans.append(f'<span id="{sid}-kw-{global_wi}" class="{cls}">{html.escape(word_str)}</span>')
+
+            raw_t = float(tok.get("t", chunk_start_t))
+            t_word = round(chunk_start_t + 0.02 if local_i == 0 else max(chunk_start_t + 0.04, min(en - 0.12, raw_t)), 2)
+            if local_i > 0 and t_word > chunk_start_t + 0.03:
+                js_lines.append(f'    tl.set("#{sid}-kw-{global_wi}", {{ autoAlpha: 0.45, y: 10, color: "{muted_hex}" }}, {chunk_start_t:.2f});')
+            target_color = accent_hex if is_power else "#0F172A"
+            js_lines.append(
+                f'    tl.fromTo("#{sid}-kw-{global_wi}", {{ y: 12, autoAlpha: 0.45, color: "{muted_hex}", fontWeight: 600 }}, '
+                f'{{ y: 0, autoAlpha: 1, color: "{target_color}", '
+                f'fontWeight: {800 if is_power else 700}, scale: {1.03 if is_power else 1.0}, '
+                f'duration: 0.16, ease: "power3.out" }}, {t_word:.2f});'
+            )
+            global_wi += 1
+
+        page_htmls.append(f'<span id="{page_id}" class="swiss-kpage" style="display:{init_disp};">{" ".join(spans)}</span>')
 
     phrase_html = (
-        f'<div id="{sid}-kphrase" class="{sid}-head headline-main swiss-kphrase" style="font-size: {font_size}px;">'
-        + " ".join(spans)
+        f'<div id="{sid}-kphrase" class="{sid}-head headline-main swiss-kphrase swiss-kinetic-caption" '
+        f'style="font-size: {font_size}px; color: #0F172A !important;">'
+        + " ".join(page_htmls)
         + "</div>"
     )
     return phrase_html, "\n".join(js_lines)
@@ -2222,16 +2247,10 @@ def compile_swiss_scene(
         comp = "live_media_plus_cascade"
 
     # Force Light Studio palette for kinetic_type_breather & debate_poll_cta (never dark navy)
-    if comp in ("kinetic_type_breather", "debate_poll_cta"):
-        is_contrast = False
-        ink_hex = "#0F172A"
-        muted_hex = "#475569"
-        accent_hex = "#4F46E5"
-    else:
-        is_contrast = (plan.surface_mode == "contrast_slate")
-        ink_hex = "#FFFFFF" if is_contrast else sp["ink"]
-        muted_hex = "#CBD5E1" if is_contrast else sp["muted"]
-        accent_hex = sp["accent"]
+    is_contrast = False
+    ink_hex = "#0F172A"
+    muted_hex = "#475569"
+    accent_hex = "#047857" if str(sp.get("accent", "")).upper() == "#10B981" else (sp.get("accent") or "#4F46E5")
 
     omit_chrome = comp in (
         "persistent_hub_chapter",
@@ -2360,16 +2379,8 @@ def compile_swiss_scene(
           {phrase_html}
         </div>"""
 
-    backdrop_style = (
-        ' style="background:#F4F6FA !important;background-image:none !important;"'
-        if comp in ("kinetic_type_breather", "debate_poll_cta")
-        else ""
-    )
-    cam_wrap_style = (
-        ' style="--swiss-ink:#0F172A;--swiss-muted:#475569;--swiss-card:#FFFFFF;--swiss-accent:#4F46E5;"'
-        if comp in ("kinetic_type_breather", "debate_poll_cta")
-        else ""
-    )
+    backdrop_style = ' style="background:radial-gradient(circle at 50% 30%, #FFFFFF 0%, #F4F6FA 58%, #E7ECF4 100%) !important;"'
+    cam_wrap_style = ' style="--swiss-ink:#0F172A;--swiss-muted:#475569;--swiss-card:#FFFFFF;--swiss-accent:#4F46E5;"'
     full_html = f"""
       <div class="scene-backdrop" data-layout-ignore="true"{backdrop_style}></div>
       <div class="scene-camera-wrap"{cam_wrap_style}>

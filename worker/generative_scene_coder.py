@@ -261,6 +261,19 @@ def shared_validation_browser() -> Iterator[Any]:
                 pass
 
 
+_PALE_GRAY_TEXT_RE = re.compile(
+    r"((?:^|[;\s\"'])(?:color|--muted)\s*:\s*)(?:#94a3b8|#cbd5e1|#9ca3af|#a1a1aa|#d1d5db|#64748b|rgb\(\s*148\s*,\s*163\s*,\s*184\s*\)|rgb\(\s*203\s*,\s*213\s*,\s*225\s*\)|rgb\(\s*156\s*,\s*163\s*,\s*175\s*\))",
+    re.IGNORECASE,
+)
+
+
+def _normalize_light_studio_grays(css_str: str, html_str: str) -> tuple[str, str]:
+    """Deterministically upgrade pale gray text colors to WCAG-passing #475569 (7.58:1 on #FFFFFF)."""
+    norm_css = _PALE_GRAY_TEXT_RE.sub(r"\g<1>#475569", str(css_str or ""))
+    norm_html = _PALE_GRAY_TEXT_RE.sub(r"\g<1>#475569", str(html_str or ""))
+    return norm_css, norm_html
+
+
 def _ensure_safe_stage_wrapper(sid: str, html_str: str) -> str:
     """Wrap bespoke HTML in .if-safe-stage if the model omitted it."""
     raw = str(html_str or "").strip()
@@ -565,6 +578,10 @@ def validate_generated_scene(
                                         const rect = el.getBoundingClientRect();
                                         if (rect.top < minTop) minTop = rect.top;
                                         if (rect.bottom > maxBot) maxBot = rect.bottom;
+                                        const txtVal = (el.textContent || '').trim();
+                                        if (!/[A-Za-z0-9]/.test(txtVal)) {
+                                            continue;
+                                        }
                                         const fg = parseRgb(stStyle.color);
                                         if (fg) {
                                             const bg = getEffectiveBg(el);
@@ -618,7 +635,7 @@ def validate_generated_scene(
                                         const r = getClippedRect(el);
                                         return { id: el.id || el.tagName, r: Math.round(r.right), b: Math.round(r.bottom) };
                                     })
-                                    .filter(x => x.b > 760 && x.r > 915)
+                                    .filter(x => (x.b >= 840 && x.r > 905) || (x.b < 840 && x.r > 1032))
                                     .slice(0, 3);
                                 const unsafeTop = safeTargets
                                     .filter(el => el.tagName !== 'SVG' && el.tagName !== 'CANVAS')
@@ -928,7 +945,8 @@ def generate_bespoke_swiss_scene_result(
         f"LAYOUT ARCHETYPE SPEC: {arch_spec}\n"
         f"PERSISTENT HERO ANCHOR: {hero_anchor or 'Central elevated Light Studio visual anchor'}\n"
         f"Canvas & Palette: {bg_desc}\n"
-        "ALWAYS compose with Light Studio surfaces (.if-card, .if-squircle) and deep obsidian ink (#0F172A on #FFFFFF/#F4F6FA, >= 7:1 contrast). NEVER invent dark-on-dark or pale low-contrast text.\n\n"
+        "ALWAYS compose with Light Studio surfaces (.if-card, .if-squircle) and deep obsidian ink (#0F172A on #FFFFFF/#F4F6FA, >= 7:1 contrast). "
+        "Use #475569 for secondary muted text (NEVER use pale grays #94A3B8, #CBD5E1, #9CA3AF, or #64748B for text).\n\n"
         "ATOMIC IFPrimitives LIBRARY (already loaded on window.IFPrimitives — prefer these over hand-coded widgets):\n"
         "- IFPrimitives.isoStack(tl, '#" + sid + "-iso', ['Layer A', 'Layer B', 'Layer C'], st + 0.1, { activeIndex: 2, accent: '#4F46E5' })\n"
         "- IFPrimitives.flowPath(tl, '#" + sid + "-svg', '#" + sid + "-path', '#" + sid + "-dot', st + 0.4, 1.8, { blockAt: 0.55 })\n"
@@ -940,13 +958,15 @@ def generate_bespoke_swiss_scene_result(
         "STRICT SAFE-ZONE, LABEL DIET & ANTI-FREEZE CONTRACT:\n"
         f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-stage, #{sid}-card). Use unique `s{scene_idx}_` prefixed variable names or `var`/scoped blocks in GSAP (NEVER redeclare `const st` or `const en`).\n"
         "2. Wrap ALL foreground content inside ONE unified `<div class=\"if-safe-stage\" id=\"" + sid + "-stage\">` "
-        "(top: 210px; left: 48px; width: 830px; height: 1010px;). NEVER place any readable text/button/SVG below y=1220px, above y=210px, or past x=878px below y=760px.\n"
+        "(top: 210px; left: 60px; width: 960px; height: 1010px; max vertical stack height <= 830px above the caption band). "
+        "NEVER place any readable text/button/SVG below y=1220px, above y=210px, past x=905px below y=840px, or past x=1032px above y=840px.\n"
         "3. STRICT LABEL DIET (LITERAL METAPHORS, ZERO BULLET LISTS): Max 2-4 words on EVERY card badge, node label, or pill (never > 90 chars inside a card, never 3-bullet feature lists). Use `<div class=\"if-caption-line\" data-caption=\"true\">` at y:1090-1210px ONLY if showing a kinetic caption.\n"
         "4. MANDATORY 3-BEAT CONTINUOUS CHOREOGRAPHY (100% deterministic on `tl`, NO setInterval/setTimeout, NO CSS animations, NO stuck filter:blur at mid-scene):\n"
         f"   - Beat 1 ({st:.2f}s->{t_b1_end:.2f}s, 0%-20%): Spring/optical entrance.\n"
         f"   - Beat 2 ({t_b1_end:.2f}s->{t_b3_payoff:.2f}s, 20%-65%): Live IFPrimitives action synced to narration (~{t_b2_mid:.2f}s).\n"
         f"   - Beat 3 ({t_b3_payoff:.2f}s->{en - 0.35:.2f}s, 65%-95%): Payoff morph / highlight / cameraPan finishing >= 0.4s before en.\n"
-        "5. CONSISTENT FACTS: Use ONLY numbers, versions, and prices from CANONICAL_FACT_SHEET.\n"
+        "5. CONSISTENT FACTS & METRIC DIRECTION SANITY: Use ONLY numbers, versions, and prices from CANONICAL_FACT_SHEET. "
+        "Latency/cost reductions MUST animate downward (e.g. 4.2s -> 0.04s, NEVER 24ms -> 99ms labeled OPTIMIZED) and stay mathematically consistent within the scene.\n"
         "6. If `logos` is non-empty and Scene #1 or #3, render at least one harvested logo visibly (`<img src=\"./assets/logos/...\">`). NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
         "7. NO <script> tags, NO http(s):// external URLs (use ONLY relative ./assets/... paths).\n"
         f"8. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank.\n\n"
@@ -973,8 +993,8 @@ def generate_bespoke_swiss_scene_result(
     import time as _time
 
     t_scene_start = _time.monotonic()
-    scene_budget_sec = float(_os.getenv("BESPOKE_SCENE_BUDGET_SEC", "75"))
-    llm_timeout_sec = float(_os.getenv("BESPOKE_LLM_TIMEOUT_SEC", "45"))
+    scene_budget_sec = float(_os.getenv("BESPOKE_SCENE_BUDGET_SEC", "90"))
+    llm_timeout_sec = float(_os.getenv("BESPOKE_LLM_TIMEOUT_SEC", "25"))
 
     try:
         raw_out = call_with_fallback(
@@ -993,6 +1013,8 @@ def generate_bespoke_swiss_scene_result(
 
     try:
         gen = parse_bespoke_response(raw_out, scene_idx=scene_idx, start_sec=st)
+        if not get_visual_world_tokens(world_key, surface_mode).get("is_dark"):
+            gen.css, gen.html = _normalize_light_studio_grays(gen.css, gen.html)
     except Exception as parse_exc:
         detail = f"{type(parse_exc).__name__}: {str(parse_exc)[:180]}"
         print(f"[GenMotion:{sid}] parse failed: {detail}")
@@ -1035,6 +1057,8 @@ def generate_bespoke_swiss_scene_result(
                 thinking_level="low",
             )
             gen = parse_bespoke_response(raw_rep, scene_idx=scene_idx, start_sec=st)
+            if not get_visual_world_tokens(world_key, surface_mode).get("is_dark"):
+                gen.css, gen.html = _normalize_light_studio_grays(gen.css, gen.html)
             verdict = validate_generated_scene(
                 scene_idx,
                 gen,

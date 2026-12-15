@@ -115,7 +115,14 @@ _BANNED_SAAS_LEAK_TOKENS = (
     "Main Takeaway",
     "Core Highlight",
     "Key Shift",
+    "$XX",
+    "$XXX",
+    "Lorem ipsum",
+    "[INSERT",
+    "example.com",
 )
+
+_GENUINE_PLACEHOLDER_RE = re.compile(r"\b(?:TBD|TODO|PLACEHOLDER)\b", re.IGNORECASE)
 
 
 def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -141,9 +148,10 @@ def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[
         if tok.lower() in all_plain.lower() and tok.lower() not in full_spoken:
             leaked.append(tok)
 
-    # Also catch rogue $0 on non-pricing scripts
-    if "$0" in all_plain and "$0" not in full_spoken and "free" not in full_spoken and "zero dollars" not in full_spoken:
-        leaked.append("$0")
+    for m in _GENUINE_PLACEHOLDER_RE.finditer(all_plain):
+        tok = m.group(0)
+        if tok.lower() not in full_spoken and tok not in leaked:
+            leaked.append(tok)
 
     if leaked:
         penalty += 50

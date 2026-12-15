@@ -477,6 +477,126 @@ class TestV3InsiderForcePrimitives(unittest.TestCase):
         res = validate_generated_scene(2, gen, start_sec=2.0, end_sec=6.0, check_motion_liveness=True)
         self.assertTrue(res["ok"], f"Expected WCAG emerald/orange + exit slide + locked caption to pass, got: {res}")
 
+    def test_qa_gate_allows_zero_dollar_and_catches_real_placeholders(self):
+        from worker.qa_gate import evaluate_storyboard_semantics
+
+        ok_sb = {
+            "render_style": "swiss_studio",
+            "gen_motion_report": {"bespoke_count": 4, "emergency_fallback_count": 0},
+            "scenes": [
+                {"spoken_text": "AgentJam runs locally.", "html_content": "<div>$0</div>"},
+                {"spoken_text": "Zero latency.", "html_content": "<div>0.04s</div>"},
+                {"spoken_text": "Open source.", "html_content": "<div>MIT</div>"},
+                {"spoken_text": "Try it now.", "html_content": "<div>CLI</div>"},
+            ],
+        }
+        res_ok = evaluate_storyboard_semantics(ok_sb)
+        self.assertTrue(res_ok["passed"], f"Expected $0 to pass QA gate, got: {res_ok}")
+
+        for bad_tok in ("$XX", "Lorem ipsum", "benchmark.local"):
+            bad_sb = {
+                "render_style": "swiss_studio",
+                "gen_motion_report": {"bespoke_count": 4, "emergency_fallback_count": 0},
+                "scenes": [
+                    {"spoken_text": "AgentJam runs locally.", "html_content": f"<div>{bad_tok}</div>"},
+                    {"spoken_text": "Zero latency.", "html_content": "<div>0.04s</div>"},
+                    {"spoken_text": "Open source.", "html_content": "<div>MIT</div>"},
+                    {"spoken_text": "Try it now.", "html_content": "<div>CLI</div>"},
+                ],
+            }
+            res_bad = evaluate_storyboard_semantics(bad_sb)
+            self.assertFalse(res_bad["passed"], f"Expected {bad_tok} to fail QA gate")
+            self.assertTrue(any("leaked_placeholder_text" in w for w in res_bad["warnings"]))
+
+    def test_emoji_squircle_and_pale_gray_auto_normalizer_pass_contrast(self):
+        from worker.generative_scene_coder import (
+            GeneratedBespokeScene,
+            _normalize_light_studio_grays,
+            validate_generated_scene,
+        )
+
+        norm_css, norm_html = _normalize_light_studio_grays(
+            "#scene2-stage .muted-note { color: #94A3B8; }",
+            (
+                '<div class="if-safe-stage" id="scene2-stage">'
+                '  <div id="scene2-card" class="if-card" style="padding:36px;min-height:460px;">'
+                '    <div id="scene2-ico" class="if-squircle" style="width:88px;height:88px;display:flex;align-items:center;justify-content:center;background:#4F46E5;font-size:44px;">🤖</div>'
+                '    <h1 id="scene2-h1" style="font-size:54px;color:#0F172A;margin:16px 0 8px 0;">Local Agents</h1>'
+                '    <p id="scene2-sub" class="muted-note" style="font-size:20px;margin:0;">Zero cloud bill today</p>'
+                '  </div>'
+                '</div>'
+            ),
+        )
+        self.assertIn("#475569", norm_css)
+        gen = GeneratedBespokeScene(
+            layout_metaphor="Emoji Squircle & Slate Gray Normalizer",
+            html=norm_html,
+            css=norm_css,
+            gsap_code=(
+                "gsap.fromTo('#scene2-card', { y: 30, opacity: 0.9 }, { y: 0, opacity: 1, duration: 0.4 }, st);\n"
+                "tl.to('#scene2-card', { y: 150, duration: 1.6 }, st + 1.4);"
+            ),
+            sfx_events=[{"t": 2.1, "type": "tick"}],
+        )
+        res = validate_generated_scene(2, gen, start_sec=2.0, end_sec=6.0, check_motion_liveness=True)
+        self.assertTrue(res["ok"], f"Expected emoji squircle + normalized #94A3B8 to pass, got: {res}")
+
+    def test_light_studio_canvas_paginated_captions_and_cta_duration_cap(self):
+        from unittest.mock import patch
+        from engine.swiss_components import SwissScenePlan, compile_swiss_scene, generate_swiss_skin_css
+        from worker.scene_artist import generate_swiss_storyboard
+
+        # 1. contrast_slate skin CSS & stage_shell use Light Studio (no dark canvas, transparent .if-safe-stage)
+        skin_css = generate_swiss_skin_css("porcelain_cobalt")
+        self.assertNotIn("#0F172A;\n      background-color: #0F172A", skin_css)
+        shell_txt = (ROOT_DIR / "engine" / "stage_shell.html").read_text(encoding="utf-8")
+        self.assertIn("background: transparent !important;", shell_txt)
+        self.assertIn("radial-gradient(circle at 50% 30%, #FFFFFF 0%, #F4F6FA 58%, #E7ECF4 100%) !important", shell_txt)
+
+        # 2. 22-word caption paginates cleanly to final word with #0F172A ink (even on contrast_slate)
+        words_22 = [f"Word{i}" for i in range(1, 23)]
+        spoken_22 = " ".join(words_22)
+        beat = {
+            "start": 0.0,
+            "end": 6.0,
+            "cut_sec": 6.0,
+            "mid": 3.0,
+            "text": spoken_22,
+            "words": [{"w": w, "t": round(i * 0.25, 2)} for i, w in enumerate(words_22)],
+        }
+        plan = SwissScenePlan(
+            component_type="kinetic_checklist_stage",
+            surface_mode="contrast_slate",
+            headline="Checklist Demo",
+            kicker="STEP 03",
+        )
+        compiled = compile_swiss_scene("scene3", 3, plan, beat, "", "", skin_pack="porcelain_cobalt")
+        self.assertIn("Word22", compiled["html_content"])
+        self.assertIn("swiss-kpage", compiled["html_content"])
+        self.assertIn("color: #0F172A !important", compiled["html_content"])
+
+        # 3. 12-second final beat is split so final CTA duration <= 6.5s
+        long_words = [
+            {"word": f"tok{i}", "start": round(10.0 + i * 0.5, 2), "end": round(10.5 + i * 0.5, 2)}
+            for i in range(24)
+        ]
+        beats_long_tail = [
+            {"start": 0.0, "end": 5.0, "cut_sec": 5.0, "mid": 2.5, "text": "Intro hook.", "words": [{"word": "Intro", "start": 0.0, "end": 0.5}, {"word": "hook.", "start": 0.5, "end": 1.0}], "cues": {"c1": 0.0, "c2": 2.0, "c3": 3.5}},
+            {"start": 5.0, "end": 10.0, "cut_sec": 10.0, "mid": 7.5, "text": "Middle proof.", "words": [{"word": "Middle", "start": 5.0, "end": 5.5}, {"word": "proof.", "start": 5.5, "end": 6.0}], "cues": {"c1": 5.0, "c2": 7.0, "c3": 8.5}},
+            {"start": 10.0, "end": 22.0, "cut_sec": 22.0, "mid": 16.0, "text": " ".join(w["word"] for w in long_words), "words": long_words, "cues": {"c1": 10.0, "c2": 14.0, "c3": 18.0}},
+        ]
+        with patch("worker.scene_artist.segment_narration_into_beats", return_value=beats_long_tail), \
+             patch("worker.scene_artist._call_gemini_full_swiss_storyboard", return_value=None):
+            sb = generate_swiss_storyboard(
+                client=None,
+                script_text="Intro hook. Middle proof. Final long explanation and debate question?",
+                timestamps_data={"duration": 22.0, "words": []},
+                title="CTA Split Check",
+                recent_history=[],
+            )
+        cta_dur = sb.scenes[-1].end_sec - sb.scenes[-1].start_sec
+        self.assertLessEqual(cta_dur, 6.5, f"Expected final CTA duration <= 6.5s, got {cta_dur:.2f}s")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

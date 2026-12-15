@@ -1789,7 +1789,7 @@ def _fallback_swiss_scene_plan(
     shatter_count: int = 0,
 ) -> Any:
     """Clean topic-derived fallback across all 17 Kinetic UI primitives (ZERO placeholders, ZERO repeats)."""
-    surface_cycle = ("primary", "elevated_white", "contrast_slate")
+    surface_cycle = ("primary", "elevated_white")
     surface_mode = surface_cycle[(beat_idx - 1) % len(surface_cycle)]
     chosen_comp = _pick_unused_grammar(
         beat_idx=beat_idx,
@@ -2144,6 +2144,50 @@ def generate_swiss_storyboard(
                 "cues": a.get("cues"),
             })
             beats[min_i : min_i + 2] = [merged]
+
+    # Cap final CTA beat to <= 5.5s (splitting long 6.5s+ trailing segments so CTA never freezes)
+    if beats and (beats[-1]["end"] - beats[-1]["start"]) > 6.5:
+        last_b = beats[-1]
+        last_dur = last_b["end"] - last_b["start"]
+        cta_target = min(5.2, max(3.6, last_dur * 0.42))
+        split_t = round(last_b["end"] - cta_target, 2)
+        words_l = list(last_b.get("words") or [])
+        if words_l and len(words_l) >= 6:
+            split_idx = next((i for i, w in enumerate(words_l) if float(w.get("start", 0)) >= split_t), len(words_l) // 2)
+            split_idx = max(3, min(len(words_l) - 3, split_idx))
+            actual_split = round(float(words_l[split_idx].get("start", split_t)), 2)
+            w1, w2 = words_l[:split_idx], words_l[split_idx:]
+            b1 = dict(last_b)
+            b1.update({
+                "end": actual_split,
+                "cut_sec": actual_split,
+                "mid": round((last_b["start"] + actual_split) / 2.0, 2),
+                "text": " ".join(str(x.get("word", "")) for x in w1).strip(),
+                "words": w1,
+                "start_kw": str(w1[0].get("word", "")),
+                "end_kw": str(w1[-1].get("word", "")),
+            })
+            b2 = dict(last_b)
+            b2.update({
+                "start": actual_split,
+                "end": last_b["end"],
+                "cut_sec": last_b.get("cut_sec", last_b["end"]),
+                "mid": round((actual_split + last_b["end"]) / 2.0, 2),
+                "text": " ".join(str(x.get("word", "")) for x in w2).strip(),
+                "words": w2,
+                "start_kw": str(w2[0].get("word", "")),
+                "end_kw": str(w2[-1].get("word", "")),
+            })
+            beats[-1:] = [b1, b2]
+        elif last_dur > 6.5:
+            actual_split = round(last_b["end"] - 4.8, 2)
+            txt_words = str(last_b.get("text") or "").split()
+            half = max(1, len(txt_words) // 2)
+            b1 = dict(last_b)
+            b1.update({"end": actual_split, "cut_sec": actual_split, "mid": round((last_b["start"] + actual_split) / 2.0, 2), "text": " ".join(txt_words[:half])})
+            b2 = dict(last_b)
+            b2.update({"start": actual_split, "mid": round((actual_split + last_b["end"]) / 2.0, 2), "text": " ".join(txt_words[half:]) or last_b.get("text", "")})
+            beats[-1:] = [b1, b2]
     for _b in beats:
         if not _b.get("start_kw"):
             _b["start_kw"] = _b.get("start_word") or (_b.get("words", [{}])[0].get("word", "") if _b.get("words") else "")

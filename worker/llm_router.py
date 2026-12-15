@@ -132,7 +132,7 @@ _UNAVAILABLE_MODELS: Set[str] = set()
 _COOLDOWN_MODELS: Dict[str, float] = {}
 _CONSECUTIVE_TRANSIENT_FAILS: Dict[str, int] = {}
 TRANSIENT_CIRCUIT_THRESHOLD = 2
-TRANSIENT_COOLDOWN_SEC = 120.0
+TRANSIENT_COOLDOWN_SEC = 180.0
 _TELEMETRY: Dict[str, Any] = {
     "primary_model": "",
     "models_used": [],
