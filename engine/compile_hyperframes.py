@@ -406,6 +406,9 @@ def compile_composition(
 
     shell_template = (ROOT_DIR / "engine" / "stage_shell.html").read_text(encoding="utf-8")
     motion_lib_js = (ROOT_DIR / "engine" / "motion_lib.js").read_text(encoding="utf-8")
+    if_prim_path = ROOT_DIR / "engine" / "insiderforce_primitives.js"
+    if if_prim_path.exists():
+        motion_lib_js = motion_lib_js + "\n\n" + if_prim_path.read_text(encoding="utf-8")
 
     first_mode = windows[0].get("surface_mode", "primary") if windows else "primary"
     theme_vars = theme.generate_css_variables(first_mode)

@@ -372,12 +372,10 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         self.assertFalse(v_con["ok"])
         self.assertEqual(v_con["error_stage"], "playwright_contrast")
 
-        # 3. Visual world rotation picks distinct themes across consecutive jobs
+        # 3. Signature Light Studio visual identity (insiderforce_studio)
         w1 = _choose_next_visual_world([])
-        w2 = _choose_next_visual_world([{"visual_world": w1}])
-        w3 = _choose_next_visual_world([{"visual_world": w2}, {"visual_world": w1}])
         self.assertIn(w1, VISUAL_WORLDS)
-        self.assertEqual(len({w1, w2, w3}), 3)
+        self.assertEqual(w1, "insiderforce_studio")
 
         # 4. Outro BGM loop stays audible through duration - 1.5s
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

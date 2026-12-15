@@ -32,6 +32,22 @@ class GeneratedBespokeScene(BaseModel):
 
 
 VISUAL_WORLDS: Dict[str, Dict[str, Any]] = {
+    "insiderforce_studio": {
+        "label": "InsiderForce Light Studio",
+        "bg": "#F4F6FA",
+        "bg_css": "radial-gradient(circle at 50% 35%, #FFFFFF 0%, #F4F6FA 55%, #E7ECF4 100%)",
+        "surface": "#FFFFFF",
+        "text": "#0F172A",
+        "muted": "#475569",
+        "accent": "#4F46E5",
+        "accent_alt": "#F97316",
+        "is_dark": False,
+        "style_rules": (
+            "InsiderForce Light Studio: soft radial light backdrop (#FFFFFF -> #F4F6FA -> #E7ECF4) with 24px dot matrix, "
+            "crisp #FFFFFF elevated cards (24px radius), deep obsidian #0F172A ink (>=7:1 contrast), "
+            "squircle icon tiles, and vibrant semantic accents (#6366F1 indigo, #F97316 coral-orange, #10B981 emerald)."
+        ),
+    },
     "cyber_terminal_demo": {
         "label": "Cyber Terminal Demo",
         "bg": "#080A0F",
@@ -132,12 +148,11 @@ def get_visual_world_tokens(visual_world: str = "", surface_mode: str = "primary
     key = (visual_world or "").strip().lower()
     if key in VISUAL_WORLDS:
         return dict(VISUAL_WORLDS[key])
-    if surface_mode == "contrast_slate":
-        return dict(VISUAL_WORLDS["blueprint_architect"])
-    return dict(VISUAL_WORLDS["apple_keynote_glass"])
+    return dict(VISUAL_WORLDS["insiderforce_studio"])
 
 
 def _build_world_token_css(sid: str, tokens: Dict[str, Any]) -> str:
+    bg_val = tokens.get("bg_css") or "var(--bg)"
     return (
         f"#{sid} {{\n"
         f"  --bg: {tokens['bg']};\n"
@@ -145,7 +160,7 @@ def _build_world_token_css(sid: str, tokens: Dict[str, Any]) -> str:
         f"  --text: {tokens['text']};\n"
         f"  --muted: {tokens['muted']};\n"
         f"  --accent: {tokens['accent']};\n"
-        f"  background: var(--bg);\n"
+        f"  background: {bg_val};\n"
         f"  color: var(--text);\n"
         f"}}\n"
     )
@@ -492,21 +507,44 @@ def validate_generated_scene(
                                     });
                                 const unsafeBottom = safeTargets
                                     .map(el => ({ id: el.id || el.tagName, b: Math.round(el.getBoundingClientRect().bottom) }))
-                                    .filter(x => x.b > 1280)
+                                    .filter(x => x.b > 1250)
                                     .slice(0, 3);
                                 const unsafeRight = safeTargets
                                     .map(el => {
                                         const r = el.getBoundingClientRect();
                                         return { id: el.id || el.tagName, r: Math.round(r.right), b: Math.round(r.bottom) };
                                     })
-                                    .filter(x => x.b > 820 && x.r > 910)
+                                    .filter(x => x.b > 760 && x.r > 910)
                                     .slice(0, 3);
+                                const unsafeTop = safeTargets
+                                    .filter(el => el.tagName !== 'SVG' && el.tagName !== 'CANVAS')
+                                    .map(el => ({ id: el.id || el.tagName, t: Math.round(el.getBoundingClientRect().top) }))
+                                    .filter(x => x.t < 210)
+                                    .slice(0, 3);
+                                const textBloat = safeTargets
+                                    .filter(el => el.tagName !== 'SVG' && el.tagName !== 'CANVAS')
+                                    .filter(el => !el.closest('.if-caption-line') && !el.closest('[data-caption="true"]'))
+                                    .filter(el => el.children.length === 0)
+                                    .map(el => ({ id: el.id || el.tagName, len: (el.textContent || '').trim().length }))
+                                    .filter(x => x.len > 90)
+                                    .slice(0, 3);
+                                const stuckBlur = checkReadability ? safeTargets
+                                    .map(el => {
+                                        const f = getComputedStyle(el).filter || '';
+                                        const m = f.match(/blur\\(\\s*([\\d.]+)px\\)/i);
+                                        return { id: el.id || el.tagName, blurPx: m ? parseFloat(m[1]) : 0 };
+                                    })
+                                    .filter(x => x.blurPx > 0.25)
+                                    .slice(0, 3) : [];
                                 const spanH = (maxBot > minTop) ? (maxBot - minTop) : 0;
                                 return {
                                     missing: false,
                                     overflow: overflow.slice(0, 3),
                                     unsafeBottom,
                                     unsafeRight,
+                                    unsafeTop,
+                                    textBloat,
+                                    stuckBlur,
                                     contrastFails: contrastFails.slice(0, 3),
                                     maxFont,
                                     textCount,
@@ -521,10 +559,16 @@ def validate_generated_scene(
                         if diag.get("overflow"):
                             errors.append(f"Viewport overflow at t={t_val}: {diag['overflow']}")
                         if diag.get("unsafeBottom"):
-                            errors.append(f"Unsafe bottom UI overlap (y > 1280px) at t={t_val}: {diag['unsafeBottom']}")
+                            errors.append(f"Unsafe bottom UI overlap (y > 1250px) at t={t_val}: {diag['unsafeBottom']}")
                         if diag.get("unsafeRight"):
-                            errors.append(f"Unsafe right icon overlap (x > 910px below y=820px) at t={t_val}: {diag['unsafeRight']}")
+                            errors.append(f"Unsafe right icon overlap (x > 910px below y=760px) at t={t_val}: {diag['unsafeRight']}")
+                        if diag.get("unsafeTop"):
+                            errors.append(f"Unsafe top margin (y < 210px) at t={t_val}: {diag['unsafeTop']}")
+                        if diag.get("textBloat"):
+                            errors.append(f"Card text bloat (> 90 chars) at t={t_val}: {diag['textBloat']}")
                         if idx_t == 1:
+                            if diag.get("stuckBlur"):
+                                errors.append(f"Stuck filter blur on resting frame at mid t={t_val}: {diag['stuckBlur']}")
                             if diag.get("contrastFails"):
                                 errors.append(f"WCAG contrast < 4.5 at mid t={t_val}: {diag['contrastFails']}")
                             max_f = float(diag.get("maxFont") or 0)
@@ -544,23 +588,26 @@ def validate_generated_scene(
                                     errors.append(f"Frame blank/low-contrast at t={t_val} (stddev={std_max:.1f} < 8.0)")
 
                     if check_motion_liveness and (end_sec - start_sec) >= 2.5:
-                        t_early = round(min(end_sec - 0.15, start_sec + 1.5), 2)
-                        t_late = round(max(t_early + 0.25, end_sec - 1.0), 2)
-                        if t_late > t_early + 0.15:
-                            page.evaluate('({ sid, t }) => { window.__timelines["main"].seek(t, false); gsap.set("#" + sid + " .scene-camera-wrap", { scale: 1, x: 0, y: 0 }); }', {"sid": sid, "t": t_early})
-                            b_early = page.screenshot(type="jpeg", quality=60, animations="disabled", timeout=10000)
-                            page.evaluate('({ sid, t }) => { window.__timelines["main"].seek(t, false); gsap.set("#" + sid + " .scene-camera-wrap", { scale: 1, x: 0, y: 0 }); }', {"sid": sid, "t": t_late})
-                            b_late = page.screenshot(type="jpeg", quality=60, animations="disabled", timeout=10000)
-                            with Image.open(io.BytesIO(b_early)) as im1, Image.open(io.BytesIO(b_late)) as im2:
-                                c1 = im1.convert("RGB").crop((56, 250, 896, 1240)).resize((210, 248))
-                                c2 = im2.convert("RGB").crop((56, 250, 896, 1240)).resize((210, 248))
-                                diff = ImageChops.difference(c1, c2)
-                                mean_abs_diff = sum(ImageStat.Stat(diff).mean) / 3.0
-                                if mean_abs_diff < 1.2:
-                                    errors.append(
-                                        f"Frozen scene between t={t_early}s and t={t_late}s "
-                                        f"(mean_abs_diff={mean_abs_diff:.2f} < 1.2)"
-                                    )
+                        t_a = round(min(end_sec - 0.20, start_sec + 1.4), 2)
+                        t_b = round(mid_t, 2)
+                        t_c = round(max(t_a + 0.25, end_sec - 0.8), 2)
+                        pts = sorted({t_a, t_b, t_c})
+                        if len(pts) >= 2:
+                            crops: List[Image.Image] = []
+                            for pt_t in pts:
+                                page.evaluate('({ sid, t }) => { window.__timelines["main"].seek(t, false); gsap.set("#" + sid + " .scene-camera-wrap", { scale: 1, x: 0, y: 0 }); }', {"sid": sid, "t": pt_t})
+                                b_pt = page.screenshot(type="jpeg", quality=60, animations="disabled", timeout=10000)
+                                with Image.open(io.BytesIO(b_pt)) as im_pt:
+                                    crops.append(im_pt.convert("RGB").crop((52, 240, 940, 1230)).resize((222, 248)))
+                            diffs = []
+                            for k in range(len(crops) - 1):
+                                d_img = ImageChops.difference(crops[k], crops[k + 1])
+                                diffs.append(sum(ImageStat.Stat(d_img).mean) / 3.0)
+                            max_diff = max(diffs) if diffs else 0.0
+                            if max_diff < 1.2:
+                                errors.append(
+                                    f"Frozen scene across t={pts}s (max mean_abs_diff={max_diff:.2f} < 1.2)"
+                                )
                 finally:
                     browser.close()
         except PlaywrightTimeoutError as t_exc:
@@ -598,6 +645,12 @@ def validate_generated_scene(
                 stage = "playwright_unsafe_bottom"
             elif "unsafe right" in joined:
                 stage = "playwright_unsafe_right"
+            elif "unsafe top" in joined:
+                stage = "playwright_unsafe_top"
+            elif "text bloat" in joined:
+                stage = "playwright_text_bloat"
+            elif "stuck filter blur" in joined:
+                stage = "playwright_stuck_blur"
             elif "frozen scene" in joined:
                 stage = "playwright_frozen_scene"
             elif "viewport overflow" in joined:
@@ -740,7 +793,7 @@ def generate_bespoke_swiss_scene_result(
     t_b1_end = round(st + dur * 0.20, 2)
     t_b2_mid = round(st + dur * 0.48, 2)
     t_b3_payoff = round(st + dur * 0.72, 2)
-    world_key = (visual_world or (art_direction or {}).get("visual_world_key") or "").strip()
+    world_key = (visual_world or (art_direction or {}).get("visual_world_key") or "insiderforce_studio").strip()
     tokens = get_visual_world_tokens(world_key, surface_mode)
     token_css = _build_world_token_css(sid, tokens)
     bg_desc = (
@@ -751,6 +804,7 @@ def generate_bespoke_swiss_scene_result(
     )
     arch_key = (scene_archetype or "kinetic_hook_hero").strip()
     arch_spec = BESPOKE_LAYOUT_SPECS.get(arch_key, BESPOKE_LAYOUT_SPECS["kinetic_hook_hero"])
+    hero_anchor = str((art_direction or {}).get("hero_anchor") or "").strip()
 
     asset_info = {
         "logos": resolved_logos or {},
@@ -761,28 +815,36 @@ def generate_bespoke_swiss_scene_result(
     fact_json = json.dumps(canonical_fact_sheet or {}, ensure_ascii=False)
 
     system_prompt = (
-        "You are an elite After Effects + GSAP Motion Designer creating bespoke 1080x1920 YouTube Shorts scenes.\n"
+        "You are an elite InsiderForce / After Effects + GSAP Motion Designer creating bespoke 1080x1920 YouTube Shorts scenes.\n"
         f"Build Scene #{scene_idx} (ID: #{sid}, Role: {beat_role}, Assigned Layout Archetype: '{arch_key}').\n"
         f"LAYOUT ARCHETYPE SPEC: {arch_spec}\n"
+        f"PERSISTENT HERO ANCHOR: {hero_anchor or 'Central elevated Light Studio visual anchor'}\n"
         f"Canvas & Palette: {bg_desc}\n"
-        "ALWAYS use var(--bg), var(--surface), var(--text), var(--muted), var(--accent) for backgrounds and text so contrast is >= 4.5:1 (NEVER put dark text on a dark surface or light text on a light surface).\n"
-        "Use .bespoke-glass-card for elevated cards, optical HFMotion.blurReveal(tl, sel, t, {blur: 6, y: 18, sceneStart: st}), "
-        "and large kinetic typography (hero headings >= 56px).\n\n"
-        "STRICT SAFE-ZONE & ANTI-FREEZE CONTRACT:\n"
+        "ALWAYS compose with Light Studio surfaces (.if-card, .if-squircle) and deep obsidian ink (#0F172A on #FFFFFF/#F4F6FA, >= 7:1 contrast). NEVER invent dark-on-dark or pale low-contrast text.\n\n"
+        "ATOMIC IFPrimitives LIBRARY (already loaded on window.IFPrimitives — prefer these over hand-coded widgets):\n"
+        "- IFPrimitives.isoStack(tl, '#" + sid + "-iso', ['Layer A', 'Layer B', 'Layer C'], st + 0.1, { activeIndex: 2, accent: '#6366F1' })\n"
+        "- IFPrimitives.flowPath(tl, '#" + sid + "-svg', '#" + sid + "-path', '#" + sid + "-dot', st + 0.4, 1.8, { blockAt: 0.55 })\n"
+        "- IFPrimitives.odometer(tl, '#" + sid + "-num', { from: 0, to: 100, prefix: '$', suffix: 'M', decimals: 0 }, st + 0.3, 1.4)\n"
+        "- IFPrimitives.syllablePop(tl, '#" + sid + " .if-squircle', [st+0.1, st+0.6, st+1.1])\n"
+        "- IFPrimitives.cameraPan(tl, '#" + sid + "-track', { fromX: 0, toX: -120, blurPx: 8 }, st + 1.5, 0.28)\n"
+        "- IFPrimitives.maskReveal(tl, '#" + sid + "-pill', 'left', st + 0.5, 0.45)\n"
+        "- IFPrimitives.depthBars(tl, '#" + sid + "-bars', [{ label: 'Cloud', valueLabel: '42.8s', percent: 90, highlight: false }, { label: 'Local', valueLabel: '0.04s', percent: 18, highlight: true, color: '#10B981' }], st + 0.4, 1.2)\n\n"
+        "STRICT SAFE-ZONE, LABEL DIET & ANTI-FREEZE CONTRACT:\n"
         f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-stage, #{sid}-card).\n"
-        "2. Wrap ALL foreground content (cards, headlines, diagrams, terminals, charts, logos, polls) inside ONE unified `<div class=\"bespoke-safe-stage\">` "
-        "(already styled at top: 250px; left: 56px; width: 840px; max-height: 990px;). NEVER place any readable text/button/chart below y=1240px or past x=910px below y=820px, and NEVER leave > 220px empty vertical dead space.\n"
-        "3. MANDATORY 3-BEAT CONTINUOUS CHOREOGRAPHY (NO 5-SECOND FREEZES):\n"
-        f"   - Beat 1 ({st:.2f}s->{t_b1_end:.2f}s, 0%-20%): Spring/optical entrance (power4.out / back.out(1.2)).\n"
-        f"   - Beat 2 ({t_b1_end:.2f}s->{t_b3_payoff:.2f}s, 20%-65%): Live dynamic mid-scene action synced to narration (SVG path strokeDashoffset pulse, live CLI output lines, racing bar width growth, rolling innerText counter, or spotlight/marker sweep at ~{t_b2_mid:.2f}s).\n"
-        f"   - Beat 3 ({t_b3_payoff:.2f}s->{en - 0.35:.2f}s, 65%-95%): Visual payoff morph, badge reveal, or subtle scale push (1 -> 1.05) finishing >= 0.4s before en.\n"
-        "4. CONSISTENT FACTS: Use ONLY numbers, versions, and prices from CANONICAL_FACT_SHEET. NEVER invent contradicting dollar amounts across scenes or outdated versions.\n"
-        "5. If `logos` is non-empty and Scene #1 or #3, render at least one harvested logo visibly (`<img src=\"./assets/logos/...\">`). NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
-        "6. NO <script> tags, NO http(s):// external URLs (use ONLY provided relative ./assets/... paths), NO setInterval/setTimeout/requestAnimationFrame.\n"
-        f"7. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank.\n\n"
+        "2. Wrap ALL foreground content inside ONE unified `<div class=\"if-safe-stage\" id=\"" + sid + "-stage\">` "
+        "(top: 240px; left: 52px; width: 888px; height: 990px;). NEVER place any readable text/button/SVG below y=1240px, above y=210px, or past x=910px below y=760px.\n"
+        "3. STRICT LABEL DIET (LITERAL METAPHORS, ZERO BULLET LISTS): Max 2-4 words on EVERY card badge, node label, or pill (never > 90 chars inside a card, never 3-bullet feature lists). Use `<div class=\"if-caption-line\" data-caption=\"true\">` at y:1115-1225px ONLY if showing a kinetic caption.\n"
+        "4. MANDATORY 3-BEAT CONTINUOUS CHOREOGRAPHY (100% deterministic on `tl`, NO setInterval/setTimeout, NO CSS animations, NO stuck filter:blur at mid-scene):\n"
+        f"   - Beat 1 ({st:.2f}s->{t_b1_end:.2f}s, 0%-20%): Spring/optical entrance.\n"
+        f"   - Beat 2 ({t_b1_end:.2f}s->{t_b3_payoff:.2f}s, 20%-65%): Live IFPrimitives action synced to narration (~{t_b2_mid:.2f}s).\n"
+        f"   - Beat 3 ({t_b3_payoff:.2f}s->{en - 0.35:.2f}s, 65%-95%): Payoff morph / highlight / cameraPan finishing >= 0.4s before en.\n"
+        "5. CONSISTENT FACTS: Use ONLY numbers, versions, and prices from CANONICAL_FACT_SHEET.\n"
+        "6. If `logos` is non-empty and Scene #1 or #3, render at least one harvested logo visibly (`<img src=\"./assets/logos/...\">`). NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
+        "7. NO <script> tags, NO http(s):// external URLs (use ONLY relative ./assets/... paths).\n"
+        f"8. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank.\n\n"
         "OUTPUT FORMAT (use these exact delimiters — do NOT wrap HTML/GSAP in JSON):\n"
         "<<<META>>>{\"layout_metaphor\": \"2-5 word metaphor\", \"sfx_events\": [{\"t\": 0.15, \"type\": \"tick\"}]}<<<END_META>>>\n"
-        "<<<HTML>>><div class=\"bespoke-safe-stage\" id=\"" + sid + "-stage\">...</div><<<END_HTML>>>\n"
+        "<<<HTML>>><div class=\"if-safe-stage\" id=\"" + sid + "-stage\">...</div><<<END_HTML>>>\n"
         "<<<CSS>>>...raw CSS scoped to #" + sid + "...<<<END_CSS>>>\n"
         "<<<GSAP>>>...raw GSAP tweens attached to tl...<<<END_GSAP>>>"
     )
@@ -870,6 +932,7 @@ def generate_bespoke_swiss_scene_result(
     html_content = (
         '\n      <div class="scene-backdrop" data-layout-ignore="true"></div>'
         f'\n      <div class="scene-camera-wrap">\n'
+        '        <div class="if-dot-matrix" data-layout-ignore="true"></div>\n'
         '        <div class="bespoke-ambient-glow" data-layout-ignore="true"></div>\n'
         '        <div class="bespoke-film-grain" data-layout-ignore="true"></div>\n'
         f'        {scoped_css}{gen.html}\n      </div>'

@@ -252,11 +252,11 @@
         box-sizing: border-box !important;
       }
 
-      /* Strict Top-65% YouTube Shorts / Reels Safe-Zone Stage (y: 250px..1240px, clear of right icons & bottom HUD) */
+      /* Strict Top-65% YouTube Shorts / Reels Safe-Zone Stage (y: 240px..1230px, clear of right icons & bottom HUD) */
       .bespoke-safe-stage {
         position: absolute;
-        top: 250px;
-        left: 56px;
+        top: 240px;
+        left: 52px;
         width: 840px;
         max-height: 990px;
         display: flex;
@@ -267,20 +267,79 @@
         z-index: 4;
       }
 
+      /* V3 InsiderForce Light Studio Design System */
+      .if-studio-canvas {
+        background: radial-gradient(circle at 50% 35%, #FFFFFF 0%, #F4F6FA 55%, #E7ECF4 100%);
+        color: #0F172A;
+        font-family: 'Plus Jakarta Sans', 'Space Grotesk', system-ui, -apple-system, sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .if-dot-matrix {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        z-index: 1;
+        background-image: radial-gradient(rgba(15, 23, 42, 0.045) 1.5px, transparent 1.5px);
+        background-size: 24px 24px;
+      }
+
+      .if-safe-stage {
+        position: absolute;
+        top: 240px;
+        left: 52px;
+        width: 888px;
+        height: 990px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-start;
+        gap: 22px;
+        z-index: 4;
+        padding-bottom: 120px;
+      }
+
+      .if-card {
+        background: #FFFFFF;
+        border-radius: 24px;
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08), 0 4px 12px rgba(15, 23, 42, 0.04);
+        color: #0F172A;
+      }
+
+      .if-squircle {
+        border-radius: 22px;
+        background: #FFFFFF;
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+      }
+
+      .if-caption-line {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 110px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        font-size: 38px;
+        font-weight: 900;
+        line-height: 1.18;
+        color: #0F172A;
+        text-shadow: 0 2px 14px rgba(255, 255, 255, 0.96);
+        pointer-events: none;
+      }
+
       .bespoke-ambient-glow {
         position: absolute;
         inset: -120px;
         pointer-events: none;
         z-index: 1;
         background:
-          radial-gradient(circle at 24% 28%, color-mix(in srgb, var(--accent, #2563EB) 18%, transparent) 0%, transparent 52%),
-          radial-gradient(circle at 78% 72%, color-mix(in srgb, var(--accent, #2563EB) 12%, transparent) 0%, transparent 48%);
-        animation: bespokeGlowDrift 14s ease-in-out infinite alternate;
-      }
-
-      @keyframes bespokeGlowDrift {
-        0% { transform: translate3d(-14px, -10px, 0) scale(1); }
-        100% { transform: translate3d(16px, 12px, 0) scale(1.06); }
+          radial-gradient(circle at 28% 30%, rgba(99, 102, 241, 0.12) 0%, transparent 50%),
+          radial-gradient(circle at 74% 62%, rgba(249, 115, 22, 0.09) 0%, transparent 46%);
       }
 
       .bespoke-film-grain {
@@ -288,16 +347,15 @@
         inset: 0;
         pointer-events: none;
         z-index: 2;
-        opacity: 0.03;
+        opacity: 0.025;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
       }
 
       .bespoke-glass-card {
-        border: 1.5px solid rgba(255, 255, 255, 0.18);
-        border-radius: 26px;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
+        background: rgba(255, 255, 255, 0.94);
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        border-radius: 24px;
+        box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08), 0 4px 12px rgba(15, 23, 42, 0.04);
       }
 
 {{ MODE_SCOPED_CSS }}

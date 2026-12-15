@@ -1344,17 +1344,8 @@ def _fetch_recent_swiss_history(limit: int = 5) -> List[Dict[str, Any]]:
 
 
 def _choose_next_visual_world(recent_history: List[Dict[str, Any]]) -> str:
-    """Rotate across the 5 distinct Art-Direction Visual Worlds so consecutive jobs never reuse the same world."""
-    from worker.generative_scene_coder import VISUAL_WORLDS
-
-    worlds = list(VISUAL_WORLDS.keys())
-    recent_worlds = [str(h.get("visual_world") or "").strip() for h in (recent_history or []) if h.get("visual_world")]
-    last_world = recent_worlds[0] if recent_worlds else ""
-    fresh = [w for w in worlds if w not in set(recent_worlds[:4])]
-    if fresh:
-        return fresh[0]
-    non_immediate = [w for w in worlds if w != last_world]
-    return non_immediate[0] if non_immediate else worlds[0]
+    """Return the signature InsiderForce Light Studio visual identity (`insiderforce_studio`)."""
+    return "insiderforce_studio"
 
 
 def _choose_next_swiss_dna(
@@ -2013,16 +2004,19 @@ def _generate_art_direction_brief(
     script_text: str,
     beats: List[Dict[str, Any]],
     recent_openings: List[str],
-    visual_world_key: str = "apple_keynote_glass",
+    visual_world_key: str = "insiderforce_studio",
 ) -> Dict[str, Any]:
-    """1-call Art Direction pass on `story_writer` (gemini-4-hydrogen, medium thinking) locked to `visual_world_key`."""
+    """1-call Art Direction pass on `story_writer` (gemini-4-hydrogen) for InsiderForce Light Studio + persistent hero_anchor."""
     from worker.generative_scene_coder import BESPOKE_LAYOUT_SPECS, get_visual_world_tokens
 
     tokens = get_visual_world_tokens(visual_world_key)
     default_archetypes = _assign_distinct_scene_archetypes(len(beats))
+    prim_cycle = ["syllablePop", "isoStack", "flowPath", "depthBars", "odometer", "maskReveal"]
+    default_prims = [prim_cycle[i % len(prim_cycle)] for i in range(len(beats))]
     base_brief = {
-        "visual_world_key": visual_world_key,
-        "visual_world": tokens["label"],
+        "visual_world_key": "insiderforce_studio",
+        "visual_world": "insiderforce_studio",
+        "hero_anchor": f"Elevated 2.5D Light Studio anchor for '{(title or 'Tech Stack')[:48]}'",
         "palette": {
             "bg": tokens["bg"],
             "surface": tokens["surface"],
@@ -2032,28 +2026,34 @@ def _generate_art_direction_brief(
         },
         "style_rules": tokens["style_rules"],
         "scene_archetypes": default_archetypes,
+        "chapter_primitives": default_prims,
     }
     if client is None:
         return base_brief
     from worker.llm_router import call_with_fallback
 
     class _ArtDirectionBrief(BaseModel):
+        hero_anchor: str = Field(..., description="ONE persistent visual anchor (e.g. 3-layer isometric stack or live engine node) transforming across the Short")
         opening_metaphor: str = Field(..., description="Distinct opening visual metaphor not in recent_openings")
         scene_archetypes: List[str] = Field(
             default_factory=list,
             description=f"Distinct layout archetype per chapter from {list(BESPOKE_LAYOUT_SPECS.keys())}",
         )
-        chapter_visual_briefs: List[str] = Field(default_factory=list, description="1 concrete domain-specific visual prop per chapter")
+        chapter_primitives: List[str] = Field(
+            default_factory=list,
+            description="Distinct IFPrimitives metaphor per chapter (isoStack, flowPath, odometer, syllablePop, depthBars, maskReveal)",
+        )
+        chapter_visual_briefs: List[str] = Field(default_factory=list, description="1 concrete literal visual metaphor per chapter (max 2-4 words per label)")
 
     chapters_txt = [{"chapter": i, "text": b["text"]} for i, b in enumerate(beats, start=1)]
     sys_p = (
-        "You are an Art Director for top 1% YouTube Shorts (Johnny Harris / Vox / Apple Editorial).\n"
-        f"Assigned Visual World: {tokens['label']} ({tokens['style_rules']}).\n"
+        "You are an Art Director for InsiderForce-style Light Studio YouTube Shorts.\n"
+        f"Visual Identity: {tokens['label']} ({tokens['style_rules']}).\n"
+        "Define ONE persistent `hero_anchor` that introduces the story in Scene 1, transforms/zooms in middle scenes, and pays off in the final scene.\n"
         f"Assign strictly distinct `scene_archetypes` across all {len(beats)} chapters from {list(BESPOKE_LAYOUT_SPECS.keys())} "
         "(use live_execution_or_benchmark at most ONCE; use kinetic_hook_hero on chapter 1 and safe_zone_debate_poll on the final chapter).\n"
-        "Pick a fresh opening_metaphor (NEVER repeating recent_openings), and 1 concrete domain-specific visual prop per chapter "
-        "(e.g. animated SQL query typing, live benchmark racing bars, laptop running locally with Wi-Fi crossed out, "
-        "newspaper clipping, SVG system flow — NEVER generic ✦ star icons or floating sparkle circles)."
+        "Pick a distinct `IFPrimitives` metaphor per chapter (`isoStack`, `flowPath`, `odometer`, `syllablePop`, `depthBars`, `maskReveal`). "
+        "NEVER put full sentences or 3-bullet feature lists inside cards — max 2-4 words per label."
     )
     usr_p = (
         f"TITLE: {title}\n"
@@ -2066,7 +2066,11 @@ def _generate_art_direction_brief(
         out = dict(base_brief)
         dumped = res.model_dump()
         dumped["scene_archetypes"] = _assign_distinct_scene_archetypes(len(beats), dumped.get("scene_archetypes"))
+        if not dumped.get("chapter_primitives") or len(dumped["chapter_primitives"]) != len(beats):
+            dumped["chapter_primitives"] = default_prims
         out.update(dumped)
+        out["visual_world"] = "insiderforce_studio"
+        out["visual_world_key"] = "insiderforce_studio"
         return out
     except Exception as exc:
         print(f"[SwissArtist] Art-direction pass skipped ({type(exc).__name__}: {str(exc)[:100]})")
@@ -2149,7 +2153,7 @@ def generate_swiss_storyboard(
     rejection_reasons: List[str] = []
     pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "1.2"))
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
-    surface_cycle = ("primary", "elevated_white", "contrast_slate")
+    surface_cycle = ("primary", "elevated_white")
 
     for idx, beat in enumerate(beats, start=1):
         sid = f"scene{idx}"
