@@ -900,6 +900,13 @@ def generate_bespoke_swiss_scene_result(
         "Output ONLY the 4 delimited blocks (<<<META>>>, <<<HTML>>>, <<<CSS>>>, <<<GSAP>>>)."
     )
 
+    import os as _os
+    import time as _time
+
+    t_scene_start = _time.monotonic()
+    scene_budget_sec = float(_os.getenv("BESPOKE_SCENE_BUDGET_SEC", "95"))
+    llm_timeout_sec = float(_os.getenv("BESPOKE_LLM_TIMEOUT_SEC", "35"))
+
     try:
         raw_out = call_with_fallback(
             role="bespoke_coder",
@@ -907,6 +914,7 @@ def generate_bespoke_swiss_scene_result(
             user_input=user_prompt,
             schema_cls=None,
             client=client,
+            timeout_sec=llm_timeout_sec,
         )
     except Exception as exc:
         detail = f"{type(exc).__name__}: {str(exc)[:180]}"
@@ -931,6 +939,13 @@ def generate_bespoke_swiss_scene_result(
         check_motion_liveness=True,
     )
     if not verdict["ok"]:
+        elapsed = _time.monotonic() - t_scene_start
+        if elapsed > scene_budget_sec * 0.65:
+            detail = f"Per-scene budget reached ({elapsed:.1f}s/{scene_budget_sec:.0f}s) before repair: {'; '.join(verdict['errors'])[:140]}"
+            stage = verdict.get("error_stage") or "playwright_clip"
+            print(f"[GenMotion:{sid}] {detail}")
+            return {"ok": False, "scene": None, "error_stage": stage, "error_detail": detail}
+
         repair_prompt = (
             f"{user_prompt}\n\n"
             f"YOUR PREVIOUS OUTPUT FAILED PLAYWRIGHT SANDBOX VALIDATION:\n"
@@ -945,6 +960,7 @@ def generate_bespoke_swiss_scene_result(
                 user_input=repair_prompt,
                 schema_cls=None,
                 client=client,
+                timeout_sec=llm_timeout_sec,
             )
             gen = parse_bespoke_response(raw_rep, scene_idx=scene_idx, start_sec=st)
             verdict = validate_generated_scene(

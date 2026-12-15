@@ -36,6 +36,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const activeRenderStates = new Set([
+      "queued",
+      "scripting",
+      "tts",
+      "aligning",
+      "directing",
+      "qa_check",
+      "rendering",
+      "uploading",
+    ]);
+    const curStatus = String(job.status || "").toLowerCase();
+    if (eventType === "render_video" && activeRenderStates.has(curStatus)) {
+      return NextResponse.json(
+        { error: `Job is already active in state '${curStatus}'. Halt it first before re-triggering.` },
+        { status: 409 }
+      );
+    }
+
     const preUpdate =
       eventType === "upload_video"
         ? {

@@ -28,13 +28,16 @@ on:
           - publish
 
 concurrency:
-  group: render-video-single
+  group: viral-reelshort-${{ github.event.action || github.event_name }}-${{ github.event.client_payload.job_id || github.event.inputs.job_id || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   execute-job:
+    if: >-
+      (github.event_name == 'repository_dispatch' && github.event.action != 'publish_wp_guide') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'publish-wp')
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
 
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -138,6 +141,10 @@ jobs:
         env:
           CLEANUP_JOB_ID: ${{ steps.params.outputs.job_id }}
           GH_JOB_STATUS: ${{ job.status }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_REPO: ${{ github.repository }}
+          GH_SERVER_URL: ${{ github.server_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_PAT || secrets.GITHUB_TOKEN }}
         run: |
           python - << 'PY'
           import json
@@ -150,6 +157,11 @@ jobs:
           sb_url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
           sb_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
           gh_status = (os.environ.get("GH_JOB_STATUS") or "").strip().lower()
+          run_id = (os.environ.get("GH_RUN_ID") or "").strip()
+          repo = (os.environ.get("GH_REPO") or "").strip()
+          srv = (os.environ.get("GH_SERVER_URL") or "https://github.com").strip().rstrip("/")
+          gh_tok = (os.environ.get("GH_TOKEN") or "").strip()
+          run_url = f"{srv}/{repo}/actions/runs/{run_id}" if (repo and run_id) else ""
 
           if not job_id or not sb_url or not sb_key:
               print("[Cleanup] Missing job_id or Supabase env; skipping.")
@@ -162,9 +174,32 @@ jobs:
               "Prefer": "return=minimal",
           }
 
+          failed_step = ""
+          if gh_tok and repo and run_id:
+              try:
+                  gh_req = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs",
+                      headers={
+                          "Accept": "application/vnd.github+json",
+                          "Authorization": f"Bearer {gh_tok}",
+                          "User-Agent": "reelshort-cleanup",
+                      },
+                  )
+                  with urllib.request.urlopen(gh_req, timeout=8) as gh_resp:
+                      jdata = json.loads(gh_resp.read().decode("utf-8") or "{}")
+                      for j in jdata.get("jobs") or []:
+                          for stp in j.get("steps") or []:
+                              if stp.get("conclusion") in ("failure", "cancelled", "timed_out"):
+                                  failed_step = f"{stp.get('name')} ({stp.get('conclusion')})"
+                                  break
+                          if failed_step:
+                              break
+              except Exception:
+                  pass
+
           try:
               req = urllib.request.Request(
-                  f"{sb_url}/rest/v1/video_jobs?id=eq.{job_id}&select=status",
+                  f"{sb_url}/rest/v1/video_jobs?id=eq.{job_id}&select=status,current_step_log",
                   headers=headers,
               )
               with urllib.request.urlopen(req, timeout=15) as resp:
@@ -174,22 +209,27 @@ jobs:
                   raise SystemExit(0)
 
               cur_status = (rows[0].get("status") or "").strip().lower()
+              last_step = (rows[0].get("current_step_log") or "").strip()
               if cur_status in ("awaiting_review", "published", "failed", "cancelled"):
                   print(f"[Cleanup] Job {job_id} already in terminal/review status '{cur_status}'; leaving untouched.")
                   raise SystemExit(0)
 
+              step_ctx = failed_step or last_step or cur_status or "unknown step"
+              url_suffix = f" | Run: {run_url}" if run_url else ""
               if gh_status == "cancelled":
+                  msg = f"Workflow cancelled on GitHub Actions at [{step_ctx}]{url_suffix}"[:280]
                   payload = {
                       "status": "cancelled",
                       "cancelled_at": datetime.now(timezone.utc).isoformat(),
-                      "error_message": "Workflow cancelled on GitHub Actions",
-                      "current_step_log": "Workflow cancelled on GitHub Actions.",
+                      "error_message": msg,
+                      "current_step_log": msg,
                   }
               else:
+                  msg = f"Render runner failed/timed out at [{step_ctx}]{url_suffix}"[:280]
                   payload = {
                       "status": "failed",
-                      "error_message": "Render runner crashed or timed out (auto-cleaned by GitHub Actions)",
-                      "current_step_log": "Render runner crashed or timed out.",
+                      "error_message": msg,
+                      "current_step_log": msg,
                   }
 
               def _patch(body_dict):
@@ -211,9 +251,62 @@ jobs:
                   else:
                       raise
 
-              print(f"[Cleanup] Marked stuck job {job_id} as '{payload['status']}' (was '{cur_status}').")
+              print(f"[Cleanup] Marked stuck job {job_id} as '{payload['status']}' (was '{cur_status}'): {msg}")
           except SystemExit:
               raise
           except Exception as exc:
               print(f"[Cleanup] Warning: failed to update Supabase ({exc}); not masking workflow status.")
           PY
+
+  publish-wp-job:
+    if: >-
+      (github.event_name == 'repository_dispatch' && github.event.action == 'publish_wp_guide') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'publish-wp')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+      GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
+      PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
+      WP_URL: ${{ vars.WP_URL || 'https://fetchup.xyz' }}
+      WP_USERNAME: ${{ secrets.WP_USERNAME }}
+      WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+      WP_TLS_INSECURE: ${{ vars.WP_TLS_INSECURE || 'true' }}
+      WP_PUBLISH_STATUS: ${{ github.event.client_payload.wp_status || github.event.inputs.wp_status || vars.WP_PUBLISH_STATUS || 'draft' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine WordPress job parameters
+        id: wp_params
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            JOB_ID="${{ github.event.client_payload.job_id }}"
+          else
+            JOB_ID="${{ github.event.inputs.job_id }}"
+          fi
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r worker/requirements.txt
+
+      - name: Execute WordPress Guide Publisher
+        run: |
+          python -u worker/main.py \
+            --job-id "${{ steps.wp_params.outputs.job_id }}" \
+            --action "publish-wp"

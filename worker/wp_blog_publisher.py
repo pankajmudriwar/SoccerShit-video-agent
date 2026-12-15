@@ -442,7 +442,7 @@ def publish_to_fetchup_wordpress(
         headers=headers,
         json=payload,
         verify=verify_tls,
-        timeout=30,
+        timeout=25,
     )
     if not res.ok:
         raise RuntimeError(f"WordPress API failed ({res.status_code}): {res.text[:400]}")
