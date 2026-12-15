@@ -168,11 +168,13 @@ def get_role_cascade(role: str) -> List[str]:
     return base
 
 
-def get_thinking_level(model_name: str, role: str = "") -> Optional[str]:
-    """`minimal` is ONLY valid on gemini-3.5-flash-lite; Gemini 4 uses `high` for motion_coder and `medium` otherwise."""
+def get_thinking_level(model_name: str, role: str = "", thinking_override: Optional[str] = None) -> Optional[str]:
+    """`minimal` is ONLY valid on gemini-3.5-flash-lite; Gemini 4 defaults to `medium` (or explicit override) for speed."""
     low = (model_name or "").lower()
     if low.startswith("gemini-4"):
-        return "high" if role in ("motion_coder", "bespoke_coder") else "medium"
+        if thinking_override in ("low", "medium", "high"):
+            return thinking_override
+        return "medium"
     if "3.5-flash-lite" in low:
         return "minimal"
     return None
@@ -310,6 +312,7 @@ def call_with_fallback(
     use_google_search: bool = False,
     sampling_params: Optional[Dict[str, Any]] = None,
     sleep_fn: Optional[Callable[[float], None]] = None,
+    thinking_level: Optional[str] = None,
 ) -> Any:
     """
     Execute a Gemini API call using role-based multi-pool cascade with up to 3 jittered backoff rounds
@@ -409,7 +412,7 @@ def call_with_fallback(
                         cfg_kwargs["response_schema"] = schema_cls
                     if filtered_sampling:
                         cfg_kwargs.update(filtered_sampling)
-                    think_lvl = get_thinking_level(model, role=role)
+                    think_lvl = get_thinking_level(model, role=role, thinking_override=thinking_level)
                     if think_lvl and hasattr(types, "ThinkingConfig"):
                         try:
                             cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=think_lvl)

@@ -291,7 +291,7 @@ def upload_featured_image_to_wp(
             headers=up_headers,
             data=img_res.content,
             verify=verify_tls,
-            timeout=25,
+            timeout=20,
         )
         if not up_res.ok:
             print(f"[WP Media] Upload failed ({up_res.status_code}): {up_res.text[:200]}")
@@ -442,7 +442,7 @@ def publish_to_fetchup_wordpress(
         headers=headers,
         json=payload,
         verify=verify_tls,
-        timeout=25,
+        timeout=20,
     )
     if not res.ok:
         raise RuntimeError(f"WordPress API failed ({res.status_code}): {res.text[:400]}")

@@ -30,6 +30,13 @@ from youtube_strategist import generate_youtube_strategy
 from youtube_uploader import upload_job_to_youtube
 
 
+def _github_run_url() -> str:
+    srv = (os.environ.get("GITHUB_SERVER_URL") or "https://github.com").strip().rstrip("/")
+    repo = (os.environ.get("GITHUB_REPOSITORY") or "").strip()
+    run_id = (os.environ.get("GITHUB_RUN_ID") or "").strip()
+    return f"{srv}/{repo}/actions/runs/{run_id}" if (repo and run_id) else ""
+
+
 def save_github_run_id(sb, job_id: str) -> None:
     """Persist the active GitHub Actions runner ID onto video_jobs.github_run_id if available."""
     raw_run_id = (os.environ.get("GITHUB_RUN_ID") or "").strip()
@@ -223,12 +230,14 @@ def process_render_job(job_id: str) -> None:
     except Exception as exc:
         err_trace = traceback.format_exc()
         print(err_trace)
-        concise_err = f"{type(exc).__name__} [{stage}]: {str(exc)[:220]}"
+        run_url = _github_run_url()
+        url_tag = f" | Run: {run_url}" if run_url else ""
+        concise_err = f"{type(exc).__name__} [{stage}]: {str(exc)[:220]}{url_tag}"
         update_job_status(
             sb, job_id,
             status="failed",
             step_log=concise_err[:240],
-            error_message=f"{type(exc).__name__} [{stage}]: {str(exc)[:780]}",
+            error_message=f"{type(exc).__name__} [{stage}]: {str(exc)[:600]}{url_tag}"[:780],
         )
         raise
     finally:
@@ -285,15 +294,29 @@ def run_daemon(poll_interval: int = 15) -> None:
 
 
 def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None:
+    t0 = time.monotonic()
     sb = get_supabase_admin()
-    res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
-    job = res.data
-    if not job:
-        raise RuntimeError(f"Job {job_id} not found.")
-    from wp_blog_publisher import publish_short_resource_to_fetchup
+    try:
+        res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
+        job = res.data
+        if not job:
+            raise RuntimeError(f"Job {job_id} not found.")
+        save_github_run_id(sb, job_id)
+        from wp_blog_publisher import publish_short_resource_to_fetchup
 
-    article_meta = publish_short_resource_to_fetchup(sb, job, status_override=wp_status)
-    print(f"[Worker:{job_id[:8]}] Published FetchUp guide ({article_meta['wp_post_status']}): {article_meta['wp_post_url']}")
+        article_meta = publish_short_resource_to_fetchup(sb, job, status_override=wp_status)
+        elapsed = round(time.monotonic() - t0, 2)
+        print(
+            f"[Worker:{job_id[:8]}] Phase timings: {{'wp_publish': {elapsed}}} | "
+            f"Published FetchUp guide ({article_meta['wp_post_status']}): {article_meta['wp_post_url']}"
+        )
+    except Exception as exc:
+        print(traceback.format_exc())
+        run_url = _github_run_url()
+        url_tag = f" | Run: {run_url}" if run_url else ""
+        msg = f"{type(exc).__name__} [wp_publish]: {str(exc)[:600]}{url_tag}"[:780]
+        update_job_status(sb, job_id, step_log=msg[:240], error_message=msg)
+        raise
 
 
 def main() -> int:

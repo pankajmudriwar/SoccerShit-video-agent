@@ -13,8 +13,9 @@ import json
 import re
 import shutil
 import tempfile
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from PIL import Image, ImageChops, ImageStat
 from pydantic import BaseModel, Field
@@ -240,6 +241,25 @@ def _isolate_bespoke_gsap(code: str, start_sec: float, end_sec: float, include_c
     )
 
 
+@contextmanager
+def shared_validation_browser() -> Iterator[Any]:
+    """Launch ONE Playwright Chromium browser shared across all scene validations in a storyboard."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(headless=True)
+        except Exception:
+            browser = p.chromium.launch(headless=True, channel="chrome")
+        try:
+            yield browser
+        finally:
+            try:
+                browser.close()
+            except Exception:
+                pass
+
+
 def validate_generated_scene(
     scene_idx: int,
     generated: GeneratedBespokeScene,
@@ -249,6 +269,7 @@ def validate_generated_scene(
     surface_mode: str = "primary",
     visual_world: str = "",
     check_motion_liveness: bool = False,
+    browser: Any = None,
 ) -> Dict[str, Any]:
     """
     Validate a bespoke AI-coded scene in Playwright at 1080x1920 across 3 seek points:
@@ -333,16 +354,12 @@ def validate_generated_scene(
         js_errors: List[str] = []
         ext_requests: List[str] = []
 
-        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
         try:
-            with sync_playwright() as p:
+            with (nullcontext(browser) if browser is not None else shared_validation_browser()) as active_browser:
+                page = active_browser.new_page(viewport={"width": 1080, "height": 1920})
                 try:
-                    browser = p.chromium.launch(headless=True)
-                except Exception:
-                    browser = p.chromium.launch(headless=True, channel="chrome")
-                try:
-                    page = browser.new_page(viewport={"width": 1080, "height": 1920})
                     page.on("pageerror", lambda err: js_errors.append(str(err)[:160]))
                     _ALLOWED_GSAP_PREFIX = ("https://cdn.jsdelivr.net/npm/gsap",)
 
@@ -648,7 +665,10 @@ def validate_generated_scene(
                                     f"Frozen scene across t={pts}s (max mean_abs_diff={max_diff:.2f} < 1.2)"
                                 )
                 finally:
-                    browser.close()
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
         except PlaywrightTimeoutError as t_exc:
             detail = f"Playwright sandbox timeout: {str(t_exc)[:180]}"
             return {
@@ -819,6 +839,7 @@ def generate_bespoke_swiss_scene_result(
     visual_world: str = "",
     scene_archetype: str = "",
     canonical_fact_sheet: Optional[Dict[str, Any]] = None,
+    browser: Any = None,
 ) -> Dict[str, Any]:
     """
     Generate & validate a bespoke AI-coded HTML/CSS/GSAP scene using Gemini 4 `motion_coder`
@@ -904,8 +925,8 @@ def generate_bespoke_swiss_scene_result(
     import time as _time
 
     t_scene_start = _time.monotonic()
-    scene_budget_sec = float(_os.getenv("BESPOKE_SCENE_BUDGET_SEC", "95"))
-    llm_timeout_sec = float(_os.getenv("BESPOKE_LLM_TIMEOUT_SEC", "35"))
+    scene_budget_sec = float(_os.getenv("BESPOKE_SCENE_BUDGET_SEC", "75"))
+    llm_timeout_sec = float(_os.getenv("BESPOKE_LLM_TIMEOUT_SEC", "45"))
 
     try:
         raw_out = call_with_fallback(
@@ -915,6 +936,7 @@ def generate_bespoke_swiss_scene_result(
             schema_cls=None,
             client=client,
             timeout_sec=llm_timeout_sec,
+            thinking_level="medium",
         )
     except Exception as exc:
         detail = f"{type(exc).__name__}: {str(exc)[:180]}"
@@ -937,6 +959,7 @@ def generate_bespoke_swiss_scene_result(
         surface_mode=surface_mode,
         visual_world=world_key,
         check_motion_liveness=True,
+        browser=browser,
     )
     if not verdict["ok"]:
         elapsed = _time.monotonic() - t_scene_start
@@ -960,7 +983,8 @@ def generate_bespoke_swiss_scene_result(
                 user_input=repair_prompt,
                 schema_cls=None,
                 client=client,
-                timeout_sec=llm_timeout_sec,
+                timeout_sec=min(llm_timeout_sec, max(15.0, scene_budget_sec - (_time.monotonic() - t_scene_start))),
+                thinking_level="low",
             )
             gen = parse_bespoke_response(raw_rep, scene_idx=scene_idx, start_sec=st)
             verdict = validate_generated_scene(
@@ -972,6 +996,7 @@ def generate_bespoke_swiss_scene_result(
                 surface_mode=surface_mode,
                 visual_world=world_key,
                 check_motion_liveness=True,
+                browser=browser,
             )
         except Exception as rep_exc:
             detail = f"repair_failed ({type(rep_exc).__name__}: {str(rep_exc)[:140]})"

@@ -2111,18 +2111,22 @@ def generate_swiss_storyboard(
         beats = segment_narration_into_beats(timestamps_data, min_sec=6.0, max_sec=9.0)
         if len(beats) < 3:
             beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
-        # Keep storyboards at 5-6 chapters to avoid free-tier RPM exhaustion
-        while len(beats) > 6:
+        # Keep storyboards strictly <= 5 chapters on swiss_studio for <4m total render time
+        while len(beats) > 5:
             min_i = min(range(len(beats) - 1), key=lambda i: (beats[i]["end"] - beats[i]["start"]) + (beats[i + 1]["end"] - beats[i + 1]["start"]))
             a, b = beats[min_i], beats[min_i + 1]
             merged_words = list(a.get("words") or []) + list(b.get("words") or [])
-            merged = {
+            merged = dict(a)
+            merged.update({
                 "start": a["start"],
                 "end": b["end"],
+                "cut_sec": b.get("cut_sec", b["end"]),
+                "mid": round((a["start"] + b["end"]) / 2.0, 2),
+                "end_kw": b.get("end_kw", a.get("end_kw", "")),
                 "text": (str(a.get("text") or "").strip() + " " + str(b.get("text") or "").strip()).strip(),
                 "words": merged_words,
                 "cues": a.get("cues"),
-            }
+            })
             beats[min_i : min_i + 2] = [merged]
     from worker.llm_router import get_role_cascade
 
@@ -2141,7 +2145,11 @@ def generate_swiss_storyboard(
     resource_items: List[Dict[str, Any]] = []
     seen_res_names: Set[str] = set()
     prior_metaphors: List[str] = []
-    from worker.generative_scene_coder import fetch_recent_opening_metaphors, generate_bespoke_swiss_scene_result
+    from worker.generative_scene_coder import (
+        fetch_recent_opening_metaphors,
+        generate_bespoke_swiss_scene_result,
+        shared_validation_browser,
+    )
     recent_openings = fetch_recent_opening_metaphors(limit=3) if client is not None else []
     art_direction = (
         _generate_art_direction_brief(client, title, script_text, beats, recent_openings, visual_world_key=chosen_visual_world)
@@ -2164,9 +2172,16 @@ def generate_swiss_storyboard(
     swiss_count = 0
     emergency_fallback_count = 0
     rejection_reasons: List[str] = []
-    pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "2.0"))
+    scene_timings: Dict[str, float] = {}
+    pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "1.0"))
     swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
     surface_cycle = ("primary", "elevated_white")
+
+    import atexit as _atexit
+    _val_browser_ctx = shared_validation_browser() if use_gen_motion else None
+    _val_browser = _val_browser_ctx.__enter__() if _val_browser_ctx is not None else None
+    if _val_browser_ctx is not None:
+        _atexit.register(lambda: _val_browser_ctx.__exit__(None, None, None))
 
     for idx, beat in enumerate(beats, start=1):
         sid = f"scene{idx}"
@@ -2368,6 +2383,7 @@ def generate_swiss_storyboard(
             ad_archetypes = art_direction.get("scene_archetypes") or _assign_distinct_scene_archetypes(len(beats))
             assigned_arch = ad_archetypes[idx - 1] if idx - 1 < len(ad_archetypes) else "kinetic_metric_explosion"
             fact_sheet = _build_canonical_fact_sheet(title, script_text, resolved_logos=resolved_logos, scroll_capture_rel=scroll_capture_rel)
+            t_sc0 = time.monotonic()
             gen_res = generate_bespoke_swiss_scene_result(
                 client=client,
                 scene_idx=idx,
@@ -2384,7 +2400,9 @@ def generate_swiss_storyboard(
                 visual_world=chosen_visual_world,
                 scene_archetype=assigned_arch,
                 canonical_fact_sheet=fact_sheet,
+                browser=_val_browser,
             )
+            scene_timings[f"bespoke_scene_{idx}"] = round(time.monotonic() - t_sc0, 2)
             if gen_res.get("ok") and gen_res.get("scene"):
                 gen_out = gen_res["scene"]
             else:
@@ -2455,6 +2473,15 @@ def generate_swiss_storyboard(
             )
         )
 
+    if _val_browser_ctx is not None:
+        try:
+            _val_browser_ctx.__exit__(None, None, None)
+        except Exception:
+            pass
+
+    if scene_timings:
+        print(f"[SwissArtist] Bespoke scene timings (s): {scene_timings}")
+
     kw_match = re.search(r'\bcomment\s+["\']?([A-Z]{3,12})["\']?', script_text or "", re.IGNORECASE)
     cta_kw = kw_match.group(1).upper() if kw_match else "STACK"
     if resource_items:
@@ -2505,6 +2532,7 @@ def generate_swiss_storyboard(
             "swiss_count": swiss_count,
             "emergency_fallback_count": emergency_fallback_count,
             "rejection_reasons": rejection_reasons[:10],
+            "scene_timings": scene_timings,
         },
         scenes=scenes,
     )

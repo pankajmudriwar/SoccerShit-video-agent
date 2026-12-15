@@ -52,7 +52,7 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
                     self.assertFalse(m.startswith("gemini-2.5"), f"Retired model {m} in {role}")
                     self.assertNotEqual(m, "gemini-4-argon", f"Deprecated model {m} in {role}")
 
-        self.assertEqual(get_thinking_level("gemini-4-neon", role="motion_coder"), "high")
+        self.assertEqual(get_thinking_level("gemini-4-neon", role="motion_coder"), "medium")
         self.assertEqual(get_thinking_level("gemini-4-hydrogen", role="story_writer"), "medium")
         self.assertEqual(get_thinking_level("gemini-3.5-flash-lite"), "minimal")
 
@@ -136,7 +136,7 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
             self.assertIsNone(getattr(cfg, "max_output_tokens", None))
             tcfg = getattr(cfg, "thinking_config", None)
             self.assertIsNotNone(tcfg)
-            self.assertEqual(str(getattr(tcfg, "thinking_level", "")).lower().split(".")[-1], "high")
+            self.assertEqual(str(getattr(tcfg, "thinking_level", "")).lower().split(".")[-1], "medium")
             self.assertIsNone(getattr(tcfg, "thinking_budget", None))
 
             # Free-tier grounded_search routes directly to gemini-3.8-flash
