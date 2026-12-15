@@ -105,6 +105,43 @@ def post_cta_comment(
         return False
 
 
+def post_blog_link_comment_on_short(
+    video_id: str,
+    wp_post_url: str,
+    tool_name: str,
+    youtube: Any = None,
+    sb: Any = None,
+) -> Optional[str]:
+    """Post top-level comment on a YouTube Short linking to its FetchUp guide (non-fatal)."""
+    vid = (video_id or "").strip()
+    url = (wp_post_url or "").strip()
+    tool = (tool_name or "this tool").strip()
+    if not vid or not url:
+        return None
+    comment_text = f"Full written setup guide, commands & use cases for {tool}: {url}"
+    try:
+        if youtube is None:
+            from googleapiclient.discovery import build
+
+            creds = _get_oauth_credentials(sb)
+            youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+        resp = youtube.commentThreads().insert(
+            part="snippet",
+            body={
+                "snippet": {
+                    "videoId": vid,
+                    "topLevelComment": {"snippet": {"textOriginal": comment_text}},
+                }
+            },
+        ).execute()
+        comment_id = str((resp or {}).get("id") or "").strip()
+        print(f"[YouTube] Blog guide comment posted on {vid} (id={comment_id or 'ok'}).")
+        return comment_id or "posted"
+    except Exception as exc:
+        print(f"[YouTube] Non-fatal blog comment warning on {vid}: {exc}")
+        return None
+
+
 def build_youtube_upload_body(
     job: Dict[str, Any],
     privacy_override: Optional[str] = None,
@@ -284,7 +321,8 @@ def upload_job_to_youtube(
     # Post engagement / keyword CTA as top-level comment (best-effort)
     pinned_comment = (job.get("yt_pinned_comment") or "").strip()
     res_bundle = sb_meta.get("resource_bundle")
-    fetchup_url = str((sb_meta.get("fetchup_article") or {}).get("wp_post_url") or "").strip()
+    article_meta = dict(sb_meta.get("fetchup_article") or {}) if isinstance(sb_meta.get("fetchup_article"), dict) else {}
+    fetchup_url = str(article_meta.get("wp_post_url") or "").strip()
     if pinned_comment and (privacy_status in ("public", "unlisted") or scheduled_at):
         posted = post_cta_comment(
             youtube,
@@ -297,11 +335,37 @@ def upload_job_to_youtube(
         if not posted and scheduled_at:
             print(f"[YouTube] Comment deferred on scheduled private video {video_id} until publish time.")
 
+    # Bidirectional sync if FetchUp article was already created before upload
+    if article_meta.get("wp_post_id"):
+        try:
+            try:
+                from worker.wp_blog_publisher import sync_short_link_into_wp_post
+            except ImportError:
+                from wp_blog_publisher import sync_short_link_into_wp_post
+
+            sync_short_link_into_wp_post(int(article_meta["wp_post_id"]), f"https://www.youtube.com/shorts/{video_id}")
+            article_meta["short_url"] = f"https://www.youtube.com/shorts/{video_id}"
+        except Exception as sync_exc:
+            print(f"[YouTube] Non-fatal WP Short-link sync warning: {sync_exc}")
+
+    if (
+        fetchup_url
+        and article_meta.get("wp_post_status") == "publish"
+        and not article_meta.get("blog_comment_id")
+        and (privacy_status in ("public", "unlisted") or scheduled_at)
+    ):
+        tool_nm = str(article_meta.get("tool_name") or job.get("yt_title") or job.get("topic") or "this tool")
+        cid = post_blog_link_comment_on_short(video_id, fetchup_url, tool_nm, youtube=youtube, sb=sb)
+        if cid:
+            article_meta["blog_comment_id"] = cid
+
     final_msg = f"Scheduled for {scheduled_at} at {yt_url}" if scheduled_at else f"Published live at {yt_url}"
     extra_payload: Dict[str, Any] = {"yt_video_id": video_id, "yt_url": yt_url}
-    if sb_json:
+    if sb_json or article_meta:
         next_meta = dict(sb_meta)
         next_meta["custom_thumbnail_set"] = custom_thumb_ok
+        if article_meta:
+            next_meta["fetchup_article"] = article_meta
         extra_payload["storyboard_json"] = {**sb_json, "meta": next_meta}
     update_job_status(
         sb,

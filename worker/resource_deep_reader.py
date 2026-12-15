@@ -277,6 +277,33 @@ def fetch_website_dossier(official_url: str, fallback_name: str = "", harvested_
     return dossier
 
 
+def search_github_dossier_fallback(tool_name: str, official_url: str = "") -> Optional[ResourceDossier]:
+    """Query GitHub repository search when an official website times out and no github_url was provided."""
+    query = re.sub(r"\s+", " ", (tool_name or "").strip())
+    if not query or query.lower() == "developer tool":
+        return None
+    try:
+        from urllib.parse import quote as _quote
+
+        search_url = f"https://api.github.com/search/repositories?q={_quote(query)}&sort=stars&per_page=3"
+        r = requests.get(search_url, headers=_github_headers(), timeout=12)
+        if not r.ok:
+            return None
+        items = (r.json() or {}).get("items") or []
+        for repo in items:
+            html_url = str(repo.get("html_url") or "").strip()
+            if html_url and parse_github_owner_repo(html_url):
+                dossier = fetch_github_dossier(html_url, fallback_name=tool_name)
+                if official_url and not dossier.official_url:
+                    dossier.official_url = official_url
+                elif official_url:
+                    dossier.official_url = official_url
+                return dossier
+    except Exception as exc:
+        print(f"[DeepReader] GitHub search fallback warning for '{query}': {exc}")
+    return None
+
+
 def build_resource_dossier(job: Dict[str, Any]) -> ResourceDossier:
     """
     Build a grounded `ResourceDossier` from a Supabase `video_jobs` row.
@@ -320,7 +347,16 @@ def build_resource_dossier(job: Dict[str, Any]) -> ResourceDossier:
         return dossier
 
     if official_url:
-        return fetch_website_dossier(official_url, fallback_name=tool_name, harvested_summary=harvested_summary)
+        dossier = fetch_website_dossier(official_url, fallback_name=tool_name, harvested_summary=harvested_summary)
+        if not dossier.raw_excerpt or (harvested_summary and dossier.raw_excerpt == _truncate_high_signal_markdown(harvested_summary, MAX_EXCERPT_CHARS)):
+            gh_fallback = search_github_dossier_fallback(tool_name, official_url=official_url)
+            if gh_fallback and gh_fallback.raw_excerpt:
+                return gh_fallback
+        return dossier
+
+    gh_fallback = search_github_dossier_fallback(tool_name)
+    if gh_fallback and gh_fallback.raw_excerpt:
+        return gh_fallback
 
     return ResourceDossier(
         tool_name=tool_name,

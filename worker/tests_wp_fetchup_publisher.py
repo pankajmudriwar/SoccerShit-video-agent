@@ -299,6 +299,156 @@ docker run -d ghcr.io/acme/cooltool:latest
             self.assertEqual(rc, 0)
             mock_wp.assert_called_once_with("job-123", wp_status=None)
 
+    def test_sanitize_wp_content_strips_markdown_and_syncs_toc(self):
+        from worker.wp_blog_publisher import sanitize_wp_content
+
+        raw = (
+            '<div class="fetchup-article-container">'
+            '<nav class="toc"><ul><li><a href="#s1">- Old Mismatch</a></li></ul></nav>'
+            '<p>This brings **resilience** and **Orchestration cost** savings, plus *fast* setup.</p>'
+            '<pre><code>**keep_inside_code**</code></pre>'
+            '<div class="section-block" id="s1"><h2>What is AgentJam?</h2><p>Details.</p></div>'
+            '<div class="section-block" id="s2"><h2>4. Step-by-Step Setup</h2><p>Steps.</p></div>'
+            '</div>'
+        )
+        cleaned = sanitize_wp_content(raw)
+        self.assertIn("<strong>resilience</strong>", cleaned)
+        self.assertIn("<strong>Orchestration cost</strong>", cleaned)
+        self.assertIn("<em>fast</em>", cleaned)
+        self.assertIn("**keep_inside_code**", cleaned)
+        self.assertNotIn("**resilience**", cleaned)
+        self.assertIn('<a href="#s1">01. What is AgentJam?</a>', cleaned)
+        self.assertIn('<a href="#s2">02. Step-by-Step Setup</a>', cleaned)
+        self.assertIn('<div class="section-block" id="s1"><h2>01. What is AgentJam?</h2>', cleaned)
+        self.assertIn('<div class="section-block" id="s2"><h2>02. Step-by-Step Setup</h2>', cleaned)
+
+    def test_youtube_channel_short_and_schemas_embedded(self):
+        from worker.wp_blog_publisher import inject_youtube_and_schemas
+
+        html_in = (
+            '<div class="fetchup-article-container">'
+            '<nav class="toc"><ul><li><a href="#s1">01. Overview</a></li></ul></nav>'
+            '<div class="section-block" id="s1"><h2 id="s1">01. Overview</h2><p>Intro.</p></div>'
+            '<div class="section-block" id="s2"><h2 id="s2">02. FAQ</h2>'
+            '<h3>Is AgentJam free?</h3><p>Yes, open source.</p></div>'
+            '</div>'
+        )
+        out = inject_youtube_and_schemas(
+            html_in,
+            short_url="https://www.youtube.com/shorts/abc123XYZ00",
+            channel_url="https://www.youtube.com/@openstackdaily",
+            title="AgentJam: Complete Setup Guide",
+            description="Setup guide for AgentJam.",
+        )
+        self.assertIn("https://www.youtube.com/@openstackdaily", out)
+        self.assertIn("https://www.youtube.com/shorts/abc123XYZ00", out)
+        self.assertIn('"VideoObject"', out)
+        self.assertIn('"FAQPage"', out)
+        self.assertIn("https://www.youtube.com/embed/abc123XYZ00", out)
+
+    def test_post_blog_link_comment_on_short_and_idempotency(self):
+        from worker.youtube_uploader import post_blog_link_comment_on_short
+        from worker.wp_blog_publisher import TechArticleDraft, publish_short_resource_to_fetchup
+        from worker.resource_deep_reader import ResourceDossier
+
+        mock_yt = MagicMock()
+        mock_yt.commentThreads.return_value.insert.return_value.execute.return_value = {"id": "cmt_999"}
+        cid = post_blog_link_comment_on_short(
+            "vid_abc123",
+            "https://www.fetchup.xyz/agentjam-setup-guide/",
+            "AgentJam",
+            youtube=mock_yt,
+        )
+        self.assertEqual(cid, "cmt_999")
+        call_kw = mock_yt.commentThreads.return_value.insert.call_args.kwargs
+        self.assertEqual(call_kw["body"]["snippet"]["videoId"], "vid_abc123")
+        self.assertIn(
+            "https://www.fetchup.xyz/agentjam-setup-guide/",
+            call_kw["body"]["snippet"]["topLevelComment"]["snippet"]["textOriginal"],
+        )
+
+        # Idempotency: if blog_comment_id already exists, publish_short_resource_to_fetchup skips commenting
+        mock_sb = MagicMock()
+        mock_dossier = ResourceDossier(tool_name="AgentJam", raw_excerpt="Docs")
+        mock_draft = TechArticleDraft(
+            wp_title="AgentJam: Setup Guide",
+            wp_slug="agentjam-setup-guide",
+            seo_description="Guide",
+            primary_keyword="AgentJam",
+            tags=["AI"],
+            featured_image_alt="AgentJam",
+            wp_content="<div class='fetchup-article-container'><p>Body</p></div>",
+        )
+        job_already_commented = {
+            "id": "job-1",
+            "yt_video_id": "vid_abc123",
+            "storyboard_json": {
+                "meta": {
+                    "fetchup_article": {"blog_comment_id": "cmt_existing"},
+                }
+            },
+        }
+        with patch("worker.wp_blog_publisher.build_resource_dossier", return_value=mock_dossier), \
+             patch("worker.wp_blog_publisher.generate_fetchup_tech_guide", return_value=mock_draft), \
+             patch("worker.wp_blog_publisher.upload_featured_image_to_wp", return_value=None), \
+             patch("worker.wp_blog_publisher.publish_to_fetchup_wordpress", return_value={
+                 "wp_post_id": 10,
+                 "wp_post_url": "https://www.fetchup.xyz/agentjam-setup-guide/",
+                 "wp_post_status": "publish",
+                 "wp_slug": "agentjam-setup-guide",
+                 "word_count": 1300,
+             }), \
+             patch("worker.youtube_uploader.post_blog_link_comment_on_short") as mock_post_cmt:
+            meta = publish_short_resource_to_fetchup(mock_sb, job_already_commented)
+        mock_post_cmt.assert_not_called()
+        self.assertEqual(meta["blog_comment_id"], "cmt_existing")
+
+    def test_resource_deep_reader_github_search_fallback_on_timeout(self):
+        import requests as _req
+        from worker.resource_deep_reader import build_resource_dossier
+
+        def fake_get(url, **kwargs):
+            if "agentjam.ai" in url:
+                raise _req.Timeout("timed out")
+            resp = MagicMock()
+            resp.ok = True
+            if "api.github.com/search/repositories" in url:
+                resp.json.return_value = {
+                    "items": [{"html_url": "https://github.com/agentjam/agentjam"}]
+                }
+                return resp
+            if url.endswith("/repos/agentjam/agentjam"):
+                resp.json.return_value = {
+                    "description": "AgentJam swarm framework",
+                    "stargazers_count": 4200,
+                    "license": {"spdx_id": "MIT"},
+                    "language": "Python",
+                    "topics": ["ai", "agents"],
+                }
+                return resp
+            if url.endswith("/readme"):
+                resp.text = "# AgentJam\n\n```bash\npip install agentjam\n```\n\nRun local swarms fast."
+                return resp
+            resp.ok = False
+            return resp
+
+        job = {
+            "yt_title": "AgentJam",
+            "storyboard_json": {
+                "meta": {
+                    "resource_bundle": {
+                        "items": [{"name": "AgentJam", "official_url": "https://agentjam.ai"}]
+                    }
+                }
+            },
+        }
+        with patch("worker.resource_deep_reader.requests.get", side_effect=fake_get):
+            dossier = build_resource_dossier(job)
+
+        self.assertEqual(dossier.github_url, "https://github.com/agentjam/agentjam")
+        self.assertEqual(dossier.stars, 4200)
+        self.assertIn("pip install agentjam", dossier.install_commands)
+
 
 if __name__ == "__main__":
     unittest.main()

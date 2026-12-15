@@ -106,8 +106,244 @@ def count_visible_body_words(html_or_text: str) -> int:
     return len(words)
 
 
+DEFAULT_YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@openstackdaily"
+
+
+def _strip_inline_md_outside_code(html_str: str) -> str:
+    """Convert residual **bold** and *italic* markdown into HTML tags outside <pre>/<code>/<style>/<script>."""
+    if not html_str:
+        return ""
+    parts = re.split(
+        r"(<(?:pre|code|style|script)\b[^>]*>[\s\S]*?</(?:pre|code|style|script)>)",
+        html_str,
+        flags=re.IGNORECASE,
+    )
+    for idx in range(0, len(parts), 2):
+        seg = parts[idx]
+        if not seg:
+            continue
+        seg = re.sub(r"\*\*([^\s*](?:[^*]*?[^\s*])?)\*\*", r"<strong>\1</strong>", seg)
+        seg = re.sub(r"(?<!\*)\*([^\s*](?:[^*]*?[^\s*])?)\*(?!\*)", r"<em>\1</em>", seg)
+        parts[idx] = seg
+    return "".join(parts)
+
+
+def sync_toc_with_headings(html_str: str) -> str:
+    """Rebuild <nav class='toc'> deterministically from actual rendered <h2 id='sN'> headings."""
+    if not html_str:
+        return ""
+    h2_pattern = re.compile(r"<h2\b([^>]*)>([\s\S]*?)</h2>", flags=re.IGNORECASE)
+    matches = list(h2_pattern.finditer(html_str))
+    toc_re = re.compile(
+        r"<nav\b[^>]*class=[\"'][^\"']*\btoc\b[^\"']*[\"'][^>]*>[\s\S]*?</nav>",
+        flags=re.IGNORECASE,
+    )
+    if not matches or (len(matches) < 2 and not toc_re.search(html_str)):
+        return html_str
+
+    toc_entries: List[tuple[str, str]] = []
+    out_chunks: List[str] = []
+    last_pos = 0
+
+    for idx, m in enumerate(matches, start=1):
+        attrs = m.group(1) or ""
+        inner = m.group(2) or ""
+        id_m = re.search(r'\bid\s*=\s*["\']([^"\']+)["\']', attrs, flags=re.IGNORECASE)
+        if id_m:
+            anchor_id = id_m.group(1).strip()
+        else:
+            # Check if immediately inside <div class="section-block" id="sN">
+            preceding = html_str[max(0, m.start() - 260) : m.start()]
+            div_id_m = re.findall(r'<div[^>]*\bid\s*=\s*["\']([^"\']+)["\'][^>]*>', preceding, flags=re.IGNORECASE)
+            anchor_id = div_id_m[-1].strip() if div_id_m else f"s{idx}"
+            if not div_id_m:
+                attrs = f'{attrs} id="{anchor_id}"'
+
+        clean_title = _html.unescape(re.sub(r"<[^>]+>", " ", inner))
+        clean_title = re.sub(r"\s+", " ", clean_title).strip()
+        clean_title = re.sub(r"^(?:[-*•]\s*|\d{1,2}[.)]\s*)+", "", clean_title).strip()
+        numbered_label = f"{idx:02d}. {clean_title}" if clean_title else f"{idx:02d}. Section {idx}"
+        toc_entries.append((anchor_id, numbered_label))
+
+        out_chunks.append(html_str[last_pos : m.start()])
+        out_chunks.append(f"<h2{attrs}>{_html.escape(numbered_label)}</h2>")
+        last_pos = m.end()
+
+    out_chunks.append(html_str[last_pos:])
+    synced = "".join(out_chunks)
+
+    toc_items = "\n".join(
+        f'    <li><a href="#{_html.escape(aid)}">{_html.escape(lbl)}</a></li>'
+        for aid, lbl in toc_entries
+    )
+    new_toc = (
+        '<nav class="toc" aria-label="Table of Contents">\n'
+        '  <div class="toc-title">Table of Contents</div>\n'
+        "  <ul>\n"
+        f"{toc_items}\n"
+        "  </ul>\n"
+        "</nav>"
+    )
+
+    if toc_re.search(synced):
+        synced = toc_re.sub(new_toc, synced, count=1)
+    elif len(toc_entries) >= 2:
+        sec_m = re.search(r'<div\b[^>]*class=["\'][^"\']*section-block[^"\']*["\']|<h2\b', synced, flags=re.IGNORECASE)
+        if sec_m:
+            synced = synced[: sec_m.start()] + new_toc + "\n" + synced[sec_m.start() :]
+    return synced
+
+
+def _extract_youtube_video_id(job: Optional[Dict[str, Any]] = None, short_url: str = "") -> str:
+    if job:
+        sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
+        sb_meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
+        for cand in (
+            job.get("yt_video_id"),
+            job.get("youtube_video_id"),
+            sb_meta.get("yt_video_id"),
+            sb_meta.get("youtube_video_id"),
+            job.get("yt_url"),
+            job.get("youtube_url"),
+            sb_meta.get("yt_url"),
+            sb_meta.get("youtube_url"),
+        ):
+            val = str(cand or "").strip()
+            if not val:
+                continue
+            if re.fullmatch(r"[A-Za-z0-9_-]{8,15}", val):
+                return val
+            m = re.search(r"(?:youtu\.be/|youtube\.com/(?:shorts/|watch\?v=|embed/))([A-Za-z0-9_-]{8,15})", val)
+            if m:
+                return m.group(1)
+    if short_url:
+        m = re.search(r"(?:youtu\.be/|youtube\.com/(?:shorts/|watch\?v=|embed/))([A-Za-z0-9_-]{8,15})", short_url)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _build_youtube_callout_html(short_url: str, channel_url: str, position: str = "top") -> str:
+    short_link_html = (
+        f'<a href="{_html.escape(short_url)}" target="_blank" rel="noopener" '
+        'style="display:inline-block;margin-right:14px;font-weight:700;color:#2563eb;text-decoration:underline;">'
+        "Watch the 40-Second Short Breakdown on YouTube &rarr;</a>"
+        if short_url
+        else ""
+    )
+    chan_link_html = (
+        f'<a href="{_html.escape(channel_url)}" target="_blank" rel="noopener" '
+        'style="display:inline-block;font-weight:600;color:#0f172a;text-decoration:underline;">'
+        "Subscribe to @openstackdaily on YouTube</a>"
+    )
+    return (
+        f'<div class="fetchup-youtube-callout" data-yt-pos="{position}" '
+        'style="margin:20px 0;padding:16px 20px;border-left:4px solid #2563eb;'
+        'background:#f8fafc;border-radius:8px;color:#0f172a;">'
+        '<div style="font-weight:800;font-size:1.05em;margin-bottom:6px;">Watch the Visual Breakdown</div>'
+        f'<div style="line-height:1.6;">{short_link_html}{chan_link_html}</div>'
+        "</div>"
+    )
+
+
+def _extract_faq_schema_script(html_str: str) -> str:
+    if "FAQPage" in html_str:
+        return ""
+    qa_pairs: List[tuple[str, str]] = []
+    # Match <h3>Question</h3> followed by <p>Answer</p> (common FAQ layout)
+    for m in re.finditer(r"<h3\b[^>]*>([\s\S]*?)</h3>\s*<p\b[^>]*>([\s\S]*?)</p>", html_str, flags=re.IGNORECASE):
+        q = re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))).strip()
+        a = re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", m.group(2)))).strip()
+        if q and a and ("?" in q or len(q.split()) >= 4):
+            qa_pairs.append((q, a))
+    if not qa_pairs:
+        return ""
+    schema = {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": q,
+                "acceptedAnswer": {"@type": "Answer", "text": a},
+            }
+            for q, a in qa_pairs[:8]
+        ],
+    }
+    return f'<script type="application/ld+json">{json.dumps(schema, ensure_ascii=False)}</script>'
+
+
+def _build_video_object_schema_script(video_id: str, short_url: str, title: str, description: str) -> str:
+    if not video_id or not short_url:
+        return ""
+    schema = {
+        "@context": "https://schema.org",
+        "@type": "VideoObject",
+        "name": title or "YouTube Short Visual Breakdown",
+        "description": (description or title or "40-second technical visual breakdown")[:250],
+        "thumbnailUrl": [f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg"],
+        "uploadDate": datetime.now(timezone.utc).isoformat(),
+        "contentUrl": short_url,
+        "embedUrl": f"https://www.youtube.com/embed/{video_id}",
+    }
+    return f'<script type="application/ld+json">{json.dumps(schema, ensure_ascii=False)}</script>'
+
+
+def inject_youtube_and_schemas(
+    html_str: str,
+    *,
+    short_url: str = "",
+    channel_url: str = "",
+    title: str = "",
+    description: str = "",
+) -> str:
+    """Embed YouTube channel + Short callouts and VideoObject/FAQPage JSON-LD idempotently."""
+    chan = (channel_url or os.getenv("YOUTUBE_CHANNEL_URL") or DEFAULT_YOUTUBE_CHANNEL_URL).strip()
+    vid = _extract_youtube_video_id(short_url=short_url)
+    out = html_str
+
+    # Remove prior injected YouTube callouts or VideoObject scripts if re-syncing
+    out = re.sub(
+        r'<div\b[^>]*class=["\'][^"\']*fetchup-youtube-callout[^"\']*["\'][^>]*>[\s\S]*?</div>\s*</div>',
+        "",
+        out,
+        flags=re.IGNORECASE,
+    )
+    if vid:
+        out = re.sub(
+            r'<script\b[^>]*type=["\']application/ld\+json["\'][^>]*>[^<]*"VideoObject"[^<]*</script>',
+            "",
+            out,
+            flags=re.IGNORECASE,
+        )
+
+    top_callout = _build_youtube_callout_html(short_url, chan, position="top")
+    bottom_callout = _build_youtube_callout_html(short_url, chan, position="bottom")
+
+    toc_end = re.search(r"</nav>", out, flags=re.IGNORECASE)
+    if toc_end:
+        out = out[: toc_end.end()] + "\n" + top_callout + out[toc_end.end() :]
+    else:
+        cont_start = re.search(r'<div\b[^>]*class=["\'][^"\']*fetchup-article-container[^"\']*["\'][^>]*>', out, flags=re.IGNORECASE)
+        if cont_start:
+            out = out[: cont_start.end()] + "\n" + top_callout + out[cont_start.end() :]
+        else:
+            out = top_callout + "\n" + out
+
+    # Append bottom callout + JSON-LD before closing container </div> (or at end)
+    faq_script = _extract_faq_schema_script(out)
+    video_script = _build_video_object_schema_script(vid, short_url, title, description)
+    tail_block = "\n".join(x for x in (bottom_callout, faq_script, video_script) if x)
+    if "</div>" in out:
+        idx = out.rfind("</div>")
+        out = out[:idx] + "\n" + tail_block + "\n</div>" + out[idx + 6 :]
+    else:
+        out = out + "\n" + tail_block
+    return out
+
+
 def sanitize_wp_content(raw_html: str) -> str:
-    """Strip full-document wrapper tags while keeping scoped <style> and .fetchup-article-container body HTML."""
+    """Strip full-document wrapper tags, fix leaked markdown asterisks, and sync TOC with <h2> headings."""
     if not raw_html:
         return ""
     out = raw_html
@@ -116,6 +352,8 @@ def sanitize_wp_content(raw_html: str) -> str:
     out = re.sub(r"<title\b[^>]*>[\s\S]*?</title>", "", out, flags=re.IGNORECASE)
     out = re.sub(r"<meta\b[^>]*\/?>", "", out, flags=re.IGNORECASE)
     out = re.sub(r"<link\b(?=[^>]*\brel\s*=\s*[\"']?canonical[\"']?)[^>]*\/?>", "", out, flags=re.IGNORECASE)
+    out = _strip_inline_md_outside_code(out)
+    out = sync_toc_with_headings(out)
     return out.strip()
 
 
@@ -396,10 +634,45 @@ def upload_featured_image_to_wp(
         return None
 
 
-def generate_fetchup_tech_guide(job: Dict[str, Any], dossier: ResourceDossier) -> TechArticleDraft:
+def _fetch_prior_fetchup_articles(sb: Any, exclude_job_id: str = "", limit: int = 4) -> List[Dict[str, str]]:
+    """Fetch recent published FetchUp Technology article URLs from `video_jobs` for internal linking."""
+    if sb is None:
+        return []
+    out: List[Dict[str, str]] = []
+    try:
+        res = (
+            sb.table("video_jobs")
+            .select("id, yt_title, storyboard_json")
+            .order("created_at", desc=True)
+            .limit(25)
+            .execute()
+        )
+        for row in (getattr(res, "data", None) or []):
+            if exclude_job_id and str(row.get("id") or "") == exclude_job_id:
+                continue
+            sbj = row.get("storyboard_json") if isinstance(row.get("storyboard_json"), dict) else {}
+            art = (sbj.get("meta") or {}).get("fetchup_article") if isinstance(sbj.get("meta"), dict) else None
+            if isinstance(art, dict) and art.get("wp_post_url"):
+                out.append({
+                    "title": str(row.get("yt_title") or art.get("wp_slug") or "FetchUp Tech Guide"),
+                    "url": str(art["wp_post_url"]),
+                })
+                if len(out) >= limit:
+                    break
+    except Exception:
+        pass
+    return out
+
+
+def generate_fetchup_tech_guide(
+    job: Dict[str, Any],
+    dossier: ResourceDossier,
+    sb: Any = None,
+) -> TechArticleDraft:
     """Generate a >= 1,200-word SEO-optimized HTML guide grounded in `ResourceDossier`."""
     skill = load_world_class_blog_skill()
     c = skill["contents"]
+    related_articles = _fetch_prior_fetchup_articles(sb, exclude_job_id=str(job.get("id") or ""))
 
     system_instruction = f"""You are the Senior Technical Writer for FetchUp (https://www.fetchup.xyz), publishing in WordPress Astra under the Technology category.
 Follow the authoritative `world-class-blog` skill and reference rules below:
@@ -413,21 +686,26 @@ Follow the authoritative `world-class-blog` skill and reference rules below:
 === SEO SCHEMA RULES ===
 {c['seo_schema'][:3500]}
 
-MANDATORY TECHNICAL, PALETTE & ADSENSE COMPLIANCE RULES:
-1. PALETTE & CONTRAST (06 Slate Editorial): Use a clean light background (#ffffff / #f8f8f8) with dark text (#0a0a0a) compatible with Astra. Use dark #0f172a <pre><code> blocks with #e2e8f0 text, and dark #0a0a0a .callout blocks with explicit #ffffff text (NEVER use white-on-white like #ffffff on #ffffff).
-2. SCOPED CSS: Wrap all article HTML in <div class="fetchup-article-container"> with a scoped <style> block at the top targeting .fetchup-article-container.
-3. MINIMUM LENGTH: Write at least 1,350–1,650 visible body words across 6–8 deep <div class="section-block" id="sN"> sections:
+MANDATORY TECHNICAL, SEO, PALETTE & ADSENSE COMPLIANCE RULES:
+1. SEARCH-INTENT TITLE & SLUG (CRITICAL): Lead `wp_title` and `wp_slug` with the primary tool/topic name FIRST (`{dossier.tool_name}: Complete Setup Guide, Features & Use Cases` -> `{re.sub(r'[^a-z0-9]+', '-', dossier.tool_name.lower()).strip('-')}-setup-guide-features-use-cases`). NEVER bury the tool name at the end of the title or slug.
+2. 2026 FRESHNESS & ACCURACY: Reference current 2026 AI models & developer standards (e.g., Gemini 3/4, Claude 4/4.5, GPT-5/o3, Llama 4, MCP, modern uv/Docker/Node workflows) when comparing or explaining integrations. NEVER output stale 2024 model lists like "GPT-4, Claude 3.5, Llama 3".
+3. PALETTE & CONTRAST (06 Slate Editorial): Use a clean light background (#ffffff / #f8f8f8) with dark text (#0a0a0a) compatible with Astra. Use dark #0f172a <pre><code> blocks with #e2e8f0 text, and dark #0a0a0a .callout blocks with explicit #ffffff text (NEVER use white-on-white like #ffffff on #ffffff).
+4. SCOPED CSS & CLEAN HTML: Wrap all article HTML in <div class="fetchup-article-container"> with a scoped <style> block at the top targeting .fetchup-article-container. NEVER leave raw `**markdown**` or `*italic*` asterisks in HTML — always use `<strong>` and `<em>`.
+5. MINIMUM LENGTH: Write at least 1,350–1,650 visible body words across 6–8 deep <div class="section-block" id="sN"> sections:
    - Clean hook intro matching the Short's topic
    - Clickable <nav class="toc"> linking to #s1..#sN
-   - Section 1: What It Is & Why Developers Use It
-   - Section 2: Key Features & Architecture
-   - Section 3: Step-by-Step Installation & Setup (use REAL <pre><code>...</code></pre> commands from the ResourceDossier only — never invent commands)
-   - Section 4: 3–5 Practical Real-World Use Cases
-   - Section 5: Comparison vs. Paid Alternatives
-   - Section 6: Pros, Limitations & Who Should Use It
-   - Section 7: Frequently Asked Questions (FAQ)
-4. REQUIRED COMPONENTS: Include at least 1 dark .callout stat/quote box, at least 1 sage-green .tip-box ("Pro Tip"), and an "Official Resource & Quick-Links" card box with verified GitHub/Official/Docs links and License/Pricing badge.
-5. STRICT NO-PLACEHOLDER & ADSENSE SAFETY: Never invent URLs, never output <!-- REPLACE WITH AFFILIATE LINK -->, never include affiliate disclosure unless affiliate links exist, and never output raw HTML comments.
+   - Section 1 (`id="s1"`): What {dossier.tool_name} Is & Why Developers Use It
+   - Section 2 (`id="s2"`): Key Features & Architecture
+   - Section 3 (`id="s3"`): Step-by-Step Installation & Setup (use REAL <pre><code>...</code></pre> commands from the ResourceDossier only — never invent commands)
+   - Section 4 (`id="s4"`): 3–5 Practical Real-World Use Cases
+   - Section 5 (`id="s5"`): Comparison vs. Paid Alternatives
+   - Section 6 (`id="s6"`): Pros, Limitations & Who Should Use It
+   - Section 7 (`id="s7"`): Frequently Asked Questions (use `<h3>Question?</h3><p>Answer.</p>` pairs for FAQPage JSON-LD)
+6. CLICKABLE LINKS & INTERNAL LINKING:
+   - Every URL in the "Official Resource & Quick-Links" card box MUST be a clickable `<a href="https://..." target="_blank" rel="noopener nofollow">...</a>` link (NEVER plain text URLs).
+   - Include at least 2 natural internal links to `https://www.fetchup.xyz/category/technology/` (plus links to any RELATED FETCHUP GUIDES provided below).
+   - Include at least 1 dark .callout stat/quote box and at least 1 sage-green .tip-box ("Pro Tip").
+7. STRICT NO-PLACEHOLDER & ADSENSE SAFETY: Never invent URLs, never output <!-- REPLACE WITH AFFILIATE LINK -->, never include affiliate disclosure unless affiliate links exist, and never output raw HTML comments.
 """
 
     spoken_script = str(job.get("generated_script") or job.get("raw_text") or "").strip()
@@ -437,6 +715,9 @@ SPOKEN SCRIPT:
 
 VERIFIED RESOURCE DOSSIER (GROUND TRUTH):
 {json.dumps(dossier.model_dump(), indent=2, ensure_ascii=False)}
+
+RELATED FETCHUP GUIDES (INTERNAL LINKS TO WEAVE IN NATURALLY):
+{json.dumps(related_articles, indent=2, ensure_ascii=False)}
 
 Generate the complete TechArticleDraft JSON now."""
 
@@ -489,6 +770,8 @@ def publish_to_fetchup_wordpress(
     category_names: Optional[List[str]] = None,
     tags: Optional[List[str]] = None,
     featured_media_id: Optional[int] = None,
+    short_url: str = "",
+    channel_url: str = "",
 ) -> Dict[str, Any]:
     wp_url, headers, verify_tls = _wp_credentials()
     wp_url = _resolve_canonical_wp_url(wp_url, verify=verify_tls)
@@ -503,6 +786,13 @@ def publish_to_fetchup_wordpress(
     category_ids = resolve_category_ids(category_names or ["Technology"], wp_url_override=wp_url)
     tag_ids = resolve_tag_ids(tags or [], wp_url_override=wp_url)
     sanitized_content = sanitize_wp_content(content)
+    sanitized_content = inject_youtube_and_schemas(
+        sanitized_content,
+        short_url=short_url,
+        channel_url=channel_url,
+        title=title,
+        description=excerpt,
+    )
 
     payload: Dict[str, Any] = {
         "title": title,
@@ -534,7 +824,60 @@ def publish_to_fetchup_wordpress(
         "wp_slug": str(post.get("slug") or final_slug),
         "word_count": count_visible_body_words(sanitized_content),
         "category": "Technology",
+        "short_url": short_url,
         "published_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def sync_short_link_into_wp_post(
+    wp_post_id: int,
+    short_url: str,
+    channel_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Update an existing WordPress post to embed the uploaded YouTube Short link + VideoObject JSON-LD."""
+    wp_url, headers, verify_tls = _wp_credentials()
+    wp_url = _resolve_canonical_wp_url(wp_url, verify=verify_tls)
+    res = requests.get(
+        f"{wp_url}/wp-json/wp/v2/posts/{int(wp_post_id)}?context=edit",
+        headers=headers,
+        verify=verify_tls,
+        timeout=20,
+    )
+    if not res.ok:
+        res = requests.get(
+            f"{wp_url}/wp-json/wp/v2/posts/{int(wp_post_id)}",
+            headers=headers,
+            verify=verify_tls,
+            timeout=20,
+        )
+    post = _parse_wp_dict_response(res, f"GET /posts/{wp_post_id}")
+    raw_content = (
+        (post.get("content") or {}).get("raw")
+        or (post.get("content") or {}).get("rendered")
+        or ""
+    )
+    title_val = str((post.get("title") or {}).get("raw") or (post.get("title") or {}).get("rendered") or "")
+    excerpt_val = str((post.get("excerpt") or {}).get("raw") or (post.get("excerpt") or {}).get("rendered") or "")
+    updated_content = sanitize_wp_content(raw_content)
+    updated_content = inject_youtube_and_schemas(
+        updated_content,
+        short_url=short_url,
+        channel_url=channel_url or "",
+        title=title_val,
+        description=excerpt_val,
+    )
+    upd_res = _wp_post(
+        f"{wp_url}/wp-json/wp/v2/posts/{int(wp_post_id)}",
+        headers=headers,
+        json_body={"content": updated_content},
+        verify=verify_tls,
+        timeout=20,
+    )
+    upd_post = _parse_wp_dict_response(upd_res, f"POST /posts/{wp_post_id}")
+    return {
+        "wp_post_id": int(upd_post.get("id") or wp_post_id),
+        "wp_post_url": str(upd_post.get("link") or post.get("link") or ""),
+        "short_url": short_url,
     }
 
 
@@ -542,11 +885,16 @@ def publish_short_resource_to_fetchup(
     sb: Any,
     job: Dict[str, Any],
     status_override: Optional[str] = None,
+    post_youtube_comment: bool = True,
 ) -> Dict[str, Any]:
-    """End-to-end helper: deep-read tool -> generate >=1,200w guide -> upload media -> create WP post -> save metadata."""
+    """End-to-end helper: deep-read tool -> generate >=1,200w guide -> upload media -> create WP post -> save metadata -> comment on Short."""
     job_id = str(job["id"])
     dossier = build_resource_dossier(job)
-    draft = generate_fetchup_tech_guide(job, dossier)
+    draft = generate_fetchup_tech_guide(job, dossier, sb=sb)
+
+    yt_vid = _extract_youtube_video_id(job=job)
+    short_url = f"https://www.youtube.com/shorts/{yt_vid}" if yt_vid else ""
+    channel_url = (os.getenv("YOUTUBE_CHANNEL_URL") or DEFAULT_YOUTUBE_CHANNEL_URL).strip()
 
     hero_url = _select_hero_image_url(job)
     featured_media_id = upload_featured_image_to_wp(
@@ -565,10 +913,41 @@ def publish_short_resource_to_fetchup(
         category_names=["Technology"],
         tags=draft.tags,
         featured_media_id=featured_media_id,
+        short_url=short_url,
+        channel_url=channel_url,
     )
 
     sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
     sb_meta = dict(sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {})
+    prev_article = sb_meta.get("fetchup_article") if isinstance(sb_meta.get("fetchup_article"), dict) else {}
+    if prev_article.get("blog_comment_id"):
+        article_meta["blog_comment_id"] = prev_article["blog_comment_id"]
+    article_meta["tool_name"] = dossier.tool_name
+
+    if (
+        post_youtube_comment
+        and yt_vid
+        and article_meta.get("wp_post_status") == "publish"
+        and not article_meta.get("blog_comment_id")
+        and sb is not None
+    ):
+        try:
+            try:
+                from worker.youtube_uploader import post_blog_link_comment_on_short
+            except ImportError:
+                from youtube_uploader import post_blog_link_comment_on_short
+
+            cid = post_blog_link_comment_on_short(
+                yt_vid,
+                article_meta["wp_post_url"],
+                dossier.tool_name,
+                sb=sb,
+            )
+            if cid:
+                article_meta["blog_comment_id"] = cid
+        except Exception as c_exc:
+            print(f"[WP] Non-fatal YouTube blog comment warning: {c_exc}")
+
     sb_meta["fetchup_article"] = article_meta
     next_sb = {**sb_json, "meta": sb_meta}
     if sb is not None:

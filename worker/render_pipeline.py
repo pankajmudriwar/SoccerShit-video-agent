@@ -530,10 +530,12 @@ def compile_qa_and_render(
     update_job_status(sb, job_id, extra={"storyboard_json": sb_dict})
 
     # 6. Optional Auto-Publish FetchUp.xyz Technology Guide (non-fatal)
+    # Note: for auto-upload modes, main.py runs this AFTER upload_job_to_youtube() so the Short URL is embedded first.
     if (
         (os.getenv("WP_AUTO_PUBLISH_GUIDE") or "").strip().lower() == "true"
         and (os.getenv("WP_USERNAME") or "").strip()
         and (os.getenv("WP_APP_PASSWORD") or "").strip()
+        and str(job.get("publish_mode") or "review_before_upload") == "review_before_upload"
     ):
         try:
             from wp_blog_publisher import publish_short_resource_to_fetchup
