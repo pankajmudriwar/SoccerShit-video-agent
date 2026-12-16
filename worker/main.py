@@ -15,7 +15,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 try:
     from worker.config import ROOT_DIR, get_supabase_admin, update_job_status
@@ -185,6 +185,7 @@ def process_render_job(job_id: str) -> None:
             watermark=watermark,
             work_dir=work_dir,
             stage_timings=stage_timings,
+            job_row=job,
         )
 
         if is_job_cancelled(sb, job_id):

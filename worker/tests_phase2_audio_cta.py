@@ -545,6 +545,84 @@ class TestPhase2AudioAndCTA(unittest.TestCase):
                 out_dur = wf.getnframes() / float(wf.getframerate())
             self.assertLess(out_dur, 1.5, f"Expected 1.2s dead air tightened to ~0.24s, got total {out_dur:.2f}s")
 
+    def test_compile_qa_and_render_job_row_scoping_no_unbound_local(self):
+        from unittest.mock import MagicMock, patch
+        import worker.render_pipeline as rp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp) / "job"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            audio_p = work_dir / "voice.mp3"
+            audio_p.write_bytes(b"ID3" + b"\x00" * 512)
+            ts_p = work_dir / "timestamps.json"
+            ts_p.write_text(json.dumps({"duration": 4.0, "words": []}), encoding="utf-8")
+
+            fake_sb = MagicMock()
+            fake_sb.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {
+                "id": "job-rqa-1",
+                "publish_mode": "review_before_upload",
+                "storyboard_json": {
+                    "meta": {
+                        "bgm_preset": "minimal_marimba",
+                        "voice_preset": "fenrir_investigative",
+                        "video_canvas": "light_studio",
+                    }
+                },
+            }
+            fake_sb.storage.from_.return_value.get_public_url.return_value = "https://example.com/v.mp4"
+
+            sb_dict = {
+                "title": "DuckDB",
+                "theme_id": "swiss_studio",
+                "render_style": "swiss_studio",
+                "meta": {},
+                "scenes": [{
+                    "scene_id": "scene1",
+                    "headline": "DuckDB",
+                    "eyebrow": "STEP 01",
+                    "visual_grammar": "kinetic_type_breather",
+                    "start_sec": 0.0,
+                    "end_sec": 4.0,
+                    "cut_sec": 4.0,
+                    "spoken_text": "DuckDB runs fast.",
+                }],
+            }
+
+            def fake_pw_render(html_path, audio_path, out_mp4, fps=30):
+                out_mp4.write_bytes(b"\x00" * 2048)
+
+            def fake_cover(out_jpg, **kw):
+                out_jpg.write_bytes(b"jpg")
+                return {"ok": True, "cover_archetype": "editorial_card_cover", "cover_model": "playwright_html"}
+
+            with patch.dict(os.environ, {
+                "WP_AUTO_PUBLISH_GUIDE": "true",
+                "WP_USERNAME": "u",
+                "WP_APP_PASSWORD": "p",
+            }), \
+                 patch("worker.render_pipeline.generate_scene_images", return_value={"count": 0, "avg_sec_per_image": 0, "models_used": []}), \
+                 patch("worker.render_pipeline.mix_studio_audio", return_value=audio_p) as m_mix, \
+                 patch("worker.thumbnail_designer.generate_shorts_cover_with_meta", side_effect=fake_cover), \
+                 patch("worker.render_pipeline.compile_composition", return_value={"ok": True}), \
+                 patch("worker.render_pipeline.self_healing_qa_loop", return_value=(True, {"failures": []})), \
+                 patch("worker.render_pipeline._render_frames_with_playwright", side_effect=fake_pw_render), \
+                 patch("worker.qa_gate.run_pre_publish_qa", return_value={"score": 98, "lufs": -14.0, "duration_sec": 4.0}), \
+                 patch("worker.render_pipeline.subprocess.run", return_value=MagicMock(returncode=1, stderr="mock")), \
+                 patch("worker.wp_blog_publisher.publish_short_resource_to_fetchup", return_value={"wp_post_id": 1, "wp_post_url": "https://fetchup.xyz/a", "wp_post_status": "draft"}):
+                out = rp.compile_qa_and_render(
+                    sb=fake_sb,
+                    genai_client=None,
+                    job_id="job-rqa-1",
+                    storyboard=sb_dict,
+                    timestamps_path=ts_p,
+                    audio_path=audio_p,
+                    watermark="",
+                    work_dir=work_dir,
+                    job_row=None,
+                )
+            self.assertEqual(m_mix.call_args.kwargs["bgm_preset"], "minimal_marimba")
+            self.assertEqual(out["qa_report"]["score"], 98)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

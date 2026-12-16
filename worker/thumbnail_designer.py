@@ -211,7 +211,7 @@ def _build_archetype_html(
             if logo_uri
             else f'<span style="font-size:38px;font-weight:900;color:#0F172A;">{html.escape(monogram)}</span>'
         )
-        sub_source = (script_text or hook_title or "and not one query needs a server").strip()
+        sub_source = (script_text or " ".join(words) or "and not one query needs a server").strip()
         sub_words = [w for w in re.sub(r"[^\w$₹%+\-' ]+", " ", sub_source).split() if w][:7]
         if len(sub_words) < 3:
             sub_words = ["and", "not", "one", "query", "needs", "a", "server"]

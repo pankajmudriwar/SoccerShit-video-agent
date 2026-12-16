@@ -261,10 +261,22 @@ def compile_qa_and_render(
     watermark: str,
     work_dir: Path,
     stage_timings: Optional[Dict[str, float]] = None,
+    job_row: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     import time as _time
     t_pipeline_start = _time.monotonic()
     timings: Dict[str, float] = dict(stage_timings or {})
+    active_job: Dict[str, Any] = dict(job_row) if isinstance(job_row, dict) else {}
+    if not active_job and sb is not None:
+        try:
+            active_job = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data or {}
+        except Exception:
+            active_job = {}
+    active_job_meta = (
+        (active_job.get("storyboard_json") or {}).get("meta")
+        if isinstance(active_job.get("storyboard_json"), dict)
+        else None
+    ) or {}
     watermark = get_channel_watermark(watermark)
     hf_dir = _prepare_isolated_hf_project(work_dir, audio_path)
     sb_path = work_dir / "storyboard.json"
@@ -273,6 +285,10 @@ def compile_qa_and_render(
 
     sb_dict = storyboard.model_dump() if hasattr(storyboard, "model_dump") else storyboard
     sb_dict["watermark"] = watermark
+    sb_meta = sb_dict.setdefault("meta", {})
+    for mk in ("bgm_preset", "voice_preset", "video_canvas"):
+        if active_job_meta.get(mk) and not sb_meta.get(mk):
+            sb_meta[mk] = active_job_meta[mk]
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
 
     # 0a. Generate bespoke 9:16 editorial artwork (or Swiss web captures / slider art)
@@ -309,7 +325,8 @@ def compile_qa_and_render(
 
     last_scene_end = max((float(s.get("cut_sec") or s.get("end_sec") or 0.0) for s in scenes_list), default=0.0)
     bgm_preset = str(
-        (job_row.get("bgm_preset") if isinstance(job_row, dict) else "")
+        active_job.get("bgm_preset")
+        or active_job_meta.get("bgm_preset")
         or (sb_dict.get("meta") or {}).get("bgm_preset")
         or "auto"
     ).strip()
@@ -550,16 +567,20 @@ def compile_qa_and_render(
         (os.getenv("WP_AUTO_PUBLISH_GUIDE") or "").strip().lower() == "true"
         and (os.getenv("WP_USERNAME") or "").strip()
         and (os.getenv("WP_APP_PASSWORD") or "").strip()
-        and str(job.get("publish_mode") or "review_before_upload") == "review_before_upload"
+        and str(active_job.get("publish_mode") or "review_before_upload") == "review_before_upload"
     ):
         try:
             from wp_blog_publisher import publish_short_resource_to_fetchup
 
-            job_row = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data or {}
-            job_row["storyboard_json"] = sb_dict
+            wp_job_row = (
+                (sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data or {})
+                if sb is not None
+                else dict(active_job)
+            )
+            wp_job_row["storyboard_json"] = sb_dict
             if thumb_public_url:
-                job_row["thumbnail_public_url"] = thumb_public_url
-            article_meta = publish_short_resource_to_fetchup(sb, job_row)
+                wp_job_row["thumbnail_public_url"] = thumb_public_url
+            article_meta = publish_short_resource_to_fetchup(sb, wp_job_row)
             sb_dict["meta"]["fetchup_article"] = article_meta
         except Exception as wp_exc:
             print(f"[RenderPipeline] Non-fatal FetchUp WordPress guide warning: {wp_exc}")
