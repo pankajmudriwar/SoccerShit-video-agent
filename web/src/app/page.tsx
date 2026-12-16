@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, Music, Sparkles, Upload } from "lucide-react";
-import type { PublishMode, RenderStyle, SourceType } from "@/lib/types";
+import type { FormatMode, PublishMode, RenderStyle, SourceType } from "@/lib/types";
 import {
   DEFAULT_BGM_OPTIONS,
   DEFAULT_BGM_PRESET,
@@ -27,6 +27,7 @@ export default function CreatePage() {
   const [bgmOptions, setBgmOptions] = useState<AudioPresetOption[]>(DEFAULT_BGM_OPTIONS);
   const [voicePreset, setVoicePreset] = useState(DEFAULT_VOICE_PRESET);
   const [videoCanvas, setVideoCanvas] = useState<VideoCanvasOption>(DEFAULT_VIDEO_CANVAS);
+  const [formatMode, setFormatMode] = useState<FormatMode>("short_9x16");
   const [publishMode, setPublishMode] = useState<PublishMode>("review_before_upload");
 
   useEffect(() => {
@@ -70,6 +71,7 @@ export default function CreatePage() {
       formData.set("bgm_preset", bgmPreset);
       formData.set("voice_preset", voicePreset);
       formData.set("video_canvas", videoCanvas);
+      formData.set("format_mode", formatMode);
       formData.set("publish_mode", publishMode);
 
       const createRes = await fetch("/api/jobs", {
@@ -319,6 +321,34 @@ export default function CreatePage() {
             <p className="mt-1.5 text-[11px] font-medium text-[#6B7280] dark:text-[#94A3B8]">
               Kinetic UI excels for SaaS, AI workflows, GitHub tools, comparisons &amp; finance explainers.
             </p>
+          </fieldset>
+
+          {/* Format Mode Toggle (Defaults to Short 9:16) */}
+          <fieldset>
+            <legend className="mb-1.5 text-sm font-bold text-[#111111] dark:text-[#F8FAFC]">
+              Video Format
+            </legend>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { value: "short_9x16" as const, label: "Short (9:16)", sub: "45–85s Vertical" },
+                { value: "long_16x9" as const, label: "Long-Form (16:9)", sub: "6–9m Widescreen" },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setFormatMode(opt.value)}
+                  aria-pressed={formatMode === opt.value}
+                  className={`flex min-h-[48px] flex-col items-center justify-center rounded-2xl border px-2 py-1.5 text-center transition ${
+                    formatMode === opt.value
+                      ? "border-[#111111] bg-[#111111] text-white dark:border-[#6366F1] dark:bg-[#6366F1]"
+                      : "border-black/10 bg-[#FAFAFA] text-[#4B5563] dark:border-[#1F2937] dark:bg-[#0F172A] dark:text-[#94A3B8]"
+                  }`}
+                >
+                  <span className="text-xs font-extrabold">{opt.label}</span>
+                  <span className="text-[10px] font-semibold opacity-75">{opt.sub}</span>
+                </button>
+              ))}
+            </div>
           </fieldset>
 
           {/* Background Music & Optional Video Canvas */}

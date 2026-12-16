@@ -1,4 +1,9 @@
-export type DispatchEventType = "render_video" | "upload_video" | "publish_wp_guide";
+export type DispatchEventType =
+  | "render_video"
+  | "upload_video"
+  | "publish_wp_guide"
+  | "render_longform"
+  | "scout_longform_trends";
 
 export interface DispatchResult {
   ok: boolean;

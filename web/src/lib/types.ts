@@ -1,5 +1,7 @@
 export type SourceType = "text" | "file";
 
+export type FormatMode = "short_9x16" | "long_16x9";
+
 export type RenderStyle = "auto" | "swiss_studio" | "cinematic_flux";
 
 export type PublishMode =
@@ -104,6 +106,24 @@ export interface YtStrategyRun {
     swiss_avg_retention?: number;
     cinematic_avg_retention?: number;
   };
+}
+
+export interface LongformPitch {
+  title: string;
+  format_type:
+    | "top_tools_listicle"
+    | "head_to_head_showdown"
+    | "paradigm_shift_deep_dive"
+    | "zero_to_prod_build";
+  target_duration_min: number;
+  watch_hour_score: number;
+  hook_paradox: string;
+  open_loop_payoff: string;
+  thumbnail_metric: string;
+  thumbnail_circled_word: string;
+  chapter_outline: string[];
+  source_urls?: string[];
+  related_shorts_topics?: string[];
 }
 
 export interface YtContentIdea {

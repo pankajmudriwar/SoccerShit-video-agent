@@ -103,6 +103,12 @@ def process_render_job(job_id: str) -> None:
             print(f"[Worker:{job_id[:8]}] Job cancelled before start; halting cleanly.")
             return
 
+        job_meta_pre = ((job.get("storyboard_json") or {}).get("meta") if isinstance(job.get("storyboard_json"), dict) else None) or {}
+        format_mode = str(job.get("format_mode") or job_meta_pre.get("format_mode") or "short_9x16").strip()
+        if format_mode == "long_16x9":
+            process_longform_render_job(job_id)
+            return
+
         watermark = get_channel_watermark(job.get("watermark_text"))
         instructions = (job.get("instructions") or "").strip()
         render_style = (job.get("render_style") or os.getenv("JOB_RENDER_STYLE") or "auto").strip()
@@ -369,11 +375,98 @@ def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None
         raise
 
 
+def process_longform_render_job(job_id: str) -> None:
+    """Isolated 16:9 long-form render pipeline (never alters 9:16 Shorts)."""
+    sb = get_supabase_admin()
+    work_dir = ROOT_DIR / ".temp" / "longform_jobs" / job_id
+    try:
+        from worker.config import get_genai_client
+        from worker.ingest import ingest_job_source
+        from worker.longform_director import direct_longform_storyboard, synthesize_longform_chapters_audio
+        from worker.longform_renderer import render_longform_video
+    except ImportError:
+        from config import get_genai_client
+        from ingest import ingest_job_source
+        from longform_director import direct_longform_storyboard, synthesize_longform_chapters_audio
+        from longform_renderer import render_longform_video
+
+    try:
+        res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
+        job = res.data
+        if not job:
+            raise RuntimeError(f"Job {job_id} not found.")
+        save_github_run_id(sb, job_id)
+        if is_job_cancelled(sb, job_id):
+            return
+
+        work_dir.mkdir(parents=True, exist_ok=True)
+        sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
+        job_meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
+        voice_preset = str(job.get("voice_preset") or job_meta.get("voice_preset") or "fenrir_investigative").strip()
+        bgm_preset = str(job.get("bgm_preset") or job_meta.get("bgm_preset") or "auto").strip()
+        print(f"[LongformWorker:{job_id[:8]}] Audio presets: voice_preset={voice_preset}, bgm_preset={bgm_preset}")
+
+        update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Scouting & writing 6-8 chapter 16:9 script...")
+        source_text = ingest_job_source(sb, job, work_dir)
+        genai_client = get_genai_client()
+        storyboard = direct_longform_storyboard(
+            genai_client,
+            source_text=source_text,
+            instructions=(job.get("instructions") or "").strip(),
+            pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
+        )
+        if is_job_cancelled(sb, job_id):
+            return
+
+        update_job_status(sb, job_id, status="audio", progress_percent=30, step_log="Synthesizing chapter-by-chapter Gemini 3.8 TTS...")
+        audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset)
+        if is_job_cancelled(sb, job_id):
+            return
+
+        update_job_status(sb, job_id, status="rendering", progress_percent=65, step_log="Rendering 1920x1080 widescreen chapters & 1280x720 thumbnail...")
+        render_longform_video(
+            sb=sb,
+            job_id=job_id,
+            storyboard=audio_out["storyboard"],
+            audio_path=audio_out["audio_path"],
+            work_dir=work_dir,
+            bgm_preset=bgm_preset,
+            voice_preset=voice_preset,
+        )
+    except Exception as exc:
+        print(traceback.format_exc())
+        update_job_status(
+            sb, job_id,
+            status="failed",
+            step_log=f"Long-form render failed: {str(exc)[:200]}",
+            error_message=f"{type(exc).__name__} [longform]: {str(exc)[:600]}",
+        )
+        raise
+    finally:
+        if work_dir.exists():
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def process_scout_longform_trends(topic_hint: str = "") -> None:
+    sb = get_supabase_admin()
+    try:
+        from worker.longform_trend_scout import scout_longform_trends
+    except ImportError:
+        from longform_trend_scout import scout_longform_trends
+    result = scout_longform_trends(sb=sb, topic_hint=topic_hint, persist_to_supabase=True)
+    print(f"[LongformScout] Generated {len(result.get('pitches') or [])} long-form pitches ({result.get('model_used')}).")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Viral ReelShort Studio Autonomous Worker")
     parser.add_argument("--job-id", help="Supabase video_jobs UUID")
-    parser.add_argument("--action", choices=["render", "upload-only", "publish-wp"], default="render")
+    parser.add_argument(
+        "--action",
+        choices=["render", "upload-only", "publish-wp", "render-longform", "scout-longform"],
+        default="render",
+    )
     parser.add_argument("--wp-status", choices=["draft", "publish"], default=None)
+    parser.add_argument("--topic-hint", default="", help="Optional topic hint for scout-longform")
     parser.add_argument("--daemon", action="store_true", help="Poll queued jobs continuously")
     args = parser.parse_args()
 
@@ -381,13 +474,19 @@ def main() -> int:
         run_daemon()
         return 0
 
+    if args.action == "scout-longform":
+        process_scout_longform_trends(topic_hint=args.topic_hint)
+        return 0
+
     if not args.job_id:
-        parser.error("--job-id is required unless --daemon is set.")
+        parser.error("--job-id is required unless --daemon or --action scout-longform is set.")
 
     if args.action == "upload-only":
         process_upload_only_job(args.job_id)
     elif args.action == "publish-wp":
         process_wp_publish_job(args.job_id, wp_status=args.wp_status)
+    elif args.action == "render-longform":
+        process_longform_render_job(args.job_id)
     else:
         process_render_job(args.job_id)
     return 0

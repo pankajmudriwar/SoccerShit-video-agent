@@ -176,14 +176,29 @@ def build_youtube_upload_body(
         except Exception:
             scheduled_iso = None
 
-    title = (job.get("yt_title") or "Untitled Short").strip()[:100]
-    description = (job.get("yt_description") or "#Shorts").strip()
+    format_mode = str(
+        job.get("format_mode")
+        or (meta.get("format_mode") if isinstance(meta, dict) else "")
+        or "short_9x16"
+    ).strip()
+    is_longform = format_mode == "long_16x9"
+
+    title = (job.get("yt_title") or ("Untitled Deep Dive" if is_longform else "Untitled Short")).strip()[:100]
+    description = (job.get("yt_description") or ("" if is_longform else "#Shorts")).strip()
+    if is_longform:
+        chapters_txt = str(
+            (meta.get("chapter_timestamps_text") if isinstance(meta, dict) else "")
+            or (job.get("storyboard_json") or {}).get("chapter_timestamps_text")
+            or ""
+        ).strip()
+        if chapters_txt and chapters_txt not in description:
+            description = f"{description}\n\nChapters:\n{chapters_txt}".strip()
     fetchup_url = str(((meta.get("fetchup_article") or {}) if isinstance(meta, dict) else {}).get("wp_post_url") or "").strip()
     if fetchup_url and fetchup_url not in description:
         description = f"{description}\n\nFull guide & links: {fetchup_url}"
-    if "#shorts" not in description.lower():
+    if not is_longform and "#shorts" not in description.lower():
         description = f"{description}\n\n#Shorts"
-    tags = job.get("yt_tags") or ["Shorts"]
+    tags = job.get("yt_tags") or (["AI", "Developer Tools", "Tutorial"] if is_longform else ["Shorts"])
     category_id = str(job.get("yt_category_id") or "28")
 
     status_block: Dict[str, Any] = {
@@ -245,11 +260,12 @@ def set_shorts_custom_thumbnail(
             if poll_interval_sec > 0:
                 time.sleep(poll_interval_sec)
 
+        thumb_mime = "image/png" if str(target_cover).lower().endswith(".png") else "image/jpeg"
         youtube.thumbnails().set(
             videoId=video_id,
-            media_body=MediaFileUpload(str(target_cover), mimetype="image/jpeg"),
+            media_body=MediaFileUpload(str(target_cover), mimetype=thumb_mime),
         ).execute()
-        print(f"[YouTube] Custom 1080x1920 Shorts thumbnail set for {video_id}.")
+        print(f"[YouTube] Custom thumbnail set for {video_id} ({thumb_mime}).")
         return True
     except Exception as thumb_err:
         print(f"[YouTube] Non-fatal custom thumbnail warning for {video_id}: {thumb_err}")
@@ -303,13 +319,19 @@ def upload_job_to_youtube(
             pct = 95 + int(status.progress() * 3)
             update_job_status(sb, job_id, progress_percent=min(98, pct))
 
-    video_id = response["id"]
-    yt_url = f"https://youtube.com/shorts/{video_id}"
-
-    # Set custom 1080x1920 Shorts thumbnail if available (best-effort, non-fatal)
     sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
     sb_meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
-    poster_url = str(sb_meta.get("poster_url") or "")
+    is_longform = str(job.get("format_mode") or sb_meta.get("format_mode") or "short_9x16").strip() == "long_16x9"
+
+    video_id = response["id"]
+    yt_url = f"https://www.youtube.com/watch?v={video_id}" if is_longform else f"https://youtube.com/shorts/{video_id}"
+
+    # Set custom thumbnail if available (best-effort, non-fatal)
+    poster_url = str(
+        (job.get("thumbnail_public_url") if is_longform else "")
+        or sb_meta.get("poster_url")
+        or ""
+    )
     custom_thumb_ok = set_shorts_custom_thumbnail(
         youtube,
         video_id,

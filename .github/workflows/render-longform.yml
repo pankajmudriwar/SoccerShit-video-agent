@@ -1,0 +1,100 @@
+name: Viral ReelShort Long-Form 16x9 Render
+
+on:
+  repository_dispatch:
+    types: [render_longform, scout_longform_trends]
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Supabase video_jobs UUID (for render-longform)"
+        required: false
+        default: ""
+        type: string
+      action:
+        description: "Action to execute (render-longform or scout-longform)"
+        required: false
+        default: "render-longform"
+        type: choice
+        options:
+          - render-longform
+          - scout-longform
+      topic_hint:
+        description: "Optional topic hint when action is scout-longform"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: viral-longform-${{ github.event.action || github.event_name }}-${{ github.event.client_payload.job_id || github.event.inputs.job_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  execute-longform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+      GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+      PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
+      KOKORO_CACHE_DIR: ~/.cache/kokoro-onnx
+      LOGO_CACHE_DIR: ~/.cache/reelshort-logos
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine long-form parameters
+        id: params
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            JOB_ID="${{ github.event.client_payload.job_id || '' }}"
+            TOPIC_HINT="${{ github.event.client_payload.topic_hint || '' }}"
+            if [ "${{ github.event.action }}" = "scout_longform_trends" ]; then
+              ACTION="scout-longform"
+            else
+              ACTION="render-longform"
+            fi
+          else
+            JOB_ID="${{ github.event.inputs.job_id || '' }}"
+            TOPIC_HINT="${{ github.event.inputs.topic_hint || '' }}"
+            ACTION="${{ github.event.inputs.action || 'render-longform' }}"
+          fi
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+          echo "topic_hint=$TOPIC_HINT" >> "$GITHUB_OUTPUT"
+          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Install worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r worker/requirements.txt
+
+      - name: Install Playwright Chromium & FFmpeg (render-longform only)
+        if: steps.params.outputs.action == 'render-longform'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          playwright install chromium
+          playwright install-deps chromium || true
+
+      - name: Execute long-form worker
+        shell: bash
+        run: |
+          if [ "${{ steps.params.outputs.action }}" = "scout-longform" ]; then
+            python -u worker/main.py --action scout-longform --topic-hint "${{ steps.params.outputs.topic_hint }}"
+          else
+            python -u worker/main.py --action render-longform --job-id "${{ steps.params.outputs.job_id }}"
+          fi

@@ -526,37 +526,99 @@ export default function JobDetailPage({
         );
       })()}
 
-      {/* 9:16 Vertical Video Preview */}
+      {/* Video Preview (16:9 Long-Form OR 9:16 Vertical Shorts) */}
       {job.video_public_url && (
         <section className="studio-card space-y-4 p-5">
-          <h2 className="text-center text-xs font-extrabold uppercase tracking-wider text-[#6B7280]">
-            Mobile 9:16 Master Preview &amp; High-CTR Cover
-          </h2>
           {(() => {
-            const sbMetaCover = (job.storyboard_json as { meta?: { poster_url?: string } } | null)?.meta;
-            const coverUrl = sbMetaCover?.poster_url;
+            const sbMetaCover = (job.storyboard_json as {
+              meta?: { poster_url?: string; format_mode?: string; chapter_timestamps_text?: string };
+            } | null)?.meta;
+            const isLongform = sbMetaCover?.format_mode === "long_16x9";
+            const coverUrl = isLongform ? job.thumbnail_public_url : sbMetaCover?.poster_url;
+            const chaptersTxt = sbMetaCover?.chapter_timestamps_text || "";
+
+            if (isLongform) {
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#6B7280] dark:text-[#94A3B8]">
+                      Widescreen 16:9 Long-Form Master &amp; 1280×720 Thumbnail
+                    </h2>
+                    <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-extrabold text-[#3730A3]">
+                      16:9 Long-Form
+                    </span>
+                  </div>
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="overflow-hidden rounded-2xl border border-black/15 bg-black shadow-xl">
+                      <video
+                        src={job.video_public_url || undefined}
+                        poster={coverUrl || undefined}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="aspect-video w-full object-contain"
+                      />
+                    </div>
+                    {coverUrl && (
+                      <div className="overflow-hidden rounded-2xl border border-black/15 bg-[#F5F1E8] shadow-xl">
+                        <img
+                          src={coverUrl}
+                          alt="1280x720 Long-Form Thumbnail"
+                          className="aspect-video w-full object-cover"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {chaptersTxt && (
+                    <div className="rounded-2xl border border-black/10 bg-[#FAFAFA] p-3.5 dark:border-[#1F2937] dark:bg-[#0F172A]">
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-[#111111] dark:text-[#F8FAFC]">
+                          YouTube Chapter Timestamps
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigator.clipboard?.writeText(chaptersTxt)}
+                          className="rounded-full bg-[#111111] px-3 py-1 text-[11px] font-bold text-white dark:bg-[#6366F1]"
+                        >
+                          Copy Chapters
+                        </button>
+                      </div>
+                      <pre className="whitespace-pre-wrap font-mono text-xs text-[#334155] dark:text-[#CBD5E1]">
+                        {chaptersTxt}
+                      </pre>
+                    </div>
+                  )}
+                </>
+              );
+            }
+
             return (
-              <div className={`mx-auto grid gap-4 ${coverUrl ? "max-w-[680px] grid-cols-1 sm:grid-cols-2" : "max-w-[330px] grid-cols-1"}`}>
-                <div className="mx-auto w-full max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-black shadow-2xl">
-                  <video
-                    src={job.video_public_url || undefined}
-                    poster={coverUrl || job.thumbnail_public_url || undefined}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="aspect-[9/16] w-full object-contain"
-                  />
-                </div>
-                {coverUrl && (
-                  <div className="mx-auto w-full max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-[#0B0D14] shadow-2xl">
-                    <img
-                      src={coverUrl}
-                      alt="YouTube Shorts High-CTR Cover"
-                      className="aspect-[9/16] w-full object-cover"
+              <>
+                <h2 className="text-center text-xs font-extrabold uppercase tracking-wider text-[#6B7280]">
+                  Mobile 9:16 Master Preview &amp; High-CTR Cover
+                </h2>
+                <div className={`mx-auto grid gap-4 ${coverUrl ? "max-w-[680px] grid-cols-1 sm:grid-cols-2" : "max-w-[330px] grid-cols-1"}`}>
+                  <div className="mx-auto w-full max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-black shadow-2xl">
+                    <video
+                      src={job.video_public_url || undefined}
+                      poster={coverUrl || job.thumbnail_public_url || undefined}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="aspect-[9/16] w-full object-contain"
                     />
                   </div>
-                )}
-              </div>
+                  {coverUrl && (
+                    <div className="mx-auto w-full max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-[#0B0D14] shadow-2xl">
+                      <img
+                        src={coverUrl}
+                        alt="YouTube Shorts High-CTR Cover"
+                        className="aspect-[9/16] w-full object-cover"
+                      />
+                    </div>
+                  )}
+                </div>
+              </>
             );
           })()}
 

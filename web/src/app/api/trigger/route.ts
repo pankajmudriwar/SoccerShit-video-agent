@@ -66,6 +66,10 @@ export async function POST(request: NextRequest) {
 
     const prevSb = (job.storyboard_json && typeof job.storyboard_json === "object" ? job.storyboard_json : {}) as Record<string, unknown>;
     const prevMeta = (prevSb.meta && typeof prevSb.meta === "object" ? prevSb.meta : {}) as Record<string, unknown>;
+    const resolvedDispatchEvent: DispatchEventType =
+      eventType === "render_video" && prevMeta.format_mode === "long_16x9"
+        ? "render_longform"
+        : eventType;
     const nextSb =
       bgmPreset || videoCanvas || voicePreset
         ? {
@@ -98,7 +102,7 @@ export async function POST(request: NextRequest) {
 
     await sb.from("video_jobs").update(preUpdate).eq("id", jobId);
 
-    const dispatch = await dispatchGitHubWorkflow(eventType, jobId, renderStyle);
+    const dispatch = await dispatchGitHubWorkflow(resolvedDispatchEvent, jobId, renderStyle);
     if (!dispatch.ok) {
       await sb
         .from("video_jobs")
