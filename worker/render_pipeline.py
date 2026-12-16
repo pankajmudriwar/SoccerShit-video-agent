@@ -322,6 +322,35 @@ def compile_qa_and_render(
     )
     shutil.copy2(master_audio_path, hf_dir / "assets" / "voiceover_en_clean.mp3")
 
+    from worker.llm_router import get_model_telemetry
+    from worker.thumbnail_designer import generate_shorts_cover_with_meta
+
+    poster_jpg = work_dir / f"{job_id}_poster.jpg"
+    scenes_list_pre = sb_dict.get("scenes", [])
+    res_items = (sb_dict.get("meta") or {}).get("resource_bundle", {}).get("items") or []
+    first_item = res_items[0] if res_items else {}
+    logo_dir = hf_dir / "assets" / "logos"
+    cap_dir = hf_dir / "assets" / "captures"
+    first_logo = next(iter(sorted(logo_dir.glob("*"))), None) if logo_dir.exists() else None
+    cap_list = sorted(cap_dir.glob("*.jpg"))[:3] if cap_dir.exists() else []
+    cover_meta = generate_shorts_cover_with_meta(
+        out_jpg=poster_jpg,
+        hook_title=sb_dict.get("title") or (scenes_list_pre[0].get("headline") if scenes_list_pre else "TECH BREAKDOWN"),
+        badge_text=(scenes_list_pre[0].get("eyebrow") if scenes_list_pre else "AI TOOL PLAYBOOK") or "AI TOOL PLAYBOOK",
+        brand_name=str(first_item.get("name") or ""),
+        logo_path=first_logo,
+        capture_paths=cap_list,
+        github_stars=str(first_item.get("github_stars") or ""),
+        visual_world=str(sb_dict.get("visual_world") or ""),
+        script_text=" ".join(str(s.get("spoken_text", "")) for s in scenes_list_pre),
+    )
+    has_poster = bool(cover_meta.get("ok")) and poster_jpg.exists()
+    cover_src_rel: Optional[str] = None
+    if has_poster:
+        hf_cover_path = hf_dir / "assets" / "editorial_cover.jpg"
+        shutil.copy2(poster_jpg, hf_cover_path)
+        cover_src_rel = "assets/editorial_cover.jpg"
+
     # 1. Deterministic compilation
     compile_composition(
         storyboard_path=sb_path,
@@ -330,6 +359,7 @@ def compile_qa_and_render(
         out_html_path=html_path,
         watermark_override=watermark,
         audio_probe_path=master_audio_path,
+        cover_image_src=cover_src_rel,
     )
 
     # 2. Automated Visual QA with Self-Healing Loop (DOM check + Vision Critique)
@@ -442,28 +472,6 @@ def compile_qa_and_render(
         if qa_shots:
             shutil.copy2(qa_shots[0], thumb_png)
 
-    poster_jpg = work_dir / f"{job_id}_poster.jpg"
-    from worker.llm_router import get_model_telemetry
-    from worker.thumbnail_designer import generate_shorts_cover_with_meta
-
-    res_items = (sb_dict.get("meta") or {}).get("resource_bundle", {}).get("items") or []
-    first_item = res_items[0] if res_items else {}
-    logo_dir = hf_dir / "assets" / "logos"
-    cap_dir = hf_dir / "assets" / "captures"
-    first_logo = next(iter(sorted(logo_dir.glob("*"))), None) if logo_dir.exists() else None
-    cap_list = sorted(cap_dir.glob("*.jpg"))[:3] if cap_dir.exists() else []
-    cover_meta = generate_shorts_cover_with_meta(
-        out_jpg=poster_jpg,
-        hook_title=sb_dict.get("title") or (scenes_list[0].get("headline") if scenes_list else "TECH BREAKDOWN"),
-        badge_text=(scenes_list[0].get("eyebrow") if scenes_list else "2026 BREAKDOWN") or "2026 BREAKDOWN",
-        brand_name=str(first_item.get("name") or ""),
-        logo_path=first_logo,
-        capture_paths=cap_list,
-        github_stars=str(first_item.get("github_stars") or ""),
-        visual_world=str(sb_dict.get("visual_world") or ""),
-        script_text=" ".join(str(s.get("spoken_text", "")) for s in scenes_list),
-    )
-    has_poster = bool(cover_meta.get("ok"))
     if not has_poster:
         has_poster = extract_cover_poster(out_mp4, poster_jpg, timestamp_sec=0.25)
 

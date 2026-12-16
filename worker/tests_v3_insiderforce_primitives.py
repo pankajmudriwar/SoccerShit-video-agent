@@ -597,6 +597,110 @@ class TestV3InsiderForcePrimitives(unittest.TestCase):
         cta_dur = sb.scenes[-1].end_sec - sb.scenes[-1].start_sec
         self.assertLessEqual(cta_dur, 6.5, f"Expected final CTA duration <= 6.5s, got {cta_dur:.2f}s")
 
+    def test_founder_wise_editorial_cover_frame0_and_80s_pacing(self):
+        from unittest.mock import patch
+        from playwright.sync_api import sync_playwright
+        from engine.compile_hyperframes import compile_composition
+        from worker.scene_artist import generate_swiss_storyboard
+        from worker.thumbnail_designer import _build_archetype_html
+
+        # 1. Verify editorial_card_cover safe-zone geometry (y: 220px..1220px) & styling
+        cover_html = _build_archetype_html(
+            archetype="editorial_card_cover",
+            words=["$0", "CLOUD", "SQL"],
+            badge="AI TOOL PLAYBOOK",
+            brand_name="DuckDB",
+            logo_uri="",
+            capture_uris=[],
+            hero_img_uri="",
+            github_stars="28k",
+            accent_hex="#4F46E5",
+            script_text="and not one query needs a server",
+        )
+        self.assertIn("#F5F1E8", cover_html)
+        self.assertIn("#D95D39", cover_html)
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True, channel="chrome")
+            page = browser.new_page(viewport={"width": 1080, "height": 1920})
+            page.set_content(cover_html, wait_until="domcontentloaded")
+            bounds = page.evaluate(
+                """() => ['cover-pill-top', 'cover-showcase-wrap', 'cover-headline', 'cover-subline', 'cover-pill-bottom'].map(id => {
+                    const r = document.getElementById(id).getBoundingClientRect();
+                    return { id, top: r.top, bottom: r.bottom };
+                })"""
+            )
+            browser.close()
+        for b in bounds:
+            self.assertGreaterEqual(b["top"], 220.0, f"{b['id']} top < 220: {b}")
+            self.assertLessEqual(b["bottom"], 1220.0, f"{b['id']} bottom > 1220: {b}")
+
+        # 2. Verify 0.12s cover frame prepending in compile_composition()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tmp_p = Path(tmp)
+            hf_dir = tmp_p / "hf"
+            (hf_dir / "assets").mkdir(parents=True, exist_ok=True)
+            (hf_dir / "assets" / "editorial_cover.jpg").write_bytes(b"fakejpg")
+            sb_p = tmp_p / "sb.json"
+            ts_p = tmp_p / "ts.json"
+            out_h = hf_dir / "index.html"
+            sb_p.write_text(json.dumps({
+                "title": "DuckDB",
+                "theme_id": "swiss_studio",
+                "render_style": "swiss_studio",
+                "scenes": [{
+                    "scene_id": "scene1",
+                    "headline": "DuckDB",
+                    "eyebrow": "STEP 01",
+                    "visual_grammar": "kinetic_type_breather",
+                    "start_sec": 0.0,
+                    "end_sec": 4.0,
+                    "cut_sec": 4.0,
+                    "spoken_text": "DuckDB runs fast.",
+                    "html_content": '<div class="if-safe-stage" id="scene1-stage"><h1>DuckDB</h1></div>',
+                    "gsap_script": 'tl.set("#scene1-stage", { autoAlpha: 1 }, 0);',
+                }],
+            }), encoding="utf-8")
+            ts_p.write_text(json.dumps({"duration": 4.0, "words": []}), encoding="utf-8")
+            compile_composition(sb_p, ts_p, "", out_h, cover_image_src="assets/editorial_cover.jpg")
+            compiled_txt = out_h.read_text(encoding="utf-8")
+            self.assertIn('id="cover-frame-0"', compiled_txt)
+            self.assertIn('tl.set("#cover-frame-0", { autoAlpha: 0, display: "none" }, 0.12);', compiled_txt)
+
+        # 3. Verify 75-85s paradox-hook script segments into 7-8 chapters with <= 6s final CTA
+        sentences = [
+            "A solo developer replaced a $4,800 cloud warehouse with one local file and ran 40x faster.",
+            "Traditional cloud warehouses charge you for idle clusters and slow network hops.",
+            "Meet DuckDB, an embedded analytical database that runs directly inside your Python process.",
+            "It reads Parquet files straight from disk using vectorized columnar execution.",
+            "In our benchmark on 50 million rows, queries finished in 0.4 seconds instead of 18 seconds.",
+            "The catch is simple: DuckDB is built for analytics, not high-concurrency web transactions.",
+            "For data pipelines and local notebooks, nothing beats zero-server speed.",
+            "Comment GUIDE and we will send you the full FetchUp setup commands today.",
+        ]
+        words_80 = []
+        t_cur = 0.0
+        for s_idx, sent in enumerate(sentences):
+            s_toks = sent.split()
+            dur_s = 4.8 if s_idx == len(sentences) - 1 else 10.6
+            step = dur_s / len(s_toks)
+            for tok in s_toks:
+                words_80.append({"word": tok, "start": round(t_cur, 2), "end": round(t_cur + step * 0.9, 2)})
+                t_cur += step
+        with patch("worker.scene_artist._call_gemini_full_swiss_storyboard", return_value=None):
+            sb_80 = generate_swiss_storyboard(
+                client=None,
+                script_text=" ".join(sentences),
+                timestamps_data={"duration": round(t_cur, 2), "words": words_80},
+                title="DuckDB 40x Faster",
+                recent_history=[],
+            )
+        self.assertGreaterEqual(len(sb_80.scenes), 7)
+        self.assertLessEqual(len(sb_80.scenes), 8)
+        self.assertLessEqual(sb_80.scenes[-1].end_sec - sb_80.scenes[-1].start_sec, 6.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

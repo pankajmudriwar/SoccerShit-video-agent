@@ -244,11 +244,11 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
                     hook_title="STOP PAYING $99/MO",
                     badge_text="OPEN STACK",
                     brand_name="Coolify",
-                    recent_archetypes=["floating_app_collage"],
+                    recent_archetypes=["editorial_card_cover"],
                     allow_image_gen=True,
                 )
             self.assertTrue(res["ok"])
-            self.assertNotEqual(res["cover_archetype"], "floating_app_collage")
+            self.assertNotEqual(res["cover_archetype"], "editorial_card_cover")
             self.assertNotEqual(res["cover_archetype"], "nano_banana_editorial_hero")
             self.assertLess(cover_jpg.stat().st_size, 1_800_000)
             with Image.open(cover_jpg) as im:

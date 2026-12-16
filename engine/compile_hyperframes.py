@@ -294,6 +294,7 @@ def compile_composition(
     watermark_override: Optional[str] = None,
     audio_probe_path: Optional[Path] = None,
     theme_override: Optional[str] = None,
+    cover_image_src: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Compile 3-mode bespoke storyboard + timestamps into stage_shell.html."""
     sb_raw = json.loads(storyboard_path.read_text(encoding="utf-8"))
@@ -333,6 +334,19 @@ def compile_composition(
 
     scenes_html: List[str] = []
     scenes_js: List[str] = []
+
+    resolved_cover = (cover_image_src or sb_raw.get("cover_image_src") or "").strip()
+    if not resolved_cover and (out_html_path.parent / "assets" / "editorial_cover.jpg").exists():
+        resolved_cover = "assets/editorial_cover.jpg"
+    if resolved_cover:
+        scenes_html.append(
+            f'<div id="cover-frame-0" data-layout-ignore="true" '
+            f'style="position:fixed;inset:0;width:1080px;height:1920px;z-index:9998;pointer-events:none;background:#F5F1E8;">'
+            f'<img src="{html.escape(resolved_cover)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" />'
+            f'</div>'
+        )
+        scenes_js.append('  tl.set("#cover-frame-0", { autoAlpha: 1, display: "block" }, 0);')
+        scenes_js.append('  tl.set("#cover-frame-0", { autoAlpha: 0, display: "none" }, 0.12);')
 
     for i, sc in enumerate(scenes_data):
         sid = windows[i]["id"]

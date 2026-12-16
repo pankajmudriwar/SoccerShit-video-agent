@@ -2123,11 +2123,11 @@ def generate_swiss_storyboard(
     if planned_overrides:
         beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
     else:
-        beats = segment_narration_into_beats(timestamps_data, min_sec=6.0, max_sec=9.0)
+        beats = segment_narration_into_beats(timestamps_data, min_sec=7.5, max_sec=11.0)
         if len(beats) < 3:
             beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
-        # Keep storyboards strictly <= 5 chapters on swiss_studio for <4m total render time
-        while len(beats) > 5:
+        # Keep storyboards at 7-8 tight chapters (8-11s each) on Founder-Wise 75-85s arcs
+        while len(beats) > 8:
             min_i = min(range(len(beats) - 1), key=lambda i: (beats[i]["end"] - beats[i]["start"]) + (beats[i + 1]["end"] - beats[i + 1]["start"]))
             a, b = beats[min_i], beats[min_i + 1]
             merged_words = list(a.get("words") or []) + list(b.get("words") or [])
