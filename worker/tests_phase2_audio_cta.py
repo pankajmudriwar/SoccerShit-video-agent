@@ -622,6 +622,97 @@ class TestPhase2AudioAndCTA(unittest.TestCase):
                 )
             self.assertEqual(m_mix.call_args.kwargs["bgm_preset"], "minimal_marimba")
             self.assertEqual(out["qa_report"]["score"], 98)
+            self.assertEqual(sb_dict["meta"]["voice_preset"], "fenrir_investigative")
+            self.assertEqual(sb_dict["meta"]["bgm_preset"], "minimal_marimba")
+
+    def test_first_run_strategy_job_preserves_voice_and_bgm_presets(self):
+        from unittest.mock import MagicMock, patch
+        import worker.main as wmain
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp) / "job"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            audio_p = work_dir / "voice.mp3"
+            audio_p.write_bytes(b"ID3" + b"\x00" * 512)
+
+            initial_job = {
+                "id": "job-strategy-1",
+                "status": "queued",
+                "source_type": "text",
+                "raw_text": "Topic: DuckDB",
+                "instructions": "",
+                "watermark_text": "",
+                "publish_mode": "review_before_upload",
+                "render_style": "swiss_studio",
+                "storyboard_json": {
+                    "meta": {
+                        "voice_preset": "charon_storyteller",
+                        "bgm_preset": "minimal_marimba",
+                    }
+                },
+            }
+
+            fake_sb = MagicMock()
+            fake_sb.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = initial_job
+
+            fake_script = MagicMock()
+            fake_script.spoken_narration = "DuckDB runs analytics locally in milliseconds."
+            fake_script.narration_beats = []
+
+            fake_sb_obj = {
+                "title": "DuckDB",
+                "theme_id": "swiss_studio",
+                "render_style": "swiss_studio",
+                "meta": {},
+                "scenes": [{
+                    "scene_id": "scene1",
+                    "headline": "DuckDB",
+                    "eyebrow": "STEP 01",
+                    "visual_grammar": "kinetic_type_breather",
+                    "start_sec": 0.0,
+                    "end_sec": 4.0,
+                    "cut_sec": 4.0,
+                    "spoken_text": "DuckDB runs analytics locally.",
+                }],
+            }
+
+            def fake_compile_qa_and_render(**kwargs):
+                import worker.render_pipeline as rp
+                sb_dict = kwargs["storyboard"]
+                job_row = kwargs["job_row"]
+                job_meta = ((job_row.get("storyboard_json") or {}).get("meta") if isinstance(job_row, dict) else {}) or {}
+                sb_meta = sb_dict.setdefault("meta", {})
+                for mk in ("bgm_preset", "voice_preset", "video_canvas"):
+                    if job_meta.get(mk) and not sb_meta.get(mk):
+                        sb_meta[mk] = job_meta[mk]
+                existing_meta = sb_dict.get("meta") if isinstance(sb_dict.get("meta"), dict) else {}
+                sb_dict["meta"] = {**existing_meta, "tts_engine": "gemini-3.8-flash-tts", "qa_report": {"score": 99}}
+                return {
+                    "local_mp4": work_dir / "out.mp4",
+                    "video_storage_path": "job-strategy-1/video.mp4",
+                    "video_public_url": "https://example.com/v.mp4",
+                    "thumbnail_public_url": "https://example.com/t.png",
+                    "file_size_mb": 1.2,
+                }
+
+            with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "SUPABASE_URL": "https://x.supabase.co", "SUPABASE_SERVICE_ROLE_KEY": "k"}), \
+                 patch.object(wmain, "get_supabase_admin", return_value=fake_sb), \
+                 patch("worker.config.get_genai_client", return_value=MagicMock()), \
+                 patch("worker.ingest.ingest_job_source", return_value="DuckDB source"), \
+                 patch("worker.director_agent.pass1_generate_script", return_value=fake_script), \
+                 patch("worker.director_agent.synthesize_and_clean_audio", return_value=audio_p) as m_tts, \
+                 patch("worker.director_agent.extract_word_timestamps", return_value={"duration": 4.0, "words": []}), \
+                 patch("worker.director_agent.pass2_direct_storyboard", return_value=fake_sb_obj), \
+                 patch("worker.render_pipeline.compile_qa_and_render", side_effect=fake_compile_qa_and_render) as m_cqr, \
+                 patch("worker.youtube_strategist.generate_youtube_strategy", return_value=MagicMock(yt_title="T", yt_description="D", yt_tags=[], yt_pinned_comment="C")), \
+                 patch("worker.main.is_job_cancelled", return_value=False), \
+                 patch.object(wmain, "ROOT_DIR", Path(tmp)):
+                wmain.process_render_job("job-strategy-1")
+
+            self.assertEqual(m_tts.call_args.kwargs["voice_preset"], "charon_storyteller")
+            self.assertEqual(m_cqr.call_args.kwargs["job_row"]["storyboard_json"]["meta"]["bgm_preset"], "minimal_marimba")
+            self.assertEqual(fake_sb_obj["meta"]["voice_preset"], "charon_storyteller")
+            self.assertEqual(fake_sb_obj["meta"]["bgm_preset"], "minimal_marimba")
 
 
 if __name__ == "__main__":

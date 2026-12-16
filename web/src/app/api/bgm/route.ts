@@ -1,20 +1,9 @@
 import { NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
+import { DEFAULT_BGM_OPTIONS, type AudioPresetOption } from "@/lib/audioOptions";
 
-export interface BgmOption {
-  value: string;
-  label: string;
-  custom?: boolean;
-}
-
-const BUILTIN_PRESETS: BgmOption[] = [
-  { value: "auto", label: "Auto (Smart Rotate)" },
-  { value: "investigative_pulse", label: "Investigative Pulse (102 BPM)" },
-  { value: "minimal_marimba", label: "Minimal Marimba (108 BPM)" },
-  { value: "deep_focus_ambient", label: "Deep Focus Ambient (92 BPM)" },
-  { value: "momentum_pluck", label: "Momentum Pluck (112 BPM)" },
-];
+export type BgmOption = AudioPresetOption;
 
 const BUILTIN_FILENAMES = new Set([
   "investigative_pulse.wav",
@@ -47,5 +36,5 @@ export async function GET() {
   } catch {
     // Ignore filesystem errors on serverless deployments
   }
-  return NextResponse.json({ presets: [...BUILTIN_PRESETS, ...custom] });
+  return NextResponse.json({ presets: [...DEFAULT_BGM_OPTIONS, ...custom] });
 }

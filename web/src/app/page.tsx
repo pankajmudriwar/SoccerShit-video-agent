@@ -4,28 +4,16 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, Music, Sparkles, Upload } from "lucide-react";
 import type { PublishMode, RenderStyle, SourceType } from "@/lib/types";
-
-interface BgmPresetOption {
-  value: string;
-  label: string;
-}
-
-const DEFAULT_BGM_OPTIONS: BgmPresetOption[] = [
-  { value: "auto", label: "Auto (Smart Rotate)" },
-  { value: "investigative_pulse", label: "Investigative Pulse (102 BPM)" },
-  { value: "minimal_marimba", label: "Minimal Marimba (108 BPM)" },
-  { value: "deep_focus_ambient", label: "Deep Focus Ambient (92 BPM)" },
-  { value: "momentum_pluck", label: "Momentum Pluck (112 BPM)" },
-];
-
-const VOICE_PRESET_OPTIONS = [
-  { value: "fenrir_investigative", label: "Fenrir — Sharp Investigative (Default)" },
-  { value: "charon_storyteller", label: "Charon — Deep Storyteller" },
-  { value: "puck_energetic", label: "Puck — Energetic Builder" },
-  { value: "orus_studio", label: "Orus — Crisp Broadcast" },
-  { value: "kore_modern", label: "Kore — Clear Modern" },
-  { value: "kokoro_local", label: "Kokoro — Local Fallback" },
-];
+import {
+  DEFAULT_BGM_OPTIONS,
+  DEFAULT_BGM_PRESET,
+  DEFAULT_VIDEO_CANVAS,
+  DEFAULT_VOICE_PRESET,
+  VOICE_PRESET_OPTIONS,
+  fetchBgmOptions,
+  type AudioPresetOption,
+  type VideoCanvasOption,
+} from "@/lib/audioOptions";
 
 export default function CreatePage() {
   const router = useRouter();
@@ -35,19 +23,14 @@ export default function CreatePage() {
   const [instructions, setInstructions] = useState("");
   const [watermark, setWatermark] = useState("");
   const [renderStyle, setRenderStyle] = useState<RenderStyle>("auto");
-  const [bgmPreset, setBgmPreset] = useState("auto");
-  const [bgmOptions, setBgmOptions] = useState<BgmPresetOption[]>(DEFAULT_BGM_OPTIONS);
-  const [voicePreset, setVoicePreset] = useState("fenrir_investigative");
-  const [videoCanvas, setVideoCanvas] = useState<"light_studio" | "dark_studio">("light_studio");
+  const [bgmPreset, setBgmPreset] = useState(DEFAULT_BGM_PRESET);
+  const [bgmOptions, setBgmOptions] = useState<AudioPresetOption[]>(DEFAULT_BGM_OPTIONS);
+  const [voicePreset, setVoicePreset] = useState(DEFAULT_VOICE_PRESET);
+  const [videoCanvas, setVideoCanvas] = useState<VideoCanvasOption>(DEFAULT_VIDEO_CANVAS);
   const [publishMode, setPublishMode] = useState<PublishMode>("review_before_upload");
 
   useEffect(() => {
-    fetch("/api/bgm")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { presets?: BgmPresetOption[] } | null) => {
-        if (d?.presets?.length) setBgmOptions(d.presets);
-      })
-      .catch(() => {});
+    fetchBgmOptions().then(setBgmOptions);
   }, []);
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);

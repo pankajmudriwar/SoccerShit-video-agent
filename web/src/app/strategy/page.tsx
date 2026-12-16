@@ -21,6 +21,10 @@ import type {
   YtStrategyRun,
   YtVideoInsight,
 } from "@/lib/types";
+import {
+  StrategyGenerateModal,
+  type StrategyGeneratePayload,
+} from "@/components/StrategyGenerateModal";
 
 interface StrategyApiResponse {
   strategyRun: YtStrategyRun | null;
@@ -61,6 +65,8 @@ export default function StrategyPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedHooks, setSelectedHooks] = useState<Record<string, string>>({});
   const [queuingIdeaId, setQueuingIdeaId] = useState<string | null>(null);
+  const [modalIdea, setModalIdea] = useState<YtContentIdea | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [autopilotMode, setAutopilotMode] = useState<"off" | "draft_only" | "auto_publish">("off");
   const [autopilotInterval, setAutopilotInterval] = useState<2 | 4 | 6 | 8>(4);
   const [autopilotSaving, setAutopilotSaving] = useState(false);
@@ -151,8 +157,11 @@ export default function StrategyPage() {
     }
   }
 
-  async function handleQueueIdea(idea: YtContentIdea) {
+  async function handleConfirmQueueIdea(audioPayload: StrategyGeneratePayload) {
+    if (!modalIdea) return;
+    const idea = modalIdea;
     setQueuingIdeaId(idea.id);
+    setModalError(null);
     setErrorMsg(null);
     try {
       const chosenHook =
@@ -167,6 +176,9 @@ export default function StrategyPage() {
         body: JSON.stringify({
           ideaId: idea.id,
           selectedHook: chosenHook,
+          voice_preset: audioPayload.voice_preset,
+          bgm_preset: audioPayload.bgm_preset,
+          video_canvas: audioPayload.video_canvas,
         }),
       });
       const json = (await res.json()) as {
@@ -175,14 +187,20 @@ export default function StrategyPage() {
         job?: { id: string };
       };
       if (!res.ok || !json.ok || !json.job?.id) {
-        setErrorMsg(json.error ?? "Failed to queue Short job.");
+        const msg = json.error ?? "Failed to queue Short job.";
+        setModalError(msg);
+        setErrorMsg(msg);
         setQueuingIdeaId(null);
         return;
       }
 
+      setModalIdea(null);
+      setQueuingIdeaId(null);
       router.push(`/jobs/${json.job.id}`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to queue Short job");
+      const msg = err instanceof Error ? err.message : "Failed to queue Short job";
+      setModalError(msg);
+      setErrorMsg(msg);
       setQueuingIdeaId(null);
     }
   }
@@ -573,7 +591,10 @@ export default function StrategyPage() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => handleQueueIdea(idea)}
+                          onClick={() => {
+                            setModalError(null);
+                            setModalIdea(idea);
+                          }}
                           disabled={isQueuing}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
                         >
@@ -706,6 +727,27 @@ export default function StrategyPage() {
           )}
         </>
       )}
+      <StrategyGenerateModal
+        open={Boolean(modalIdea)}
+        topicTitle={modalIdea?.topic_title ?? ""}
+        hookSummary={
+          modalIdea
+            ? (selectedHooks[modalIdea.id] ??
+                (Array.isArray(modalIdea.hook_options) && modalIdea.hook_options.length > 0
+                  ? modalIdea.hook_options[0]
+                  : modalIdea.angle_brief))
+            : ""
+        }
+        submitting={Boolean(modalIdea && queuingIdeaId === modalIdea.id)}
+        errorMsg={modalError}
+        onClose={() => {
+          if (!queuingIdeaId) {
+            setModalIdea(null);
+            setModalError(null);
+          }
+        }}
+        onConfirm={handleConfirmQueueIdea}
+      />
     </div>
   );
 }

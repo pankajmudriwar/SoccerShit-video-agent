@@ -15,6 +15,10 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       ideaId?: string;
       selectedHook?: string;
+      voice_preset?: string;
+      bgm_preset?: string;
+      video_canvas?: string;
+      canvas_mode?: string;
     };
 
     const ideaId = body.ideaId?.trim();
@@ -42,12 +46,20 @@ export async function POST(req: NextRequest) {
         ? String(idea.hook_options[0])
         : "");
 
-    const recommendedStyle: RenderStyle =
+    const voicePreset = body.voice_preset?.trim() || "fenrir_investigative";
+    const bgmPreset = body.bgm_preset?.trim() || "auto";
+    const rawCanvas = (body.video_canvas ?? body.canvas_mode ?? "light_studio").trim();
+    const videoCanvas = rawCanvas === "dark_studio" ? "dark_studio" : "light_studio";
+
+    let recommendedStyle: RenderStyle =
       idea.recommended_style === "swiss_studio" ||
       idea.recommended_style === "cinematic_flux" ||
       idea.recommended_style === "auto"
         ? idea.recommended_style
         : "auto";
+    if (videoCanvas === "dark_studio" && recommendedStyle === "auto") {
+      recommendedStyle = "cinematic_flux";
+    }
 
     const rawText = [
       `Topic: ${idea.topic_title}`,
@@ -73,6 +85,13 @@ export async function POST(req: NextRequest) {
       publish_mode: "review_before_upload",
       status: "queued",
       progress_percent: 2,
+      storyboard_json: {
+        meta: {
+          voice_preset: voicePreset,
+          bgm_preset: bgmPreset,
+          video_canvas: videoCanvas,
+        },
+      },
     };
 
     let insertRes = await sb

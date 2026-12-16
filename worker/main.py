@@ -134,6 +134,8 @@ def process_render_job(job_id: str) -> None:
         t_t0 = _time.monotonic()
         job_meta = ((job.get("storyboard_json") or {}).get("meta") if isinstance(job.get("storyboard_json"), dict) else None) or {}
         voice_preset = str(job.get("voice_preset") or job_meta.get("voice_preset") or "fenrir_investigative").strip()
+        bgm_preset = str(job.get("bgm_preset") or job_meta.get("bgm_preset") or "auto").strip()
+        print(f"[Worker:{job_id[:8]}] Resolved audio presets: voice_preset={voice_preset}, bgm_preset={bgm_preset}")
         clean_audio = synthesize_and_clean_audio(
             script.spoken_narration,
             work_dir,

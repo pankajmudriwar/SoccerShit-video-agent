@@ -330,6 +330,13 @@ def compile_qa_and_render(
         or (sb_dict.get("meta") or {}).get("bgm_preset")
         or "auto"
     ).strip()
+    resolved_voice = str(
+        active_job.get("voice_preset")
+        or active_job_meta.get("voice_preset")
+        or sb_meta.get("voice_preset")
+        or "fenrir_investigative"
+    ).strip()
+    print(f"[RenderPipeline] Resolved audio presets: voice_preset={resolved_voice}, bgm_preset={bgm_preset}")
     master_audio_path = mix_studio_audio(
         voiceover_mp3=audio_path,
         cut_times=cut_times,
@@ -473,7 +480,9 @@ def compile_qa_and_render(
         tts_engine=tts_engine,
         storyboard=sb_dict,
     )
+    existing_meta = sb_dict.get("meta") if isinstance(sb_dict.get("meta"), dict) else {}
     sb_dict["meta"] = {
+        **existing_meta,
         "tts_engine": tts_engine or "unknown",
         "qa_report": qa_report,
     }

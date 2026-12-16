@@ -16,6 +16,16 @@ import {
 import { StatusBadge } from "@/components/StatusBadge";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import type { VideoJob } from "@/lib/types";
+import {
+  DEFAULT_BGM_OPTIONS,
+  DEFAULT_BGM_PRESET,
+  DEFAULT_VIDEO_CANVAS,
+  DEFAULT_VOICE_PRESET,
+  VOICE_PRESET_OPTIONS,
+  fetchBgmOptions,
+  type AudioPresetOption,
+  type VideoCanvasOption,
+} from "@/lib/audioOptions";
 
 export default function JobDetailPage({
   params,
@@ -37,16 +47,10 @@ export default function JobDetailPage({
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [customScheduleLocal, setCustomScheduleLocal] = useState("");
   const [wpStatus, setWpStatus] = useState<"draft" | "publish">("draft");
-  const [bgmPreset, setBgmPreset] = useState("auto");
-  const [voicePreset, setVoicePreset] = useState("fenrir_investigative");
-  const [bgmOptions, setBgmOptions] = useState<{ value: string; label: string }[]>([
-    { value: "auto", label: "Auto (Smart Rotate)" },
-    { value: "investigative_pulse", label: "Investigative Pulse (102 BPM)" },
-    { value: "minimal_marimba", label: "Minimal Marimba (108 BPM)" },
-    { value: "deep_focus_ambient", label: "Deep Focus Ambient (92 BPM)" },
-    { value: "momentum_pluck", label: "Momentum Pluck (112 BPM)" },
-  ]);
-  const [videoCanvas, setVideoCanvas] = useState<"light_studio" | "dark_studio">("light_studio");
+  const [bgmPreset, setBgmPreset] = useState(DEFAULT_BGM_PRESET);
+  const [voicePreset, setVoicePreset] = useState(DEFAULT_VOICE_PRESET);
+  const [bgmOptions, setBgmOptions] = useState<AudioPresetOption[]>(DEFAULT_BGM_OPTIONS);
+  const [videoCanvas, setVideoCanvas] = useState<VideoCanvasOption>(DEFAULT_VIDEO_CANVAS);
   const [crossPostCopied, setCrossPostCopied] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -69,12 +73,7 @@ export default function JobDetailPage({
   };
 
   useEffect(() => {
-    fetch("/api/bgm")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { presets?: { value: string; label: string }[] } | null) => {
-        if (d?.presets?.length) setBgmOptions(d.presets);
-      })
-      .catch(() => {});
+    fetchBgmOptions().then(setBgmOptions);
   }, []);
 
   useEffect(() => {
@@ -903,12 +902,11 @@ export default function JobDetailPage({
               onChange={(e) => setVoicePreset(e.target.value)}
               className="studio-select min-h-[42px] py-2 text-xs font-bold"
             >
-              <option value="fenrir_investigative">Fenrir — Sharp Investigative (Default)</option>
-              <option value="charon_storyteller">Charon — Deep Storyteller</option>
-              <option value="puck_energetic">Puck — Energetic Builder</option>
-              <option value="orus_studio">Orus — Crisp Broadcast</option>
-              <option value="kore_modern">Kore — Clear Modern</option>
-              <option value="kokoro_local">Kokoro — Local Fallback</option>
+              {VOICE_PRESET_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
           <div className="sm:col-span-2">
