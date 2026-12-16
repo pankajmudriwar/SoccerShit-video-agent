@@ -18,6 +18,15 @@ const DEFAULT_BGM_OPTIONS: BgmPresetOption[] = [
   { value: "momentum_pluck", label: "Momentum Pluck (112 BPM)" },
 ];
 
+const VOICE_PRESET_OPTIONS = [
+  { value: "fenrir_investigative", label: "Fenrir — Sharp Investigative (Default)" },
+  { value: "charon_storyteller", label: "Charon — Deep Storyteller" },
+  { value: "puck_energetic", label: "Puck — Energetic Builder" },
+  { value: "orus_studio", label: "Orus — Crisp Broadcast" },
+  { value: "kore_modern", label: "Kore — Clear Modern" },
+  { value: "kokoro_local", label: "Kokoro — Local Fallback" },
+];
+
 export default function CreatePage() {
   const router = useRouter();
   const [sourceType, setSourceType] = useState<SourceType>("text");
@@ -28,6 +37,7 @@ export default function CreatePage() {
   const [renderStyle, setRenderStyle] = useState<RenderStyle>("auto");
   const [bgmPreset, setBgmPreset] = useState("auto");
   const [bgmOptions, setBgmOptions] = useState<BgmPresetOption[]>(DEFAULT_BGM_OPTIONS);
+  const [voicePreset, setVoicePreset] = useState("fenrir_investigative");
   const [videoCanvas, setVideoCanvas] = useState<"light_studio" | "dark_studio">("light_studio");
   const [publishMode, setPublishMode] = useState<PublishMode>("review_before_upload");
 
@@ -75,6 +85,7 @@ export default function CreatePage() {
       formData.set("watermark_text", watermark.trim());
       formData.set("render_style", renderStyle);
       formData.set("bgm_preset", bgmPreset);
+      formData.set("voice_preset", voicePreset);
       formData.set("video_canvas", videoCanvas);
       formData.set("publish_mode", publishMode);
 
@@ -352,7 +363,29 @@ export default function CreatePage() {
               </select>
             </div>
 
-            <fieldset>
+            <div>
+              <label
+                htmlFor="voice-preset-select"
+                className="mb-1.5 block text-sm font-bold text-[#111111] dark:text-[#F8FAFC]"
+              >
+                Narrator Voice
+              </label>
+              <select
+                id="voice-preset-select"
+                name="voice_preset"
+                value={voicePreset}
+                onChange={(e) => setVoicePreset(e.target.value)}
+                className="studio-select"
+              >
+                {VOICE_PRESET_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <fieldset className="sm:col-span-2">
               <legend className="mb-1.5 text-sm font-bold text-[#111111] dark:text-[#F8FAFC]">
                 Video Canvas
               </legend>

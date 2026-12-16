@@ -253,11 +253,11 @@ def mix_studio_audio(
 
     # 2. Typed sfx_events (tick, whoosh, marker, shatter, page_flip) + cut whooshes
     gain_map = {
-        "tick": "-14dB",
-        "marker": "-14dB",
-        "page_flip": "-14dB",
-        "whoosh": "-11dB",
-        "shatter": "-11dB",
+        "tick": "-21dB",
+        "marker": "-20dB",
+        "page_flip": "-20dB",
+        "whoosh": "-18dB",
+        "shatter": "-18dB",
     }
     scheduled: Dict[tuple[str, float], str] = {}
     for ev in (sfx_events or []):
@@ -284,10 +284,10 @@ def mix_studio_audio(
     ordered_events = sorted(scheduled.items(), key=lambda kv: kv[0][1])[:48]
     for (ev_type, ev_t), _ in ordered_events:
         delay_ms = max(0, int(round(ev_t * 1000)))
-        gain_db = gain_map.get(ev_type, "-14dB")
+        gain_db = gain_map.get(ev_type, "-20dB")
         inputs.extend(["-i", str(typed_sfx[ev_type])])
         lbl = f"[sfx_{input_idx}]"
-        filter_parts.append(f"[{input_idx}:a]volume={gain_db},adelay={delay_ms}|{delay_ms}{lbl}")
+        filter_parts.append(f"[{input_idx}:a]lowpass=f=4800,volume={gain_db},adelay={delay_ms}|{delay_ms}{lbl}")
         mix_labels.append(lbl)
         input_idx += 1
 

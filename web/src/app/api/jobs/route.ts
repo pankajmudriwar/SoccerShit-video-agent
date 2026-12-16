@@ -40,6 +40,7 @@ export async function POST(request: NextRequest) {
     let publishMode: PublishMode = "review_before_upload";
     let bgmPreset = "auto";
     let videoCanvas: "light_studio" | "dark_studio" = "light_studio";
+    let voicePreset = "fenrir_investigative";
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -49,6 +50,7 @@ export async function POST(request: NextRequest) {
       instructions = String(formData.get("instructions") || "").trim() || null;
       watermarkText = String(formData.get("watermark_text") || "").trim();
       bgmPreset = String(formData.get("bgm_preset") || "auto").trim() || "auto";
+      voicePreset = String(formData.get("voice_preset") || "fenrir_investigative").trim() || "fenrir_investigative";
       videoCanvas =
         String(formData.get("video_canvas") || "light_studio").trim() === "dark_studio"
           ? "dark_studio"
@@ -107,6 +109,7 @@ export async function POST(request: NextRequest) {
         publish_mode?: PublishMode;
         bgm_preset?: string;
         video_canvas?: string;
+        voice_preset?: string;
       };
       sourceType = body.source_type === "file" ? "file" : "text";
       rawText = body.raw_text?.trim() || null;
@@ -114,6 +117,7 @@ export async function POST(request: NextRequest) {
       instructions = body.instructions?.trim() || null;
       watermarkText = body.watermark_text?.trim() || "";
       bgmPreset = body.bgm_preset?.trim() || "auto";
+      voicePreset = body.voice_preset?.trim() || "fenrir_investigative";
       videoCanvas = body.video_canvas === "dark_studio" ? "dark_studio" : "light_studio";
       if (body.render_style && VALID_RENDER_STYLES.has(body.render_style)) {
         renderStyle = body.render_style;
@@ -148,6 +152,7 @@ export async function POST(request: NextRequest) {
         meta: {
           bgm_preset: bgmPreset,
           video_canvas: videoCanvas,
+          voice_preset: voicePreset,
         },
       },
     };

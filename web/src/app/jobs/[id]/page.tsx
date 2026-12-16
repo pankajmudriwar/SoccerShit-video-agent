@@ -38,6 +38,7 @@ export default function JobDetailPage({
   const [customScheduleLocal, setCustomScheduleLocal] = useState("");
   const [wpStatus, setWpStatus] = useState<"draft" | "publish">("draft");
   const [bgmPreset, setBgmPreset] = useState("auto");
+  const [voicePreset, setVoicePreset] = useState("fenrir_investigative");
   const [bgmOptions, setBgmOptions] = useState<{ value: string; label: string }[]>([
     { value: "auto", label: "Auto (Smart Rotate)" },
     { value: "investigative_pulse", label: "Investigative Pulse (102 BPM)" },
@@ -58,6 +59,9 @@ export default function JobDetailPage({
     const meta = (data.storyboard_json as { meta?: Record<string, unknown> } | null)?.meta;
     if (meta && typeof meta.bgm_preset === "string" && meta.bgm_preset) {
       setBgmPreset(meta.bgm_preset);
+    }
+    if (meta && typeof meta.voice_preset === "string" && meta.voice_preset) {
+      setVoicePreset(meta.voice_preset);
     }
     if (meta && meta.video_canvas === "dark_studio") {
       setVideoCanvas("dark_studio");
@@ -203,6 +207,7 @@ export default function JobDetailPage({
           eventType,
           renderStyle: job.render_style,
           bgmPreset,
+          voicePreset,
           videoCanvas,
         }),
       });
@@ -447,12 +452,18 @@ export default function JobDetailPage({
           } | null
         )?.meta;
         if (!meta?.tts_engine && !meta?.qa_report && !meta?.resource_bundle?.items?.length) return null;
-        const eng = (meta.tts_engine || "").toLowerCase();
-        const engLabel = eng.includes("kokoro")
-          ? "Kokoro Neural"
-          : eng.includes("elevenlabs")
-            ? "ElevenLabs"
-            : "Edge-TTS Fallback";
+        const rawEng = (meta.tts_engine || "").trim();
+        const eng = rawEng.toLowerCase();
+        const engVoice = rawEng.includes(":") ? rawEng.split(":")[1] : "";
+        const engLabel = eng.includes("gemini-3.8-flash-lite-tts")
+          ? `Gemini 3.8 Lite TTS (${engVoice || "Fenrir"})`
+          : eng.includes("gemini-3.8-flash-tts") || eng.includes("gemini")
+            ? `Gemini 3.8 TTS (${engVoice || "Fenrir"})`
+            : eng.includes("kokoro")
+              ? "Kokoro Neural"
+              : eng.includes("elevenlabs")
+                ? "ElevenLabs"
+                : "Edge-TTS Fallback";
         const qa = meta.qa_report;
         const hasResourceHub = Boolean(meta?.resource_bundle?.items?.length);
         return (
@@ -880,6 +891,27 @@ export default function JobDetailPage({
             </select>
           </div>
           <div>
+            <label
+              htmlFor="regen-voice-select"
+              className="mb-1 block text-xs font-extrabold text-[#111111] dark:text-[#F8FAFC]"
+            >
+              Narrator Voice
+            </label>
+            <select
+              id="regen-voice-select"
+              value={voicePreset}
+              onChange={(e) => setVoicePreset(e.target.value)}
+              className="studio-select min-h-[42px] py-2 text-xs font-bold"
+            >
+              <option value="fenrir_investigative">Fenrir — Sharp Investigative (Default)</option>
+              <option value="charon_storyteller">Charon — Deep Storyteller</option>
+              <option value="puck_energetic">Puck — Energetic Builder</option>
+              <option value="orus_studio">Orus — Crisp Broadcast</option>
+              <option value="kore_modern">Kore — Clear Modern</option>
+              <option value="kokoro_local">Kokoro — Local Fallback</option>
+            </select>
+          </div>
+          <div className="sm:col-span-2">
             <span className="mb-1 block text-xs font-extrabold text-[#111111] dark:text-[#F8FAFC]">
               Video Canvas
             </span>

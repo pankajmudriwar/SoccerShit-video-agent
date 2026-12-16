@@ -132,7 +132,14 @@ def process_render_job(job_id: str) -> None:
         # 2. Voiceover + Clean Audio
         stage = "audio_tts"
         t_t0 = _time.monotonic()
-        clean_audio = synthesize_and_clean_audio(script.spoken_narration, work_dir)
+        job_meta = ((job.get("storyboard_json") or {}).get("meta") if isinstance(job.get("storyboard_json"), dict) else None) or {}
+        voice_preset = str(job.get("voice_preset") or job_meta.get("voice_preset") or "fenrir_investigative").strip()
+        clean_audio = synthesize_and_clean_audio(
+            script.spoken_narration,
+            work_dir,
+            narration_beats=getattr(script, "narration_beats", None),
+            voice_preset=voice_preset,
+        )
         stage_timings["tts_sec"] = round(_time.monotonic() - t_t0, 2)
 
         if is_job_cancelled(sb, job_id):

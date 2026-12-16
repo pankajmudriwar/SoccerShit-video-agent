@@ -17,7 +17,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from typing import Any, Dict, List, Literal, Optional, Type, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -27,6 +27,12 @@ from engine.themes import THEMES, detect_theme_for_topic, get_theme
 from scene_artist import BespokeStoryboard, generate_bespoke_scenes, generate_swiss_storyboard
 
 T = TypeVar("T", bound=BaseModel)
+
+
+class NarrationBeat(BaseModel):
+    beat: Literal["hook", "problem", "reveal", "proof", "catch", "cta"] = Field(default="proof")
+    style: str = Field(default="confident, clear, engaging storytelling cadence")
+    text: str = Field(..., description="Spoken lines for this beat (may contain up to 1 <short pause> tag)")
 
 
 class ViralScriptOutput(BaseModel):
@@ -41,7 +47,11 @@ class ViralScriptOutput(BaseModel):
     )
     spoken_narration: str = Field(
         ...,
-        description="Clean spoken English narration ONLY (no stage directions, no markdown bullets, strictly 115-145 words).",
+        description="Clean spoken English narration ONLY (no <...> tags, no stage directions, no markdown bullets, 200-235 words).",
+    )
+    narration_beats: List[NarrationBeat] = Field(
+        default_factory=list,
+        description="Structured 6-beat spoken narration with beat-level acting direction in `style`.",
     )
     theme_recommendation: str = Field(
         default="editorial_matte",
@@ -51,6 +61,23 @@ class ViralScriptOutput(BaseModel):
         default="",
         description="Brief 3-5 line director notes summarizing visual metaphors to illustrate.",
     )
+
+
+_ESSAY_CONNECTOR_RE = re.compile(
+    r"(?:\b(?:furthermore|moreover|in conclusion|in this guide|additionally)\b|\bhowever\s*,|\benter\s+[A-Z][A-Za-z0-9_-]*)",
+    re.IGNORECASE,
+)
+
+
+def strip_speech_tags(text: str) -> str:
+    """Strip <short pause> and any inline <...> speech tags for clean Whisper sync and on-screen captions."""
+    cleaned = re.sub(r"<[^>]{1,40}>", " ", str(text or ""))
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def validate_spoken_cadence(text: str) -> List[str]:
+    """Return any robotic essay connector phrases found in spoken narration."""
+    return [m.group(0).strip() for m in _ESSAY_CONNECTOR_RE.finditer(str(text or ""))]
 
 
 def load_skill_context() -> tuple[str, str, str]:
@@ -280,8 +307,11 @@ def pass1_generate_script(
         "  * `swiss_brutalist` for contrarian takes, debates, rankings, bold critiques.\n"
         "  * `blueprint_lab` for engineering, hardware architecture, silicon, how-it-works breakdowns.\n"
         "  * `editorial_matte` for modern SaaS/startup business metrics.\n\n"
-        "STRICT Human Storytelling & Anti-Jargon Rules:\n"
-        "- Write at an 8th-grade conversational curiosity level (max 12-16 words per sentence, clean `. ? !` endings).\n"
+        "STRICT Spoken-Cadence & Anti-Jargon Rules (Write for the Ear, Not a Blog):\n"
+        "- STRICTLY BAN robotic essay connectors: NEVER use 'Furthermore', 'Moreover', 'In conclusion', 'In this guide', 'Enter [ToolName]', 'Additionally', or 'However,'.\n"
+        "- MANDATE natural contractions (it's, didn't, here's, that's, won't, you're) and spoken transitions ('Here's the catch.', 'Wait—look at the bill.', 'That's why it broke.', 'So he flipped it.').\n"
+        "- RHYTHM CONTRAST: alternate short 3-6 word punch sentences with natural 10-15 word spoken thoughts so pitch rises and falls naturally.\n"
+        "- Output `narration_beats` as 6 structured beats (`hook`, `problem`, `reveal`, `proof`, `catch`, `cta`), each with `beat`, `style` (acting direction only, NEVER in text), and `text` (at most 2-3 `<short pause>` tags across the whole script before major twists). Also output clean `spoken_narration` with all `<...>` tags stripped.\n"
         "- HARD-BANNED CORPORATE PR BUZZWORDS (never use): 'latency barrier', 'heavy neural tasks', 'silicon accelerators', 'enterprise APIs', 'raw embeddings', 'context windows', 'seamless integration', 'game-changer', 'paradigm shift', 'revolutionizing'.\n"
         "- NAMED-PROOF SCRIPT GATE: NEVER write vague unnamed scripts relying on 'a device', 'new reports', or 'extraction tools' without explicitly naming the actual tool, product, company, or source from SOURCE MATERIAL (e.g., Cellebrite, GrayKey, OpenCode, RustDesk).\n"
         "- BANNED FILLER PHRASES: 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
@@ -289,7 +319,16 @@ def pass1_generate_script(
         "- FINAL SENTENCE RULE (PLATFORM-NEUTRAL FOR YOUTUBE SHORTS & INSTAGRAM REELS — NEVER say 'and subscribe'): End with the Beat 6 FetchUp `comment GUIDE` CTA (strictly <= 6s spoken)."
     )
 
-    return call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
+    out = call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
+    if out.narration_beats:
+        joined = strip_speech_tags(" ".join(b.text for b in out.narration_beats if b.text))
+        if len(joined.split()) >= 20 and len(strip_speech_tags(out.spoken_narration).split()) < 20:
+            out.spoken_narration = joined
+    out.spoken_narration = strip_speech_tags(out.spoken_narration)
+    cadence_hits = validate_spoken_cadence(out.spoken_narration)
+    if cadence_hits:
+        print(f"[Director] Spoken-cadence warning (essay connectors detected): {cadence_hits}")
+    return out
 
 
 TTS_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
@@ -454,35 +493,341 @@ def _synthesize_kokoro(text: str, out_wav: Path) -> bool:
         return False
 
 
-_LAST_TTS_ENGINE = "edge-tts"
+_LAST_TTS_ENGINE = "gemini-3.8-flash-tts"
+
+VOICE_PRESETS: Dict[str, str] = {
+    "fenrir_investigative": "Fenrir",
+    "charon_storyteller": "Charon",
+    "puck_energetic": "Puck",
+    "orus_studio": "Orus",
+    "kore_modern": "Kore",
+}
+
+BEAT_STYLE_DEFAULTS: Dict[str, str] = {
+    "hook": "intrigued, crisp storytelling cadence, leaning in with quiet disbelief, medium-brisk pace",
+    "problem": "conversational, slightly exasperated, matter-of-fact",
+    "reveal": "confident, clear, energetic breakthrough tone",
+    "proof": "focused, deliberate emphasis on key numbers, engaging",
+    "catch": "candid, grounded, honest friend-to-friend tone",
+    "cta": "warm, direct, natural conversational sign-off",
+}
+
+BROADCAST_VOCAL_CHAIN = (
+    "silenceremove=start_periods=1:start_threshold=-45dB:"
+    "stop_periods=-1:stop_duration=0.22:stop_threshold=-46dB,"
+    "highpass=f=80,"
+    "equalizer=f=180:t=q:w=1.0:g=2.2,"
+    "equalizer=f=3200:t=q:w=1.2:g=2.5,"
+    "equalizer=f=6800:t=q:w=1.8:g=-2.0,"
+    "acompressor=threshold=-18dB:ratio=2.8:attack=8:release=110:makeup=2,"
+    "loudnorm=I=-14:TP=-1.5:LRA=7"
+)
 
 
 def get_last_tts_engine() -> str:
     return _LAST_TTS_ENGINE
 
 
-def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
+def _build_wav_from_pcm_or_riff(raw_bytes: bytes, out_wav: Path, sample_rate: int = 24000) -> Path:
+    """Write RIFF WAV directly if prefixed with b'RIFF', otherwise wrap 24kHz 16-bit mono PCM."""
+    import struct
+
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    if raw_bytes[:4] == b"RIFF":
+        out_wav.write_bytes(raw_bytes)
+        return out_wav
+
+    num_channels = 1
+    bits_per_sample = 16
+    byte_rate = sample_rate * num_channels * (bits_per_sample // 8)
+    block_align = num_channels * (bits_per_sample // 8)
+    data_size = len(raw_bytes)
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + data_size,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,  # PCM
+        num_channels,
+        sample_rate,
+        byte_rate,
+        block_align,
+        bits_per_sample,
+        b"data",
+        data_size,
+    )
+    out_wav.write_bytes(header + raw_bytes)
+    return out_wav
+
+
+def _check_wav_sanity(wav_path: Path, min_duration_sec: float = 15.0) -> tuple[bool, str]:
+    """Verify WAV duration >= min_duration_sec, non-silent RMS, and no >3.5s dead-air glitches."""
+    import math
+    import struct
+    import wave
+
+    if not wav_path.exists() or wav_path.stat().st_size < 4000:
+        return False, "missing or tiny WAV"
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            sr = wf.getframerate()
+            n_ch = wf.getnchannels()
+            n_frames = wf.getnframes()
+            if sr <= 0 or n_frames <= 0:
+                return False, "empty audio frames"
+            dur = n_frames / float(sr)
+            if dur < min_duration_sec:
+                return False, f"duration {dur:.2f}s < {min_duration_sec:.2f}s"
+            raw = wf.readframes(n_frames)
+        samples = struct.unpack(f"<{len(raw) // 2}h", raw)
+        if not samples:
+            return False, "zero samples"
+        step = max(1, (sr * n_ch) // 50)  # 20ms windows
+        sq_total = sum((s / 32768.0) ** 2 for s in samples) / len(samples)
+        rms_db = 20.0 * math.log10(max(math.sqrt(sq_total), 1e-12))
+        if rms_db <= -55.0:
+            return False, f"silent audio (rms={rms_db:.1f} dBFS)"
+        silent_run = 0
+        max_silent_sec = 0.0
+        for idx in range(0, len(samples), step):
+            win = samples[idx : idx + step]
+            w_sq = sum((s / 32768.0) ** 2 for s in win) / max(1, len(win))
+            w_db = 20.0 * math.log10(max(math.sqrt(w_sq), 1e-12))
+            if w_db < -50.0:
+                silent_run += len(win)
+                max_silent_sec = max(max_silent_sec, silent_run / float(sr * n_ch))
+            else:
+                silent_run = 0
+        if max_silent_sec > 3.5:
+            return False, f"dead-air glitch ({max_silent_sec:.2f}s > 3.5s)"
+        return True, f"ok ({dur:.2f}s, rms={rms_db:.1f} dBFS)"
+    except Exception as exc:
+        return False, f"wav parse error: {exc}"
+
+
+def _tighten_dead_air_wav(
+    in_wav: Path,
+    out_wav: Path,
+    max_gap_ms: int = 480,
+    target_gap_ms: int = 240,
+) -> Path:
+    """Trim overlong silent pauses (>480ms -> ~240ms) on a WAV stem before Whisper alignment."""
+    import math
+    import shutil
+    import struct
+    import wave
+
+    try:
+        with wave.open(str(in_wav), "rb") as wf:
+            n_ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            sr = wf.getframerate()
+            raw = wf.readframes(wf.getnframes())
+        if sw != 2 or sr <= 0:
+            shutil.copy2(in_wav, out_wav)
+            return out_wav
+        samples = list(struct.unpack(f"<{len(raw) // 2}h", raw))
+        win_frames = max(1, int(sr * 0.02))  # 20ms frames
+        win_samples = win_frames * n_ch
+        max_sil_windows = max(1, max_gap_ms // 20)
+        keep_half_windows = max(1, (target_gap_ms // 2) // 20)
+
+        out_samples: List[int] = []
+        sil_buf: List[List[int]] = []
+
+        def _flush_sil() -> None:
+            if not sil_buf:
+                return
+            if len(sil_buf) > max_sil_windows:
+                trimmed = sil_buf[:keep_half_windows] + sil_buf[-keep_half_windows:]
+                for w in trimmed:
+                    out_samples.extend(w)
+            else:
+                for w in sil_buf:
+                    out_samples.extend(w)
+            sil_buf.clear()
+
+        for i in range(0, len(samples), win_samples):
+            chunk = samples[i : i + win_samples]
+            sq = sum((s / 32768.0) ** 2 for s in chunk) / max(1, len(chunk))
+            db = 20.0 * math.log10(max(math.sqrt(sq), 1e-12))
+            if db < -46.0:
+                sil_buf.append(chunk)
+            else:
+                _flush_sil()
+                out_samples.extend(chunk)
+        _flush_sil()
+
+        packed = struct.pack(f"<{len(out_samples)}h", *out_samples)
+        with wave.open(str(out_wav), "wb") as wf:
+            wf.setnchannels(n_ch)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(packed)
+        return out_wav
+    except Exception:
+        shutil.copy2(in_wav, out_wav)
+        return out_wav
+
+
+def _synthesize_gemini_tts(
+    narration_or_beats: Any,
+    out_wav: Path,
+    *,
+    model_name: str = "gemini-3.8-flash-tts",
+    voice_preset: str = "fenrir_investigative",
+    min_duration_sec: float = 15.0,
+    client: Any = None,
+) -> bool:
+    """Synthesize expressive beat-directed voiceover in ONE multi-part v1beta call."""
+    import base64
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if client is None and not api_key:
+        return False
+
+    try:
+        from google import genai
+        from google.genai import types
+    except Exception as exc:
+        print(f"[AudioTTS] google-genai unavailable ({type(exc).__name__}); skipping {model_name}.")
+        return False
+
+    voice_name = VOICE_PRESETS.get(voice_preset, "Fenrir")
+    beats_input: List[tuple[str, str]] = []
+    if isinstance(narration_or_beats, list) and narration_or_beats:
+        for b in narration_or_beats:
+            if isinstance(b, dict):
+                b_key = str(b.get("beat") or "proof").strip().lower()
+                b_style = str(b.get("style") or BEAT_STYLE_DEFAULTS.get(b_key, BEAT_STYLE_DEFAULTS["proof"])).strip()
+                b_text = normalize_text_for_tts(str(b.get("text") or "").strip())
+            else:
+                b_key = str(getattr(b, "beat", "proof") or "proof").strip().lower()
+                b_style = str(getattr(b, "style", "") or BEAT_STYLE_DEFAULTS.get(b_key, BEAT_STYLE_DEFAULTS["proof"])).strip()
+                b_text = normalize_text_for_tts(str(getattr(b, "text", "") or "").strip())
+            if b_text:
+                beats_input.append((b_style, b_text))
+    if not beats_input:
+        plain = normalize_text_for_tts(str(narration_or_beats or "").strip())
+        if not plain:
+            return False
+        beats_input.append((BEAT_STYLE_DEFAULTS["reveal"], plain))
+
+    try:
+        active_client = client or genai.Client(
+            api_key=api_key,
+            http_options={"api_version": "v1beta", "timeout": 45000},
+        )
+        parts: List[Any] = []
+        for style_cue, txt in beats_input:
+            part_kwargs: Dict[str, Any] = {"text": txt}
+            if hasattr(types, "SpeechMetadata"):
+                part_kwargs["speech_metadata"] = types.SpeechMetadata(style=style_cue)
+            try:
+                parts.append(types.Part(**part_kwargs))
+            except Exception:
+                parts.append(types.Part(text=txt))
+
+        contents = [types.Content(role="user", parts=parts)] if hasattr(types, "Content") else parts
+        cfg = types.GenerateContentConfig(
+            response_modalities=["AUDIO"],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
+                )
+            ),
+        )
+        resp = active_client.models.generate_content(
+            model=model_name,
+            contents=contents,
+            config=cfg,
+        )
+
+        audio_chunks: List[bytes] = []
+        for cand in (getattr(resp, "candidates", None) or []):
+            content_obj = getattr(cand, "content", None)
+            for p in (getattr(content_obj, "parts", None) or []):
+                inline = getattr(p, "inline_data", None)
+                data_val = getattr(inline, "data", None) if inline is not None else None
+                if not data_val:
+                    continue
+                if isinstance(data_val, str):
+                    audio_chunks.append(base64.b64decode(data_val))
+                else:
+                    audio_chunks.append(bytes(data_val))
+        if not audio_chunks:
+            print(f"[AudioTTS] {model_name} returned no audio parts; falling back.")
+            return False
+
+        raw_bytes = b"".join(audio_chunks)
+        _build_wav_from_pcm_or_riff(raw_bytes, out_wav, sample_rate=24000)
+        ok, reason = _check_wav_sanity(out_wav, min_duration_sec=min_duration_sec)
+        if not ok:
+            print(f"[AudioTTS] {model_name} failed sanity check ({reason}); falling back.")
+            return False
+        return True
+    except Exception as exc:
+        print(f"[AudioTTS] {model_name} failed ({type(exc).__name__}: {str(exc)[:140]}); falling back.")
+        return False
+
+
+def synthesize_and_clean_audio(
+    narration: str,
+    work_dir: Path,
+    *,
+    narration_beats: Optional[List[Any]] = None,
+    voice_preset: str = "fenrir_investigative",
+    min_duration_sec: float = 15.0,
+) -> Path:
     """
-    Generate clean broadcast-EQ voiceover via 3-tier TTS chain:
-    Tier 1: ElevenLabs (if ELEVENLABS_API_KEY set) -> Tier 2: Kokoro-82M -> Tier 3: Edge-TTS (+15%).
-    Preserves original spelling on screen by normalizing only the TTS input string.
+    Generate expressive broadcast-EQ voiceover via provider cascade:
+    1. gemini-3.8-flash-tts (Primary, multi-part beat acting direction)
+    2. gemini-3.8-flash-lite-tts (Secondary)
+    3. Optional ElevenLabs (only if ELEVENLABS_API_KEY set)
+    4. Kokoro-82M (Offline Fallback) -> Edge-TTS (Final Emergency Fallback)
+    Preserves original spelling on screen and strips <...> speech tags from Whisper/captions.
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     raw_mp3 = work_dir / "voiceover_raw.mp3"
     raw_wav = work_dir / "voiceover_raw.wav"
+    trimmed_wav = work_dir / "voiceover_trimmed.wav"
     clean_mp3 = work_dir / "voiceover_en_clean.mp3"
 
-    tts_narration = normalize_text_for_tts(narration)
-    voice, rate = select_tts_voice_and_rate(narration)
+    clean_text = strip_speech_tags(narration)
+    tts_narration = normalize_text_for_tts(clean_text)
+    voice, rate = select_tts_voice_and_rate(clean_text)
     raw_input: Optional[Path] = None
     engine_used = "edge-tts"
+    preset_key = (voice_preset or "fenrir_investigative").strip()
+    gemini_voice = VOICE_PRESETS.get(preset_key, "Fenrir")
+    tts_source = narration_beats if narration_beats else narration
 
     global _LAST_TTS_ENGINE
-    if _synthesize_elevenlabs(tts_narration, raw_mp3):
+    if preset_key != "kokoro_local" and _synthesize_gemini_tts(
+        tts_source,
+        raw_wav,
+        model_name="gemini-3.8-flash-tts",
+        voice_preset=preset_key,
+        min_duration_sec=min_duration_sec,
+    ):
+        raw_input = _tighten_dead_air_wav(raw_wav, trimmed_wav)
+        engine_used = f"gemini-3.8-flash-tts:{gemini_voice}"
+    elif preset_key != "kokoro_local" and _synthesize_gemini_tts(
+        tts_source,
+        raw_wav,
+        model_name="gemini-3.8-flash-lite-tts",
+        voice_preset=preset_key,
+        min_duration_sec=min_duration_sec,
+    ):
+        raw_input = _tighten_dead_air_wav(raw_wav, trimmed_wav)
+        engine_used = f"gemini-3.8-flash-lite-tts:{gemini_voice}"
+    elif _synthesize_elevenlabs(tts_narration, raw_mp3):
         raw_input = raw_mp3
         engine_used = "elevenlabs"
     elif _synthesize_kokoro(tts_narration, raw_wav):
-        raw_input = raw_wav
+        raw_input = _tighten_dead_air_wav(raw_wav, trimmed_wav)
         engine_used = f"kokoro:{os.getenv('KOKORO_VOICE', 'am_michael')}"
     else:
         try:
@@ -495,19 +840,11 @@ def synthesize_and_clean_audio(narration: str, work_dir: Path) -> Path:
 
     _LAST_TTS_ENGINE = engine_used
     (work_dir / "tts_engine.txt").write_text(engine_used, encoding="utf-8")
-    print(f"[AudioTTS] Engine={engine_used} (tts_normalized={tts_narration != narration})")
+    print(f"[AudioTTS] Engine={engine_used} (tts_normalized={tts_narration != clean_text})")
 
-    filter_chain = (
-        "silenceremove=start_periods=1:start_threshold=-45dB:"
-        "stop_periods=-1:stop_duration=0.14:stop_threshold=-45dB,"
-        "highpass=f=80,"
-        "equalizer=f=3200:width_type=q:width=1.2:g=2.5,"
-        "acompressor=threshold=-18dB:ratio=3:attack=5:release=60,"
-        "loudnorm=I=-14:TP=-1.5:LRA=7"
-    )
     cmd = [
         "ffmpeg", "-y", "-i", str(raw_input),
-        "-af", filter_chain,
+        "-af", BROADCAST_VOCAL_CHAIN,
         "-ar", "48000", "-ac", "2", "-b:a", "192k",
         str(clean_mp3),
     ]

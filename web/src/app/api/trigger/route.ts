@@ -10,10 +10,12 @@ export async function POST(request: NextRequest) {
       renderStyle?: string;
       bgmPreset?: string;
       videoCanvas?: string;
+      voicePreset?: string;
     };
     const jobId = body?.jobId?.trim();
     let renderStyle = body?.renderStyle?.trim();
     const bgmPreset = body?.bgmPreset?.trim();
+    const voicePreset = body?.voicePreset?.trim();
     const videoCanvas = body?.videoCanvas === "dark_studio" ? "dark_studio" : body?.videoCanvas === "light_studio" ? "light_studio" : undefined;
     const eventType: DispatchEventType =
       body?.eventType === "upload_video" ? "upload_video" : "render_video";
@@ -65,13 +67,14 @@ export async function POST(request: NextRequest) {
     const prevSb = (job.storyboard_json && typeof job.storyboard_json === "object" ? job.storyboard_json : {}) as Record<string, unknown>;
     const prevMeta = (prevSb.meta && typeof prevSb.meta === "object" ? prevSb.meta : {}) as Record<string, unknown>;
     const nextSb =
-      bgmPreset || videoCanvas
+      bgmPreset || videoCanvas || voicePreset
         ? {
             ...prevSb,
             meta: {
               ...prevMeta,
               ...(bgmPreset ? { bgm_preset: bgmPreset } : {}),
               ...(videoCanvas ? { video_canvas: videoCanvas } : {}),
+              ...(voicePreset ? { voice_preset: voicePreset } : {}),
             },
           }
         : undefined;

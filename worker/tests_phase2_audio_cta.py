@@ -415,6 +415,136 @@ class TestPhase2AudioAndCTA(unittest.TestCase):
             outro_db = _measure_outro_mean_db(res_path, 5.6)
             self.assertGreater(outro_db, -55.0, f"Outro BGM quiet ({outro_db} dB)")
 
+    def test_gemini_38_tts_v1beta_beats_pcm_and_fallback_cascade(self):
+        import math
+        import struct
+        import wave
+        from unittest.mock import MagicMock, patch
+        from worker.director_agent import (
+            NarrationBeat,
+            _synthesize_gemini_tts,
+            get_last_tts_engine,
+            strip_speech_tags,
+            synthesize_and_clean_audio,
+        )
+
+        # 1. strip_speech_tags removes <short pause> cleanly
+        self.assertEqual(
+            strip_speech_tags("Look at the bill. <short pause> It's zero dollars."),
+            "Look at the bill. It's zero dollars.",
+        )
+
+        # 2. _synthesize_gemini_tts uses api_version="v1beta", passes beat speech_metadata, and wraps raw 24kHz PCM
+        sr = 24000
+        pcm_16s = b"".join(
+            struct.pack("<h", int(8000 * math.sin(2.0 * math.pi * 220.0 * i / sr)))
+            for i in range(sr * 16)
+        )
+        fake_part = MagicMock()
+        fake_part.inline_data.data = pcm_16s
+        fake_resp = MagicMock()
+        fake_resp.candidates = [MagicMock(content=MagicMock(parts=[fake_part]))]
+
+        captured_client_kwargs = {}
+        captured_gen_kwargs = {}
+        fake_client = MagicMock()
+
+        def fake_gen(**kwargs):
+            captured_gen_kwargs.update(kwargs)
+            return fake_resp
+
+        fake_client.models.generate_content.side_effect = fake_gen
+
+        def fake_client_ctor(**kwargs):
+            captured_client_kwargs.update(kwargs)
+            return fake_client
+
+        beats = [
+            NarrationBeat(beat="hook", style="intrigued, crisp pace", text="A solo dev <short pause> cut $4,800."),
+            NarrationBeat(beat="cta", style="warm sign-off", text="Comment GUIDE for the full setup."),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out_wav = Path(tmp) / "g38.wav"
+            with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                 patch("google.genai.Client", side_effect=fake_client_ctor):
+                ok = _synthesize_gemini_tts(
+                    beats,
+                    out_wav,
+                    model_name="gemini-3.8-flash-tts",
+                    voice_preset="charon_storyteller",
+                    min_duration_sec=15.0,
+                )
+            self.assertTrue(ok)
+            self.assertEqual(captured_client_kwargs.get("http_options"), {"api_version": "v1beta", "timeout": 45000})
+            self.assertEqual(captured_gen_kwargs.get("model"), "gemini-3.8-flash-tts")
+            with wave.open(str(out_wav), "rb") as wf:
+                self.assertEqual(wf.getframerate(), 24000)
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertGreaterEqual(wf.getnframes() / wf.getframerate(), 15.0)
+
+            # 3. Fallback cascade: gemini-3.8-flash-tts timeout -> gemini-3.8-flash-lite-tts -> kokoro
+            tried_models = []
+
+            def fake_gem_synth(src, wav_p, *, model_name, **kw):
+                tried_models.append(model_name)
+                return False
+
+            with patch("worker.director_agent._synthesize_gemini_tts", side_effect=fake_gem_synth), \
+                 patch("worker.director_agent._synthesize_elevenlabs", return_value=False), \
+                 patch("worker.director_agent._synthesize_kokoro", side_effect=lambda txt, p: (p.write_bytes(b"RIFF" + b"\x00" * 40 + pcm_16s[:48000]), True)[1]):
+                with wave.open(str(Path(tmp) / "k_dummy.wav"), "wb") as kwf:
+                    kwf.setnchannels(1)
+                    kwf.setsampwidth(2)
+                    kwf.setframerate(24000)
+                    kwf.writeframes(pcm_16s[:48000])
+                clean_k = (Path(tmp) / "k_dummy.wav").read_bytes()
+                with patch("worker.director_agent._synthesize_kokoro", side_effect=lambda txt, p: (p.write_bytes(clean_k), True)[1]):
+                    out_mp3 = synthesize_and_clean_audio("Test narration.", Path(tmp) / "run")
+            self.assertTrue(out_mp3.exists())
+            self.assertEqual(tried_models, ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"])
+            self.assertTrue(get_last_tts_engine().startswith("kokoro:"))
+
+    def test_spoken_cadence_validator_and_narration_beats(self):
+        from worker.director_agent import NarrationBeat, validate_spoken_cadence
+
+        bad = "Furthermore, in conclusion, Enter AgentJam for your stack."
+        hits = validate_spoken_cadence(bad)
+        self.assertGreaterEqual(len(hits), 3)
+        good = "Here's the catch. It didn't need a cloud cluster, and that's why it ran 40x faster."
+        self.assertEqual(validate_spoken_cadence(good), [])
+        b = NarrationBeat(beat="hook", style="intrigued", text="Look at the bill.")
+        self.assertEqual(b.beat, "hook")
+
+    def test_vocal_mastering_chain_dead_air_and_qa_loudness(self):
+        import math
+        import struct
+        import wave
+        from worker.director_agent import BROADCAST_VOCAL_CHAIN, _tighten_dead_air_wav
+
+        self.assertIn("highpass=f=80", BROADCAST_VOCAL_CHAIN)
+        self.assertIn("equalizer=f=180:t=q:w=1.0:g=2.2", BROADCAST_VOCAL_CHAIN)
+        self.assertIn("equalizer=f=3200:t=q:w=1.2:g=2.5", BROADCAST_VOCAL_CHAIN)
+        self.assertIn("acompressor=threshold=-18dB:ratio=2.8:attack=8:release=110:makeup=2", BROADCAST_VOCAL_CHAIN)
+        self.assertIn("loudnorm=I=-14", BROADCAST_VOCAL_CHAIN)
+
+        sr = 24000
+        with tempfile.TemporaryDirectory() as tmp:
+            in_w = Path(tmp) / "in.wav"
+            out_w = Path(tmp) / "out.wav"
+            # 0.5s speech + 1.2s dead air + 0.5s speech = 2.2s
+            s_speech = [int(6000 * math.sin(2.0 * math.pi * 200.0 * i / sr)) for i in range(int(sr * 0.5))]
+            s_sil = [0] * int(sr * 1.2)
+            all_s = s_speech + s_sil + s_speech
+            with wave.open(str(in_w), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(struct.pack(f"<{len(all_s)}h", *all_s))
+            _tighten_dead_air_wav(in_w, out_w, max_gap_ms=480, target_gap_ms=240)
+            with wave.open(str(out_w), "rb") as wf:
+                out_dur = wf.getnframes() / float(wf.getframerate())
+            self.assertLess(out_dur, 1.5, f"Expected 1.2s dead air tightened to ~0.24s, got total {out_dur:.2f}s")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
