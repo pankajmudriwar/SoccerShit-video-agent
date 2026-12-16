@@ -308,6 +308,11 @@ def compile_qa_and_render(
         sfx_events.extend(ev for ev in (s.get("sfx_events") or []) if isinstance(ev, dict))
 
     last_scene_end = max((float(s.get("cut_sec") or s.get("end_sec") or 0.0) for s in scenes_list), default=0.0)
+    bgm_preset = str(
+        (job_row.get("bgm_preset") if isinstance(job_row, dict) else "")
+        or (sb_dict.get("meta") or {}).get("bgm_preset")
+        or "auto"
+    ).strip()
     master_audio_path = mix_studio_audio(
         voiceover_mp3=audio_path,
         cut_times=cut_times,
@@ -319,6 +324,8 @@ def compile_qa_and_render(
         shatter_times=shatter_times,
         sfx_events=sfx_events,
         target_duration_sec=last_scene_end,
+        bgm_preset=bgm_preset,
+        job_id=job_id,
     )
     shutil.copy2(master_audio_path, hf_dir / "assets" / "voiceover_en_clean.mp3")
 

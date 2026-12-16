@@ -37,6 +37,15 @@ export default function JobDetailPage({
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [customScheduleLocal, setCustomScheduleLocal] = useState("");
   const [wpStatus, setWpStatus] = useState<"draft" | "publish">("draft");
+  const [bgmPreset, setBgmPreset] = useState("auto");
+  const [bgmOptions, setBgmOptions] = useState<{ value: string; label: string }[]>([
+    { value: "auto", label: "Auto (Smart Rotate)" },
+    { value: "investigative_pulse", label: "Investigative Pulse (102 BPM)" },
+    { value: "minimal_marimba", label: "Minimal Marimba (108 BPM)" },
+    { value: "deep_focus_ambient", label: "Deep Focus Ambient (92 BPM)" },
+    { value: "momentum_pluck", label: "Momentum Pluck (112 BPM)" },
+  ]);
+  const [videoCanvas, setVideoCanvas] = useState<"light_studio" | "dark_studio">("light_studio");
   const [crossPostCopied, setCrossPostCopied] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -46,7 +55,23 @@ export default function JobDetailPage({
     setYtDesc((prev) => prev || data.yt_description || "");
     setYtTags((prev) => (prev.length > 0 ? prev : data.yt_tags || []));
     setYtComment((prev) => prev || data.yt_pinned_comment || "");
+    const meta = (data.storyboard_json as { meta?: Record<string, unknown> } | null)?.meta;
+    if (meta && typeof meta.bgm_preset === "string" && meta.bgm_preset) {
+      setBgmPreset(meta.bgm_preset);
+    }
+    if (meta && meta.video_canvas === "dark_studio") {
+      setVideoCanvas("dark_studio");
+    }
   };
+
+  useEffect(() => {
+    fetch("/api/bgm")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { presets?: { value: string; label: string }[] } | null) => {
+        if (d?.presets?.length) setBgmOptions(d.presets);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -173,7 +198,13 @@ export default function JobDetailPage({
       const res = await fetch("/api/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobId: job.id, eventType, renderStyle: job.render_style }),
+        body: JSON.stringify({
+          jobId: job.id,
+          eventType,
+          renderStyle: job.render_style,
+          bgmPreset,
+          videoCanvas,
+        }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
       if (!res.ok) {
@@ -827,11 +858,59 @@ export default function JobDetailPage({
           );
         })()}
 
+        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-black/8 bg-[#FAFAFA] p-3.5 sm:grid-cols-2 dark:border-[#1F2937] dark:bg-[#0F172A]">
+          <div>
+            <label
+              htmlFor="regen-bgm-select"
+              className="mb-1 block text-xs font-extrabold text-[#111111] dark:text-[#F8FAFC]"
+            >
+              Background Music
+            </label>
+            <select
+              id="regen-bgm-select"
+              value={bgmPreset}
+              onChange={(e) => setBgmPreset(e.target.value)}
+              className="studio-select min-h-[42px] py-2 text-xs font-bold"
+            >
+              {bgmOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <span className="mb-1 block text-xs font-extrabold text-[#111111] dark:text-[#F8FAFC]">
+              Video Canvas
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {[
+                { value: "light_studio" as const, label: "Light Studio" },
+                { value: "dark_studio" as const, label: "Dark Studio" },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setVideoCanvas(opt.value)}
+                  aria-pressed={videoCanvas === opt.value}
+                  className={`min-h-[42px] rounded-xl border px-2 text-xs font-extrabold transition ${
+                    videoCanvas === opt.value
+                      ? "border-[#111111] bg-[#111111] text-white dark:border-[#6366F1] dark:bg-[#6366F1]"
+                      : "border-black/10 bg-white text-[#4B5563] dark:border-[#1F2937] dark:bg-[#111827] dark:text-[#94A3B8]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
         <button
           type="button"
           disabled={Boolean(actionLoading)}
           onClick={() => handleTrigger("render_video")}
-          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border border-black/10 bg-[#EFEFEF] px-5 py-2.5 text-sm font-bold text-[#111111] active:scale-95 disabled:opacity-50"
+          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border border-black/10 bg-[#EFEFEF] px-5 py-2.5 text-sm font-bold text-[#111111] active:scale-95 disabled:opacity-50 dark:border-[#1F2937] dark:bg-[#1F2937] dark:text-[#F8FAFC]"
         >
           <RotateCcw className="h-4 w-4" aria-hidden="true" />
           <span>

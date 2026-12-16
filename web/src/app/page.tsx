@@ -1,9 +1,22 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FileText, Sparkles, Upload } from "lucide-react";
+import { FileText, Music, Sparkles, Upload } from "lucide-react";
 import type { PublishMode, RenderStyle, SourceType } from "@/lib/types";
+
+interface BgmPresetOption {
+  value: string;
+  label: string;
+}
+
+const DEFAULT_BGM_OPTIONS: BgmPresetOption[] = [
+  { value: "auto", label: "Auto (Smart Rotate)" },
+  { value: "investigative_pulse", label: "Investigative Pulse (102 BPM)" },
+  { value: "minimal_marimba", label: "Minimal Marimba (108 BPM)" },
+  { value: "deep_focus_ambient", label: "Deep Focus Ambient (92 BPM)" },
+  { value: "momentum_pluck", label: "Momentum Pluck (112 BPM)" },
+];
 
 export default function CreatePage() {
   const router = useRouter();
@@ -13,7 +26,19 @@ export default function CreatePage() {
   const [instructions, setInstructions] = useState("");
   const [watermark, setWatermark] = useState("");
   const [renderStyle, setRenderStyle] = useState<RenderStyle>("auto");
+  const [bgmPreset, setBgmPreset] = useState("auto");
+  const [bgmOptions, setBgmOptions] = useState<BgmPresetOption[]>(DEFAULT_BGM_OPTIONS);
+  const [videoCanvas, setVideoCanvas] = useState<"light_studio" | "dark_studio">("light_studio");
   const [publishMode, setPublishMode] = useState<PublishMode>("review_before_upload");
+
+  useEffect(() => {
+    fetch("/api/bgm")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { presets?: BgmPresetOption[] } | null) => {
+        if (d?.presets?.length) setBgmOptions(d.presets);
+      })
+      .catch(() => {});
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -49,6 +74,8 @@ export default function CreatePage() {
       formData.set("instructions", instructions.trim());
       formData.set("watermark_text", watermark.trim());
       formData.set("render_style", renderStyle);
+      formData.set("bgm_preset", bgmPreset);
+      formData.set("video_canvas", videoCanvas);
       formData.set("publish_mode", publishMode);
 
       const createRes = await fetch("/api/jobs", {
@@ -295,10 +322,63 @@ export default function CreatePage() {
                 </label>
               ))}
             </div>
-            <p className="mt-1.5 text-[11px] font-medium text-[#6B7280]">
+            <p className="mt-1.5 text-[11px] font-medium text-[#6B7280] dark:text-[#94A3B8]">
               Kinetic UI excels for SaaS, AI workflows, GitHub tools, comparisons &amp; finance explainers.
             </p>
           </fieldset>
+
+          {/* Background Music & Optional Video Canvas */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="bgm-preset-select"
+                className="mb-1.5 flex items-center gap-1.5 text-sm font-bold text-[#111111] dark:text-[#F8FAFC]"
+              >
+                <Music className="h-4 w-4 text-[#6366F1]" aria-hidden="true" />
+                <span>Background Music</span>
+              </label>
+              <select
+                id="bgm-preset-select"
+                name="bgm_preset"
+                value={bgmPreset}
+                onChange={(e) => setBgmPreset(e.target.value)}
+                className="studio-select"
+              >
+                {bgmOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <fieldset>
+              <legend className="mb-1.5 text-sm font-bold text-[#111111] dark:text-[#F8FAFC]">
+                Video Canvas
+              </legend>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { value: "light_studio" as const, label: "Light Studio", sub: "Default" },
+                  { value: "dark_studio" as const, label: "Dark Studio", sub: "Obsidian" },
+                ].map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setVideoCanvas(opt.value)}
+                    aria-pressed={videoCanvas === opt.value}
+                    className={`flex min-h-[48px] flex-col items-center justify-center rounded-2xl border px-2 py-1.5 text-center transition ${
+                      videoCanvas === opt.value
+                        ? "border-[#111111] bg-[#111111] text-white dark:border-[#6366F1] dark:bg-[#6366F1]"
+                        : "border-black/10 bg-[#FAFAFA] text-[#4B5563] dark:border-[#1F2937] dark:bg-[#0F172A] dark:text-[#94A3B8]"
+                    }`}
+                  >
+                    <span className="text-xs font-extrabold">{opt.label}</span>
+                    <span className="text-[10px] font-semibold opacity-75">{opt.sub}</span>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          </div>
 
           {/* Publish Mode Radio Group (2-5 visible options per forms guide) */}
           <fieldset>

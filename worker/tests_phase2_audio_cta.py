@@ -329,6 +329,92 @@ class TestPhase2AudioAndCTA(unittest.TestCase):
                 self.assertEqual(cta_check["offenders"], [], f"CTA overflow: {cta_check['offenders']}")
                 browser.close()
 
+    def test_four_procedural_bgm_presets_stereo_and_no_clipping(self):
+        import struct
+        import wave
+        from worker.sfx_synth import BGM_PRESET_FILES, ensure_bgm_loops
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bgm_dir = Path(tmp) / "bgm"
+            paths = ensure_bgm_loops(bgm_dir)
+            self.assertEqual(len(paths), 4)
+            names = {p.name for p in paths}
+            self.assertEqual(names, set(BGM_PRESET_FILES.values()))
+
+            for p in paths:
+                self.assertTrue(p.exists())
+                with wave.open(str(p), "rb") as wf:
+                    self.assertEqual(wf.getnchannels(), 2)
+                    self.assertEqual(wf.getsampwidth(), 2)
+                    self.assertEqual(wf.getframerate(), 44100)
+                    raw = wf.readframes(wf.getnframes())
+                samples = struct.unpack(f"<{len(raw) // 2}h", raw)
+                peak = max(abs(s) for s in samples) / 32767.0
+                self.assertGreater(peak, 0.05, f"{p.name} unexpectedly silent")
+                self.assertLessEqual(peak, 0.95, f"{p.name} clipped: peak={peak:.3f}")
+
+    def test_audio_mix_vocal_eq_custom_bgm_and_outro_audible(self):
+        import math
+        import struct
+        import subprocess
+        import wave
+        from unittest.mock import patch
+        from worker.audio_mix import _find_bgm_track, mix_studio_audio
+        from worker.qa_gate import _measure_outro_mean_db
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            bgm_dir = tmp_p / "bgm"
+            bgm_dir.mkdir(parents=True, exist_ok=True)
+            custom_wav = bgm_dir / "custom_ambient.wav"
+            with wave.open(str(custom_wav), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(44100)
+                wf.writeframes(b"\x10\x00" * 44100)
+            picked = _find_bgm_track("swiss_studio", bgm_preset="custom_ambient.wav", bgm_dir_override=bgm_dir)
+            self.assertEqual(picked.name, "custom_ambient.wav")
+
+            voice_wav = tmp_p / "voice.wav"
+            out_mp3 = tmp_p / "mixed.mp3"
+            sr = 16000
+            with wave.open(str(voice_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                frames = bytearray()
+                for i in range(sr * 5):
+                    val = int(4200 * math.sin(2.0 * math.pi * 210.0 * i / sr)) if i < sr * 4 else 0
+                    frames.extend(struct.pack("<h", val))
+                wf.writeframes(bytes(frames))
+
+            captured_cmds = []
+            orig_run = subprocess.run
+
+            def spy_run(cmd, *args, **kwargs):
+                if isinstance(cmd, list) and cmd and cmd[0] == "ffmpeg" and "-filter_complex" in cmd:
+                    captured_cmds.append(" ".join(str(x) for x in cmd))
+                return orig_run(cmd, *args, **kwargs)
+
+            with patch("worker.audio_mix.subprocess.run", side_effect=spy_run):
+                res_path = mix_studio_audio(
+                    voiceover_mp3=voice_wav,
+                    cut_times=[2.0],
+                    pop_times=[],
+                    work_dir=tmp_p,
+                    theme_id="swiss_studio",
+                    out_path=out_mp3,
+                    render_style="swiss_studio",
+                    target_duration_sec=5.6,
+                    bgm_preset="minimal_marimba",
+                    job_id="job-bgm-test",
+                )
+            self.assertTrue(res_path.exists())
+            self.assertTrue(any("equalizer=f=2200:t=q:w=1.2:g=-4.5" in c for c in captured_cmds))
+            self.assertTrue(any("sidechaincompress=threshold=0.025:ratio=4:attack=120:release=450" in c for c in captured_cmds))
+            outro_db = _measure_outro_mean_db(res_path, 5.6)
+            self.assertGreater(outro_db, -55.0, f"Outro BGM quiet ({outro_db} dB)")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

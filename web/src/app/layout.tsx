@@ -33,14 +33,26 @@ const FONT_VARS = {
   "--font-mono": "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
 } as CSSProperties;
 
+const THEME_INIT_SCRIPT = `
+(function(){
+  try {
+    var m = localStorage.getItem('vrs-theme') || 'system';
+    var d = m === 'dark' || (m === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (d) document.documentElement.classList.add('dark');
+    else document.documentElement.classList.remove('dark');
+  } catch (e) {}
+})();
+`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" style={FONT_VARS}>
+    <html lang="en" style={FONT_VARS} suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
@@ -48,7 +60,7 @@ export default function RootLayout({
           href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap"
         />
       </head>
-      <body className="studio-grid-bg min-h-dvh text-[#111111]">
+      <body className="studio-grid-bg min-h-dvh text-[#111111] dark:text-[#F8FAFC]">
         <StudioShell>{children}</StudioShell>
       </body>
     </html>

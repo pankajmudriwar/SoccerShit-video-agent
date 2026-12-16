@@ -15,104 +15,164 @@ from pathlib import Path
 from typing import Dict, List
 
 SR = 48000
+SR_BGM = 44100
+
+BGM_PRESET_FILES: Dict[str, str] = {
+    "investigative_pulse": "investigative_pulse.wav",
+    "minimal_marimba": "minimal_marimba.wav",
+    "deep_focus_ambient": "deep_focus_ambient.wav",
+    "momentum_pluck": "momentum_pluck.wav",
+}
 
 
-def _write_stereo_wav(path: Path, left: List[float], right: List[float]) -> Path:
+def _write_stereo_wav(path: Path, left: List[float], right: List[float], sample_rate: int = SR) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     n = min(len(left), len(right))
     buf = bytearray(n * 4)
     for i in range(n):
-        l_val = max(-0.98, min(0.98, left[i]))
-        r_val = max(-0.98, min(0.98, right[i]))
+        l_val = max(-0.95, min(0.95, left[i]))
+        r_val = max(-0.95, min(0.95, right[i]))
         struct.pack_into("<hh", buf, i * 4, int(l_val * 32767), int(r_val * 32767))
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
-        wf.setframerate(SR)
+        wf.setframerate(sample_rate)
         wf.writeframes(bytes(buf))
     return path
 
 
-def _synth_loop(path: Path, bpm: float, root_hz: float, chord_ratios: List[List[float]], style: str) -> Path:
-    """Synthesize a seamless 4-bar minimal-tech rhythmic loop at 48kHz stereo."""
+def _lowpass_warmth_filter(samples: List[float], cutoff_hz: float, sample_rate: int) -> List[float]:
+    """Gentle single-pole low-pass filter to remove harsh/metallic high-frequency artifacts."""
+    if not samples:
+        return samples
+    dt = 1.0 / float(sample_rate)
+    rc = 1.0 / (2.0 * math.pi * max(200.0, cutoff_hz))
+    alpha = dt / (rc + dt)
+    out = [0.0] * len(samples)
+    y = samples[0]
+    for i, x in enumerate(samples):
+        y = y + alpha * (x - y)
+        out[i] = y
+    return out
+
+
+def _synth_warm_bgm_preset(path: Path, preset_key: str) -> Path:
+    """Synthesize a warm, low-fatigue 44.1kHz stereo procedural BGM loop with seamless crossfade."""
+    specs = {
+        "investigative_pulse": (102.0, 55.0, [[1.0, 1.189, 1.498, 1.782], [0.891, 1.059, 1.335, 1.587], [0.794, 0.944, 1.189, 1.414], [0.944, 1.122, 1.414, 1.682]], 4200.0),
+        "minimal_marimba": (108.0, 65.41, [[1.0, 1.25, 1.5, 1.875], [0.891, 1.122, 1.335, 1.682], [0.749, 0.944, 1.122, 1.414], [0.841, 1.059, 1.25, 1.587]], 4400.0),
+        "deep_focus_ambient": (92.0, 49.0, [[1.0, 1.25, 1.5, 1.875], [0.891, 1.122, 1.335, 1.682], [0.794, 1.0, 1.189, 1.498], [0.944, 1.189, 1.414, 1.782]], 3200.0),
+        "momentum_pluck": (112.0, 61.74, [[1.0, 1.189, 1.498], [0.891, 1.059, 1.335], [0.749, 0.944, 1.122], [0.841, 1.0, 1.25]], 4500.0),
+    }
+    bpm, root_hz, chord_ratios, cutoff_hz = specs.get(preset_key, specs["minimal_marimba"])
     beat_sec = 60.0 / bpm
     beats_total = 16  # 4 bars of 4/4
     dur = beats_total * beat_sec
-    n_samples = int(round(dur * SR))
+    n_samples = int(round(dur * SR_BGM))
     left = [0.0] * n_samples
     right = [0.0] * n_samples
-    rng = random.Random(int(bpm * 100) + int(root_hz))
-
-    # 1. Warm sub-bass pulse + chord pad across 4 bars
-    bar_samples = n_samples // 4
+    rng = random.Random(int(bpm * 100) + len(preset_key))
     two_pi = 2.0 * math.pi
+    bar_samples = n_samples // 4
+
+    # 1. Warm Rhodes / analog pad & sub-bass foundation
     for bar_idx in range(4):
         ratios = chord_ratios[bar_idx % len(chord_ratios)]
         b_start = bar_idx * bar_samples
         b_end = n_samples if bar_idx == 3 else (bar_idx + 1) * bar_samples
         for i in range(b_start, b_end):
-            t = i / SR
-            local_t = (i - b_start) / SR
-            bar_dur = (b_end - b_start) / SR
-            pad_env = math.sin(math.pi * min(1.0, local_t / max(0.01, bar_dur))) ** 0.5
-            # Warm pad
+            t = i / SR_BGM
+            local_t = (i - b_start) / SR_BGM
+            bar_dur = (b_end - b_start) / SR_BGM
+            pad_env = math.sin(math.pi * min(1.0, local_t / max(0.01, bar_dur))) ** 0.55
+
             pad = 0.0
             for ri, ratio in enumerate(ratios):
                 freq = root_hz * 2.0 * ratio
-                detune = 1.0 + (0.002 if ri % 2 == 0 else -0.002)
-                pad += math.sin(two_pi * freq * detune * t) * (0.085 / len(ratios))
-            # Sub-bass 8th-note groove
-            eighth_pos = (t % (beat_sec * 0.5)) / (beat_sec * 0.5)
-            sub_env = math.exp(-5.5 * eighth_pos) * 0.22
-            sub = math.sin(two_pi * root_hz * ratios[0] * t) * sub_env
+                detune = 1.0 + (0.0018 if ri % 2 == 0 else -0.0018)
+                # Warm Rhodes/analog harmonic blend (fundamental + soft 2nd harmonic only)
+                pad += (math.sin(two_pi * freq * detune * t) + 0.16 * math.sin(two_pi * freq * 2.0 * t)) * (0.11 / len(ratios))
 
-            val_l = pad * pad_env + sub
-            val_r = pad * pad_env * 0.96 + sub
-            left[i] += val_l
-            right[i] += val_r
+            if preset_key == "investigative_pulse":
+                # Muted sub-bass heartbeat (quarter-note pulse)
+                q_pos = (t % beat_sec) / beat_sec
+                sub_env = math.exp(-4.2 * q_pos) * 0.24
+                sub = math.sin(two_pi * root_hz * ratios[0] * t) * sub_env
+            elif preset_key == "deep_focus_ambient":
+                # Slow evolving analog swell + gentle harmonic shimmer below 3.5kHz
+                shimmer = math.sin(two_pi * root_hz * 4.0 * ratios[-1] * t) * (0.028 * (0.5 + 0.5 * math.sin(two_pi * 0.25 * t)))
+                sub = math.sin(two_pi * root_hz * ratios[0] * t) * 0.18 + shimmer
+            else:
+                # Subtle anchored root bass
+                half_pos = (t % (beat_sec * 2.0)) / (beat_sec * 2.0)
+                sub = math.sin(two_pi * root_hz * ratios[0] * t) * (math.exp(-2.4 * half_pos) * 0.18)
 
-    # 2. Crisp muted percussive pulse (kick/rim/pluck)
-    step_sec = beat_sec * 0.25  # 16th-note grid (64 steps)
+            left[i] += pad * pad_env + sub
+            right[i] += pad * pad_env * 0.96 + sub
+
+    # 2. Preset-specific melodic & tactile rhythm
+    step_sec = beat_sec * 0.25  # 64 16th-note steps
     for step in range(64):
-        s_idx = int(round(step * step_sec * SR))
-        # Soft muted kick on beats 0, 4, 8, 12...
-        if step % 4 == 0:
-            k_len = min(int(0.11 * SR), n_samples - s_idx)
+        s_idx = int(round(step * step_sec * SR_BGM))
+        bar_idx = min(3, step // 16)
+        ratios = chord_ratios[bar_idx]
+
+        # Soft felt kick / pulse on downbeats
+        if preset_key in ("investigative_pulse", "momentum_pluck") and step % 4 == 0:
+            k_len = min(int(0.12 * SR_BGM), n_samples - s_idx)
             for j in range(k_len):
-                tj = j / SR
-                f_sweep = 115.0 * math.exp(-32.0 * tj) + 48.0
-                env = math.exp(-26.0 * tj) * 0.34
+                tj = j / SR_BGM
+                f_sweep = 98.0 * math.exp(-28.0 * tj) + 46.0
+                env = math.exp(-24.0 * tj) * (0.28 if preset_key == "investigative_pulse" else 0.24)
                 s = math.sin(two_pi * f_sweep * tj) * env
                 left[s_idx + j] += s
                 right[s_idx + j] += s
-        # Soft rim/hat tick on off-beats
-        if step % 4 == 2 or (style == "focus" and step % 2 == 1):
-            h_len = min(int(0.032 * SR), n_samples - s_idx)
-            amp = 0.11 if step % 4 == 2 else 0.045
-            for j in range(h_len):
-                tj = j / SR
-                env = math.exp(-110.0 * tj) * amp
-                noise = (rng.random() * 2.0 - 1.0)
-                tone = math.sin(two_pi * 1950.0 * tj) * 0.35
-                s = (noise * 0.65 + tone) * env
-                left[s_idx + j] += s * (0.9 if step % 2 == 0 else 1.0)
-                right[s_idx + j] += s * (1.0 if step % 2 == 0 else 0.9)
-        # Subtle melodic pluck on syncopated 16ths
-        if step in (0, 3, 6, 10, 12, 16, 19, 22, 26, 28, 32, 35, 38, 42, 44, 48, 51, 54, 58, 60):
-            bar_idx = min(3, step // 16)
-            ratios = chord_ratios[bar_idx]
-            note_f = root_hz * 4.0 * ratios[step % len(ratios)]
-            p_len = min(int(0.18 * SR), n_samples - s_idx)
-            pan = 0.38 if (step % 2 == 0) else 0.62
-            for j in range(p_len):
-                tj = j / SR
-                env = math.exp(-18.0 * tj) * 0.14
-                s = (math.sin(two_pi * note_f * tj) + 0.25 * math.sin(two_pi * note_f * 2.0 * tj)) * env
-                left[s_idx + j] += s * (1.0 - pan * 0.4)
-                right[s_idx + j] += s * (0.6 + pan * 0.4)
 
-    # Tiny 12ms boundary cross-smooth so looping is click-free
-    fade_n = int(0.012 * SR)
+        # Soft felt tick (investigative_pulse)
+        if preset_key == "investigative_pulse" and step % 4 == 2:
+            t_len = min(int(0.028 * SR_BGM), n_samples - s_idx)
+            for j in range(t_len):
+                tj = j / SR_BGM
+                env = math.exp(-120.0 * tj) * 0.075
+                s = (math.sin(two_pi * 920.0 * tj) * 0.6 + (rng.random() * 2.0 - 1.0) * 0.25) * env
+                left[s_idx + j] += s * 0.92
+                right[s_idx + j] += s
+
+        # Soft wooden marimba/kalimba arpeggio (minimal_marimba)
+        if preset_key == "minimal_marimba" and step % 2 == 0:
+            note_f = root_hz * 4.0 * ratios[(step // 2) % len(ratios)]
+            m_len = min(int(0.24 * SR_BGM), n_samples - s_idx)
+            pan = 0.40 if ((step // 2) % 2 == 0) else 0.60
+            for j in range(m_len):
+                tj = j / SR_BGM
+                env = min(1.0, tj / 0.004) * math.exp(-14.0 * tj) * 0.16
+                # Wooden marimba overtone (fundamental + soft 4x overtone decaying very fast)
+                s = (math.sin(two_pi * note_f * tj) + 0.14 * math.sin(two_pi * note_f * 4.0 * tj) * math.exp(-45.0 * tj)) * env
+                left[s_idx + j] += s * (1.0 - pan * 0.35)
+                right[s_idx + j] += s * (0.65 + pan * 0.35)
+
+        # Muted acoustic/electric pluck rhythm (momentum_pluck)
+        if preset_key == "momentum_pluck" and step in (0, 3, 6, 8, 10, 14, 16, 19, 22, 24, 26, 30, 32, 35, 38, 40, 42, 46, 48, 51, 54, 56, 58, 62):
+            note_f = root_hz * 4.0 * ratios[step % len(ratios)]
+            p_len = min(int(0.18 * SR_BGM), n_samples - s_idx)
+            pan = 0.36 if (step % 2 == 0) else 0.64
+            for j in range(p_len):
+                tj = j / SR_BGM
+                env = min(1.0, tj / 0.003) * math.exp(-17.0 * tj) * 0.15
+                s = (math.sin(two_pi * note_f * tj) + 0.22 * math.sin(two_pi * note_f * 2.0 * tj) * math.exp(-30.0 * tj)) * env
+                left[s_idx + j] += s * (1.0 - pan * 0.38)
+                right[s_idx + j] += s * (0.62 + pan * 0.38)
+
+    # 3. Gentle low-pass warmth filter + safe peak normalization (<= 0.88) + 25ms seamless loop crossfade
+    left = _lowpass_warmth_filter(left, cutoff_hz, SR_BGM)
+    right = _lowpass_warmth_filter(right, cutoff_hz, SR_BGM)
+    peak = max(max((abs(x) for x in left), default=0.0), max((abs(x) for x in right), default=0.0))
+    if peak > 0.88:
+        scale = 0.88 / peak
+        left = [x * scale for x in left]
+        right = [x * scale for x in right]
+
+    fade_n = int(0.025 * SR_BGM)
     for j in range(fade_n):
         w = j / fade_n
         left[j] *= w
@@ -120,21 +180,16 @@ def _synth_loop(path: Path, bpm: float, root_hz: float, chord_ratios: List[List[
         left[n_samples - 1 - j] *= w
         right[n_samples - 1 - j] *= w
 
-    return _write_stereo_wav(path, left, right)
+    return _write_stereo_wav(path, left, right, sample_rate=SR_BGM)
 
 
 def ensure_bgm_loops(bgm_dir: Path) -> List[Path]:
-    """Ensure 3 curated minimal-tech BGM loops exist in `bgm_dir`."""
-    specs = [
-        ("minimal_tech_pulse_104bpm.wav", 104.0, 55.0, [[1.0, 1.2, 1.5], [0.89, 1.12, 1.33], [0.80, 1.0, 1.2], [0.94, 1.19, 1.41]], "pulse"),
-        ("obsidian_lofi_96bpm.wav", 96.0, 49.0, [[1.0, 1.19, 1.5], [1.12, 1.33, 1.68], [0.89, 1.06, 1.33], [0.75, 0.94, 1.12]], "lofi"),
-        ("studio_focus_112bpm.wav", 112.0, 61.74, [[1.0, 1.25, 1.5], [0.89, 1.12, 1.33], [0.75, 0.94, 1.12], [0.84, 1.0, 1.25]], "focus"),
-    ]
+    """Ensure 4 warm, copyright-free procedural BGM presets exist in `bgm_dir`."""
     out: List[Path] = []
-    for fname, bpm, root_hz, chords, style in specs:
+    for preset_key, fname in BGM_PRESET_FILES.items():
         p = bgm_dir / fname
         if not p.exists() or p.stat().st_size < 10_000:
-            _synth_loop(p, bpm, root_hz, chords, style)
+            _synth_warm_bgm_preset(p, preset_key)
         out.append(p)
     return out
 

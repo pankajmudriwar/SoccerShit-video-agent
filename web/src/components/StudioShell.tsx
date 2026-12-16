@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Clapperboard, Download, Layers, MessageSquare, Settings, Share, TrendingUp } from "lucide-react";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -153,33 +154,36 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-xl flex-col pb-24">
-      <header className="sticky top-0 z-30 border-b border-black/8 bg-[#EFEFEF]/90 px-4 py-3 backdrop-blur-md">
-        <div className="flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 border-b border-black/8 bg-[#EFEFEF]/90 px-4 py-3 backdrop-blur-md dark:border-[#1F2937] dark:bg-[#0B0F19]/90">
+        <div className="flex items-center justify-between gap-2">
           <Link href="/" className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#111111] text-white shadow-sm">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#111111] text-white shadow-sm dark:bg-[#6366F1]">
               <span className="text-sm font-black">R</span>
             </span>
             <div>
-              <span className="block text-sm font-extrabold tracking-tight text-[#111111]">
+              <span className="block text-sm font-extrabold tracking-tight text-[#111111] dark:text-[#F8FAFC]">
                 Viral ReelShort Studio
               </span>
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#94A3B8]">
                 9:16 Locked Matte Engine
               </span>
             </div>
           </Link>
 
-          {showInstall && (
-            <button
-              type="button"
-              onClick={handleInstallClick}
-              aria-disabled={installing}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#111111] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition active:scale-95"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{installing ? "Installing…" : "Install App"}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            {showInstall && (
+              <button
+                type="button"
+                onClick={handleInstallClick}
+                aria-disabled={installing}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#111111] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition active:scale-95 dark:bg-[#6366F1]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{installing ? "Installing…" : "Install App"}</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -238,9 +242,9 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
 
       <nav
         aria-label="Primary studio navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-white/95 backdrop-blur-md"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-white/95 backdrop-blur-md dark:border-[#1F2937] dark:bg-[#111827]/95"
       >
-        <div className="mx-auto grid max-w-xl grid-cols-4 px-2 py-1.5">
+        <div className="mx-auto grid max-w-xl grid-cols-5 px-2 py-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = item.match(pathname);
@@ -251,8 +255,8 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                 aria-current={active ? "page" : undefined}
                 className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-1.5 text-xs font-bold transition ${
                   active
-                    ? "bg-[#111111] text-white shadow-sm"
-                    : "text-[#6B7280] hover:bg-black/5 hover:text-[#111111]"
+                    ? "bg-[#111111] text-white shadow-sm dark:bg-[#6366F1]"
+                    : "text-[#6B7280] hover:bg-black/5 hover:text-[#111111] dark:text-[#94A3B8] dark:hover:bg-white/5 dark:hover:text-[#F8FAFC]"
                 }`}
               >
                 <Icon className="h-5 w-5" aria-hidden="true" />

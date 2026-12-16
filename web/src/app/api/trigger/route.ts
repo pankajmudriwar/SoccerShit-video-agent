@@ -8,9 +8,13 @@ export async function POST(request: NextRequest) {
       jobId?: string;
       eventType?: DispatchEventType;
       renderStyle?: string;
+      bgmPreset?: string;
+      videoCanvas?: string;
     };
     const jobId = body?.jobId?.trim();
-    const renderStyle = body?.renderStyle?.trim();
+    let renderStyle = body?.renderStyle?.trim();
+    const bgmPreset = body?.bgmPreset?.trim();
+    const videoCanvas = body?.videoCanvas === "dark_studio" ? "dark_studio" : body?.videoCanvas === "light_studio" ? "light_studio" : undefined;
     const eventType: DispatchEventType =
       body?.eventType === "upload_video" ? "upload_video" : "render_video";
 
@@ -21,7 +25,7 @@ export async function POST(request: NextRequest) {
     const sb = getSupabaseAdmin();
     const { data: job, error: fetchErr } = await sb
       .from("video_jobs")
-      .select("id, status, video_storage_path")
+      .select("id, status, video_storage_path, storyboard_json")
       .eq("id", jobId)
       .single();
 
@@ -54,6 +58,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (videoCanvas === "dark_studio" && (!renderStyle || renderStyle === "auto")) {
+      renderStyle = "cinematic_flux";
+    }
+
+    const prevSb = (job.storyboard_json && typeof job.storyboard_json === "object" ? job.storyboard_json : {}) as Record<string, unknown>;
+    const prevMeta = (prevSb.meta && typeof prevSb.meta === "object" ? prevSb.meta : {}) as Record<string, unknown>;
+    const nextSb =
+      bgmPreset || videoCanvas
+        ? {
+            ...prevSb,
+            meta: {
+              ...prevMeta,
+              ...(bgmPreset ? { bgm_preset: bgmPreset } : {}),
+              ...(videoCanvas ? { video_canvas: videoCanvas } : {}),
+            },
+          }
+        : undefined;
+
     const preUpdate =
       eventType === "upload_video"
         ? {
@@ -67,6 +89,8 @@ export async function POST(request: NextRequest) {
             progress_percent: 5,
             current_step_log: "Dispatched GitHub Actions render worker...",
             error_message: null,
+            ...(nextSb ? { storyboard_json: nextSb } : {}),
+            ...(renderStyle ? { render_style: renderStyle } : {}),
           };
 
     await sb.from("video_jobs").update(preUpdate).eq("id", jobId);

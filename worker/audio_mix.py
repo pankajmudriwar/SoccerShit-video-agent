@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from worker.sfx_synth import ensure_bgm_loops, ensure_sfx_pack
+from worker.sfx_synth import BGM_PRESET_FILES, ensure_bgm_loops, ensure_sfx_pack
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
@@ -115,20 +115,59 @@ def _synthesize_micro_sfx(sfx_dir: Path) -> dict[str, Path]:
     }
 
 
-def _find_bgm_track(theme_id: str) -> Path:
-    """Ensure curated minimal-tech BGM loops exist in assets/bgm/ and select one."""
-    bgm_dir = ROOT_DIR / "assets" / "bgm"
-    tracks = ensure_bgm_loops(bgm_dir)
+_BGM_EXTS = (".mp3", ".wav", ".m4a", ".ogg")
+
+
+def list_available_bgm_presets(bgm_dir_override: Optional[Path] = None) -> List[str]:
+    """Return built-in preset keys plus any custom audio filenames dropped in assets/bgm/."""
+    bgm_dir = bgm_dir_override or (ROOT_DIR / "assets" / "bgm")
+    ensure_bgm_loops(bgm_dir)
+    presets = list(BGM_PRESET_FILES.keys())
+    builtin_files = set(BGM_PRESET_FILES.values())
     if bgm_dir.exists():
-        all_tracks = sorted([p for p in bgm_dir.iterdir() if p.suffix.lower() in (".mp3", ".wav", ".m4a")])
-        if all_tracks:
-            for t in all_tracks:
-                if theme_id in t.stem.lower():
-                    return t
-            if "swiss" in theme_id.lower():
-                return all_tracks[0]
-            return all_tracks[1 % len(all_tracks)]
-    return tracks[0]
+        for p in sorted(bgm_dir.iterdir()):
+            if p.is_file() and p.suffix.lower() in _BGM_EXTS and p.name not in builtin_files:
+                presets.append(p.name)
+    return presets
+
+
+def _find_bgm_track(
+    theme_id: str,
+    bgm_preset: str = "auto",
+    job_id: str = "",
+    bgm_dir_override: Optional[Path] = None,
+) -> Path:
+    """Resolve BGM track from `bgm_preset` or custom `assets/bgm/` drop-ins, rotating cleanly on 'auto'."""
+    bgm_dir = bgm_dir_override or (ROOT_DIR / "assets" / "bgm")
+    tracks = ensure_bgm_loops(bgm_dir)
+    all_tracks = (
+        sorted([p for p in bgm_dir.iterdir() if p.is_file() and p.suffix.lower() in _BGM_EXTS])
+        if bgm_dir.exists()
+        else []
+    )
+    if not all_tracks:
+        all_tracks = tracks
+
+    req = (bgm_preset or "auto").strip()
+    if req and req.lower() != "auto":
+        target_fname = BGM_PRESET_FILES.get(req.lower(), req)
+        for p in all_tracks:
+            if p.name.lower() == target_fname.lower() or p.stem.lower() == req.lower():
+                return p
+
+    # Auto mode: rotate cleanly across presets (or custom tracks if present)
+    builtin_files = set(BGM_PRESET_FILES.values())
+    custom_tracks = [p for p in all_tracks if p.name not in builtin_files and p.stem not in ("minimal_tech_pulse_104bpm", "obsidian_lofi_96bpm", "studio_focus_112bpm")]
+    pool = custom_tracks if custom_tracks else tracks
+    if job_id:
+        idx = abs(hash(job_id)) % len(pool)
+        return pool[idx]
+    for t in pool:
+        if theme_id.lower() in t.stem.lower():
+            return t
+    if "swiss" in theme_id.lower():
+        return pool[1 % len(pool)]  # minimal_marimba default for swiss_studio
+    return pool[0]
 
 
 def _probe_duration(audio_path: Path) -> float:
@@ -158,6 +197,8 @@ def mix_studio_audio(
     shatter_times: Optional[List[float]] = None,
     sfx_events: Optional[List[Dict[str, Any]]] = None,
     target_duration_sec: Optional[float] = None,
+    bgm_preset: str = "auto",
+    job_id: str = "",
 ) -> Path:
     """
     Mix studio voiceover + typed micro-SFX (`tick`, `whoosh`, `marker`, `shatter`, `page_flip`)
@@ -185,18 +226,19 @@ def mix_studio_audio(
     ]
     input_idx = 1
 
-    # Always mix curated minimal-tech BGM loop across FULL duration (short 0.5s anti-click fade-out at total_dur - 0.6s)
-    bgm_track = _find_bgm_track(theme_id)
+    # Mix warm copyright-free BGM loop across FULL duration with vocal-pocket EQ + smooth sidechain ducking
+    bgm_track = _find_bgm_track(theme_id, bgm_preset=bgm_preset, job_id=job_id)
     bgm_trim_dur = round(total_dur + 1.0, 2)
-    fade_out_st = max(0.5, total_dur - 0.6)
+    fade_out_st = max(0.5, total_dur - 0.5)
     inputs.extend(["-stream_loop", "-1", "-i", str(bgm_track)])
     filter_parts.append(
         f"[{input_idx}:a]atrim=duration={bgm_trim_dur:.2f},aresample=48000,"
         f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-        f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_st:.2f}:d=0.5,atrim=duration={total_dur:.2f},volume=-14dB[bgm_raw]"
+        f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_st:.2f}:d=0.5,atrim=duration={total_dur:.2f},"
+        f"equalizer=f=2200:t=q:w=1.2:g=-4.5,highshelf=f=6000:g=-5,volume=-13dB[bgm_raw]"
     )
     filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
-    filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.015:ratio=4:attack=18:release=220[bgm_ducked]")
+    filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=4:attack=120:release=450[bgm_ducked]")
     mix_labels: List[str] = ["[voice_main]", "[bgm_ducked]"]
     input_idx += 1
 

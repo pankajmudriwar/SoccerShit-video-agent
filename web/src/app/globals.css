@@ -123,3 +123,86 @@ progress.studio-progress::-moz-progress-bar {
     height: 20px;
   }
 }
+
+/* =========================================================================
+ * FULL STUDIO DARK MODE (html.dark)
+ * ========================================================================= */
+html.dark {
+  --canvas-bg: #0B0F19;
+  --grid-line: rgba(148, 163, 184, 0.08);
+  --card-bg: #111827;
+  --ink-primary: #F8FAFC;
+  --ink-dark: #F8FAFC;
+  --ink-secondary: #94A3B8;
+  --brand-color: #6366F1;
+  color-scheme: dark;
+}
+
+html.dark .studio-grid-bg {
+  background-color: #0B0F19;
+  background-image:
+    repeating-linear-gradient(to right, rgba(148, 163, 184, 0.06) 0, rgba(148, 163, 184, 0.06) 1px, transparent 1px, transparent 48px),
+    repeating-linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 0, rgba(148, 163, 184, 0.06) 1px, transparent 1px, transparent 48px);
+}
+
+html.dark .studio-card {
+  background: #111827;
+  border-color: #1F2937;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), 0 4px 12px rgba(0, 0, 0, 0.25);
+  color: #F8FAFC;
+}
+
+html.dark .studio-input,
+html.dark .studio-textarea,
+html.dark .studio-select {
+  background: #0F172A;
+  border-color: #1F2937;
+  color: #F8FAFC;
+}
+
+html.dark .studio-input::placeholder,
+html.dark .studio-textarea::placeholder {
+  color: #64748B;
+}
+
+html.dark .studio-input:focus-visible,
+html.dark .studio-textarea:focus-visible,
+html.dark .studio-select:focus-visible,
+html.dark button:focus-visible,
+html.dark a:focus-visible {
+  outline-color: #6366F1;
+}
+
+html.dark progress.studio-progress {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+html.dark progress.studio-progress::-webkit-progress-value {
+  background: #6366F1;
+}
+
+html.dark progress.studio-progress::-moz-progress-bar {
+  background: #6366F1;
+}
+
+/* Harmonize legacy light-only utility classes across secondary pages in dark mode */
+html.dark main .bg-white {
+  background-color: #111827;
+}
+html.dark main .bg-\[\#FAFAFA\] {
+  background-color: #0F172A;
+}
+html.dark main .bg-\[\#EFEFEF\] {
+  background-color: #1F2937;
+}
+html.dark main .text-\[\#111111\] {
+  color: #F8FAFC;
+}
+html.dark main .text-\[\#6B7280\],
+html.dark main .text-\[\#4B5563\] {
+  color: #94A3B8;
+}
+html.dark main .border-black\/8,
+html.dark main .border-black\/10 {
+  border-color: #1F2937;
+}

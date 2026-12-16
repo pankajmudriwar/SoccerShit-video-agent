@@ -38,6 +38,8 @@ export async function POST(request: NextRequest) {
     let watermarkText = "";
     let renderStyle: RenderStyle = "auto";
     let publishMode: PublishMode = "review_before_upload";
+    let bgmPreset = "auto";
+    let videoCanvas: "light_studio" | "dark_studio" = "light_studio";
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -46,6 +48,11 @@ export async function POST(request: NextRequest) {
       rawText = String(formData.get("raw_text") || "").trim() || null;
       instructions = String(formData.get("instructions") || "").trim() || null;
       watermarkText = String(formData.get("watermark_text") || "").trim();
+      bgmPreset = String(formData.get("bgm_preset") || "auto").trim() || "auto";
+      videoCanvas =
+        String(formData.get("video_canvas") || "light_studio").trim() === "dark_studio"
+          ? "dark_studio"
+          : "light_studio";
 
       const styleRaw = String(formData.get("render_style") || "auto").trim() as RenderStyle;
       if (VALID_RENDER_STYLES.has(styleRaw)) {
@@ -98,12 +105,16 @@ export async function POST(request: NextRequest) {
         watermark_text?: string;
         render_style?: RenderStyle;
         publish_mode?: PublishMode;
+        bgm_preset?: string;
+        video_canvas?: string;
       };
       sourceType = body.source_type === "file" ? "file" : "text";
       rawText = body.raw_text?.trim() || null;
       sourceFilePath = body.source_file_path?.trim() || null;
       instructions = body.instructions?.trim() || null;
       watermarkText = body.watermark_text?.trim() || "";
+      bgmPreset = body.bgm_preset?.trim() || "auto";
+      videoCanvas = body.video_canvas === "dark_studio" ? "dark_studio" : "light_studio";
       if (body.render_style && VALID_RENDER_STYLES.has(body.render_style)) {
         renderStyle = body.render_style;
       }
@@ -119,6 +130,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Please attach a source file." }, { status: 400 });
     }
 
+    if (videoCanvas === "dark_studio" && renderStyle === "auto") {
+      renderStyle = "cinematic_flux";
+    }
+
     const basePayload = {
       source_type: sourceType,
       raw_text: rawText,
@@ -129,6 +144,12 @@ export async function POST(request: NextRequest) {
       status: "queued" as const,
       progress_percent: 2,
       current_step_log: "Queued cleanly. Waiting for Cloud Worker trigger...",
+      storyboard_json: {
+        meta: {
+          bgm_preset: bgmPreset,
+          video_canvas: videoCanvas,
+        },
+      },
     };
 
     let { data: job, error: insertErr } = await sb
