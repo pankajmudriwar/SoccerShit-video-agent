@@ -420,6 +420,7 @@ def process_longform_render_job(job_id: str) -> None:
             instructions=(job.get("instructions") or "").strip(),
             pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
             target_duration_min=target_duration_min,
+            voice_preset=voice_preset,
         )
         if is_job_cancelled(sb, job_id):
             return

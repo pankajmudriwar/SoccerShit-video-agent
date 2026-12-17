@@ -478,12 +478,17 @@
           `;
         } else if (arch === "telemetry_graph") {
           const s0 = (b.series && b.series[0]) || { label: b.headline || "Metric", color: "#4F46E5", points: [20, 38, 56, 78, 92], threshold_pct: 75, threshold_label: "Threshold" };
-          const pts = (s0.points && s0.points.length >= 2) ? s0.points : [20, 45, 70, 88];
+          const safeColors = ["#DC2626", "#4F46E5", "#059669", "#D95D39"];
+          const rawColor = String(s0.color || "").toUpperCase();
+          const strokeColor = safeColors.includes(rawColor) ? rawColor : "#4F46E5";
+          const rawPts = (s0.points && s0.points.length >= 2) ? s0.points.map(Number) : [20, 45, 70, 88];
+          const maxScale = Math.max(100, ...rawPts, Number(s0.threshold_pct || 75));
+          const pts = rawPts.map((v) => clamp((v / maxScale) * 100, 0, 100));
           const W = 980, H = 360;
-          const coords = pts.map((val, i) => [40 + (i / (pts.length - 1)) * (W - 80), H - 30 - (clamp(val, 0, 100) / 100) * (H - 70)]);
+          const coords = pts.map((val, i) => [40 + (i / (pts.length - 1)) * (W - 80), H - 30 - (val / 100) * (H - 70)]);
           const dLine = coords.map((p, i) => (i === 0 ? `M ${p[0]} ${p[1]}` : `L ${p[0]} ${p[1]}`)).join(" ");
           const dArea = `${dLine} L ${coords[coords.length - 1][0]} ${H - 30} L ${coords[0][0]} ${H - 30} Z`;
-          const threshY = H - 30 - (clamp(Number(s0.threshold_pct || 75), 0, 100) / 100) * (H - 70);
+          const threshY = H - 30 - (clamp((Number(s0.threshold_pct || 75) / maxScale) * 100, 0, 100) / 100) * (H - 70);
           stage.innerHTML = `
             <div class="tel-wrap">
               <div class="card tel-chart-card">
@@ -495,7 +500,7 @@
                   </defs>
                   <g clip-path="url(#tel-clip)">
                     <path d="${dArea}" fill="rgba(79,70,229,0.14)" />
-                    <path d="${dLine}" fill="none" stroke="${esc(s0.color || "#4F46E5")}" stroke-width="6" stroke-linecap="round" />
+                    <path d="${dLine}" fill="none" stroke="${esc(strokeColor)}" stroke-width="6" stroke-linecap="round" />
                   </g>
                   <line id="tel-thresh" x1="40" y1="${threshY}" x2="${W - 40}" y2="${threshY}" stroke="#DC2626" stroke-width="3" stroke-dasharray="10 8" opacity="0" />
                 </svg>

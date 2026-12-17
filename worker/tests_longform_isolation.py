@@ -201,6 +201,116 @@ class TestLongformIsolationV4(unittest.TestCase):
         self.assertLessEqual(len(spotlight_urls), 2)
         self.assertEqual(len(spotlight_urls), len(set(spotlight_urls)))
 
+    def test_v41_polish_no_placeholders_focus_box_cue_actions_tokens_colors_and_megabeat_split(self):
+        from worker.longform_director import (
+            ARCHETYPE_ALLOWED_ACTIONS,
+            HIGH_CONTRAST_SERIES_COLORS,
+            _enforce_v4_structure_and_sanitization,
+            align_beats_and_cues_to_whisper,
+        )
+
+        raw_sb = {
+            "title": "Local Bot Guide",
+            "hero_tool_name": "LocalBot",
+            "thumbnail_metric": "14ms",
+            "chapters": [
+                {
+                    "chapter_title": "Hook",
+                    "assigned_source_url": "https://github.com/example/bot",
+                    "beats": [
+                        {
+                            "archetype": "kinetic_hook",
+                            "headline": "Run Local Inference",
+                            "spoken_text": "You're paying cloud fees for a bot that runs locally with token 12345678:ABCDEFGHijklmnop and it is absolutely private.",
+                            "start_metric": "",
+                            "end_metric": "",
+                            "metric_unit": "",
+                            "strikethrough_text": "",
+                            "focus_box": {"x_pct": 10, "y_pct": 10, "w_pct": 50, "h_pct": 50},
+                            "cue_phrases": [{"phrase": "runs locally", "action": "reveal_node", "target_index": 0}],
+                        },
+                        {
+                            "archetype": "spotlight_browser",
+                            "headline": "Repo Proof",
+                            "spoken_text": "Here's the repository layout.",
+                            "source_url": "https://github.com/example/bot",
+                            "cue_phrases": [{"phrase": "repository layout", "action": "slash", "target_index": 0}],
+                        },
+                        {
+                            "archetype": "spotlight_browser",
+                            "headline": "Duplicate URL Downgrade",
+                            "spoken_text": "Notice how local routing cuts latency while keeping retries bounded.",
+                            "source_url": "https://github.com/example/bot",
+                            "focus_box": {"x_pct": 15, "y_pct": 15, "w_pct": 60, "h_pct": 40},
+                            "cue_phrases": [{"phrase": "local routing", "action": "draw_alert", "target_index": 0}],
+                        },
+                        {
+                            "archetype": "telemetry_graph",
+                            "headline": "RAM Usage",
+                            "y_unit": "GB",
+                            "spoken_text": "Illustrative memory stays under 16 GB on desktop.",
+                            "series": [{"label": "RAM", "color": "#00ffcc", "points": [6, 10, 14, 15], "threshold_pct": 16}],
+                            "cue_phrases": [{"phrase": "stays under", "action": "draw_alert", "target_index": 0}],
+                        },
+                    ],
+                }
+            ],
+        }
+        cleaned = _enforce_v4_structure_and_sanitization(raw_sb)
+        all_json = json.dumps(cleaned)
+        for bad in ("Deterministic Pass", "Zero Drift", "Setup Overhead", "12345678:ABCDEFGHijklmnop", "#00ffcc", "absolutely private"):
+            self.assertNotIn(bad, all_json)
+        self.assertIn("YOUR_TELEGRAM_BOT_TOKEN", all_json)
+
+        b0, b1, b2, b3 = cleaned["chapters"][0]["beats"]
+        self.assertTrue(b0["start_metric"] and b0["end_metric"] and b0["metric_unit"] and b0["strikethrough_text"])
+        self.assertIsNone(b0["focus_box"])
+        self.assertIsNotNone(b1["focus_box"])
+        self.assertNotEqual(b2["archetype"], "spotlight_browser")
+        self.assertIsNone(b2["focus_box"])
+        self.assertIsNone(b3["focus_box"])
+        self.assertIn(b3["series"][0]["color"], HIGH_CONTRAST_SERIES_COLORS)
+
+        for b in cleaned["chapters"][0]["beats"]:
+            allowed = ARCHETYPE_ALLOWED_ACTIONS[b["archetype"]]
+            for cp in b["cue_phrases"]:
+                self.assertIn(cp["action"], allowed)
+
+        # Mega-beat (> 18s) splits cleanly into 2 alternating beats
+        mega_ch = [
+            {
+                "chapter_index": 1,
+                "chapter_title": "Mega",
+                "beats": [
+                    {
+                        "archetype": "live_pipeline",
+                        "headline": "Long Explanation",
+                        "spoken_text": "First sentence explains the local runner. Second sentence explains bounded retries.",
+                        "cue_phrases": [{"phrase": "local runner", "action": "reveal_node", "target_index": 0}],
+                    }
+                ],
+            }
+        ]
+        mega_words = [
+            {"w": "First", "start": 0.1, "end": 1.0},
+            {"w": "sentence", "start": 1.1, "end": 3.0},
+            {"w": "explains", "start": 3.1, "end": 6.0},
+            {"w": "the", "start": 6.1, "end": 8.0},
+            {"w": "local", "start": 8.1, "end": 10.0},
+            {"w": "runner.", "start": 10.1, "end": 12.0},
+            {"w": "Second", "start": 12.1, "end": 15.0},
+            {"w": "sentence", "start": 15.1, "end": 18.0},
+            {"w": "explains", "start": 18.1, "end": 21.0},
+            {"w": "bounded", "start": 21.1, "end": 24.0},
+            {"w": "retries.", "start": 24.1, "end": 26.0},
+        ]
+        aligned = align_beats_and_cues_to_whisper(mega_ch, [mega_words], chapter_durations=[26.5])
+        split_beats = aligned["chapters"][0]["beats"]
+        self.assertEqual(len(split_beats), 2)
+        self.assertNotEqual(split_beats[0]["archetype"], split_beats[1]["archetype"])
+        for sb_b in split_beats:
+            self.assertLessEqual(sb_b["end_sec"] - sb_b["start_sec"], 18.0)
+
     def test_whisper_word_anchoring_and_karaoke_caption_groups(self):
         from worker.longform_director import align_beats_and_cues_to_whisper
 

@@ -692,28 +692,35 @@ export default function JobDetailPage({
           </span>
         </div>
 
-        <div>
-          <div className="mb-1 flex items-center justify-between">
-            <label htmlFor="yt-title" className="text-sm font-bold text-[#111111]">
-              Shorts Title
-            </label>
-            <span
-              className={`font-mono text-xs font-bold ${
-                ytTitle.length > 65 ? "text-[#DC2626]" : "text-[#6B7280]"
-              }`}
-            >
-              {ytTitle.length}/65
-            </span>
-          </div>
-          <input
-            id="yt-title"
-            type="text"
-            value={ytTitle}
-            onChange={(e) => setYtTitle(e.target.value)}
-            placeholder="Curiosity-driven headline..."
-            className="studio-input"
-          />
-        </div>
+        {(() => {
+          const isLongformJob =
+            (job.storyboard_json as { meta?: { format_mode?: string } } | null)?.meta?.format_mode === "long_16x9";
+          const titleLimit = isLongformJob ? 100 : 65;
+          return (
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <label htmlFor="yt-title" className="text-sm font-bold text-[#111111] dark:text-[#F8FAFC]">
+                  {isLongformJob ? "Long-Form Title" : "Shorts Title"}
+                </label>
+                <span
+                  className={`font-mono text-xs font-bold ${
+                    ytTitle.length > titleLimit ? "text-[#DC2626]" : "text-[#6B7280]"
+                  }`}
+                >
+                  {ytTitle.length}/{titleLimit}
+                </span>
+              </div>
+              <input
+                id="yt-title"
+                type="text"
+                value={ytTitle}
+                onChange={(e) => setYtTitle(e.target.value)}
+                placeholder="Curiosity-driven headline..."
+                className="studio-input"
+              />
+            </div>
+          );
+        })()}
 
         <div>
           <label htmlFor="yt-desc" className="mb-1 block text-sm font-bold text-[#111111]">
