@@ -293,6 +293,81 @@ def ensure_sfx_pack(sfx_dir: Path) -> Dict[str, Path]:
     }
 
 
+def ensure_longform_v4_sfx_pack(sfx_dir: Path) -> Dict[str, Path]:
+    """Generate 5 low-fatigue V4 micro-SFX WAVs (lowpass < 5kHz, peak <= 0.95)."""
+    sfx_dir.mkdir(parents=True, exist_ok=True)
+    two_pi = 2.0 * math.pi
+    rng = random.Random(4096)
+
+    # 1. soft_thud.wav (~140ms warm low-mid impact)
+    thud_p = sfx_dir / "soft_thud.wav"
+    if not thud_p.exists() or thud_p.stat().st_size < 500:
+        n = int(0.14 * SR)
+        samples = [
+            math.sin(two_pi * (125.0 - 55.0 * (i / n)) * (i / SR)) * math.exp(-26.0 * (i / SR)) * min(1.0, (i / SR) / 0.004) * 0.65
+            for i in range(n)
+        ]
+        samples = _lowpass_warmth_filter(samples, 4200.0, SR)
+        _write_stereo_wav(thud_p, samples, samples)
+
+    # 2. wood_tick.wav (~42ms crisp subtle wooden click)
+    wtick_p = sfx_dir / "wood_tick.wav"
+    if not wtick_p.exists() or wtick_p.stat().st_size < 400:
+        n = int(0.042 * SR)
+        samples = [
+            (math.sin(two_pi * 880.0 * (i / SR)) * 0.55 + math.sin(two_pi * 430.0 * (i / SR)) * 0.45)
+            * math.exp(-115.0 * (i / SR)) * min(1.0, (i / SR) / 0.002) * 0.5
+            for i in range(n)
+        ]
+        samples = _lowpass_warmth_filter(samples, 4400.0, SR)
+        _write_stereo_wav(wtick_p, samples, samples)
+
+    # 3. airy_whoosh.wav (~240ms gentle filtered breath whoosh)
+    awhoosh_p = sfx_dir / "airy_whoosh.wav"
+    if not awhoosh_p.exists() or awhoosh_p.stat().st_size < 800:
+        n = int(0.24 * SR)
+        raw = [
+            (rng.random() * 2.0 - 1.0) * (math.sin(math.pi * (i / n)) ** 1.4) * 0.52
+            for i in range(n)
+        ]
+        filtered = _lowpass_warmth_filter(raw, 2800.0, SR)
+        _write_stereo_wav(awhoosh_p, filtered, filtered)
+
+    # 4. soft_keys.wav (~160ms muffled key-tap cluster)
+    keys_p = sfx_dir / "soft_keys.wav"
+    if not keys_p.exists() or keys_p.stat().st_size < 600:
+        n = int(0.16 * SR)
+        samples = [0.0] * n
+        for tap_t in (0.0, 0.045, 0.095):
+            idx0 = int(tap_t * SR)
+            for j in range(int(0.03 * SR)):
+                if idx0 + j < n:
+                    tj = j / SR
+                    samples[idx0 + j] += math.sin(two_pi * 720.0 * tj) * math.exp(-140.0 * tj) * 0.35
+        samples = _lowpass_warmth_filter(samples, 4000.0, SR)
+        _write_stereo_wav(keys_p, samples, samples)
+
+    # 5. alert_chime.wav (~220ms quiet muted pulse)
+    chime_p = sfx_dir / "alert_chime.wav"
+    if not chime_p.exists() or chime_p.stat().st_size < 800:
+        n = int(0.22 * SR)
+        samples = [
+            (math.sin(two_pi * 660.0 * (i / SR)) * 0.6 + math.sin(two_pi * 990.0 * (i / SR)) * 0.3)
+            * math.exp(-14.0 * (i / SR)) * min(1.0, (i / SR) / 0.006) * 0.45
+            for i in range(n)
+        ]
+        samples = _lowpass_warmth_filter(samples, 4200.0, SR)
+        _write_stereo_wav(chime_p, samples, samples)
+
+    return {
+        "soft_thud": thud_p,
+        "wood_tick": wtick_p,
+        "airy_whoosh": awhoosh_p,
+        "soft_keys": keys_p,
+        "alert_chime": chime_p,
+    }
+
+
 if __name__ == "__main__":
     root = Path(__file__).resolve().parent.parent
     bgm = ensure_bgm_loops(root / "assets" / "bgm")

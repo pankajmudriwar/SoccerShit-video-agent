@@ -1,15 +1,19 @@
 """
-Widescreen 1920x1080 Long-Form Hybrid Renderer (`worker/longform_renderer.py`).
+Widescreen 1920x1080 Long-Form Motion Renderer V4 (`worker/longform_renderer.py`).
 Completely isolated from 9:16 Shorts (`render_pipeline.py`).
-Uses ONE shared Playwright browser for all UI/diagram/code/chapter beats + fast FFmpeg
-zoompan for evidence screenshots, then muxes 24fps H.264 MP4 with -14 LUFS ducked BGM.
+Features:
+  - Streams 1920x1080 JPEG frames directly into FFmpeg stdin per chapter (zero PNG bloat)
+  - Deterministic frame scrubbing via window.__loadBeat / window.__setTime
+  - Blank-white screenshot guard & automatic fallback to live_pipeline / versus_battle
+  - Cue-synced micro-SFX scheduling + -14.0 LUFS podcast audio mix + 0.65s tail hold
 """
 
 from __future__ import annotations
 
-import json
+import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -20,13 +24,16 @@ try:
     from worker.audio_mix import mix_studio_audio
     from worker.config import ROOT_DIR, update_job_status
     from worker.longform_thumbnail import generate_longform_thumbnail
+    from worker.sfx_synth import ensure_longform_v4_sfx_pack
 except ImportError:
     from audio_mix import mix_studio_audio
     from config import ROOT_DIR, update_job_status
     from longform_thumbnail import generate_longform_thumbnail
+    from sfx_synth import ensure_longform_v4_sfx_pack
 
 
 STAGE_HTML = ROOT_DIR / "engine" / "longform_stage.html"
+TAIL_PAD_SEC = 0.65
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _BAD_PAGE_RE = re.compile(
@@ -34,26 +41,28 @@ _BAD_PAGE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_V4_SFX_TO_MIX_TYPE: Dict[str, str] = {
+    "soft_thud": "marker",
+    "wood_tick": "tick",
+    "airy_whoosh": "whoosh",
+    "soft_keys": "tick",
+    "alert_chime": "page_flip",
+}
+
 
 def _strip_urls(text: str) -> str:
     cleaned = _URL_RE.sub("", text or "")
     return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
-TAIL_PAD_SEC = 0.65
-
-
 def chunk_subtitle_phrases(text: str, max_words: int = 10) -> List[str]:
-    """Split spoken text into concise 8-12 word subtitle chunks so the pill never clips."""
+    """Split spoken text into concise subtitle chunks."""
     cleaned = _strip_urls(text or "")
     words = cleaned.split()
     if not words:
         return [""]
-    chunks: List[str] = []
-    step = max(6, min(12, int(max_words)))
-    for i in range(0, len(words), step):
-        chunks.append(" ".join(words[i : i + step]))
-    return chunks
+    step = max(4, min(12, int(max_words)))
+    return [" ".join(words[i : i + step]) for i in range(0, len(words), step)]
 
 
 def is_blank_or_low_variance_image(img_path: Path) -> bool:
@@ -102,6 +111,7 @@ def capture_evidence_screenshot(
                 ev_page.wait_for_load_state("networkidle", timeout=5000)
             except Exception:
                 pass
+            ev_page.evaluate("() => window.scrollBy(0, 120)")
             ev_page.wait_for_timeout(2000)
             body_text = ev_page.evaluate("() => (document.body && document.body.innerText ? document.body.innerText.trim() : '')") or ""
             if len(body_text) < 50 or _BAD_PAGE_RE.search(body_text[:2000]):
@@ -126,38 +136,98 @@ def capture_evidence_screenshot(
     return False
 
 
-def _encode_still_chunk(image_path: Path, duration_sec: float, out_mp4: Path, fps: int = 24) -> None:
-    dur = max(0.5, float(duration_sec))
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loop", "1", "-i", str(image_path),
-            "-t", f"{dur:.3f}",
-            "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
-            "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-            "-an", str(out_mp4),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+def schedule_v4_sfx_events(
+    chapters: List[Dict[str, Any]],
+    total_duration_sec: float,
+    min_spacing_sec: float = 0.35,
+) -> List[Dict[str, Any]]:
+    """
+    Collect Whisper-aligned cue_events[] and chapter stinger whooshes with >= 0.35s spacing,
+    clamped strictly inside [0.0, total_duration_sec - 0.15].
+    """
+    ensure_longform_v4_sfx_pack(ROOT_DIR / "assets" / "sfx_v4")
+    raw_events: List[Dict[str, Any]] = []
+    max_t = max(0.2, float(total_duration_sec) - 0.15)
+
+    for ch in chapters:
+        for beat in ch.get("beats") or []:
+            b_start = float(beat.get("start_sec") or 0.0)
+            if beat.get("stinger") and 0.0 <= b_start < max_t:
+                raw_events.append({"t": round(b_start, 3), "v4_sfx": "airy_whoosh", "type": "whoosh"})
+            for ev in beat.get("cue_events") or []:
+                abs_t = float(ev.get("abs_sec") or (b_start + float(ev.get("t_sec") or 0.0)))
+                if 0.0 <= abs_t < max_t:
+                    v4_name = str(ev.get("sfx") or "wood_tick")
+                    raw_events.append({
+                        "t": round(abs_t, 3),
+                        "v4_sfx": v4_name,
+                        "type": _V4_SFX_TO_MIX_TYPE.get(v4_name, "tick"),
+                    })
+
+    raw_events.sort(key=lambda e: e["t"])
+    filtered: List[Dict[str, Any]] = []
+    last_t = -999.0
+    for ev in raw_events:
+        if ev["t"] - last_t >= min_spacing_sec:
+            filtered.append(ev)
+            last_t = ev["t"]
+    return filtered
 
 
-def _encode_zoompan_chunk(image_path: Path, duration_sec: float, out_mp4: Path, fps: int = 24) -> None:
-    dur = max(0.5, float(duration_sec))
-    frames = max(12, int(round(dur * fps)))
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loop", "1", "-i", str(image_path),
-            "-vf",
-            f"scale=2112:1188,zoompan=z='min(zoom+0.0006,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps={fps},format=yuv420p",
-            "-t", f"{dur:.3f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-            "-an", str(out_mp4),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+def _render_chapter_jpeg_pipe(
+    page: Any,
+    chapter: Dict[str, Any],
+    global_meta: Dict[str, Any],
+    out_mp4: Path,
+    fps: int,
+    extra_tail_sec: float = 0.0,
+) -> int:
+    """Stream 1920x1080 JPEG frames directly into FFmpeg stdin for one chapter."""
+    beats = chapter.get("beats") or []
+    if not beats:
+        return 0
+
+    ch_start = float(chapter.get("start_sec") or beats[0].get("start_sec") or 0.0)
+    ch_end = float(chapter.get("end_sec") or beats[-1].get("end_sec") or (ch_start + 5.0)) + extra_tail_sec
+    total_frames = max(1, int(round((ch_end - ch_start) * fps)))
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(fps), "-i", "-",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        str(out_mp4),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+
+    loaded_beat_idx = -1
+    for f_idx in range(total_frames):
+        abs_t = ch_start + (f_idx / float(fps))
+        b_idx = len(beats) - 1
+        for i, b in enumerate(beats):
+            if abs_t <= float(b.get("end_sec") or 0.0) or i == len(beats) - 1:
+                b_idx = i
+                break
+
+        beat = beats[b_idx]
+        if b_idx != loaded_beat_idx:
+            beat_payload = dict(beat)
+            beat_payload["chapter_index"] = chapter.get("chapter_index", 1)
+            beat_payload["chapter_title"] = chapter.get("chapter_title", "")
+            page.evaluate("([b, m]) => window.__loadBeat(b, m)", [beat_payload, global_meta])
+            loaded_beat_idx = b_idx
+
+        local_t = max(0.0, abs_t - float(beat.get("start_sec") or ch_start))
+        page.evaluate("([lt, at]) => window.__setTime(lt, at)", [local_t, abs_t])
+        jpg_bytes = page.screenshot(type="jpeg", quality=90)
+        proc.stdin.write(jpg_bytes)
+
+    proc.stdin.close()
+    _, stderr_bytes = proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"FFmpeg JPEG pipe failed for {out_mp4.name}: {stderr_bytes.decode('utf-8', 'ignore')[-400:]}")
+    return total_frames
 
 
 def render_longform_video(
@@ -169,16 +239,19 @@ def render_longform_video(
     bgm_preset: str = "auto",
     voice_preset: str = "fenrir_investigative",
 ) -> Dict[str, Any]:
-    """Render 1920x1080 24fps MP4 + 1280x720 thumbnail and upload to Supabase Storage."""
+    """Render 1920x1080 V4 Motion Graphics MP4 + 1280x720 thumbnail and upload to Supabase Storage."""
     chunks_dir = work_dir / "lf_chunks"
     chunks_dir.mkdir(parents=True, exist_ok=True)
     chapters = storyboard.get("chapters") or []
     total_chapters = max(1, len(chapters))
+    fps = max(12, min(30, int(os.getenv("LONGFORM_FPS", "24") or "24")))
 
-    # 1. Mix narration with ducked copyright-free BGM (-14 LUFS) + tail padding
+    # 1. Schedule cue-synced micro-SFX + mix narration with ducked BGM (-14.0 LUFS) + tail pad
     cut_times = [float(ch.get("end_sec") or 0.0) for ch in chapters[:-1] if ch.get("end_sec")]
     total_dur = float(storyboard.get("total_duration_sec") or 0.0) + TAIL_PAD_SEC
     storyboard["total_duration_sec"] = round(total_dur, 2)
+    sfx_events = schedule_v4_sfx_events(chapters, total_dur)
+
     master_audio = mix_studio_audio(
         voiceover_mp3=audio_path,
         cut_times=cut_times,
@@ -186,6 +259,7 @@ def render_longform_video(
         work_dir=work_dir,
         theme_id="swiss_studio",
         render_style="swiss_studio",
+        sfx_events=sfx_events,
         target_duration_sec=total_dur,
         bgm_preset=bgm_preset,
         job_id=job_id,
@@ -195,83 +269,66 @@ def render_longform_video(
     thumb_16x9 = work_dir / f"{job_id}_thumb_16x9.png"
     thumb_meta = generate_longform_thumbnail(thumb_16x9, storyboard)
 
-    # 3. Hybrid render using ONE shared Playwright browser instance across all chapters
-    chunk_paths: List[Path] = []
+    # 3. Pre-capture verified spotlight_browser screenshots (max 1 per URL, max 2 total) & stream JPEG pipes
+    chapter_mp4s: List[Path] = []
+    global_meta = {
+        "total_duration_sec": total_dur,
+        "total_chapters": total_chapters,
+        "caption_groups": storyboard.get("caption_groups") or [],
+    }
+
     with sync_playwright() as p:
         try:
             browser = p.chromium.launch(headless=True)
         except Exception:
             browser = p.chromium.launch(headless=True, channel="chrome")
         try:
+            # Verify spotlight_browser beats upfront, falling back cleanly on blank/blocked captures
+            for ch in chapters:
+                ch_idx = int(ch.get("chapter_index") or 1)
+                for b_idx, beat in enumerate(ch.get("beats") or []):
+                    if beat.get("archetype") == "spotlight_browser":
+                        src_url = str(beat.get("source_url") or "").strip()
+                        ev_png = chunks_dir / f"spot_ch{ch_idx:02d}_b{b_idx + 1:02d}.png"
+                        if src_url.startswith("http") and capture_evidence_screenshot(browser, src_url, ev_png):
+                            beat["captured_image_uri"] = ev_png.resolve().as_uri()
+                        else:
+                            beat["archetype"] = "live_pipeline"
+                            beat["source_url"] = ""
+
             page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
             page.goto(STAGE_HTML.resolve().as_uri(), wait_until="domcontentloaded")
 
             for c_pos, ch in enumerate(chapters):
-                ch_idx = int(ch.get("chapter_index") or 1)
-                ch_title = str(ch.get("chapter_title") or f"Chapter {ch_idx}")
-                ch_beats = ch.get("beats") or []
-                is_last_chapter = c_pos == len(chapters) - 1
-                for b_idx, beat in enumerate(ch_beats):
-                    b_start = float(beat.get("start_sec") or 0.0)
-                    b_end = float(beat.get("end_sec") or (b_start + 5.0))
-                    is_very_last_beat = is_last_chapter and (b_idx == len(ch_beats) - 1)
-                    b_dur = max(1.0, b_end - b_start) + (TAIL_PAD_SEC if is_very_last_beat else 0.0)
-                    b_type = str(beat.get("beat_type") or "if_diagram")
-                    beat_slug = f"ch{ch_idx:02d}_b{b_idx + 1:02d}"
-                    chunk_mp4 = chunks_dir / f"{beat_slug}.mp4"
-
-                    used_zoompan = False
-                    source_url = str(beat.get("source_url") or "").strip()
-                    if b_type == "evidence_capture" and source_url.startswith("http"):
-                        ev_png = chunks_dir / f"{beat_slug}_ev.png"
-                        if capture_evidence_screenshot(browser, source_url, ev_png):
-                            _encode_zoompan_chunk(ev_png, b_dur, chunk_mp4, fps=24)
-                            used_zoompan = True
-
-                    if not used_zoompan:
-                        fallback_type = "if_diagram" if b_type == "evidence_capture" else b_type
-                        sub_chunks = chunk_subtitle_phrases(str(beat.get("spoken_text") or ""), max_words=10)
-                        if fallback_type == "chapter_card":
-                            sub_chunks = [" ".join(sub_chunks)[:90]]
-                        sub_dur = round(b_dur / max(1, len(sub_chunks)), 3)
-                        for sub_idx, sub_text in enumerate(sub_chunks):
-                            sub_chunk = chunk_mp4 if len(sub_chunks) == 1 else (chunks_dir / f"{beat_slug}_s{sub_idx + 1}.mp4")
-                            payload = {
-                                "chapter_index": ch_idx,
-                                "total_chapters": total_chapters,
-                                "chapter_title": ch_title,
-                                "beat_type": fallback_type,
-                                "headline": str(beat.get("headline") or ch_title),
-                                "sublabel": _strip_urls(str(beat.get("sublabel") or "")),
-                                "metric_value": str(beat.get("metric_value") or ""),
-                                "metric_label": str(beat.get("metric_label") or ""),
-                                "code_lines": beat.get("code_lines") or [],
-                                "diagram_nodes": beat.get("diagram_nodes") or [],
-                                "active_line": b_idx + sub_idx,
-                                "active_node": (b_idx + sub_idx) % 3,
-                                "subtitle": sub_text,
-                            }
-                            page.evaluate("(p) => window.renderLongformBeat(p)", payload)
-                            slide_png = chunks_dir / f"{beat_slug}_s{sub_idx + 1}.png"
-                            page.screenshot(path=str(slide_png))
-                            _encode_still_chunk(slide_png, sub_dur, sub_chunk, fps=24)
-                            if len(sub_chunks) > 1 and sub_chunk.exists():
-                                chunk_paths.append(sub_chunk)
-                        if len(sub_chunks) > 1:
-                            continue
-
-                    if chunk_mp4.exists():
-                        chunk_paths.append(chunk_mp4)
+                t_ch0 = time.monotonic()
+                ch_idx = int(ch.get("chapter_index") or (c_pos + 1))
+                ch_mp4 = chunks_dir / f"ch_{ch_idx:02d}.mp4"
+                is_last = c_pos == len(chapters) - 1
+                n_frames = _render_chapter_jpeg_pipe(
+                    page=page,
+                    chapter=ch,
+                    global_meta=global_meta,
+                    out_mp4=ch_mp4,
+                    fps=fps,
+                    extra_tail_sec=(TAIL_PAD_SEC if is_last else 0.35),
+                )
+                elapsed_ch = round(time.monotonic() - t_ch0, 2)
+                print(
+                    f"[LongformV4] Ch {ch_idx:02d}/{total_chapters:02d} "
+                    f"(1920x1080 @ {fps}fps, {n_frames} frames) rendered in {elapsed_ch}s"
+                )
+                if ch_mp4.exists():
+                    chapter_mp4s.append(ch_mp4)
         finally:
             browser.close()
 
-    if not chunk_paths:
-        raise RuntimeError("Long-form renderer produced zero video chunks.")
+    if not chapter_mp4s:
+        raise RuntimeError("Long-form V4 renderer produced zero chapter MP4s.")
 
-    # 4. Losslessly concat chunks + mux mastered audio
-    concat_file = chunks_dir / "chunks.txt"
+    # 4. Losslessly concat chapter MP4s + mux mastered audio
+    concat_file = chunks_dir / "chapters.txt"
     concat_file.write_text(
-        "\n".join(f"file '{c.resolve().as_posix()}'" for c in chunk_paths),
+        "\n".join(f"file '{c.resolve().as_posix()}'" for c in chapter_mp4s),
         encoding="utf-8",
     )
     silent_mp4 = work_dir / f"{job_id}_silent_16x9.mp4"
@@ -314,6 +371,7 @@ def render_longform_video(
     meta = dict(storyboard.get("meta") or {})
     meta.update({
         "format_mode": "long_16x9",
+        "engine_version": "longform_v4",
         "voice_preset": voice_preset,
         "bgm_preset": bgm_preset,
         "chapter_timestamps_text": storyboard.get("chapter_timestamps_text", ""),
@@ -331,7 +389,7 @@ def render_longform_video(
         job_id,
         status="awaiting_review",
         progress_percent=90,
-        step_log="Long-Form 16:9 video & 1280x720 thumbnail ready for review.",
+        step_log="Long-Form V4 16:9 Motion Graphics & 1280x720 thumbnail ready for review.",
         extra={
             "storyboard_json": storyboard,
             "video_storage_path": video_storage_path,

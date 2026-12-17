@@ -3,331 +3,721 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
-  <title>Viral ReelShort Studio — Long-Form 16:9 Stage</title>
+  <title>Viral ReelShort Studio — Long-Form Motion Engine V4</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 1920px;
       height: 1080px;
       overflow: hidden;
-      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: "Plus Jakarta Sans", "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       color: #0F172A;
-      background: radial-gradient(circle at 50% 35%, #FFFFFF 0%, #F4F6FA 55%, #E7ECF4 100%);
+      background: radial-gradient(circle at 50% 35%, #FFFFFF 0%, #F4F6FA 58%, #E7ECF4 100%);
     }
     .dot-grid {
       position: fixed;
-      inset: 0;
-      background-image: radial-gradient(rgba(15, 23, 42, 0.08) 1.5px, transparent 1.5px);
+      inset: -40px;
+      background-image: radial-gradient(rgba(15, 23, 42, 0.085) 1.5px, transparent 1.5px);
       background-size: 24px 24px;
       pointer-events: none;
+      will-change: transform;
     }
-    .stage {
-      position: relative;
+    .ambient-orb {
+      position: fixed;
+      width: 680px;
+      height: 680px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(79, 70, 229, 0.09) 0%, rgba(79, 70, 229, 0) 70%);
+      pointer-events: none;
+      will-change: transform;
+    }
+    .top-progress-track {
+      position: fixed;
+      top: 0;
+      left: 0;
       width: 1920px;
-      height: 1080px;
-      padding: 48px 72px 96px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
+      height: 4px;
+      background: rgba(15, 23, 42, 0.08);
+      z-index: 40;
     }
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 24px;
-      height: 64px;
+    .top-progress-fill {
+      height: 4px;
+      width: 0%;
+      background: #4F46E5;
     }
-    .chapter-badge {
+    .chapter-pill {
+      position: fixed;
+      top: 22px;
+      left: 44px;
+      z-index: 35;
       display: inline-flex;
       align-items: center;
-      gap: 12px;
-      background: #FFFFFF;
-      border: 1.5px solid rgba(15, 23, 42, 0.12);
+      gap: 10px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(15, 23, 42, 0.1);
       border-radius: 999px;
-      padding: 10px 22px;
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
-    }
-    .chapter-num {
-      background: #0F172A;
-      color: #FFFFFF;
+      padding: 7px 18px;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
       font-size: 16px;
-      font-weight: 800;
-      padding: 4px 12px;
-      border-radius: 999px;
-      letter-spacing: 0.04em;
-    }
-    .chapter-title {
-      font-size: 22px;
       font-weight: 800;
       color: #0F172A;
     }
-    .segment-pills {
+    .chapter-pill-num {
+      color: #4F46E5;
+      font-family: "JetBrains Mono", Consolas, monospace;
+    }
+    .stinger-ribbon {
+      position: fixed;
+      top: 74px;
+      left: 44px;
+      z-index: 45;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      background: #0F172A;
+      color: #FFFFFF;
+      padding: 12px 24px;
+      border-radius: 14px;
+      border-left: 5px solid #4F46E5;
+      box-shadow: 0 18px 36px rgba(15, 23, 42, 0.22);
+      font-size: 20px;
+      font-weight: 800;
+      will-change: transform, opacity;
+    }
+    .camera-drift {
+      position: relative;
+      width: 1920px;
+      height: 1080px;
+      padding: 74px 72px 118px;
       display: flex;
       align-items: center;
-      gap: 8px;
-      flex: 1;
-      max-width: 720px;
+      justify-content: center;
+      will-change: transform;
     }
-    .seg-pill {
-      flex: 1;
-      height: 10px;
-      border-radius: 999px;
-      background: rgba(15, 23, 42, 0.12);
-      overflow: hidden;
-    }
-    .seg-pill.done { background: #2563EB; }
-    .seg-pill.active { background: #0F172A; }
-
-    .grid-main {
-      display: grid;
-      grid-template-columns: 1.05fr 1.15fr;
-      gap: 48px;
-      align-items: center;
-      flex: 1;
-      padding: 24px 0;
-    }
-    .left-col {
+    .beat-stage {
+      width: 100%;
+      height: 100%;
       display: flex;
       flex-direction: column;
-      gap: 22px;
+      justify-content: center;
+      will-change: transform, opacity;
     }
+
+    /* Shared editorial typography */
     .eyebrow {
       display: inline-flex;
       width: fit-content;
-      padding: 8px 18px;
+      padding: 7px 16px;
       border-radius: 999px;
       background: #EEF2FF;
       border: 1px solid #C7D2FE;
-      color: #3730A3;
-      font-size: 18px;
+      color: #4F46E5;
+      font-size: 16px;
       font-weight: 800;
       letter-spacing: 0.06em;
       text-transform: uppercase;
     }
-    .headline {
-      font-size: 62px;
+    .hero-title {
+      font-size: 56px;
       font-weight: 900;
       line-height: 1.08;
       letter-spacing: -0.03em;
       color: #0F172A;
     }
-    .sublabel {
-      font-size: 28px;
-      font-weight: 600;
-      line-height: 1.4;
-      color: #334155;
+    .card {
+      background: #FFFFFF;
+      border: 1.5px solid rgba(15, 23, 42, 0.09);
+      border-radius: 28px;
+      box-shadow: 0 24px 56px rgba(15, 23, 42, 0.08);
     }
-    .metric-pill {
-      display: inline-flex;
-      align-items: baseline;
-      gap: 16px;
+
+    /* 1. kinetic_hook */
+    .hook-wrap {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 44px;
+      align-items: center;
+    }
+    .hook-left { display: flex; flex-direction: column; gap: 22px; }
+    .hook-strike-box {
+      position: relative;
+      display: inline-block;
       width: fit-content;
-      padding: 18px 28px;
-      border-radius: 24px;
-      background: #FFFFFF;
-      border: 1.5px solid rgba(15, 23, 42, 0.1);
-      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.08);
-    }
-    .metric-val {
-      font-size: 46px;
-      font-weight: 900;
-      color: #DC2626;
-      font-variant-numeric: tabular-nums;
-    }
-    .metric-lbl {
-      font-size: 22px;
-      font-weight: 700;
-      color: #475569;
-    }
-
-    .right-card {
-      background: #FFFFFF;
-      border: 1.5px solid rgba(15, 23, 42, 0.1);
-      border-radius: 32px;
-      padding: 36px;
-      min-height: 560px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      box-shadow: 0 28px 60px rgba(15, 23, 42, 0.09);
-    }
-    .code-window {
-      background: #0F172A;
-      color: #F8FAFC;
-      border-radius: 22px;
-      padding: 28px 32px;
-      font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
-      font-size: 24px;
-      line-height: 1.65;
-    }
-    .code-dots {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 20px;
-    }
-    .code-dots span {
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-    }
-    .code-line {
+      font-size: 32px;
+      font-weight: 800;
+      color: #64748B;
       padding: 6px 12px;
-      border-radius: 10px;
     }
-    .code-line.active {
-      background: rgba(59, 130, 246, 0.25);
-      border-left: 4px solid #60A5FA;
+    .hook-slash-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
     }
-
-    .diagram-stack {
+    .hook-metric-card {
+      padding: 44px;
       display: flex;
       flex-direction: column;
       gap: 18px;
+      align-items: flex-start;
     }
-    .diagram-node {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 22px 26px;
-      border-radius: 20px;
-      background: #F8FAFC;
-      border: 1.5px solid #CBD5E1;
-      font-size: 24px;
+    .hook-odometer {
+      font-size: 96px;
+      font-weight: 900;
+      letter-spacing: -0.04em;
+      color: #4F46E5;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+    .hook-badge {
+      background: #ECFDF5;
+      border: 1.5px solid #A7F3D0;
+      color: #059669;
+      padding: 10px 20px;
+      border-radius: 999px;
+      font-size: 22px;
       font-weight: 800;
-      color: #0F172A;
-    }
-    .diagram-node.highlight {
-      background: #EFF6FF;
-      border-color: #2563EB;
-      color: #1E3A8A;
     }
 
-    .chapter-divider {
-      grid-column: 1 / -1;
-      text-align: center;
+    /* 2. live_pipeline */
+    .pipe-wrap { display: flex; flex-direction: column; gap: 26px; height: 100%; justify-content: center; }
+    .pipe-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+    .pipe-canvas { position: relative; height: 500px; padding: 36px; display: flex; flex-direction: column; justify-content: space-between; }
+    .pipe-nodes { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 24px; height: 100%; }
+    .pipe-node {
+      flex: 1;
+      max-width: 340px;
+      padding: 28px 24px;
+      border-radius: 22px;
+      background: #F8FAFC;
+      border: 2px solid #CBD5E1;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 20px;
+      gap: 8px;
+      box-shadow: 0 12px 26px rgba(15, 23, 42, 0.06);
     }
-    .chapter-divider .headline {
-      font-size: 76px;
-      max-width: 1300px;
-    }
+    .pipe-node.tone-accent { background: #EEF2FF; border-color: #4F46E5; }
+    .pipe-node.tone-success { background: #ECFDF5; border-color: #059669; }
+    .pipe-node.tone-danger { background: #FEF2F2; border-color: #DC2626; }
+    .pipe-node-lbl { font-size: 26px; font-weight: 900; color: #0F172A; }
+    .pipe-node-sub { font-size: 18px; font-weight: 600; color: #475569; }
+    .pipe-svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+    .pipe-metrics { display: flex; gap: 16px; align-items: center; }
+    .chip { padding: 10px 18px; border-radius: 14px; font-size: 20px; font-weight: 800; }
 
-    .subtitle-wrap {
-      display: flex;
-      justify-content: center;
-      min-height: 76px;
-      align-items: center;
+    /* 3. versus_battle */
+    .vs-wrap { display: flex; flex-direction: column; gap: 22px; }
+    .vs-grid { padding: 28px 34px; display: flex; flex-direction: column; gap: 16px; }
+    .vs-head { display: grid; grid-template-columns: 1.2fr 0.2fr 1.2fr; align-items: center; text-align: center; padding-bottom: 12px; border-bottom: 1.5px solid #E2E8F0; }
+    .vs-col-title { font-size: 28px; font-weight: 900; color: #0F172A; }
+    .vs-emblem { width: 52px; height: 52px; margin: 0 auto; border-radius: 50%; background: #0F172A; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 18px; }
+    .vs-row { display: grid; grid-template-columns: 1fr 240px 1fr; gap: 18px; align-items: center; padding: 14px 18px; border-radius: 16px; background: #F8FAFC; }
+    .vs-bar-track { height: 16px; border-radius: 999px; background: #E2E8F0; overflow: hidden; margin-top: 6px; }
+    .vs-bar-fill { height: 100%; border-radius: 999px; }
+    .vs-verdict { align-self: center; padding: 12px 28px; border-radius: 999px; background: #ECFDF5; border: 1.5px solid #059669; color: #059669; font-size: 22px; font-weight: 900; }
+
+    /* 4. live_terminal */
+    .term-wrap { display: grid; grid-template-columns: 1.35fr 0.65fr; gap: 36px; align-items: center; }
+    .term-win {
+      background: #0D1117;
+      color: #F8FAFC;
+      border-radius: 24px;
+      padding: 26px 30px;
+      min-height: 540px;
+      font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+      box-shadow: 0 32px 64px rgba(15, 23, 42, 0.24);
+      position: relative;
+      overflow: hidden;
     }
-    .subtitle-pill {
-      background: #0F172A;
-      color: #FFFFFF;
-      font-size: 30px;
-      font-weight: 800;
-      padding: 16px 34px;
+    .term-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; color: #94A3B8; font-size: 15px; }
+    .term-dots { display: flex; gap: 8px; }
+    .term-dots span { width: 13px; height: 13px; border-radius: 50%; }
+    .term-line { padding: 8px 14px; border-radius: 10px; font-size: 21px; line-height: 1.5; position: relative; z-index: 2; }
+    .term-cmd { color: #93C5FD; font-weight: 700; }
+    .term-out { color: #CBD5E1; font-size: 19px; }
+    .term-focus-band {
+      position: absolute;
+      left: 20px;
+      right: 20px;
+      height: 46px;
+      border-radius: 10px;
+      background: rgba(79, 70, 229, 0.25);
+      border-left: 4px solid #6366F1;
+      z-index: 1;
+    }
+    .term-side { padding: 30px; display: flex; flex-direction: column; gap: 16px; }
+
+    /* 5. telemetry_graph */
+    .tel-wrap { display: grid; grid-template-columns: 1.35fr 0.65fr; gap: 32px; align-items: stretch; }
+    .tel-chart-card { padding: 30px; display: flex; flex-direction: column; gap: 16px; }
+    .tel-gauge-card { padding: 30px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+    .tel-alert { padding: 14px 18px; border-radius: 14px; background: #FEF2F2; border: 1.5px solid #FCA5A5; color: #DC2626; font-size: 20px; font-weight: 800; }
+
+    /* 6. spotlight_browser */
+    .spot-wrap { display: flex; flex-direction: column; gap: 20px; align-items: center; }
+    .spot-bezel {
+      position: relative;
+      width: 1320px;
+      height: 670px;
+      border-radius: 22px;
+      background: #FFFFFF;
+      border: 2px solid rgba(15, 23, 42, 0.14);
+      box-shadow: 0 34px 70px rgba(15, 23, 42, 0.18);
+      overflow: hidden;
+      will-change: transform;
+    }
+    .spot-topbar { height: 40px; background: #F1F5F9; border-bottom: 1px solid #E2E8F0; display: flex; align-items: center; padding: 0 16px; gap: 8px; font-size: 14px; font-weight: 700; color: #475569; }
+    .spot-img { width: 100%; height: 630px; object-fit: cover; display: block; }
+    .spot-scrim { position: absolute; top: 40px; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, 0.42); pointer-events: none; }
+    .spot-focus { position: absolute; border: 4px solid #4F46E5; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.35), 0 0 28px rgba(79, 70, 229, 0.65); pointer-events: none; }
+    .spot-cursor { position: absolute; width: 28px; height: 28px; pointer-events: none; z-index: 10; }
+    .spot-callout { position: absolute; background: #0F172A; color: #FFFFFF; padding: 10px 18px; border-radius: 12px; font-size: 18px; font-weight: 800; box-shadow: 0 12px 24px rgba(15, 23, 42, 0.28); z-index: 11; }
+
+    /* Karaoke caption capsule */
+    .caption-capsule {
+      position: fixed;
+      bottom: 34px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 50;
+      max-width: 1180px;
+      background: rgba(15, 23, 42, 0.90);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 999px;
-      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.22);
-      max-width: 1480px;
-      text-align: center;
+      padding: 14px 30px;
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-shadow: 0 16px 36px rgba(15, 23, 42, 0.28);
+      white-space: nowrap;
+      overflow: hidden;
     }
+    .cap-word {
+      font-size: 28px;
+      font-weight: 800;
+      color: #CBD5E1;
+      padding: 3px 8px;
+      border-radius: 10px;
+      display: inline-block;
+    }
+    .cap-word.spoken { color: #E2E8F0; opacity: 0.92; }
+    .cap-word.active { color: #FFFFFF; background: #4F46E5; transform: scale(1.06); opacity: 1; }
+    .cap-word.upcoming { color: #CBD5E1; opacity: 0.42; }
   </style>
 </head>
 <body>
-  <div class="dot-grid"></div>
-  <div class="stage" id="lf-stage">
-    <div class="topbar">
-      <div class="chapter-badge">
-        <span class="chapter-num" id="lf-ch-num">CH 01</span>
-        <span class="chapter-title" id="lf-ch-title">Introduction</span>
-      </div>
-      <div class="segment-pills" id="lf-pills"></div>
-    </div>
+  <div class="dot-grid" id="lf-dot-grid"></div>
+  <div class="ambient-orb" id="lf-orb" style="top:-180px; right:-120px;"></div>
+  <div class="top-progress-track"><div class="top-progress-fill" id="lf-prog"></div></div>
+  <div class="chapter-pill" id="lf-ch-pill">
+    <span class="chapter-pill-num" id="lf-ch-num">01</span>
+    <span id="lf-ch-name">Introduction</span>
+  </div>
+  <div class="stinger-ribbon" id="lf-stinger"></div>
 
-    <div class="grid-main" id="lf-main"></div>
-
-    <div class="subtitle-wrap">
-      <div class="subtitle-pill" id="lf-subtitle"></div>
-    </div>
+  <div class="camera-drift" id="lf-camera">
+    <div class="beat-stage" id="lf-stage"></div>
   </div>
 
-  <script>
-    window.renderLongformBeat = function(payload) {
-      const chIdx = Number(payload.chapter_index || 1);
-      const totalCh = Math.max(1, Number(payload.total_chapters || 6));
-      document.getElementById("lf-ch-num").textContent = "CH " + String(chIdx).padStart(2, "0");
-      document.getElementById("lf-ch-title").textContent = payload.chapter_title || "";
+  <div class="caption-capsule" id="lf-captions" style="display:none;"></div>
 
-      const pillsEl = document.getElementById("lf-pills");
-      pillsEl.innerHTML = "";
-      for (let i = 1; i <= totalCh; i++) {
-        const d = document.createElement("div");
-        d.className = "seg-pill" + (i < chIdx ? " done" : (i === chIdx ? " active" : ""));
-        pillsEl.appendChild(d);
+  <script>
+    (function() {
+      let _beat = null;
+      let _meta = { total_duration_sec: 480, caption_groups: [], total_chapters: 7 };
+
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeOutExpo = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
+      const easeOutBack = (t) => {
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        const x = clamp(t, 0, 1) - 1;
+        return 1 + c3 * Math.pow(x, 3) + c1 * Math.pow(x, 2);
+      };
+      const esc = (s) => String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+      function getCueTime(action, idx, fallbackSec) {
+        const evs = (_beat && _beat.cue_events) || [];
+        const match = evs.find((e) => e.action === action && (idx === undefined || Number(e.target_index) === idx));
+        if (match) return Number(match.t_sec || 0);
+        const anyMatch = evs.find((e) => e.action === action);
+        return anyMatch ? Number(anyMatch.t_sec || 0) : fallbackSec;
       }
 
-      const mainEl = document.getElementById("lf-main");
-      const beatType = payload.beat_type || "if_diagram";
-      if (beatType === "chapter_card") {
-        mainEl.innerHTML = `
-          <div class="chapter-divider">
-            <div class="eyebrow">${payload.sublabel || "CHAPTER"}</div>
-            <div class="headline">${payload.headline || ""}</div>
-          </div>
-        `;
-      } else {
-        let rightHtml = "";
-        if (beatType === "code_walkthrough") {
-          const lines = Array.isArray(payload.code_lines) && payload.code_lines.length
-            ? payload.code_lines
-            : ["$ stack init --local", "✓ Deterministic pipeline ready"];
-          const activeLine = Number(payload.active_line || 0) % lines.length;
-          rightHtml = `
-            <div class="code-window">
-              <div class="code-dots">
-                <span style="background:#EF4444"></span>
-                <span style="background:#F59E0B"></span>
-                <span style="background:#10B981"></span>
+      function renderMarkupForBeat(b) {
+        const stage = document.getElementById("lf-stage");
+        const arch = b.archetype || "live_pipeline";
+
+        if (arch === "kinetic_hook") {
+          stage.innerHTML = `
+            <div class="hook-wrap">
+              <div class="hook-left">
+                <div class="eyebrow">${esc(b.sublabel || "DEEP DIVE")}</div>
+                <div class="hero-title">${esc(b.headline)}</div>
+                ${b.strikethrough_text ? `
+                  <div class="hook-strike-box">
+                    <span>${esc(b.strikethrough_text)}</span>
+                    <svg class="hook-slash-svg" viewBox="0 0 300 60" preserveAspectRatio="none">
+                      <line id="hk-slash" x1="8" y1="48" x2="292" y2="12" stroke="#DC2626" stroke-width="7" stroke-linecap="round" stroke-dasharray="320" stroke-dashoffset="320" />
+                    </svg>
+                  </div>` : ""}
               </div>
-              ${lines.map((ln, idx) => `<div class="code-line ${idx === activeLine ? "active" : ""}">${ln}</div>`).join("")}
+              <div class="card hook-metric-card">
+                <div style="font-size:20px;font-weight:800;color:#64748B;">${esc(b.metric_unit || "MEASURED SHIFT")}</div>
+                <div class="hook-odometer" id="hk-odo">${esc(b.start_metric || "0")}</div>
+                <div class="hook-badge" id="hk-badge">${esc(b.badge_text || "VERIFIED")}</div>
+              </div>
+            </div>
+          `;
+        } else if (arch === "live_pipeline") {
+          const nodes = (b.nodes && b.nodes.length) ? b.nodes : [
+            { label: b.headline || "Stage 1", sub: "Input", tone: "neutral" },
+            { label: b.sublabel || "Stage 2", sub: "Execution", tone: "accent" },
+            { label: "Verified Output", sub: "Complete", tone: "success" },
+          ];
+          stage.innerHTML = `
+            <div class="pipe-wrap">
+              <div class="pipe-header">
+                <div>
+                  <div class="eyebrow">${esc(b.sublabel || "ARCHITECTURE FLOW")}</div>
+                  <div class="hero-title" style="font-size:46px;margin-top:10px;">${esc(b.headline)}</div>
+                </div>
+                <div class="pipe-metrics">
+                  ${b.metric_before ? `<div class="chip" style="background:#FEF2F2;color:#DC2626;">${esc(b.metric_before)}</div>` : ""}
+                  ${b.metric_after ? `<div class="chip" style="background:#ECFDF5;color:#059669;" id="pp-after">${esc(b.metric_after)}</div>` : ""}
+                </div>
+              </div>
+              <div class="card pipe-canvas">
+                <svg class="pipe-svg" viewBox="0 0 1776 500" preserveAspectRatio="none">
+                  <path id="pp-path-1" d="M 240 250 C 460 120, 660 380, 888 250" fill="none" stroke="#CBD5E1" stroke-width="5" />
+                  <path id="pp-path-2" d="M 888 250 C 1110 120, 1310 380, 1536 250" fill="none" stroke="#4F46E5" stroke-width="6" stroke-dasharray="900" stroke-dashoffset="900" />
+                  <circle id="pp-orb-1" r="10" fill="#4F46E5" cx="240" cy="250" />
+                  <circle id="pp-orb-2" r="10" fill="#059669" cx="888" cy="250" />
+                </svg>
+                <div class="pipe-nodes">
+                  ${nodes.map((n, idx) => `
+                    <div class="pipe-node tone-${esc(n.tone || "neutral")}" id="pp-node-${idx}">
+                      <div class="pipe-node-lbl">${esc(n.label)}</div>
+                      <div class="pipe-node-sub">${esc(n.sub)}</div>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (arch === "versus_battle") {
+          const rows = (b.rows && b.rows.length) ? b.rows : [
+            { label: "Speed", left_val: "Slow", right_val: "Fast", winner: "right", bar_left_pct: 35, bar_right_pct: 90 },
+            { label: "Cost", left_val: "High", right_val: "Zero", winner: "right", bar_left_pct: 80, bar_right_pct: 20 },
+          ];
+          stage.innerHTML = `
+            <div class="vs-wrap">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <div class="hero-title" style="font-size:44px;">${esc(b.headline)}</div>
+                <div class="eyebrow">${esc(b.sublabel || "HEAD-TO-HEAD")}</div>
+              </div>
+              <div class="card vs-grid">
+                <div class="vs-head">
+                  <div class="vs-col-title">${esc(b.left_title || "Option A")}</div>
+                  <div class="vs-emblem">VS</div>
+                  <div class="vs-col-title">${esc(b.right_title || "Option B")}</div>
+                </div>
+                ${rows.map((r, idx) => `
+                  <div class="vs-row" id="vs-row-${idx}">
+                    <div>
+                      <div style="display:flex;justify-content:space-between;font-weight:800;font-size:20px;">
+                        <span>${esc(r.left_val)}</span>
+                        <span>${r.winner === "left" ? "✓" : ""}</span>
+                      </div>
+                      <div class="vs-bar-track"><div class="vs-bar-fill" id="vs-bl-${idx}" data-pct="${Number(r.bar_left_pct || 50)}" style="width:0%;background:${r.winner === "left" ? "#059669" : "#94A3B8"};"></div></div>
+                    </div>
+                    <div style="text-align:center;font-weight:900;font-size:20px;color:#334155;">${esc(r.label)}</div>
+                    <div>
+                      <div style="display:flex;justify-content:space-between;font-weight:800;font-size:20px;">
+                        <span>${r.winner === "right" ? "✓" : ""}</span>
+                        <span>${esc(r.right_val)}</span>
+                      </div>
+                      <div class="vs-bar-track"><div class="vs-bar-fill" id="vs-br-${idx}" data-pct="${Number(r.bar_right_pct || 50)}" style="width:0%;background:${r.winner === "right" ? "#4F46E5" : "#94A3B8"};"></div></div>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+              ${b.verdict_text ? `<div class="vs-verdict" id="vs-verdict">${esc(b.verdict_text)}</div>` : ""}
+            </div>
+          `;
+        } else if (arch === "live_terminal") {
+          const cmds = (b.commands && b.commands.length) ? b.commands : [
+            { cmd: "npx agent-desktop snapshot", output_lines: ["[ok] accessibility tree ready (14ms)"], focus_note: "Zero OCR overhead", status: "ok" }
+          ];
+          stage.innerHTML = `
+            <div class="term-wrap">
+              <div class="term-win">
+                <div class="term-bar">
+                  <div class="term-dots"><span style="background:#EF4444"></span><span style="background:#F59E0B"></span><span style="background:#10B981"></span></div>
+                  <span>${esc(b.window_title || "zsh — workspace")}</span>
+                </div>
+                <div class="term-focus-band" id="tm-focus" style="top:86px;"></div>
+                ${cmds.map((c, idx) => `
+                  <div class="term-line term-cmd" id="tm-cmd-${idx}" data-full="${esc((b.shell_prompt || "$") + " " + c.cmd)}"></div>
+                  ${(c.output_lines || []).map((o, oIdx) => `
+                    <div class="term-line term-out" id="tm-out-${idx}-${oIdx}">${esc(o)}</div>
+                  `).join("")}
+                `).join("")}
+              </div>
+              <div class="card term-side">
+                <div class="eyebrow">${esc(b.sublabel || "LIVE CLI")}</div>
+                <div class="hero-title" style="font-size:36px;">${esc(b.headline)}</div>
+                <div style="font-size:22px;font-weight:700;color:#4F46E5;" id="tm-note">${esc((cmds[0] && cmds[0].focus_note) || "Deterministic execution")}</div>
+              </div>
+            </div>
+          `;
+        } else if (arch === "telemetry_graph") {
+          const s0 = (b.series && b.series[0]) || { label: b.headline || "Metric", color: "#4F46E5", points: [20, 38, 56, 78, 92], threshold_pct: 75, threshold_label: "Threshold" };
+          const pts = (s0.points && s0.points.length >= 2) ? s0.points : [20, 45, 70, 88];
+          const W = 980, H = 360;
+          const coords = pts.map((val, i) => [40 + (i / (pts.length - 1)) * (W - 80), H - 30 - (clamp(val, 0, 100) / 100) * (H - 70)]);
+          const dLine = coords.map((p, i) => (i === 0 ? `M ${p[0]} ${p[1]}` : `L ${p[0]} ${p[1]}`)).join(" ");
+          const dArea = `${dLine} L ${coords[coords.length - 1][0]} ${H - 30} L ${coords[0][0]} ${H - 30} Z`;
+          const threshY = H - 30 - (clamp(Number(s0.threshold_pct || 75), 0, 100) / 100) * (H - 70);
+          stage.innerHTML = `
+            <div class="tel-wrap">
+              <div class="card tel-chart-card">
+                <div class="eyebrow">${esc(b.sublabel || "TELEMETRY")}</div>
+                <div class="hero-title" style="font-size:40px;">${esc(b.headline)}</div>
+                <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:360px;">
+                  <defs>
+                    <clipPath id="tel-clip"><rect id="tel-clip-rect" x="0" y="0" width="0" height="${H}" /></clipPath>
+                  </defs>
+                  <g clip-path="url(#tel-clip)">
+                    <path d="${dArea}" fill="rgba(79,70,229,0.14)" />
+                    <path d="${dLine}" fill="none" stroke="${esc(s0.color || "#4F46E5")}" stroke-width="6" stroke-linecap="round" />
+                  </g>
+                  <line id="tel-thresh" x1="40" y1="${threshY}" x2="${W - 40}" y2="${threshY}" stroke="#DC2626" stroke-width="3" stroke-dasharray="10 8" opacity="0" />
+                </svg>
+                ${b.alert_callout ? `<div class="tel-alert" id="tel-alert">${esc(b.alert_callout)}</div>` : ""}
+              </div>
+              <div class="card tel-gauge-card">
+                <div style="font-size:20px;font-weight:800;color:#64748B;">${esc(b.gauge_label || "SCORE")}</div>
+                <div style="font-size:78px;font-weight:900;color:#4F46E5;" id="tel-gauge-val" data-target="${Number(b.gauge_pct || 86)}">0%</div>
+              </div>
             </div>
           `;
         } else {
-          const nodes = Array.isArray(payload.diagram_nodes) && payload.diagram_nodes.length
-            ? payload.diagram_nodes
-            : [
-                payload.headline || "Core Mechanism",
-                payload.sublabel || "Execution Flow",
-                payload.metric_label || "Measured Outcome",
-              ];
-          const activeNode = Number(payload.active_node ?? 1) % nodes.length;
-          rightHtml = `
-            <div class="diagram-stack">
-              ${nodes.map((n, idx) => `<div class="diagram-node ${idx === activeNode ? "highlight" : ""}"><span>${n}</span><span>${idx === activeNode ? "FOCUS" : "STEP " + (idx + 1)}</span></div>`).join("")}
+          // spotlight_browser
+          const fb = b.focus_box || { x_pct: 12, y_pct: 18, w_pct: 72, h_pct: 48 };
+          stage.innerHTML = `
+            <div class="spot-wrap">
+              <div style="display:flex;align-items:center;gap:16px;">
+                <div class="eyebrow">${esc(b.badge_text || "LIVE EVIDENCE")}</div>
+                <div class="hero-title" style="font-size:38px;">${esc(b.headline)}</div>
+              </div>
+              <div class="spot-bezel" id="sp-bezel">
+                <div class="spot-topbar"><span>● ● ●</span><span style="margin-left:12px;">${esc(b.source_url || "github.com")}</span></div>
+                <img class="spot-img" src="${esc(b.captured_image_uri || "")}" alt="Captured evidence" />
+                <div class="spot-scrim"></div>
+                <div class="spot-focus" id="sp-focus" style="left:${fb.x_pct}%;top:${10 + fb.y_pct * 0.85}%;width:${fb.w_pct}%;height:${fb.h_pct * 0.85}%;"></div>
+                <div class="spot-callout" id="sp-callout" style="left:${Math.min(72, fb.x_pct + 4)}%;top:${Math.max(14, fb.y_pct * 0.85 - 6)}%;">${esc(b.callout_label || b.headline)}</div>
+              </div>
             </div>
           `;
         }
-
-        const metricHtml = payload.metric_value
-          ? `<div class="metric-pill"><span class="metric-val">${payload.metric_value}</span><span class="metric-lbl">${payload.metric_label || ""}</span></div>`
-          : "";
-
-        mainEl.innerHTML = `
-          <div class="left-col">
-            <div class="eyebrow">${payload.sublabel || beatType.replace(/_/g, " ")}</div>
-            <div class="headline">${payload.headline || ""}</div>
-            ${metricHtml}
-          </div>
-          <div class="right-card">${rightHtml}</div>
-        `;
       }
 
-      const subEl = document.getElementById("lf-subtitle");
-      subEl.textContent = payload.subtitle || "";
-      subEl.style.display = payload.subtitle ? "block" : "none";
-    };
+      window.__loadBeat = function(beatPayload, globalMeta) {
+        _beat = beatPayload || {};
+        _meta = Object.assign({ total_duration_sec: 480, caption_groups: [], total_chapters: 7 }, globalMeta || {});
+        const chIdx = Number(_beat.chapter_index || 1);
+        document.getElementById("lf-ch-num").textContent = String(chIdx).padStart(2, "0");
+        document.getElementById("lf-ch-name").textContent = _beat.chapter_title || "Deep Dive";
+        renderMarkupForBeat(_beat);
+        window.__setTime(0, Number(_beat.start_sec || 0));
+      };
+
+      window.__setTime = function(localSec, absSec) {
+        if (!_beat) return;
+        const dur = Math.max(0.5, Number((_beat.end_sec || 6) - (_beat.start_sec || 0)));
+        const t = Math.max(0, Number(localSec || 0));
+        const absT = Math.max(0, Number(absSec || 0));
+
+        // 1. Top progress bar & continuous camera drift + dot grid parallax
+        const totalDur = Math.max(1, Number(_meta.total_duration_sec || 480));
+        document.getElementById("lf-prog").style.width = `${clamp((absT / totalDur) * 100, 0, 100)}%`;
+
+        const driftP = clamp(t / dur, 0, 1);
+        const camScale = 1 + 0.024 * driftP;
+        const camX = -8 * driftP;
+        document.getElementById("lf-camera").style.transform = `scale(${camScale.toFixed(4)}) translate3d(${camX.toFixed(2)}px, 0, 0)`;
+        document.getElementById("lf-dot-grid").style.transform = `translate3d(${(12 * driftP).toFixed(2)}px, ${(6 * driftP).toFixed(2)}px, 0)`;
+
+        // 2. Smooth 0.32s entrance & 0.25s exit
+        const enterP = easeOutCubic(t / 0.32);
+        const exitLeft = dur - t;
+        const exitP = exitLeft < 0.25 ? easeOutCubic(exitLeft / 0.25) : 1;
+        const visP = Math.min(enterP, exitP);
+        const stage = document.getElementById("lf-stage");
+        stage.style.opacity = visP.toFixed(3);
+        stage.style.transform = `translate3d(0, ${((1 - enterP) * 24).toFixed(2)}px, 0) scale(${(0.985 + 0.015 * visP).toFixed(4)})`;
+
+        // 3. Optional 1.4s chapter stinger ribbon
+        const stEl = document.getElementById("lf-stinger");
+        if (_beat.stinger && t <= Number(_beat.stinger.duration_sec || 1.4)) {
+          const sDur = Number(_beat.stinger.duration_sec || 1.4);
+          const sIn = easeOutExpo(t / 0.25);
+          const sOut = t > sDur - 0.25 ? easeOutCubic((sDur - t) / 0.25) : 1;
+          stEl.style.display = "inline-flex";
+          stEl.style.opacity = Math.min(sIn, sOut).toFixed(3);
+          stEl.style.transform = `translate3d(${((1 - sIn) * -40).toFixed(1)}px, 0, 0)`;
+          stEl.textContent = `${_beat.stinger.badge || "CH"} · ${_beat.stinger.title || ""}`;
+        } else {
+          stEl.style.display = "none";
+        }
+
+        // 4. Archetype-specific deterministic frame interpolation
+        const arch = _beat.archetype || "live_pipeline";
+        if (arch === "kinetic_hook") {
+          const odo = document.getElementById("hk-odo");
+          if (odo) {
+            const sNum = parseFloat(String(_beat.start_metric || "0").replace(/[^0-9.-]/g, ""));
+            const eNum = parseFloat(String(_beat.end_metric || "100").replace(/[^0-9.-]/g, ""));
+            const morphT = getCueTime("morph", 0, Math.min(1.8, dur * 0.45));
+            const p = easeOutExpo(t / Math.max(0.4, morphT));
+            if (!isNaN(sNum) && !isNaN(eNum) && p < 0.99) {
+              odo.textContent = String(Math.round(sNum + (eNum - sNum) * p));
+            } else {
+              odo.textContent = _beat.end_metric || _beat.start_metric || "10x";
+            }
+          }
+          const slashEl = document.getElementById("hk-slash");
+          if (slashEl) {
+            const slashT = getCueTime("slash", 0, Math.min(1.1, dur * 0.3));
+            const sp = easeOutCubic((t - slashT) / 0.45);
+            slashEl.setAttribute("stroke-dashoffset", String(Math.round(320 * (1 - sp))));
+          }
+          const badge = document.getElementById("hk-badge");
+          if (badge) {
+            const bp = easeOutBack((t - 0.35) / 0.45);
+            badge.style.transform = `scale(${(0.7 + 0.3 * bp).toFixed(3)})`;
+            badge.style.opacity = clamp(bp, 0, 1).toFixed(3);
+          }
+        } else if (arch === "live_pipeline") {
+          const p2 = document.getElementById("pp-path-2");
+          if (p2) {
+            const dp = easeOutCubic(t / Math.min(1.6, dur * 0.5));
+            p2.setAttribute("stroke-dashoffset", String(Math.round(900 * (1 - dp))));
+          }
+          const path1 = document.getElementById("pp-path-1");
+          const orb1 = document.getElementById("pp-orb-1");
+          if (path1 && orb1 && typeof path1.getPointAtLength === "function") {
+            const len = path1.getTotalLength();
+            const pt = path1.getPointAtLength(((t * 0.65) % 1) * len);
+            orb1.setAttribute("cx", pt.x.toFixed(1));
+            orb1.setAttribute("cy", pt.y.toFixed(1));
+          }
+          const path2 = document.getElementById("pp-path-2");
+          const orb2 = document.getElementById("pp-orb-2");
+          if (path2 && orb2 && typeof path2.getPointAtLength === "function") {
+            const len2 = path2.getTotalLength();
+            const pt2 = path2.getPointAtLength((((t + 0.4) * 0.65) % 1) * len2);
+            orb2.setAttribute("cx", pt2.x.toFixed(1));
+            orb2.setAttribute("cy", pt2.y.toFixed(1));
+          }
+          ((_beat.nodes) || []).forEach((_, idx) => {
+            const nEl = document.getElementById(`pp-node-${idx}`);
+            if (nEl) {
+              const nt = getCueTime("reveal_node", idx, idx * 0.45);
+              const np = easeOutBack((t - nt * 0.5) / 0.4);
+              nEl.style.opacity = clamp(np, 0, 1).toFixed(3);
+              nEl.style.transform = `scale(${(0.92 + 0.08 * np).toFixed(3)})`;
+            }
+          });
+        } else if (arch === "versus_battle") {
+          ((_beat.rows) || []).forEach((_, idx) => {
+            const rt = getCueTime("highlight_row", idx, idx * 0.55);
+            const rp = easeOutCubic((t - rt * 0.6) / 0.55);
+            const row = document.getElementById(`vs-row-${idx}`);
+            if (row) row.style.opacity = clamp(0.25 + 0.75 * rp, 0, 1).toFixed(3);
+            const bl = document.getElementById(`vs-bl-${idx}`);
+            const br = document.getElementById(`vs-br-${idx}`);
+            if (bl) bl.style.width = `${(Number(bl.dataset.pct || 50) * rp).toFixed(1)}%`;
+            if (br) br.style.width = `${(Number(br.dataset.pct || 50) * rp).toFixed(1)}%`;
+          });
+        } else if (arch === "live_terminal") {
+          const cmds = _beat.commands || [];
+          let lineCounter = 0;
+          let focusTop = 86;
+          cmds.forEach((c, idx) => {
+            const ct = getCueTime("type_cmd", idx, idx * 1.4);
+            const cEl = document.getElementById(`tm-cmd-${idx}`);
+            if (cEl) {
+              const full = cEl.dataset.full || "";
+              const typed = Math.floor(full.length * clamp((t - ct * 0.4) / 0.9, 0, 1));
+              cEl.textContent = full.slice(0, typed) + (typed < full.length ? "▌" : "");
+              if (t >= ct * 0.4) focusTop = 82 + lineCounter * 46;
+            }
+            lineCounter += 1;
+            (c.output_lines || []).forEach((_, oIdx) => {
+              const oEl = document.getElementById(`tm-out-${idx}-${oIdx}`);
+              if (oEl) {
+                const op = clamp((t - (ct * 0.4 + 0.7 + oIdx * 0.25)) / 0.35, 0, 1);
+                oEl.style.opacity = op.toFixed(3);
+              }
+              lineCounter += 1;
+            });
+          });
+          const fBand = document.getElementById("tm-focus");
+          if (fBand) fBand.style.top = `${focusTop}px`;
+        } else if (arch === "telemetry_graph") {
+          const clipRect = document.getElementById("tel-clip-rect");
+          if (clipRect) {
+            const gp = easeOutCubic(t / Math.min(2.2, dur * 0.65));
+            clipRect.setAttribute("width", String(Math.round(980 * gp)));
+          }
+          const threshT = getCueTime("draw_alert", 0, Math.min(1.6, dur * 0.5));
+          const th = document.getElementById("tel-thresh");
+          const al = document.getElementById("tel-alert");
+          const ap = easeOutCubic((t - threshT * 0.6) / 0.4);
+          if (th) th.setAttribute("opacity", ap.toFixed(3));
+          if (al) al.style.opacity = ap.toFixed(3);
+          const gEl = document.getElementById("tel-gauge-val");
+          if (gEl) {
+            const tgt = Number(gEl.dataset.target || 86);
+            gEl.textContent = `${Math.round(tgt * easeOutExpo(t / Math.min(1.8, dur * 0.6)))}%`;
+          }
+        } else if (arch === "spotlight_browser") {
+          const bez = document.getElementById("sp-bezel");
+          if (bez) {
+            const tiltP = easeOutCubic(t / Math.min(1.8, dur));
+            const ry = -5 * (1 - tiltP * 0.75);
+            const rx = 2 * (1 - tiltP * 0.75);
+            const sc = 0.96 + 0.05 * tiltP;
+            bez.style.transform = `perspective(1400px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) scale(${sc.toFixed(4)})`;
+          }
+        }
+
+        // 5. Karaoke 4-6 word caption capsule synced to absTimeSec
+        const capEl = document.getElementById("lf-captions");
+        const groups = _meta.caption_groups || [];
+        const activeGroup = groups.find((g) => absT >= (Number(g.start_sec) - 0.05) && absT <= (Number(g.end_sec) + 0.18));
+        if (activeGroup && Array.isArray(activeGroup.words) && activeGroup.words.length) {
+          capEl.style.display = "flex";
+          capEl.innerHTML = activeGroup.words.map((w) => {
+            const ws = Number(w.start || 0);
+            const we = Number(w.end || ws + 0.1);
+            let cls = "upcoming";
+            if (absT >= ws && absT <= we) cls = "active";
+            else if (absT > we) cls = "spoken";
+            return `<span class="cap-word ${cls}">${esc(w.w)}</span>`;
+          }).join("");
+        } else {
+          capEl.style.display = "none";
+        }
+      };
+    })();
   </script>
 </body>
 </html>

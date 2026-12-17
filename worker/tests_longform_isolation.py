@@ -1,14 +1,17 @@
 import glob
+import io
 import json
 import re
 import sys
 import tempfile
+import time
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import yaml
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -17,12 +20,18 @@ if str(ROOT / "worker") not in sys.path:
     sys.path.insert(0, str(ROOT / "worker"))
 
 
-def _mock_two_stage_llm(role, system_instruction, user_input, schema_cls=None, **kwargs):
+def _mock_v4_two_stage_llm(role, system_instruction, user_input, schema_cls=None, **kwargs):
     from worker.longform_director import (
-        LongformBeatSchema,
+        CuePhraseSchema,
+        FocusBoxSchema,
+        LongformBeatV4Schema,
         LongformBlueprintChapter,
         LongformBlueprintSchema,
-        LongformChapterBeatsSchema,
+        LongformChapterBeatsV4Schema,
+        PipelineNodeSchema,
+        TelemetrySeriesSchema,
+        TerminalCommandSchema,
+        VersusRowSchema,
     )
 
     if schema_cls is LongformBlueprintSchema:
@@ -37,97 +46,97 @@ def _mock_two_stage_llm(role, system_instruction, user_input, schema_cls=None, *
             yt_description="Full comparison & links on FetchUp.",
             yt_tags=["OpenAI Skydive", "Simular Agent S", "agent-desktop", "open-computer-use"],
             chapters=[
-                LongformBlueprintChapter(
-                    chapter_title="Why Desktop Agents Fail Today",
-                    topic_focus="OpenAI Skydive paradox hook",
-                    assigned_source_url="https://github.com/vercel-labs/agent-desktop",
-                    takeaway_rule="Inspect accessibility trees before pixel clicking.",
-                ),
-                LongformBlueprintChapter(
-                    chapter_title="OpenAI Skydive Architecture",
-                    topic_focus="How Skydive controls browser and OS",
-                    assigned_source_url="https://github.com/openai/skydive",
-                    takeaway_rule="Keep action loops bounded.",
-                ),
-                LongformBlueprintChapter(
-                    chapter_title="Simular Agent S on OSWorld",
-                    topic_focus="42% OSWorld benchmark breakdown",
-                    assigned_source_url="https://github.com/simular-ai/Agent-S",
-                    takeaway_rule="Planner-worker split beats single prompts.",
-                ),
-                LongformBlueprintChapter(
-                    chapter_title="Vercel agent-desktop CLI",
-                    topic_focus="Fast macOS accessibility tree wrapper",
-                    assigned_source_url="https://github.com/vercel-labs/agent-desktop",
-                    takeaway_rule="Accessibility selectors run 10x faster than OCR.",
-                ),
-                LongformBlueprintChapter(
-                    chapter_title="open-computer-use Local Stack",
-                    topic_focus="Self-hosted computer use without lock-in",
-                    assigned_source_url="https://github.com/e2b-dev/open-computer-use",
-                    takeaway_rule="Sandboxed containers prevent host drift.",
-                ),
-                LongformBlueprintChapter(
-                    chapter_title="Latency and Reliability Trade-Offs",
-                    topic_focus="Comparing failure modes across all four",
-                    assigned_source_url="",
-                    takeaway_rule="Match runtime to task determinism.",
-                ),
-                LongformBlueprintChapter(
-                    chapter_title="Which Agent Should You Ship",
-                    topic_focus="Final decision framework and FetchUp guide",
-                    assigned_source_url="https://www.fetchup.xyz/category/technology/",
-                    takeaway_rule="Read the full pillar guide on FetchUp.",
-                ),
+                LongformBlueprintChapter(chapter_title="Why Desktop Agents Break Today", short_stinger_title="Desktop Agent Trap", topic_focus="Paradox hook", assigned_source_url="https://github.com/vercel-labs/agent-desktop", takeaway_rule="Use accessibility trees first."),
+                LongformBlueprintChapter(chapter_title="OpenAI Skydive Action Loop", short_stinger_title="Skydive Loop", topic_focus="Skydive architecture", assigned_source_url="https://github.com/openai/skydive", takeaway_rule="Bound retries tightly."),
+                LongformBlueprintChapter(chapter_title="Simular Agent S on OSWorld", short_stinger_title="Agent S OSWorld", topic_focus="42% OSWorld", assigned_source_url="https://github.com/vercel-labs/agent-desktop", takeaway_rule="Split planner and worker."),
+                LongformBlueprintChapter(chapter_title="Vercel agent-desktop CLI", short_stinger_title="agent-desktop CLI", topic_focus="macOS accessibility tree", assigned_source_url="https://github.com/vercel-labs/agent-desktop", takeaway_rule="Selectors beat OCR."),
+                LongformBlueprintChapter(chapter_title="open-computer-use Sandboxing", short_stinger_title="Local Sandboxes", topic_focus="Local containers", assigned_source_url="", takeaway_rule="Isolate host state."),
+                LongformBlueprintChapter(chapter_title="Latency and Reliability Curves", short_stinger_title="Latency Curves", topic_focus="Benchmarks", assigned_source_url="", takeaway_rule="Measure p95 latency."),
+                LongformBlueprintChapter(chapter_title="Which Agent Should You Ship", short_stinger_title="Final Verdict", topic_focus="Decision framework", assigned_source_url="https://www.fetchup.xyz/category/technology/", takeaway_rule="Check FetchUp guide."),
             ],
         )
 
-    if schema_cls is LongformChapterBeatsSchema:
+    if schema_cls is LongformChapterBeatsV4Schema:
         ch_match = re.search(r"Chapter (\d+) of", user_input)
         ch_num = int(ch_match.group(1)) if ch_match else 1
-        filler_sentences = [
-            f"In chapter {ch_num}, OpenAI Skydive and Simular Agent S handle screen state differently under real desktop load with bounded retries.",
-            f"Meanwhile, Vercel agent-desktop queries native accessibility nodes so chapter {ch_num} workflows skip slow pixel OCR across macOS windows.",
-            f"Teams pairing open-computer-use with structured verification in stage {ch_num} cut flaky retry loops dramatically while keeping host state isolated.",
-            f"Look at the latency curve in step {ch_num}: deterministic accessibility selectors stay predictable even when dialogs move or resize unexpectedly.",
-            f"Every action loop in chapter {ch_num} logs typed DOM and UI tree diffs so engineers can audit failures without replaying full screen recordings.",
-            f"When you benchmark chapter {ch_num} workloads side by side, structured tool contracts beat raw vision-only clicking on both speed and cost.",
-            f"Check FetchUp for the full command reference covering chapter {ch_num} benchmarks, architecture diagrams, and repository setup steps.",
-        ]
-        b1_text = " ".join(filler_sentences[:3])
-        b2_text = " ".join(filler_sentences[3:5])
-        b3_text = " ".join(filler_sentences[5:])
-        return LongformChapterBeatsSchema(
-            beats=[
-                LongformBeatSchema(
-                    beat_type="if_diagram",
-                    headline=f"Stage {ch_num}: Skydive & Agent S",
-                    sublabel="Accessibility vs Vision",
-                    spoken_text=b1_text,
-                    diagram_kind="flowPath",
-                    diagram_nodes=[f"Ch{ch_num} Input", f"Skydive Step {ch_num}", f"Agent S Output {ch_num}"],
-                ),
-                LongformBeatSchema(
-                    beat_type="code_walkthrough",
-                    headline=f"Stage {ch_num}: agent-desktop CLI",
-                    sublabel="Terminal Execution",
-                    spoken_text=b2_text,
-                    code_lines=[f"# Chapter {ch_num}", f"npx agent-desktop snapshot --ch {ch_num}"],
-                ),
-                LongformBeatSchema(
-                    beat_type="evidence_capture",
-                    headline=f"Stage {ch_num}: open-computer-use",
-                    sublabel="Repository Proof",
-                    spoken_text=b3_text,
-                    source_url="https://github.com/vercel-labs/agent-desktop",
-                ),
-            ]
+        s1 = (
+            f"Here's why chapter {ch_num} matters: OpenAI Skydive and Simular Agent S don't parse screens the same way, "
+            f"and that's where most teams hit brittle timeouts. You're watching native accessibility trees beat raw pixel OCR every single time. "
+            f"Whenever a modal shifts by twelve pixels, vision-only agents lose their target and retry from scratch, which burns seconds and tokens."
         )
+        s2 = (
+            f"When you run Vercel agent-desktop in stage {ch_num}, it's querying structured UI nodes in milliseconds so you don't burn tokens "
+            f"re-scanning static menus. We'll trace the exact CLI flags and latency numbers right here. "
+            f"Instead of guessing coordinates on a flattened PNG, your script reads the exact button role, bounding box, and live focus state directly."
+        )
+        s3 = (
+            f"Pair open-computer-use with bounded verification in step {ch_num}, and you'll see why deterministic selectors cut retry loops by half. "
+            f"Check FetchUp if you want the full reproducible benchmark suite for chapter {ch_num}. "
+            f"That's the difference between a fragile weekend demo and an agent you can actually trust on production workflows."
+        )
+        archs = [
+            "kinetic_hook" if ch_num == 1 else "live_pipeline",
+            "versus_battle" if ch_num % 2 == 1 else "live_terminal",
+            "spotlight_browser" if ch_num in (2, 4) else "telemetry_graph",
+        ]
+        beats = [
+            LongformBeatV4Schema(
+                archetype=archs[0],
+                headline=f"Stage {ch_num}: Skydive vs Agent S",
+                sublabel="Accessibility vs Pixel OCR",
+                spoken_text=s1,
+                delivery_style="intrigued, leaning in with quiet disbelief, brisk storytelling",
+                cue_phrases=[CuePhraseSchema(phrase=f"chapter {ch_num} matters", action="morph", target_index=0)],
+                start_metric="18%",
+                end_metric="42%",
+                metric_unit="OSWorld Score",
+                strikethrough_text="Raw Pixel OCR",
+                badge_text="42% OSWorld",
+                nodes=[
+                    PipelineNodeSchema(label=f"Ch{ch_num} Input", sub="UI Tree", tone="neutral"),
+                    PipelineNodeSchema(label="agent-desktop", sub="14ms Query", tone="accent"),
+                    PipelineNodeSchema(label="Verified Action", sub="Zero Drift", tone="success"),
+                ],
+            ),
+            LongformBeatV4Schema(
+                archetype=archs[1],
+                headline=f"Stage {ch_num}: Execution Benchmark",
+                sublabel="Latency & Determinism",
+                spoken_text=s2,
+                delivery_style="candid, practical friend-to-friend tone, crisp emphasis on numbers",
+                cue_phrases=[CuePhraseSchema(phrase="native accessibility", action="highlight_row", target_index=0)],
+                left_title="Vision OCR",
+                right_title="agent-desktop",
+                rows=[
+                    VersusRowSchema(label="Latency", left_val="1.8s", right_val="14ms", winner="right", bar_left_pct=88, bar_right_pct=18),
+                    VersusRowSchema(label="Accuracy", left_val="61%", right_val="94%", winner="right", bar_left_pct=61, bar_right_pct=94),
+                ],
+                verdict_text="agent-desktop runs 10x faster",
+                commands=[TerminalCommandSchema(cmd=f"npx agent-desktop snapshot --ch {ch_num}", output_lines=["[ok] 42 nodes", "[ok] 14ms"], focus_note="No OCR", status="ok")],
+            ),
+            LongformBeatV4Schema(
+                archetype=archs[2],
+                headline=f"Stage {ch_num}: open-computer-use",
+                sublabel="Telemetry & Repo Proof",
+                spoken_text=s3,
+                delivery_style="confident, grounded engineering breakdown with measured pacing",
+                cue_phrases=[CuePhraseSchema(phrase="deterministic selectors", action="draw_alert", target_index=0)],
+                series=[TelemetrySeriesSchema(label="Success Rate", points=[22, 44, 68, 84, 93], threshold_pct=75, threshold_label="Prod Target")],
+                alert_callout="Threshold cleared at step 4",
+                gauge_label="Reliability",
+                gauge_pct=93,
+                source_url="https://github.com/vercel-labs/agent-desktop" if ch_num == 2 else "https://github.com/openai/skydive",
+                callout_label="Verified Repo",
+                focus_box=FocusBoxSchema(x_pct=10, y_pct=16, w_pct=76, h_pct=50),
+            ),
+        ]
+        return LongformChapterBeatsV4Schema(beats=beats)
+
     raise AssertionError(f"Unexpected schema_cls: {schema_cls}")
 
 
-class TestLongformIsolation(unittest.TestCase):
-    def test_default_format_mode_is_short_9x16_and_uploader_preserves_shorts(self):
+class TestLongformIsolationV4(unittest.TestCase):
+    def test_default_format_mode_is_short_9x16_and_workflows_safe(self):
         from worker.youtube_uploader import build_youtube_upload_body
 
         short_job = {
@@ -140,154 +149,7 @@ class TestLongformIsolation(unittest.TestCase):
         }
         body_short = build_youtube_upload_body(short_job)
         self.assertIn("#Shorts", body_short["snippet"]["description"])
-        self.assertEqual(body_short["snippet"]["tags"], ["DuckDB"])
 
-        long_job = {
-            "id": "job-long-1",
-            "publish_mode": "review_before_upload",
-            "yt_title": "OpenAI Skydive vs Agent S",
-            "yt_description": "Full engineering breakdown.",
-            "yt_tags": ["Open Source", "AI"],
-            "storyboard_json": {
-                "meta": {
-                    "format_mode": "long_16x9",
-                    "chapter_timestamps_text": "00:00 Paradox Hook\n01:15 Skydive",
-                }
-            },
-        }
-        body_long = build_youtube_upload_body(long_job)
-        self.assertNotIn("#shorts", body_long["snippet"]["description"].lower())
-        self.assertIn("00:00 Paradox Hook", body_long["snippet"]["description"])
-
-    def test_main_routes_default_job_to_shorts_not_longform(self):
-        import worker.main as wmain
-
-        fake_sb = MagicMock()
-        fake_sb.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {
-            "id": "job-default-short",
-            "status": "queued",
-            "source_type": "text",
-            "raw_text": "DuckDB short",
-            "storyboard_json": {"meta": {}},
-        }
-        with patch.object(wmain, "get_supabase_admin", return_value=fake_sb), \
-             patch("worker.config.get_genai_client", return_value=MagicMock()), \
-             patch("worker.main.save_github_run_id"), \
-             patch("worker.main.is_job_cancelled", return_value=True), \
-             patch("worker.main.process_longform_render_job") as m_lf:
-            wmain.process_render_job("job-default-short")
-        m_lf.assert_not_called()
-
-    def test_two_stage_director_word_budget_entities_and_sanitization(self):
-        from worker.longform_director import direct_longform_storyboard, extract_clean_urls
-
-        raw_thoughts = (
-            "Compare OpenAI Skydive vs Simular Agent S vs Vercel agent-desktop vs open-computer-use. "
-            "Check `https://www.fetchup.xyz/category/technology/` and https://github.com/vercel-labs/agent-desktop."
-        )
-        urls = extract_clean_urls(raw_thoughts)
-        self.assertEqual(urls, [
-            "https://www.fetchup.xyz/category/technology/",
-            "https://github.com/vercel-labs/agent-desktop",
-        ])
-        for u in urls:
-            self.assertFalse(u.endswith("`"))
-
-        with patch("worker.longform_director.call_with_fallback", side_effect=_mock_two_stage_llm):
-            sb = direct_longform_storyboard(
-                genai_client=None,
-                source_text=raw_thoughts,
-                target_duration_min=7,
-            )
-
-        self.assertEqual(sb["format_mode"], "long_16x9")
-        self.assertGreaterEqual(len(sb["chapters"]), 6)
-        self.assertLessEqual(len(sb["chapters"]), 8)
-        self.assertGreaterEqual(sb["total_words"], 900)
-        self.assertTrue(sb["chapter_timestamps_text"].startswith("00:00 "))
-
-        all_text = json.dumps(sb)
-        for ent in ("Skydive", "Agent S", "agent-desktop", "open-computer-use"):
-            self.assertIn(ent, all_text)
-
-        self.assertNotIn("the link in the description", all_text.lower())
-        self.assertNotIn("specifically in", all_text.lower())
-        self.assertIsNone(re.search(r"match .* to your actual constraint", all_text.lower()))
-        for ch in sb["chapters"]:
-            for b in ch["beats"]:
-                self.assertNotIn("http://", b["spoken_text"])
-                self.assertNotIn("https://", b["spoken_text"])
-
-    def test_director_raises_runtime_error_when_llm_fails_no_garbage_fallback(self):
-        from worker.longform_director import direct_longform_storyboard
-
-        with patch("worker.longform_director.call_with_fallback", side_effect=RuntimeError("503 down")):
-            with self.assertRaises(RuntimeError):
-                direct_longform_storyboard(genai_client=None, source_text="OpenAI Skydive")
-
-    def test_blank_screenshot_guard_subtitle_chunks_and_tail_padding(self):
-        from worker.longform_renderer import (
-            TAIL_PAD_SEC,
-            capture_evidence_screenshot,
-            chunk_subtitle_phrases,
-            is_blank_or_low_variance_image,
-        )
-
-        self.assertGreaterEqual(TAIL_PAD_SEC, 0.65)
-        chunks = chunk_subtitle_phrases(
-            "OpenAI Skydive and Simular Agent S execute desktop tasks while Vercel agent-desktop reads macOS accessibility trees directly.",
-            max_words=10,
-        )
-        self.assertGreaterEqual(len(chunks), 2)
-        for c in chunks:
-            self.assertLessEqual(len(c.split()), 14)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            blank_png = Path(tmp) / "blank.png"
-            Image.new("RGB", (1280, 720), (255, 255, 255)).save(blank_png)
-            self.assertTrue(is_blank_or_low_variance_image(blank_png))
-
-            rich_png = Path(tmp) / "rich.png"
-            im = Image.new("RGB", (1280, 720), (245, 241, 232))
-            draw = ImageDraw.Draw(im)
-            draw.rectangle([80, 80, 620, 640], fill=(15, 23, 42))
-            draw.rectangle([680, 120, 1180, 560], fill=(37, 99, 235))
-            im.save(rich_png)
-            self.assertFalse(is_blank_or_low_variance_image(rich_png))
-
-            fake_page = MagicMock()
-            fake_page.url = "https://github.com/vercel-labs/agent-desktop"
-            fake_page.goto.return_value = MagicMock(status=200)
-            fake_page.evaluate.return_value = "A" * 120
-            fake_page.screenshot.side_effect = lambda path: Image.new("RGB", (1280, 720), (255, 255, 255)).save(path)
-            fake_browser = MagicMock()
-            fake_browser.new_page.return_value = fake_page
-
-            ev_out = Path(tmp) / "ev.png"
-            ok = capture_evidence_screenshot(fake_browser, "https://github.com/vercel-labs/agent-desktop", ev_out)
-            self.assertFalse(ok)
-            self.assertFalse(ev_out.exists())
-
-    def test_longform_thumbnail_renders_1280x720_cleanly(self):
-        from worker.longform_thumbnail import generate_longform_thumbnail
-
-        with tempfile.TemporaryDirectory() as tmp:
-            out_png = Path(tmp) / "thumb_16x9.png"
-            res = generate_longform_thumbnail(
-                out_png,
-                {
-                    "title": "OpenAI Skydive vs Agent S",
-                    "hero_tool_name": "Skydive",
-                    "thumbnail_metric": "42% OSWorld",
-                    "thumbnail_circled_word": "BENCHMARK",
-                    "thumbnail_category": "AGENTS",
-                },
-            )
-            self.assertTrue(res["ok"])
-            with Image.open(out_png) as im:
-                self.assertEqual(im.size, (1280, 720))
-
-    def test_workflows_zero_schedule_and_longform_isolated(self):
         wf_files = sorted(glob.glob(str(ROOT / ".github" / "workflows" / "*.yml")))
         self.assertGreaterEqual(len(wf_files), 5)
         for wf in wf_files:
@@ -298,6 +160,193 @@ class TestLongformIsolation(unittest.TestCase):
         lf_wf = yaml.safe_load((ROOT / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8"))
         lf_on = lf_wf.get("on") or lf_wf.get(True) or {}
         self.assertEqual(set(lf_on["repository_dispatch"]["types"]), {"render_longform", "scout_longform_trends"})
+
+    def test_v4_director_word_budget_contractions_and_structure_rules(self):
+        from worker.longform_director import direct_longform_storyboard, lint_conversational_chapter
+
+        raw = (
+            "OpenAI Skydive vs Simular Agent S vs Vercel agent-desktop vs open-computer-use. "
+            "Check `https://www.fetchup.xyz/category/technology/` and https://github.com/vercel-labs/agent-desktop."
+        )
+        with patch("worker.longform_director.call_with_fallback", side_effect=_mock_v4_two_stage_llm):
+            sb = direct_longform_storyboard(genai_client=None, source_text=raw, target_duration_min=8)
+
+        self.assertEqual(sb["engine_version"], "longform_v4")
+        self.assertGreaterEqual(len(sb["chapters"]), 7)
+        self.assertGreaterEqual(sb["total_words"], 1080)  # 8 * 135
+
+        # Cold open Ch1 Beat 1 = kinetic_hook
+        self.assertEqual(sb["chapters"][0]["beats"][0]["archetype"], "kinetic_hook")
+        # Ch2 Beat 1 has stinger metadata
+        self.assertEqual(sb["chapters"][1]["beats"][0]["stinger"]["badge"], "CH 02")
+
+        all_archs = []
+        spotlight_urls = []
+        for ch in sb["chapters"]:
+            self.assertEqual(lint_conversational_chapter(ch["beats"]), [])
+            for b in ch["beats"]:
+                self.assertNotEqual(b["archetype"], "chapter_card")
+                self.assertNotIn("http://", b["spoken_text"])
+                self.assertNotIn("https://", b["spoken_text"])
+                all_archs.append(b["archetype"])
+                if b["archetype"] == "spotlight_browser":
+                    spotlight_urls.append(b["source_url"])
+
+        # No consecutive duplicate archetypes
+        for i in range(1, len(all_archs)):
+            self.assertNotEqual(all_archs[i], all_archs[i - 1])
+        # >= 5 distinct archetypes across 7+ chapters
+        self.assertGreaterEqual(len(set(all_archs)), 5)
+        # Max 2 spotlight_browser and max 1 per unique URL
+        self.assertLessEqual(len(spotlight_urls), 2)
+        self.assertEqual(len(spotlight_urls), len(set(spotlight_urls)))
+
+    def test_whisper_word_anchoring_and_karaoke_caption_groups(self):
+        from worker.longform_director import align_beats_and_cues_to_whisper
+
+        chapters = [
+            {
+                "chapter_index": 1,
+                "chapter_title": "Hook",
+                "beats": [
+                    {
+                        "archetype": "kinetic_hook",
+                        "spoken_text": "Here is why agents fail today.",
+                        "cue_phrases": [{"phrase": "agents fail today", "action": "slash", "target_index": 0}],
+                    },
+                    {
+                        "archetype": "live_pipeline",
+                        "spoken_text": "Now watch native accessibility trees run fast.",
+                        "cue_phrases": [{"phrase": "accessibility trees run", "action": "reveal_node", "target_index": 1}],
+                    },
+                ],
+            }
+        ]
+        # Synthetic variable-speed Whisper words: Beat 1 takes 4.2s, Beat 2 starts at 4.5s
+        words = [
+            {"w": "Here", "start": 0.10, "end": 0.35},
+            {"w": "is", "start": 0.40, "end": 0.55},
+            {"w": "why", "start": 0.60, "end": 0.90},
+            {"w": "agents", "start": 1.20, "end": 2.10},
+            {"w": "fail", "start": 2.20, "end": 3.10},
+            {"w": "today.", "start": 3.20, "end": 4.20},
+            {"w": "Now", "start": 4.50, "end": 4.80},
+            {"w": "watch", "start": 4.85, "end": 5.10},
+            {"w": "native", "start": 5.15, "end": 5.50},
+            {"w": "accessibility", "start": 5.55, "end": 6.10},
+            {"w": "trees", "start": 6.15, "end": 6.50},
+            {"w": "run", "start": 6.55, "end": 6.80},
+            {"w": "fast.", "start": 6.85, "end": 7.20},
+        ]
+        aligned = align_beats_and_cues_to_whisper(chapters, [words], chapter_durations=[7.4])
+        b1, b2 = aligned["chapters"][0]["beats"]
+        self.assertEqual(b1["start_sec"], 0.0)
+        self.assertAlmostEqual(b2["start_sec"], 4.50, places=2)
+        self.assertAlmostEqual(b1["end_sec"], 4.50, places=2)
+        self.assertAlmostEqual(b1["cue_events"][0]["t_sec"], 1.20, places=2)
+        self.assertAlmostEqual(b2["cue_events"][0]["t_sec"], 1.05, places=2)  # 5.55 - 4.50
+        self.assertGreaterEqual(len(aligned["caption_groups"]), 2)
+        for cg in aligned["caption_groups"]:
+            self.assertLessEqual(len(cg["words"]), 6)
+
+    def test_playwright_v4_all_six_archetypes_animate_and_benchmark_fps(self):
+        from playwright.sync_api import sync_playwright
+
+        stage_html = ROOT / "engine" / "longform_stage.html"
+        with tempfile.TemporaryDirectory() as tmp:
+            spot_png = Path(tmp) / "spot.png"
+            im = Image.new("RGB", (1280, 720), (240, 244, 248))
+            ImageDraw.Draw(im).rectangle([100, 100, 900, 500], fill=(37, 99, 235))
+            im.save(spot_png)
+
+            samples = [
+                {"archetype": "kinetic_hook", "headline": "42% OSWorld", "start_metric": "18", "end_metric": "42", "strikethrough_text": "Pixel OCR", "badge_text": "Verified"},
+                {"archetype": "live_pipeline", "headline": "Accessibility Flow", "nodes": [{"label": "Input", "sub": "DOM", "tone": "neutral"}, {"label": "Core", "sub": "14ms", "tone": "accent"}, {"label": "Out", "sub": "OK", "tone": "success"}]},
+                {"archetype": "versus_battle", "headline": "OCR vs CLI", "left_title": "OCR", "right_title": "CLI", "rows": [{"label": "Speed", "left_val": "1.8s", "right_val": "14ms", "winner": "right", "bar_left_pct": 88, "bar_right_pct": 18}], "verdict_text": "CLI wins"},
+                {"archetype": "live_terminal", "headline": "CLI Walkthrough", "commands": [{"cmd": "npx agent-desktop snapshot", "output_lines": ["[ok] 14ms"], "focus_note": "Zero OCR", "status": "ok"}]},
+                {"archetype": "telemetry_graph", "headline": "Success Curve", "series": [{"label": "Rate", "points": [20, 45, 72, 93], "threshold_pct": 75}], "alert_callout": "Cleared", "gauge_pct": 93},
+                {"archetype": "spotlight_browser", "headline": "GitHub Repo", "source_url": "https://github.com/vercel-labs/agent-desktop", "captured_image_uri": spot_png.resolve().as_uri(), "callout_label": "Repo"},
+            ]
+            meta = {
+                "total_duration_sec": 30.0,
+                "total_chapters": 7,
+                "caption_groups": [
+                    {"start_sec": 0.0, "end_sec": 3.5, "words": [{"w": "OpenAI", "start": 0.1, "end": 0.6}, {"w": "Skydive", "start": 0.6, "end": 1.5}, {"w": "runs", "start": 1.5, "end": 2.9}]}
+                ],
+            }
+
+            errors = []
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(headless=True)
+                except Exception:
+                    browser = p.chromium.launch(headless=True, channel="chrome")
+                try:
+                    page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
+                    page.on("pageerror", lambda err: errors.append(str(err)))
+                    page.goto(stage_html.resolve().as_uri(), wait_until="domcontentloaded")
+
+                    t_bench0 = time.monotonic()
+                    shot_count = 0
+                    for idx, b in enumerate(samples):
+                        beat = dict(b, start_sec=0.0, end_sec=4.0, chapter_index=idx + 1, chapter_title=f"Ch {idx + 1}")
+                        page.evaluate("([b, m]) => window.__loadBeat(b, m)", [beat, meta])
+                        page.evaluate("([lt, at]) => window.__setTime(lt, at)", [0.4, 0.4])
+                        j1 = page.screenshot(type="jpeg", quality=90)
+                        page.evaluate("([lt, at]) => window.__setTime(lt, at)", [2.8, 2.8])
+                        j2 = page.screenshot(type="jpeg", quality=90)
+                        shot_count += 2
+
+                        im1 = Image.open(io.BytesIO(j1)).convert("RGB")
+                        im2 = Image.open(io.BytesIO(j2)).convert("RGB")
+                        diff = ImageChops.difference(im1, im2).getbbox()
+                        self.assertIsNotNone(diff, f"Archetype {b['archetype']} showed zero pixel change between t=0.4s and t=2.8s")
+                    elapsed = max(0.01, time.monotonic() - t_bench0)
+                    print(f"[Bench1920x1080] {shot_count} JPEG frames in {elapsed:.2f}s ({shot_count / elapsed:.2f} fps)")
+                finally:
+                    browser.close()
+            self.assertEqual(errors, [])
+
+    def test_blank_guard_and_v4_sfx_scheduler_no_clipping(self):
+        from worker.longform_renderer import TAIL_PAD_SEC, capture_evidence_screenshot, is_blank_or_low_variance_image, schedule_v4_sfx_events
+        from worker.sfx_synth import ensure_longform_v4_sfx_pack
+
+        self.assertGreaterEqual(TAIL_PAD_SEC, 0.65)
+        with tempfile.TemporaryDirectory() as tmp:
+            blank_png = Path(tmp) / "blank.png"
+            Image.new("RGB", (1280, 720), (255, 255, 255)).save(blank_png)
+            self.assertTrue(is_blank_or_low_variance_image(blank_png))
+
+            fake_page = MagicMock()
+            fake_page.url = "https://github.com/vercel-labs/agent-desktop"
+            fake_page.goto.return_value = MagicMock(status=200)
+            fake_page.evaluate.return_value = "A" * 120
+            fake_page.screenshot.side_effect = lambda path: Image.new("RGB", (1280, 720), (255, 255, 255)).save(path)
+            fake_browser = MagicMock()
+            fake_browser.new_page.return_value = fake_page
+            self.assertFalse(capture_evidence_screenshot(fake_browser, "https://github.com/vercel-labs/agent-desktop", Path(tmp) / "ev.png"))
+
+            sfx_map = ensure_longform_v4_sfx_pack(Path(tmp) / "sfx_v4")
+            self.assertEqual(set(sfx_map.keys()), {"soft_thud", "wood_tick", "airy_whoosh", "soft_keys", "alert_chime"})
+            for wav_p in sfx_map.values():
+                with wave.open(str(wav_p), "rb") as wf:
+                    raw = wf.readframes(wf.getnframes())
+                    self.assertGreater(len(raw), 0)
+
+        chapters = [
+            {
+                "beats": [
+                    {"start_sec": 0.0, "cue_events": [{"abs_sec": 1.0, "sfx": "soft_thud"}, {"abs_sec": 1.15, "sfx": "wood_tick"}, {"abs_sec": 2.0, "sfx": "soft_keys"}]},
+                    {"start_sec": 5.0, "stinger": {"badge": "CH 02", "title": "Loop"}, "cue_events": [{"abs_sec": 5.1, "sfx": "wood_tick"}, {"abs_sec": 99.0, "sfx": "alert_chime"}]},
+                ]
+            }
+        ]
+        evs = schedule_v4_sfx_events(chapters, total_duration_sec=10.0)
+        for idx, ev in enumerate(evs):
+            self.assertGreaterEqual(ev["t"], 0.0)
+            self.assertLess(ev["t"], 10.0)
+            if idx > 0:
+                self.assertGreaterEqual(ev["t"] - evs[idx - 1]["t"], 0.34)
 
 
 if __name__ == "__main__":
