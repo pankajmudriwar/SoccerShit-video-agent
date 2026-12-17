@@ -490,6 +490,41 @@ class TestLongformIsolationV4(unittest.TestCase):
                 _pipe_jpeg_frames_to_ffmpeg([sample_jpg] * 4, out_mp4=out_mp4, fps=24, ffmpeg_cmd=bad_cmd)
             self.assertIn("FFmpeg JPEG pipe failed", str(ctx.exception))
 
+    def test_enforce_supabase_size_limit_untouched_under_cap_and_shrinks_oversized(self):
+        import subprocess
+        from worker.longform_renderer import compute_target_bitrates, enforce_supabase_size_limit
+
+        # Verify bitrate math for 6m, 8m, and 10m stays strictly under 45 MB
+        for dur in (360.0, 480.0, 600.0):
+            v_kbps, a_kbps = compute_target_bitrates(dur, max_mb=45.0)
+            est_mb = ((v_kbps + a_kbps) * dur) / 8000.0
+            self.assertLess(est_mb, 45.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            small_mp4 = Path(tmp) / "small.mp4"
+            small_mp4.write_bytes(b"\x00" * 1024)
+            with patch("worker.longform_renderer.subprocess.run") as m_run:
+                res_mb = enforce_supabase_size_limit(small_mp4, duration_sec=480.0, max_mb=45.0)
+            self.assertLess(res_mb, 1.0)
+            m_run.assert_not_called()
+
+            # Build a real 6s synthetic high-entropy MP4 and shrink below cap_mb via FFmpeg
+            big_mp4 = Path(tmp) / "oversized.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", "mandelbrot=size=1280x720:rate=24",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+                    "-t", "6", "-c:v", "libx264", "-crf", "10", "-c:a", "aac", "-b:a", "192k",
+                    str(big_mp4),
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            orig_mb = big_mp4.stat().st_size / (1024 * 1024)
+            cap_mb = orig_mb * 0.65
+            new_mb = enforce_supabase_size_limit(big_mp4, duration_sec=6.0, max_mb=cap_mb)
+            self.assertLessEqual(new_mb, cap_mb)
+            self.assertLess(new_mb, orig_mb)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

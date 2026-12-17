@@ -188,7 +188,7 @@ def _pipe_jpeg_frames_to_ffmpeg(
     cmd = ffmpeg_cmd or [
         "ffmpeg", "-y",
         "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(fps), "-i", "-",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+        "-c:v", "libx264", "-preset", "faster", "-crf", "25",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         str(out_mp4),
     ]
@@ -274,6 +274,66 @@ def _render_chapter_jpeg_pipe(
             yield page.screenshot(type="jpeg", quality=90)
 
     return _pipe_jpeg_frames_to_ffmpeg(_frame_gen(), out_mp4=out_mp4, fps=fps)
+
+
+def compute_target_bitrates(duration_sec: float, max_mb: float = 45.0) -> tuple[int, int]:
+    """Compute (video_kbps, audio_kbps) so total MP4 stays safely below `max_mb`."""
+    target_mb = max(0.5, max_mb - 2.0) if max_mb > 4.0 else max(0.3, max_mb * 0.85)
+    audio_kbps = 96 if duration_sec > 540 else 128
+    if max_mb < 5.0:
+        audio_kbps = 64
+    video_kbps = max(350, int((target_mb * 8000.0 / max(duration_sec, 1.0)) - audio_kbps))
+    return video_kbps, audio_kbps
+
+
+def enforce_supabase_size_limit(mp4_path: Path, duration_sec: float, max_mb: float = 45.0) -> float:
+    """Ensure `mp4_path` is <= `max_mb` MB before uploading to Supabase Storage (free tier 50 MB cap)."""
+    size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+    if size_mb <= max_mb:
+        return size_mb
+
+    print(f"[LongformV4] Master MP4 is {size_mb:.1f} MB > {max_mb} MB limit; running bitrate-capped transcode...")
+    video_kbps, audio_kbps = compute_target_bitrates(duration_sec=duration_sec, max_mb=max_mb)
+    tmp_out = mp4_path.with_name(f"{mp4_path.stem}_capped.mp4")
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(mp4_path),
+            "-c:v", "libx264", "-preset", "medium",
+            "-b:v", f"{video_kbps}k",
+            "-maxrate", f"{int(video_kbps * 1.15)}k",
+            "-bufsize", f"{int(video_kbps * 2)}k",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", f"{audio_kbps}k",
+            "-movflags", "+faststart",
+            str(tmp_out),
+        ],
+        check=True, capture_output=True, text=True,
+    )
+    tmp_out.replace(mp4_path)
+    new_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+
+    if new_mb > max_mb:
+        tight_kbps = max(250, int(video_kbps * 0.85))
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", str(mp4_path),
+                "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2",
+                "-c:v", "libx264", "-preset", "medium",
+                "-b:v", f"{tight_kbps}k",
+                "-maxrate", f"{int(tight_kbps * 1.10)}k",
+                "-bufsize", f"{int(tight_kbps * 1.8)}k",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", f"{min(audio_kbps, 96)}k",
+                "-movflags", "+faststart",
+                str(tmp_out),
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        tmp_out.replace(mp4_path)
+        new_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+
+    return new_mb
 
 
 def render_longform_video(
@@ -387,11 +447,15 @@ def render_longform_video(
     subprocess.run(
         [
             "ffmpeg", "-y", "-i", str(silent_mp4), "-i", str(master_audio),
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest",
             "-movflags", "+faststart", str(out_mp4),
         ],
         check=True, capture_output=True, text=True,
     )
+
+    max_upload_mb = float(os.getenv("LONGFORM_MAX_UPLOAD_MB", "45.0") or "45.0")
+    final_mb = enforce_supabase_size_limit(out_mp4, duration_sec=total_dur, max_mb=max_upload_mb)
+    print(f"[LongformV4] Final upload size: {final_mb:.1f} MB")
 
     # 5. Upload MP4 & 16:9 thumbnail to Supabase Storage
     video_storage_path = f"{job_id}/video_16x9.mp4"
