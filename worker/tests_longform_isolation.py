@@ -348,6 +348,38 @@ class TestLongformIsolationV4(unittest.TestCase):
             if idx > 0:
                 self.assertGreaterEqual(ev["t"] - evs[idx - 1]["t"], 0.34)
 
+    def test_jpeg_pipe_to_real_ffmpeg_succeeds_without_value_error(self):
+        from worker.longform_renderer import _pipe_jpeg_frames_to_ffmpeg
+
+        frames = []
+        for i in range(6):
+            buf = io.BytesIO()
+            im = Image.new("RGB", (640, 360), (240 - i * 10, 245, 250))
+            ImageDraw.Draw(im).rectangle([40 + i * 20, 40, 220 + i * 20, 200], fill=(79, 70, 229))
+            im.save(buf, format="JPEG", quality=85)
+            frames.append(buf.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_mp4 = Path(tmp) / "pipe_ok.mp4"
+            written = _pipe_jpeg_frames_to_ffmpeg(frames, out_mp4=out_mp4, fps=12)
+            self.assertEqual(written, 6)
+            self.assertTrue(out_mp4.exists())
+            self.assertGreater(out_mp4.stat().st_size, 2000)
+
+    def test_jpeg_pipe_early_ffmpeg_exit_raises_runtime_error_not_value_error(self):
+        from worker.longform_renderer import _pipe_jpeg_frames_to_ffmpeg
+
+        buf = io.BytesIO()
+        Image.new("RGB", (320, 180), (200, 210, 220)).save(buf, format="JPEG", quality=80)
+        sample_jpg = buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_mp4 = Path(tmp) / "pipe_fail.mp4"
+            bad_cmd = ["ffmpeg", "-y", "-invalid_flag_xyz_test", str(out_mp4)]
+            with self.assertRaises(RuntimeError) as ctx:
+                _pipe_jpeg_frames_to_ffmpeg([sample_jpg] * 4, out_mp4=out_mp4, fps=24, ffmpeg_cmd=bad_cmd)
+            self.assertIn("FFmpeg JPEG pipe failed", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

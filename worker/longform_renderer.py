@@ -13,9 +13,10 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from PIL import Image, ImageStat
 from playwright.sync_api import sync_playwright
@@ -174,6 +175,65 @@ def schedule_v4_sfx_events(
     return filtered
 
 
+def _pipe_jpeg_frames_to_ffmpeg(
+    jpeg_frames: Iterable[bytes],
+    out_mp4: Path,
+    fps: int,
+    ffmpeg_cmd: Optional[List[str]] = None,
+) -> int:
+    """
+    Stream JPEG frames into FFmpeg `image2pipe` stdin safely.
+    Uses a temp stderr file (never PIPE) and `proc.wait()` (never `communicate()` after close).
+    """
+    cmd = ffmpeg_cmd or [
+        "ffmpeg", "-y",
+        "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(fps), "-i", "-",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        str(out_mp4),
+    ]
+    written = 0
+    pipe_broken = False
+    with tempfile.TemporaryFile(mode="w+b") as stderr_log:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_log,
+        )
+        try:
+            for jpg_bytes in jpeg_frames:
+                if proc.stdin is None or proc.stdin.closed:
+                    pipe_broken = True
+                    break
+                try:
+                    proc.stdin.write(jpg_bytes)
+                    written += 1
+                except (BrokenPipeError, ValueError, OSError):
+                    pipe_broken = True
+                    break
+        finally:
+            if proc.stdin is not None and not proc.stdin.closed:
+                try:
+                    proc.stdin.flush()
+                except (BrokenPipeError, ValueError, OSError):
+                    pass
+                try:
+                    proc.stdin.close()
+                except (BrokenPipeError, ValueError, OSError):
+                    pass
+
+        rc = proc.wait()
+        stderr_log.seek(0)
+        stderr_text = stderr_log.read().decode("utf-8", errors="ignore")
+        tail_lines = "\n".join(stderr_text.splitlines()[-40:])
+        if rc != 0 or pipe_broken:
+            raise RuntimeError(
+                f"FFmpeg JPEG pipe failed (rc={rc}, broken={pipe_broken}) for {out_mp4.name}:\n{tail_lines}"
+            )
+    return written
+
+
 def _render_chapter_jpeg_pipe(
     page: Any,
     chapter: Dict[str, Any],
@@ -191,43 +251,29 @@ def _render_chapter_jpeg_pipe(
     ch_end = float(chapter.get("end_sec") or beats[-1].get("end_sec") or (ch_start + 5.0)) + extra_tail_sec
     total_frames = max(1, int(round((ch_end - ch_start) * fps)))
 
-    cmd = [
-        "ffmpeg", "-y",
-        "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(fps), "-i", "-",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        str(out_mp4),
-    ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert proc.stdin is not None
+    def _frame_gen():
+        loaded_beat_idx = -1
+        for f_idx in range(total_frames):
+            abs_t = ch_start + (f_idx / float(fps))
+            b_idx = len(beats) - 1
+            for i, b in enumerate(beats):
+                if abs_t <= float(b.get("end_sec") or 0.0) or i == len(beats) - 1:
+                    b_idx = i
+                    break
 
-    loaded_beat_idx = -1
-    for f_idx in range(total_frames):
-        abs_t = ch_start + (f_idx / float(fps))
-        b_idx = len(beats) - 1
-        for i, b in enumerate(beats):
-            if abs_t <= float(b.get("end_sec") or 0.0) or i == len(beats) - 1:
-                b_idx = i
-                break
+            beat = beats[b_idx]
+            if b_idx != loaded_beat_idx:
+                beat_payload = dict(beat)
+                beat_payload["chapter_index"] = chapter.get("chapter_index", 1)
+                beat_payload["chapter_title"] = chapter.get("chapter_title", "")
+                page.evaluate("([b, m]) => window.__loadBeat(b, m)", [beat_payload, global_meta])
+                loaded_beat_idx = b_idx
 
-        beat = beats[b_idx]
-        if b_idx != loaded_beat_idx:
-            beat_payload = dict(beat)
-            beat_payload["chapter_index"] = chapter.get("chapter_index", 1)
-            beat_payload["chapter_title"] = chapter.get("chapter_title", "")
-            page.evaluate("([b, m]) => window.__loadBeat(b, m)", [beat_payload, global_meta])
-            loaded_beat_idx = b_idx
+            local_t = max(0.0, abs_t - float(beat.get("start_sec") or ch_start))
+            page.evaluate("([lt, at]) => window.__setTime(lt, at)", [local_t, abs_t])
+            yield page.screenshot(type="jpeg", quality=90)
 
-        local_t = max(0.0, abs_t - float(beat.get("start_sec") or ch_start))
-        page.evaluate("([lt, at]) => window.__setTime(lt, at)", [local_t, abs_t])
-        jpg_bytes = page.screenshot(type="jpeg", quality=90)
-        proc.stdin.write(jpg_bytes)
-
-    proc.stdin.close()
-    _, stderr_bytes = proc.communicate()
-    if proc.returncode != 0:
-        raise RuntimeError(f"FFmpeg JPEG pipe failed for {out_mp4.name}: {stderr_bytes.decode('utf-8', 'ignore')[-400:]}")
-    return total_frames
+    return _pipe_jpeg_frames_to_ffmpeg(_frame_gen(), out_mp4=out_mp4, fps=fps)
 
 
 def render_longform_video(
