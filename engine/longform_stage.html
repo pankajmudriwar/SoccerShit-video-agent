@@ -295,14 +295,17 @@
             </div>
           `;
         } else {
-          const nodes = [
-            "1. Input & Structured Contract",
-            "2. Local Deterministic Execution",
-            "3. Verified Output & Telemetry"
-          ];
+          const nodes = Array.isArray(payload.diagram_nodes) && payload.diagram_nodes.length
+            ? payload.diagram_nodes
+            : [
+                payload.headline || "Core Mechanism",
+                payload.sublabel || "Execution Flow",
+                payload.metric_label || "Measured Outcome",
+              ];
+          const activeNode = Number(payload.active_node ?? 1) % nodes.length;
           rightHtml = `
             <div class="diagram-stack">
-              ${nodes.map((n, idx) => `<div class="diagram-node ${idx === 1 ? "highlight" : ""}"><span>${n}</span><span>${idx === 1 ? "ACTIVE" : "OK"}</span></div>`).join("")}
+              ${nodes.map((n, idx) => `<div class="diagram-node ${idx === activeNode ? "highlight" : ""}"><span>${n}</span><span>${idx === activeNode ? "FOCUS" : "STEP " + (idx + 1)}</span></div>`).join("")}
             </div>
           `;
         }

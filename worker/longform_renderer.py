@@ -8,10 +8,12 @@ zoompan for evidence screenshots, then muxes 24fps H.264 MP4 with -14 LUFS ducke
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from PIL import Image, ImageStat
 from playwright.sync_api import sync_playwright
 
 try:
@@ -25,6 +27,86 @@ except ImportError:
 
 
 STAGE_HTML = ROOT_DIR / "engine" / "longform_stage.html"
+
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_BAD_PAGE_RE = re.compile(
+    r"(verify you are human|just a moment|cloudflare|turnstile|404\s+not\s+found|page not found|sign in to|access denied)",
+    re.IGNORECASE,
+)
+
+
+def _strip_urls(text: str) -> str:
+    cleaned = _URL_RE.sub("", text or "")
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def is_blank_or_low_variance_image(img_path: Path) -> bool:
+    """Return True if an image is missing, flat/blank, or >94% pure white."""
+    if not img_path.exists() or img_path.stat().st_size < 4000:
+        return True
+    try:
+        with Image.open(img_path) as im:
+            rgb = im.convert("RGB").resize((160, 90))
+            stat = ImageStat.Stat(rgb)
+            avg_std = sum(stat.stddev) / 3.0
+            if avg_std < 8.0:
+                return True
+            pixels = list(rgb.getdata())
+            white_count = sum(1 for r, g, b in pixels if r > 245 and g > 245 and b > 245)
+            if white_count / max(1, len(pixels)) > 0.94:
+                return True
+        return False
+    except Exception:
+        return True
+
+
+def capture_evidence_screenshot(
+    browser: Any,
+    url: str,
+    out_png: Path,
+    fallback_urls: Optional[List[str]] = None,
+) -> bool:
+    """
+    Capture a non-blank widescreen screenshot with networkidle + 2000ms settle wait.
+    Retries once on blank/low-variance captures; returns False instead of saving blank frames.
+    """
+    candidates = [u.strip() for u in ([url] + list(fallback_urls or [])) if u and u.strip().startswith("http")]
+    for cand in candidates[:2]:
+        ev_page = None
+        try:
+            ev_page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
+            resp = ev_page.goto(cand, wait_until="domcontentloaded", timeout=12000)
+            if not resp or resp.status >= 400:
+                continue
+            final_url = (ev_page.url or "").lower()
+            if any(tok in final_url for tok in ("/login", "/signin", "/captcha", "/challenge")):
+                continue
+            try:
+                ev_page.wait_for_load_state("networkidle", timeout=5000)
+            except Exception:
+                pass
+            ev_page.wait_for_timeout(2000)
+            body_text = ev_page.evaluate("() => (document.body && document.body.innerText ? document.body.innerText.trim() : '')") or ""
+            if len(body_text) < 50 or _BAD_PAGE_RE.search(body_text[:2000]):
+                continue
+            ev_page.screenshot(path=str(out_png))
+            if is_blank_or_low_variance_image(out_png):
+                ev_page.wait_for_timeout(2500)
+                ev_page.screenshot(path=str(out_png))
+                if is_blank_or_low_variance_image(out_png):
+                    out_png.unlink(missing_ok=True)
+                    continue
+            return True
+        except Exception:
+            out_png.unlink(missing_ok=True)
+            continue
+        finally:
+            if ev_page is not None:
+                try:
+                    ev_page.close()
+                except Exception:
+                    pass
+    return False
 
 
 def _encode_still_chunk(image_path: Path, duration_sec: float, out_mp4: Path, fps: int = 24) -> None:
@@ -120,38 +202,46 @@ def render_longform_video(
                     used_zoompan = False
                     source_url = str(beat.get("source_url") or "").strip()
                     if b_type == "evidence_capture" and source_url.startswith("http"):
-                        try:
-                            ev_page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
-                            resp = ev_page.goto(source_url, wait_until="domcontentloaded", timeout=10000)
-                            if resp and resp.status < 400:
-                                ev_png = chunks_dir / f"{beat_slug}_ev.png"
-                                ev_page.screenshot(path=str(ev_png))
-                                ev_page.close()
-                                _encode_zoompan_chunk(ev_png, b_dur, chunk_mp4, fps=24)
-                                used_zoompan = True
-                            else:
-                                ev_page.close()
-                        except Exception:
-                            used_zoompan = False
+                        ev_png = chunks_dir / f"{beat_slug}_ev.png"
+                        if capture_evidence_screenshot(browser, source_url, ev_png):
+                            _encode_zoompan_chunk(ev_png, b_dur, chunk_mp4, fps=24)
+                            used_zoompan = True
 
                     if not used_zoompan:
-                        payload = {
-                            "chapter_index": ch_idx,
-                            "total_chapters": total_chapters,
-                            "chapter_title": ch_title,
-                            "beat_type": b_type,
-                            "headline": str(beat.get("headline") or ch_title),
-                            "sublabel": str(beat.get("sublabel") or ""),
-                            "metric_value": str(beat.get("metric_value") or ""),
-                            "metric_label": str(beat.get("metric_label") or ""),
-                            "code_lines": beat.get("code_lines") or [],
-                            "active_line": b_idx,
-                            "subtitle": str(beat.get("spoken_text") or "")[:140],
-                        }
-                        page.evaluate("(p) => window.renderLongformBeat(p)", payload)
-                        slide_png = chunks_dir / f"{beat_slug}.png"
-                        page.screenshot(path=str(slide_png))
-                        _encode_still_chunk(slide_png, b_dur, chunk_mp4, fps=24)
+                        fallback_type = "if_diagram" if b_type == "evidence_capture" else b_type
+                        clean_sub = _strip_urls(str(beat.get("spoken_text") or ""))
+                        # Micro-pacing: split content beats > 20s into 2 dynamic sub-visuals
+                        sub_count = 2 if (fallback_type != "chapter_card" and b_dur > 20.0) else 1
+                        sub_dur = round(b_dur / sub_count, 3)
+                        for sub_idx in range(sub_count):
+                            sub_chunk = chunk_mp4 if sub_count == 1 else (chunks_dir / f"{beat_slug}_s{sub_idx + 1}.mp4")
+                            mid = len(clean_sub) // 2
+                            sub_text = clean_sub[:140] if sub_count == 1 else (
+                                clean_sub[:mid].strip()[:140] if sub_idx == 0 else clean_sub[mid:].strip()[:140]
+                            )
+                            payload = {
+                                "chapter_index": ch_idx,
+                                "total_chapters": total_chapters,
+                                "chapter_title": ch_title,
+                                "beat_type": fallback_type,
+                                "headline": str(beat.get("headline") or ch_title),
+                                "sublabel": _strip_urls(str(beat.get("sublabel") or "")),
+                                "metric_value": str(beat.get("metric_value") or ""),
+                                "metric_label": str(beat.get("metric_label") or ""),
+                                "code_lines": beat.get("code_lines") or [],
+                                "diagram_nodes": beat.get("diagram_nodes") or [],
+                                "active_line": b_idx + sub_idx,
+                                "active_node": (b_idx + sub_idx) % 3,
+                                "subtitle": sub_text,
+                            }
+                            page.evaluate("(p) => window.renderLongformBeat(p)", payload)
+                            slide_png = chunks_dir / f"{beat_slug}_s{sub_idx + 1}.png"
+                            page.screenshot(path=str(slide_png))
+                            _encode_still_chunk(slide_png, sub_dur, sub_chunk, fps=24)
+                            if sub_count > 1 and sub_chunk.exists():
+                                chunk_paths.append(sub_chunk)
+                        if sub_count > 1:
+                            continue
 
                     if chunk_mp4.exists():
                         chunk_paths.append(chunk_mp4)
