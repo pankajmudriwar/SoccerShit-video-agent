@@ -42,6 +42,8 @@ export async function POST(request: NextRequest) {
     let videoCanvas: "light_studio" | "dark_studio" = "light_studio";
     let voicePreset = "fenrir_investigative";
     let formatMode: "short_9x16" | "long_16x9" = "short_9x16";
+    let targetDurationMin: number | undefined;
+    let longformPitch: Record<string, unknown> | undefined;
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -60,6 +62,10 @@ export async function POST(request: NextRequest) {
         String(formData.get("format_mode") || "short_9x16").trim() === "long_16x9"
           ? "long_16x9"
           : "short_9x16";
+      const rawDur = Number(formData.get("target_duration_min"));
+      if (Number.isFinite(rawDur) && rawDur >= 2 && rawDur <= 15) {
+        targetDurationMin = Math.round(rawDur);
+      }
 
       const styleRaw = String(formData.get("render_style") || "auto").trim() as RenderStyle;
       if (VALID_RENDER_STYLES.has(styleRaw)) {
@@ -116,6 +122,8 @@ export async function POST(request: NextRequest) {
         video_canvas?: string;
         voice_preset?: string;
         format_mode?: string;
+        target_duration_min?: number;
+        longform_pitch?: Record<string, unknown>;
       };
       sourceType = body.source_type === "file" ? "file" : "text";
       rawText = body.raw_text?.trim() || null;
@@ -126,6 +134,12 @@ export async function POST(request: NextRequest) {
       voicePreset = body.voice_preset?.trim() || "fenrir_investigative";
       videoCanvas = body.video_canvas === "dark_studio" ? "dark_studio" : "light_studio";
       formatMode = body.format_mode === "long_16x9" ? "long_16x9" : "short_9x16";
+      if (typeof body.target_duration_min === "number" && body.target_duration_min >= 2 && body.target_duration_min <= 15) {
+        targetDurationMin = Math.round(body.target_duration_min);
+      }
+      if (body.longform_pitch && typeof body.longform_pitch === "object") {
+        longformPitch = body.longform_pitch;
+      }
       if (body.render_style && VALID_RENDER_STYLES.has(body.render_style)) {
         renderStyle = body.render_style;
       }
@@ -161,6 +175,12 @@ export async function POST(request: NextRequest) {
           video_canvas: videoCanvas,
           voice_preset: voicePreset,
           format_mode: formatMode,
+          ...(formatMode === "long_16x9"
+            ? {
+                target_duration_min: targetDurationMin || 8,
+                ...(longformPitch ? { longform_pitch: longformPitch } : {}),
+              }
+            : {}),
         },
       },
     };

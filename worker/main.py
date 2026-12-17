@@ -409,11 +409,17 @@ def process_longform_render_job(job_id: str) -> None:
         update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Scouting & writing 6-8 chapter 16:9 script...")
         source_text = ingest_job_source(sb, job, work_dir)
         genai_client = get_genai_client()
+        raw_target_min = job.get("target_duration_min") or job_meta.get("target_duration_min") or 8
+        try:
+            target_duration_min = max(2, min(12, int(raw_target_min)))
+        except Exception:
+            target_duration_min = 8
         storyboard = direct_longform_storyboard(
             genai_client,
             source_text=source_text,
             instructions=(job.get("instructions") or "").strip(),
             pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
+            target_duration_min=target_duration_min,
         )
         if is_job_cancelled(sb, job_id):
             return

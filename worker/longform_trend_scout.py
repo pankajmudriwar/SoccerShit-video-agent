@@ -291,20 +291,18 @@ def scout_longform_trends(
     )
 
     try:
-        resp = call_with_fallback(
+        parsed = call_with_fallback(
             role="story_writer",
-            contents=prompt,
-            response_schema=LongformScoutOutput,
-            temperature=0.4,
-            max_output_tokens=4096,
+            system_instruction="You are a YouTube Long-Form Watch-Hour Strategist. Return strict JSON matching the schema.",
+            user_input=prompt,
+            schema_cls=LongformScoutOutput,
+            timeout_sec=45.0,
         )
-        raw_text = getattr(resp, "text", "") or ""
-        if raw_text:
-            parsed = LongformScoutOutput.model_validate_json(raw_text)
+        if isinstance(parsed, LongformScoutOutput):
             pitches = [p.model_dump() for p in parsed.pitches]
-            model_used = str(getattr(resp, "_router_model", "gemini-4-hydrogen"))
+            model_used = "gemini-4-hydrogen"
     except Exception as exc:
-        print(f"[LongformScout] LLM scoring fallback triggered: {exc}")
+        print(f"[LongformScout] LLM scoring fallback triggered: {type(exc).__name__}: {exc}")
 
     if not pitches:
         pitches = _fallback_pitches(gh_repos, hn_stories, shorts_topics)

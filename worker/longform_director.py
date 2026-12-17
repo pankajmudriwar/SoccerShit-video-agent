@@ -1,15 +1,14 @@
 """
 High-Retention Long-Form Director & Chapter TTS (`worker/longform_director.py`).
 Completely isolated from 9:16 Shorts (`scene_artist.py`).
-Generates 6-8 chapter (~950-1250 word) widescreen storyboards with 20-30s visual
-pattern interrupts, sequential chapter Gemini 3.8 TTS, 0.35s breathing pauses, and
-exact `00:00` YouTube chapter timestamps.
+Uses reliable 2-stage LLM generation (Stage A: Blueprint + URL assignment;
+Stage B: Chapter-by-chapter script & visual beats) with strict word-budget
+enforcement, clean URL/heading sanitization, and sequential Gemini 3.8 TTS.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -28,6 +27,13 @@ except ImportError:
 BeatType = Literal["if_diagram", "code_walkthrough", "evidence_capture", "chapter_card"]
 DiagramKind = Literal["isoStack", "flowPath", "odometer", "depthBars"]
 
+_RAW_URL_RE = re.compile(r"https?://[^\s<>\"'`\)\]]+", re.IGNORECASE)
+_FETCHUP_URL_RE = re.compile(r"https?://(?:www\.)?fetchup\.xyz[^\s<>\"'`\)\]]*", re.IGNORECASE)
+_DRAFT_HEADING_RE = re.compile(
+    r"(?:^\s*\d+\.\s+|^\s*[A-Z][A-Z0-9\s/-]{4,}:\s*|\bVERIFIED\s+[A-Z0-9\s/-]+:\s*|\bUX Breakthroughs:\s*)",
+    re.MULTILINE,
+)
+
 
 class LongformBeatSchema(BaseModel):
     beat_type: BeatType
@@ -43,23 +49,60 @@ class LongformBeatSchema(BaseModel):
     metric_label: str = ""
 
 
-class LongformChapterSchema(BaseModel):
+class LongformBlueprintChapter(BaseModel):
     chapter_title: str
+    topic_focus: str
+    assigned_source_url: str = ""
     takeaway_rule: str = ""
-    beats: List[LongformBeatSchema] = Field(min_length=2, max_length=4)
 
 
-class LongformStoryboardSchema(BaseModel):
+class LongformBlueprintSchema(BaseModel):
     title: str
-    hero_tool_name: str = "Local AI Stack"
+    hero_tool_name: str
     hero_domain: str = "github.com"
-    thumbnail_metric: str = "$600 → $0"
-    thumbnail_circled_word: str = "REPLACED"
+    thumbnail_metric: str
+    thumbnail_circled_word: str
     thumbnail_category: str = "ARCHITECTURE"
     yt_title: str
     yt_description: str
     yt_tags: List[str] = Field(default_factory=list)
-    chapters: List[LongformChapterSchema] = Field(min_length=6, max_length=8)
+    chapters: List[LongformBlueprintChapter] = Field(min_length=6, max_length=8)
+
+
+class LongformChapterBeatsSchema(BaseModel):
+    beats: List[LongformBeatSchema] = Field(min_length=2, max_length=4)
+
+
+def extract_clean_urls(text: str) -> List[str]:
+    """Extract http/https URLs with trailing punctuation, backticks, and quotes stripped."""
+    urls: List[str] = []
+    for raw in _RAW_URL_RE.findall(text or ""):
+        clean = raw.rstrip(".,;:!?)\"'`]")
+        if clean and clean not in urls:
+            urls.append(clean)
+    return urls
+
+
+def sanitize_spoken_and_title(text: str) -> str:
+    """Strip raw URLs, trailing backticks, and draft headings from spoken/title text."""
+    if not text:
+        return ""
+    cleaned = _FETCHUP_URL_RE.sub("FetchUp", text)
+    cleaned = _RAW_URL_RE.sub("", cleaned)
+    cleaned = _DRAFT_HEADING_RE.sub("", cleaned)
+    cleaned = cleaned.replace("`", "")
+    cleaned = re.sub(r"\s+([.,!?;:])", r"\1", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" \t\n-")
+    return cleaned
+
+
+def _ensure_complete_sentence(text: str) -> str:
+    txt = sanitize_spoken_and_title(text)
+    if not txt:
+        return ""
+    if txt[-1] not in ".!?":
+        txt += "."
+    return txt
 
 
 def format_chapter_timestamp(seconds: float) -> str:
@@ -82,260 +125,72 @@ def build_youtube_chapters_text(chapters: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-_RAW_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
-_FETCHUP_URL_RE = re.compile(r"https?://(?:www\.)?fetchup\.xyz\S*", re.IGNORECASE)
-
-
-def strip_raw_urls_from_speech(text: str) -> str:
-    """Remove raw http/https URLs from spoken narration and on-screen captions."""
-    if not text:
-        return ""
-    cleaned = _FETCHUP_URL_RE.sub("FetchUp", text)
-    cleaned = _RAW_URL_RE.sub("the link in the description", cleaned)
-    cleaned = re.sub(r"\s+([.,!?;:])", r"\1", cleaned)
-    return re.sub(r"\s{2,}", " ", cleaned).strip()
-
-
-def _extract_source_facts(source_text: str, instructions: str = "") -> Dict[str, Any]:
-    """Extract real entities, URLs, commands, metrics, and sentences from user source text."""
-    combined = f"{source_text or ''}\n{instructions or ''}".strip()
-    urls = _RAW_URL_RE.findall(combined)
-    metrics = re.findall(r"(?:\$\d[\d,.]*(?:[kKmMbB]|/mo)?|\d+(?:\.\d+)?%|\d+(?:\.\d+)?x|\d+\s?(?:ms|sec|s|min))", combined)
-    code_tokens = re.findall(r"(?:`[^`]{3,60}`|\b[a-z0-9]+-[a-z0-9-]+\b)", combined)
-    entities = re.findall(r"\b[A-Z][a-zA-Z0-9]+(?:\s+[A-Z0-9][a-zA-Z0-9.-]*){0,3}\b", combined)
-    seen_ent: List[str] = []
-    for e in entities + code_tokens:
-        clean_e = e.strip("`.,:;() ")
-        if len(clean_e) >= 3 and clean_e.lower() not in {"the", "and", "for", "with", "this", "that", "topic", "angle", "hook"}:
-            if clean_e not in seen_ent:
-                seen_ent.append(clean_e)
-
-    raw_sentences = re.split(r"(?<=[.!?])\s+|\n+", strip_raw_urls_from_speech(source_text or ""))
-    sentences = [s.strip(" -•*") for s in raw_sentences if len(s.strip(" -•*").split()) >= 5]
-    return {
-        "urls": list(dict.fromkeys(urls)),
-        "metrics": list(dict.fromkeys(metrics)),
-        "entities": seen_ent[:16],
-        "sentences": sentences,
-    }
-
-
-def _fallback_longform_storyboard(
-    source_text: str,
-    instructions: str = "",
-    pitch: Optional[Dict[str, Any]] = None,
-    target_duration_min: int = 7,
-) -> Dict[str, Any]:
-    facts = _extract_source_facts(source_text, instructions)
-    entities = facts["entities"] or ["Core Architecture", "Execution Engine", "Benchmark Suite"]
-    sentences = facts["sentences"]
-    urls = facts["urls"]
-    metrics = facts["metrics"]
-
-    first_line = strip_raw_urls_from_speech((source_text or "").strip().splitlines()[0] if (source_text or "").strip() else "")
-    title = (pitch or {}).get("title") or (first_line[:80] if first_line else f"{entities[0]} Deep Dive")
-    hero_tool = entities[0]
-
-    outline = list((pitch or {}).get("chapter_outline") or [])
-    if not outline:
-        outline = [
-            f"Why {hero_tool} Matters Right Now",
-            f"{entities[1] if len(entities) > 1 else hero_tool}: Architecture",
-            f"{entities[2] if len(entities) > 2 else 'Execution'} vs Legacy Approaches",
-            "Workflow & Command Walkthrough",
-            "Measured Trade-Offs & Limits",
-            "Decision Framework & Full Guide",
-        ]
-    while len(outline) < 6:
-        ent = entities[len(outline) % len(entities)]
-        outline.append(f"{ent}: Practical Breakdown")
-    outline = outline[:8]
-
-    chapters: List[Dict[str, Any]] = []
-    beat_cycle: List[BeatType] = ["if_diagram", "code_walkthrough", "evidence_capture"]
-    diagram_cycle: List[DiagramKind] = ["odometer", "isoStack", "flowPath", "depthBars"]
-    sent_idx = 0
-
-    def _next_fact(default_text: str) -> str:
-        nonlocal sent_idx
-        if sent_idx < len(sentences):
-            val = sentences[sent_idx]
-            sent_idx += 1
-            return val
-        return default_text
-
-    for idx, ch_title in enumerate(outline):
-        ent = entities[idx % len(entities)]
-        ent_next = entities[(idx + 1) % len(entities)]
-        ch_metric = metrics[idx % len(metrics)] if metrics else f"Ch.{idx + 1}"
-        ch_url = urls[idx % len(urls)] if urls else ""
-
-        if idx == 0:
-            hook_fact = _next_fact(
-                f"{title} changes how engineers ship {ent} without hitting brittle manual bottlenecks."
+def _call_llm_with_retry(
+    system_instruction: str,
+    user_input: str,
+    schema_cls: Any,
+    attempts: int = 2,
+) -> Any:
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, attempts + 1):
+        try:
+            res = call_with_fallback(
+                role="story_writer",
+                system_instruction=system_instruction,
+                user_input=user_input,
+                schema_cls=schema_cls,
+                timeout_sec=55.0,
             )
-            loop_fact = _next_fact(
-                f"By the final chapter, we will compare {ent} against {ent_next} so you know exactly which one fits production."
-            )
-            beats = [
-                {
-                    "beat_type": "if_diagram",
-                    "headline": title[:54],
-                    "sublabel": f"{ent} vs {ent_next}",
-                    "spoken_text": strip_raw_urls_from_speech(hook_fact),
-                    "delivery_style": "hooked, energetic, curious paradox delivery",
-                    "diagram_kind": "odometer",
-                    "diagram_nodes": [f"1. {ent}", f"2. {ent_next}", "3. Measured Trade-Offs"],
-                    "code_lines": [],
-                    "source_url": "",
-                    "metric_value": ch_metric,
-                    "metric_label": ent[:24],
-                },
-                {
-                    "beat_type": "evidence_capture" if ch_url else "if_diagram",
-                    "headline": f"What Makes {ent} Different",
-                    "sublabel": "Verified Architecture & Signals",
-                    "spoken_text": strip_raw_urls_from_speech(loop_fact),
-                    "delivery_style": "grounded, analytical narrator",
-                    "diagram_kind": "flowPath",
-                    "diagram_nodes": [f"{ent} Core", "Key Constraints", "Final Verdict"],
-                    "code_lines": [],
-                    "source_url": ch_url,
-                    "metric_value": "",
-                    "metric_label": "",
-                },
-            ]
-        elif idx == len(outline) - 1:
-            synth_fact = _next_fact(
-                f"Choosing between {ent} and {ent_next} comes down to latency tolerance, setup complexity, and team control."
-            )
-            beats = [
-                {
-                    "beat_type": "chapter_card",
-                    "headline": ch_title,
-                    "sublabel": "Decision Framework",
-                    "spoken_text": f"Here is how to decide on {ent} in practice.",
-                    "delivery_style": "confident concluding studio tone",
-                    "diagram_kind": "flowPath",
-                    "diagram_nodes": [],
-                    "code_lines": [],
-                    "source_url": "",
-                    "metric_value": "",
-                    "metric_label": "",
-                },
-                {
-                    "beat_type": "if_diagram",
-                    "headline": "Full Written Guide on FetchUp",
-                    "sublabel": "Architecture Notes & Links",
-                    "spoken_text": strip_raw_urls_from_speech(
-                        f"{synth_fact} Grab the full breakdown, commands, and source links on FetchUp."
-                    ),
-                    "delivery_style": "warm, clear call to action",
-                    "diagram_kind": "flowPath",
-                    "diagram_nodes": [f"Pick {ent} when speed matters", f"Pick {ent_next} for flexibility", "Read full guide on FetchUp"],
-                    "code_lines": [],
-                    "source_url": "",
-                    "metric_value": "",
-                    "metric_label": "",
-                },
-            ]
-        else:
-            b1 = beat_cycle[idx % len(beat_cycle)]
-            b2 = beat_cycle[(idx + 1) % len(beat_cycle)]
-            f1 = _next_fact(f"In {ch_title}, {ent} handles state transitions directly so downstream steps stay predictable.")
-            f2 = _next_fact(f"When you pair {ent} with {ent_next}, you eliminate manual glue code while keeping edge cases visible.")
-            beats = [
-                {
-                    "beat_type": "chapter_card",
-                    "headline": ch_title,
-                    "sublabel": f"Chapter {idx + 1:02d} • {ent}",
-                    "spoken_text": f"Next up: {ch_title}.",
-                    "delivery_style": "clear chapter transition",
-                    "diagram_kind": "flowPath",
-                    "diagram_nodes": [],
-                    "code_lines": [],
-                    "source_url": "",
-                    "metric_value": "",
-                    "metric_label": "",
-                },
-                {
-                    "beat_type": b1,
-                    "headline": f"{ch_title}: {ent}",
-                    "sublabel": f"Stage {idx + 1} Mechanism",
-                    "spoken_text": strip_raw_urls_from_speech(f1),
-                    "delivery_style": "focused technical explainer",
-                    "diagram_kind": diagram_cycle[idx % len(diagram_cycle)],
-                    "diagram_nodes": [f"{ent} Input", f"{ch_title[:24]}", f"{ent_next} Output"],
-                    "code_lines": [f"# {ch_title}", f"$ run {ent.lower().replace(' ', '-')} --verify", f"-> status: ok ({ch_metric})"],
-                    "source_url": ch_url if b1 == "evidence_capture" else "",
-                    "metric_value": ch_metric,
-                    "metric_label": ch_title[:22],
-                },
-                {
-                    "beat_type": b2,
-                    "headline": f"{ent} vs {ent_next}",
-                    "sublabel": f"Chapter {idx + 1} Trade-Offs",
-                    "spoken_text": strip_raw_urls_from_speech(f2),
-                    "delivery_style": "crisp punchy emphasis",
-                    "diagram_kind": diagram_cycle[(idx + 1) % len(diagram_cycle)],
-                    "diagram_nodes": [f"{ent} Path", "Latency & Control", f"{ent_next} Path"],
-                    "code_lines": [f"# Compare {ent} vs {ent_next}", f"config.target = '{ent_next.lower().replace(' ', '_')}'", f"assert latency_ok('{ch_metric}')"],
-                    "source_url": ch_url if b2 == "evidence_capture" else "",
-                    "metric_value": f"#{idx + 1}",
-                    "metric_label": ent_next[:22],
-                },
-            ]
-
-        chapters.append({
-            "chapter_index": idx + 1,
-            "chapter_title": ch_title,
-            "takeaway_rule": f"Rule #{idx + 1}: Match {ent} to your actual constraint.",
-            "beats": beats,
-        })
-
-    return _finalize_timing_estimates(_enforce_anti_repetition_and_grounding({
-        "title": title,
-        "format_mode": "long_16x9",
-        "target_duration_min": target_duration_min,
-        "hero_tool_name": hero_tool,
-        "hero_domain": "github.com",
-        "thumbnail_metric": (pitch or {}).get("thumbnail_metric") or (metrics[0] if metrics else hero_tool[:14]),
-        "thumbnail_circled_word": (pitch or {}).get("thumbnail_circled_word") or "BREAKDOWN",
-        "thumbnail_category": "ARCHITECTURE",
-        "yt_title": title[:95],
-        "yt_description": f"{title}\n\nFull written guide: https://fetchup.xyz/category/technology/",
-        "yt_tags": list(dict.fromkeys(entities[:5] + ["AI Engineering", "Developer Tools"])),
-        "chapters": chapters,
-    }, source_text))
+            if res is not None:
+                return res
+        except Exception as exc:
+            last_exc = exc
+            print(f"[LongformDirector] LLM attempt {attempt}/{attempts} failed ({schema_cls.__name__}): {type(exc).__name__}: {exc}")
+    raise RuntimeError(f"Long-form LLM generation failed for {schema_cls.__name__}: {last_exc}") from last_exc
 
 
-def _enforce_anti_repetition_and_grounding(sb_dict: Dict[str, Any], source_text: str = "") -> Dict[str, Any]:
-    """Strip raw URLs from spoken/caption text and prevent duplicate narration or card payloads."""
+def _sanitize_and_validate_storyboard(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Sanitize URLs/headings across all chapters and enforce unique visual payloads."""
+    sb_dict["title"] = sanitize_spoken_and_title(str(sb_dict.get("title") or ""))
+    sb_dict["yt_title"] = sanitize_spoken_and_title(str(sb_dict.get("yt_title") or sb_dict["title"]))[:100]
+
     seen_spoken: set[str] = set()
     seen_diagrams: set[tuple[str, ...]] = set()
     seen_code: set[tuple[str, ...]] = set()
 
     for ch_idx, ch in enumerate(sb_dict.get("chapters") or []):
-        ch_title = str(ch.get("chapter_title") or f"Chapter {ch_idx + 1}").strip()
-        ch["chapter_title"] = strip_raw_urls_from_speech(ch_title)
+        ch_title = sanitize_spoken_and_title(str(ch.get("chapter_title") or f"Chapter {ch_idx + 1}"))
+        ch["chapter_title"] = ch_title
+        assigned_url = ""
+        raw_assigned = str(ch.get("assigned_source_url") or "").strip().rstrip(".,;:!?)\"'`]")
+        if raw_assigned.startswith("http"):
+            assigned_url = raw_assigned
+
         for b_idx, beat in enumerate(ch.get("beats") or []):
-            beat["headline"] = strip_raw_urls_from_speech(str(beat.get("headline") or ch_title))
-            beat["sublabel"] = strip_raw_urls_from_speech(str(beat.get("sublabel") or ""))
-            spoken = strip_raw_urls_from_speech(str(beat.get("spoken_text") or ""))
+            beat["headline"] = sanitize_spoken_and_title(str(beat.get("headline") or ch_title))
+            beat["sublabel"] = sanitize_spoken_and_title(str(beat.get("sublabel") or ""))
+            spoken = _ensure_complete_sentence(str(beat.get("spoken_text") or ""))
             norm = re.sub(r"[^a-z0-9]+", " ", spoken.lower()).strip()
             if norm and norm in seen_spoken:
-                spoken = f"{spoken} Specifically in {ch['chapter_title']}, that changes how {beat['headline']} behaves."
+                spoken = _ensure_complete_sentence(f"{spoken.rstrip('.')} That distinction matters directly for {beat['headline']}.")
                 norm = re.sub(r"[^a-z0-9]+", " ", spoken.lower()).strip()
             if norm:
                 seen_spoken.add(norm)
             beat["spoken_text"] = spoken
 
-            nodes = [strip_raw_urls_from_speech(str(n)) for n in (beat.get("diagram_nodes") or []) if str(n).strip()]
+            # Keep evidence_capture URLs matched strictly to the chapter's assigned URL
+            raw_b_url = str(beat.get("source_url") or "").strip().rstrip(".,;:!?)\"'`]")
+            if beat.get("beat_type") == "evidence_capture":
+                beat["source_url"] = assigned_url or (raw_b_url if raw_b_url.startswith("http") else "")
+            else:
+                beat["source_url"] = ""
+
+            nodes = [sanitize_spoken_and_title(str(n)) for n in (beat.get("diagram_nodes") or []) if sanitize_spoken_and_title(str(n))]
             if not nodes:
-                nodes = [beat["headline"][:34], beat["sublabel"][:34] or ch["chapter_title"][:34], f"Step {ch_idx + 1}.{b_idx + 1} Outcome"]
+                nodes = [beat["headline"][:34], beat["sublabel"][:34] or ch_title[:34], f"{ch_title[:24]} Outcome"]
             t_nodes = tuple(n.lower() for n in nodes)
             if t_nodes in seen_diagrams:
-                nodes = [f"{ch['chapter_title'][:22]}: {nodes[0][:20]}", *nodes[1:]]
+                nodes = [f"{ch_title[:20]}: {nodes[0][:20]}", *nodes[1:]]
                 t_nodes = tuple(n.lower() for n in nodes)
             seen_diagrams.add(t_nodes)
             beat["diagram_nodes"] = nodes[:3]
@@ -344,34 +199,38 @@ def _enforce_anti_repetition_and_grounding(sb_dict: Dict[str, Any], source_text:
             if code:
                 t_code = tuple(code)
                 if t_code in seen_code:
-                    code = [f"# {ch['chapter_title']} (Beat {b_idx + 1})", *code[:2]]
+                    code = [f"# {ch_title} (Step {b_idx + 1})", *code[:2]]
                 seen_code.add(tuple(code))
                 beat["code_lines"] = code
+
     return sb_dict
 
 
 def _finalize_timing_estimates(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """Assign initial proportional start_sec/end_sec per chapter and beat (12-20s micro-pacing)."""
+    """Assign proportional start_sec/end_sec per chapter and beat (12-20s visual pacing)."""
     cursor = 0.0
     chapters = sb_dict.get("chapters") or []
+    total_words = 0
     for idx, ch in enumerate(chapters):
         ch["chapter_index"] = idx + 1
         ch_start = cursor
         for beat in ch.get("beats") or []:
             words = len(str(beat.get("spoken_text") or "").split())
+            total_words += words
             if beat.get("beat_type") == "chapter_card":
-                dur = max(2.5, min(5.0, round(words / 2.6, 2)))
+                dur = max(2.5, min(5.0, round(max(words, 6) / 2.6, 2)))
             else:
-                dur = max(12.0, min(20.0, round(max(words, 30) / 2.5, 2)))
+                dur = max(12.0, min(28.0, round(max(words, 30) / 2.45, 2)))
             beat["start_sec"] = round(cursor, 2)
             cursor = round(cursor + dur, 2)
             beat["end_sec"] = cursor
         ch["start_sec"] = round(ch_start, 2)
         ch["end_sec"] = round(cursor, 2)
         ch["spoken_text"] = " ".join(str(b.get("spoken_text") or "").strip() for b in (ch.get("beats") or [])).strip()
-        cursor = round(cursor + 0.35, 2)  # 0.35s breathing pause between chapters
+        cursor = round(cursor + 0.35, 2)
 
     sb_dict["format_mode"] = "long_16x9"
+    sb_dict["total_words"] = total_words
     sb_dict["total_duration_sec"] = round(cursor, 2)
     sb_dict["chapter_timestamps_text"] = build_youtube_chapters_text(chapters)
     return sb_dict
@@ -382,56 +241,109 @@ def direct_longform_storyboard(
     source_text: str,
     instructions: str = "",
     pitch: Optional[Dict[str, Any]] = None,
-    target_duration_min: int = 7,
+    target_duration_min: int = 8,
 ) -> Dict[str, Any]:
     """
-    Generate a 6-8 chapter (~950-1250 word) widescreen storyboard with 12-20s visual
-    pattern interrupts (`if_diagram`, `code_walkthrough`, `evidence_capture`, `chapter_card`).
+    2-stage LLM long-form director:
+      Stage A: Blueprint + 7-chapter outline + per-chapter matched source URLs.
+      Stage B: Chapter-by-chapter beats (150-185 words/ch) + word-budget expansion pass.
+    Raises RuntimeError if LLM calls fail instead of silently shipping generic fallback text.
     """
-    target_mins = int((pitch or {}).get("target_duration_min") or target_duration_min or 7)
-    target_mins = max(2, min(10, target_mins))
-    prompt = (
-        f"You are a Top-1% YouTube Long-Form Tech Educator & Motion Director ({target_mins} min target, 16:9 widescreen).\n"
-        "Write a high-retention storyboard totaling ~950-1,200 spoken words across 6-8 chapters.\n"
-        "STRICT GROUNDING & ANTI-REPETITION RULES:\n"
-        "- Preserve EVERY concrete tool name, benchmark, repo slug, limit, and fact from the Source Brief below. "
-        "NEVER invent unrelated '$600/month SaaS' filler if it is not in the source.\n"
-        "- ZERO repeated transition phrases or duplicate sentences across chapters.\n"
-        "- Every `if_diagram` beat MUST supply 3 unique `diagram_nodes` specific to that chapter.\n"
-        "- NEVER include raw http:// or https:// URLs inside `spoken_text`, `headline`, or `sublabel` (say 'FetchUp' or 'the link in the description').\n"
-        "- Chapter 1 (0:00-0:35): Paradox Hook + Open Loop teasing the final chapter payoff.\n"
-        "- Chapters 2-6: Each focuses on ONE concrete mechanism/tool/benchmark, ends with a sharp rule of thumb.\n"
-        "- Final Chapter: Synthesis + CTA to FetchUp.\n"
-        "- Divide EVERY chapter into 3-4 visual pattern-interrupt beats (35-55 spoken words each for 12-20s pacing, "
-        "8-12 words for brief `chapter_card` dividers) mixing `if_diagram`, `code_walkthrough`, `evidence_capture`, and `chapter_card`.\n"
-        "- Include `thumbnail_metric` (2-3 words), `thumbnail_circled_word` (1 uppercase word), `thumbnail_category`.\n\n"
-        f"Source brief:\n{source_text[:5000]}\n\n"
-        f"Extra instructions:\n{instructions[:1000] or '(none)'}\n\n"
-        "Return strict JSON matching the schema."
-    )
-    try:
-        resp = call_with_fallback(
-            role="story_writer",
-            contents=prompt,
-            response_schema=LongformStoryboardSchema,
-            temperature=0.45,
-            max_output_tokens=8192,
-        )
-        raw_text = getattr(resp, "text", "") or ""
-        if raw_text:
-            parsed = LongformStoryboardSchema.model_validate_json(raw_text)
-            sb_dict = parsed.model_dump()
-            sb_dict["target_duration_min"] = target_mins
-            return _finalize_timing_estimates(_enforce_anti_repetition_and_grounding(sb_dict, source_text))
-    except Exception as exc:
-        print(f"[LongformDirector] LLM storyboard fallback triggered: {exc}")
+    target_mins = int((pitch or {}).get("target_duration_min") or target_duration_min or 8)
+    target_mins = max(2, min(12, target_mins))
+    min_words = int(target_mins * 135)
+    clean_urls = extract_clean_urls(f"{source_text}\n{instructions}")
 
-    return _fallback_longform_storyboard(
-        source_text,
-        instructions=instructions,
-        pitch=pitch,
-        target_duration_min=target_mins,
+    # Stage A: Blueprint JSON
+    bp_sys = (
+        "You are a Top-1% YouTube Long-Form Tech Educator & Motion Director. "
+        "Output strict JSON matching the blueprint schema."
     )
+    bp_user = (
+        f"Plan a {target_mins}-minute 16:9 deep-dive video grounded strictly in the user's source brief.\n"
+        "RULES:\n"
+        "- Preserve ALL concrete tool names, benchmarks, repo names, limits, and facts from the source.\n"
+        "- Produce 7 chapters (between 6 and 8): Chapter 1 = Paradox Hook + Open Loop; Chapters 2-6 = Escalating "
+        "deep dives on distinct tools/mechanisms; Final Chapter = Synthesis + FetchUp pillar guide CTA.\n"
+        "- Match each chapter's `assigned_source_url` strictly to the URL for THAT chapter's tool/topic "
+        "(never assign a competitor's URL to the wrong chapter).\n"
+        "- NEVER include raw URLs or draft section numbers in `title` or `chapter_title`.\n\n"
+        f"Verified source URLs available:\n{json.dumps(clean_urls)}\n\n"
+        f"Source brief:\n{source_text[:5500]}\n\n"
+        f"Director instructions:\n{instructions[:1000] or '(none)'}\n"
+    )
+    bp: LongformBlueprintSchema = _call_llm_with_retry(bp_sys, bp_user, LongformBlueprintSchema, attempts=2)
+
+    # Stage B: Chapter-by-Chapter Script & Visual Beats
+    ch_sys = (
+        "You are writing one chapter of a spoken-cadence YouTube 16:9 engineering video. "
+        "Use natural contractions, punchy 4-14 word rhythm contrast, zero robotic essay words ('Furthermore', 'In conclusion'), "
+        "zero raw http/https URLs in spoken_text, and end every beat on a complete sentence."
+    )
+    chapters_out: List[Dict[str, Any]] = []
+    total_ch = len(bp.chapters)
+    words_per_ch = max(145, min(195, round((target_mins * 150) / max(1, total_ch))))
+
+    for idx, ch_bp in enumerate(bp.chapters):
+        ch_user = (
+            f"Video Title: {bp.title}\n"
+            f"Chapter {idx + 1} of {total_ch}: {ch_bp.chapter_title}\n"
+            f"Topic Focus: {ch_bp.topic_focus}\n"
+            f"Takeaway Rule: {ch_bp.takeaway_rule}\n"
+            f"Assigned Source URL for evidence_capture (ONLY use if relevant to this chapter): {ch_bp.assigned_source_url or '(none)'}\n\n"
+            f"Write 3 visual beats totaling {words_per_ch - 15} to {words_per_ch + 20} spoken words across this chapter.\n"
+            "- Beat 1 can be a brief `chapter_card` (or `if_diagram` for Chapter 1 hook).\n"
+            "- Mix `if_diagram` (include 3 unique `diagram_nodes`), `code_walkthrough` (include real `code_lines`), "
+            "and `evidence_capture` (only when `assigned_source_url` is non-empty).\n"
+            "- NEVER include raw http:// or https:// URLs in `spoken_text`, `headline`, or `sublabel` (say 'FetchUp' for fetchup.xyz).\n"
+            "- Ground every fact strictly in this source brief:\n"
+            f"{source_text[:3800]}"
+        )
+        ch_beats: LongformChapterBeatsSchema = _call_llm_with_retry(ch_sys, ch_user, LongformChapterBeatsSchema, attempts=2)
+        chapters_out.append({
+            "chapter_index": idx + 1,
+            "chapter_title": ch_bp.chapter_title,
+            "assigned_source_url": ch_bp.assigned_source_url,
+            "takeaway_rule": ch_bp.takeaway_rule,
+            "beats": [b.model_dump() for b in ch_beats.beats],
+        })
+
+    # Word-count budget check before TTS; expand shortest chapters once if under min_words
+    cur_words = sum(len(str(b.get("spoken_text") or "").split()) for c in chapters_out for b in c["beats"])
+    if cur_words < min_words:
+        short_indices = sorted(
+            range(len(chapters_out)),
+            key=lambda i: sum(len(str(b.get("spoken_text") or "").split()) for b in chapters_out[i]["beats"]),
+        )[:2]
+        for s_idx in short_indices:
+            ch_cur = chapters_out[s_idx]
+            exp_user = (
+                f"Expand Chapter {s_idx + 1} ('{ch_cur['chapter_title']}') to 180-210 spoken words with concrete "
+                f"technical depth and benchmarks from the source brief (currently too short).\n"
+                f"Current beats:\n{json.dumps(ch_cur['beats'], ensure_ascii=False)}\n\n"
+                f"Source brief:\n{source_text[:3500]}"
+            )
+            try:
+                expanded: LongformChapterBeatsSchema = _call_llm_with_retry(ch_sys, exp_user, LongformChapterBeatsSchema, attempts=1)
+                ch_cur["beats"] = [b.model_dump() for b in expanded.beats]
+            except Exception as exp_exc:
+                print(f"[LongformDirector] Non-fatal chapter {s_idx + 1} expansion warning: {exp_exc}")
+
+    sb_dict: Dict[str, Any] = {
+        "title": bp.title,
+        "format_mode": "long_16x9",
+        "target_duration_min": target_mins,
+        "hero_tool_name": bp.hero_tool_name,
+        "hero_domain": bp.hero_domain,
+        "thumbnail_metric": bp.thumbnail_metric,
+        "thumbnail_circled_word": bp.thumbnail_circled_word,
+        "thumbnail_category": bp.thumbnail_category,
+        "yt_title": bp.yt_title,
+        "yt_description": bp.yt_description,
+        "yt_tags": bp.yt_tags,
+        "chapters": chapters_out,
+    }
+    return _finalize_timing_estimates(_sanitize_and_validate_storyboard(sb_dict))
 
 
 def synthesize_longform_chapters_audio(
@@ -494,7 +406,6 @@ def synthesize_longform_chapters_audio(
         if idx < len(chapters) - 1 and pause_wav.exists():
             concat_inputs.append(pause_wav)
 
-        # Update exact chapter & beat timestamps based on word counts inside chapter
         ch["start_sec"] = round(cursor, 2)
         ch["audio_path"] = str(concat_inputs[-2] if idx < len(chapters) - 1 and pause_wav.exists() else concat_inputs[-1])
         total_words = max(1, sum(len(str(b.get("spoken_text") or "").split()) for b in beats))
@@ -516,7 +427,6 @@ def synthesize_longform_chapters_audio(
         ch["end_sec"] = round(cursor + ch_dur, 2)
         cursor = round(cursor + ch_dur + (0.35 if idx < len(chapters) - 1 else 0.0), 2)
 
-    # Concatenate all chapter audio + 0.35s pauses into master narration MP3
     concat_list = chapters_dir / "concat.txt"
     concat_list.write_text(
         "\n".join(f"file '{p.resolve().as_posix()}'" for p in concat_inputs),

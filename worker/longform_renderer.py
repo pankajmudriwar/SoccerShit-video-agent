@@ -40,6 +40,22 @@ def _strip_urls(text: str) -> str:
     return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
+TAIL_PAD_SEC = 0.65
+
+
+def chunk_subtitle_phrases(text: str, max_words: int = 10) -> List[str]:
+    """Split spoken text into concise 8-12 word subtitle chunks so the pill never clips."""
+    cleaned = _strip_urls(text or "")
+    words = cleaned.split()
+    if not words:
+        return [""]
+    chunks: List[str] = []
+    step = max(6, min(12, int(max_words)))
+    for i in range(0, len(words), step):
+        chunks.append(" ".join(words[i : i + step]))
+    return chunks
+
+
 def is_blank_or_low_variance_image(img_path: Path) -> bool:
     """Return True if an image is missing, flat/blank, or >94% pure white."""
     if not img_path.exists() or img_path.stat().st_size < 4000:
@@ -49,7 +65,8 @@ def is_blank_or_low_variance_image(img_path: Path) -> bool:
             rgb = im.convert("RGB").resize((160, 90))
             stat = ImageStat.Stat(rgb)
             avg_std = sum(stat.stddev) / 3.0
-            if avg_std < 8.0:
+            mean_brightness = sum(stat.mean) / 3.0
+            if avg_std < 8.0 or (mean_brightness > 248.0 and avg_std < 12.0):
                 return True
             pixels = list(rgb.getdata())
             white_count = sum(1 for r, g, b in pixels if r > 245 and g > 245 and b > 245)
@@ -158,9 +175,10 @@ def render_longform_video(
     chapters = storyboard.get("chapters") or []
     total_chapters = max(1, len(chapters))
 
-    # 1. Mix narration with ducked copyright-free BGM (-14 LUFS)
+    # 1. Mix narration with ducked copyright-free BGM (-14 LUFS) + tail padding
     cut_times = [float(ch.get("end_sec") or 0.0) for ch in chapters[:-1] if ch.get("end_sec")]
-    total_dur = float(storyboard.get("total_duration_sec") or 0.0)
+    total_dur = float(storyboard.get("total_duration_sec") or 0.0) + TAIL_PAD_SEC
+    storyboard["total_duration_sec"] = round(total_dur, 2)
     master_audio = mix_studio_audio(
         voiceover_mp3=audio_path,
         cut_times=cut_times,
@@ -188,13 +206,16 @@ def render_longform_video(
             page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
             page.goto(STAGE_HTML.resolve().as_uri(), wait_until="domcontentloaded")
 
-            for ch in chapters:
+            for c_pos, ch in enumerate(chapters):
                 ch_idx = int(ch.get("chapter_index") or 1)
                 ch_title = str(ch.get("chapter_title") or f"Chapter {ch_idx}")
-                for b_idx, beat in enumerate(ch.get("beats") or []):
+                ch_beats = ch.get("beats") or []
+                is_last_chapter = c_pos == len(chapters) - 1
+                for b_idx, beat in enumerate(ch_beats):
                     b_start = float(beat.get("start_sec") or 0.0)
                     b_end = float(beat.get("end_sec") or (b_start + 5.0))
-                    b_dur = max(1.0, b_end - b_start)
+                    is_very_last_beat = is_last_chapter and (b_idx == len(ch_beats) - 1)
+                    b_dur = max(1.0, b_end - b_start) + (TAIL_PAD_SEC if is_very_last_beat else 0.0)
                     b_type = str(beat.get("beat_type") or "if_diagram")
                     beat_slug = f"ch{ch_idx:02d}_b{b_idx + 1:02d}"
                     chunk_mp4 = chunks_dir / f"{beat_slug}.mp4"
@@ -209,16 +230,12 @@ def render_longform_video(
 
                     if not used_zoompan:
                         fallback_type = "if_diagram" if b_type == "evidence_capture" else b_type
-                        clean_sub = _strip_urls(str(beat.get("spoken_text") or ""))
-                        # Micro-pacing: split content beats > 20s into 2 dynamic sub-visuals
-                        sub_count = 2 if (fallback_type != "chapter_card" and b_dur > 20.0) else 1
-                        sub_dur = round(b_dur / sub_count, 3)
-                        for sub_idx in range(sub_count):
-                            sub_chunk = chunk_mp4 if sub_count == 1 else (chunks_dir / f"{beat_slug}_s{sub_idx + 1}.mp4")
-                            mid = len(clean_sub) // 2
-                            sub_text = clean_sub[:140] if sub_count == 1 else (
-                                clean_sub[:mid].strip()[:140] if sub_idx == 0 else clean_sub[mid:].strip()[:140]
-                            )
+                        sub_chunks = chunk_subtitle_phrases(str(beat.get("spoken_text") or ""), max_words=10)
+                        if fallback_type == "chapter_card":
+                            sub_chunks = [" ".join(sub_chunks)[:90]]
+                        sub_dur = round(b_dur / max(1, len(sub_chunks)), 3)
+                        for sub_idx, sub_text in enumerate(sub_chunks):
+                            sub_chunk = chunk_mp4 if len(sub_chunks) == 1 else (chunks_dir / f"{beat_slug}_s{sub_idx + 1}.mp4")
                             payload = {
                                 "chapter_index": ch_idx,
                                 "total_chapters": total_chapters,
@@ -238,9 +255,9 @@ def render_longform_video(
                             slide_png = chunks_dir / f"{beat_slug}_s{sub_idx + 1}.png"
                             page.screenshot(path=str(slide_png))
                             _encode_still_chunk(slide_png, sub_dur, sub_chunk, fps=24)
-                            if sub_count > 1 and sub_chunk.exists():
+                            if len(sub_chunks) > 1 and sub_chunk.exists():
                                 chunk_paths.append(sub_chunk)
-                        if sub_count > 1:
+                        if len(sub_chunks) > 1:
                             continue
 
                     if chunk_mp4.exists():

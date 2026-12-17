@@ -74,6 +74,7 @@ export default function StrategyPage() {
   const [scoutingLongform, setScoutingLongform] = useState(false);
   const [longformMsg, setLongformMsg] = useState<string | null>(null);
   const [modalLongformPitch, setModalLongformPitch] = useState<LongformPitch | null>(null);
+  const [modalCustomLongform, setModalCustomLongform] = useState(false);
   const [queuingLongform, setQueuingLongform] = useState(false);
   const [autopilotMode, setAutopilotMode] = useState<"off" | "draft_only" | "auto_publish">("off");
   const [autopilotInterval, setAutopilotInterval] = useState<2 | 4 | 6 | 8>(4);
@@ -195,31 +196,70 @@ export default function StrategyPage() {
   }
 
   async function handleConfirmQueueIdea(audioPayload: StrategyGeneratePayload) {
-    if (modalLongformPitch) {
+    if (modalLongformPitch || modalCustomLongform) {
       setQueuingLongform(true);
       setModalError(null);
       try {
-        const res = await fetch("/api/strategy/longform", {
+        const targetMins = audioPayload.target_duration_min || modalLongformPitch?.target_duration_min || 8;
+        const rawText = modalCustomLongform
+          ? String(audioPayload.custom_topic || "").trim()
+          : [
+              `Long-Form Title: ${modalLongformPitch?.title}`,
+              `Format: ${modalLongformPitch?.format_type} (${targetMins} min)`,
+              `Paradox Hook: ${modalLongformPitch?.hook_paradox}`,
+              `Open Loop Payoff: ${modalLongformPitch?.open_loop_payoff}`,
+              `Chapter Outline:\n${(modalLongformPitch?.chapter_outline || []).map((c, i) => `${i + 1}. ${c}`).join("\n")}`,
+              Array.isArray(modalLongformPitch?.source_urls) && modalLongformPitch.source_urls.length > 0
+                ? `Reference URLs: ${modalLongformPitch.source_urls.join(", ")}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+
+        const createRes = await fetch("/api/jobs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            action: "queue",
-            pitch: modalLongformPitch,
+            source_type: "text",
+            raw_text: rawText,
+            instructions: `Generate a ${targetMins}-minute 16:9 widescreen deep-dive video grounded strictly in the provided facts and URLs.`,
+            render_style: "swiss_studio",
+            publish_mode: "review_before_upload",
+            format_mode: "long_16x9",
+            target_duration_min: targetMins,
             voice_preset: audioPayload.voice_preset,
             bgm_preset: audioPayload.bgm_preset,
             video_canvas: audioPayload.video_canvas,
+            ...(modalLongformPitch ? { longform_pitch: modalLongformPitch } : {}),
           }),
         });
-        const json = (await res.json()) as { ok?: boolean; error?: string; job?: { id: string } };
-        if (!res.ok || !json.ok || !json.job?.id) {
-          const msg = json.error ?? "Failed to queue long-form video.";
-          setModalError(msg);
+        const createJson = (await createRes.json()) as { job?: { id: string }; error?: string };
+        if (!createRes.ok || !createJson.job?.id) {
+          setModalError(createJson.error ?? "Failed to create long-form job.");
           setQueuingLongform(false);
           return;
         }
+
+        const triggerRes = await fetch("/api/trigger", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            jobId: createJson.job.id,
+            eventType: "render_video",
+            renderStyle: "swiss_studio",
+          }),
+        });
+        const triggerJson = (await triggerRes.json()) as { error?: string };
+        if (!triggerRes.ok) {
+          setModalError(triggerJson.error ?? "Job created, but render_longform dispatch failed.");
+          setQueuingLongform(false);
+          return;
+        }
+
         setModalLongformPitch(null);
+        setModalCustomLongform(false);
         setQueuingLongform(false);
-        router.push(`/jobs/${json.job.id}`);
+        router.push(`/jobs/${createJson.job.id}`);
       } catch (err) {
         setModalError(err instanceof Error ? err.message : "Failed to queue long-form video");
         setQueuingLongform(false);
@@ -366,15 +406,29 @@ export default function StrategyPage() {
                 Combines GitHub Trending, Hacker News &amp; your Shorts library into high-retention deep dives.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleScoutLongform}
-              disabled={scoutingLongform}
-              className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
-            >
-              {scoutingLongform ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              Scout Trending Long-Form Ideas
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleScoutLongform}
+                disabled={scoutingLongform}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+              >
+                {scoutingLongform ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                Scout Trending Long-Form Ideas
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalError(null);
+                  setModalLongformPitch(null);
+                  setModalCustomLongform(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#111111] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-black/85 dark:bg-[#6366F1]"
+              >
+                <Video className="h-3.5 w-3.5" />
+                Create Custom Long-Form Video
+              </button>
+            </div>
           </div>
 
           {longformMsg && (
@@ -906,24 +960,34 @@ export default function StrategyPage() {
         </>
       )}
       <StrategyGenerateModal
-        open={Boolean(modalIdea || modalLongformPitch)}
-        topicTitle={modalLongformPitch?.title ?? modalIdea?.topic_title ?? ""}
-        hookSummary={
-          modalLongformPitch
-            ? modalLongformPitch.hook_paradox
-            : modalIdea
-              ? (selectedHooks[modalIdea.id] ??
-                  (Array.isArray(modalIdea.hook_options) && modalIdea.hook_options.length > 0
-                    ? modalIdea.hook_options[0]
-                    : modalIdea.angle_brief))
-              : ""
+        open={Boolean(modalIdea || modalLongformPitch || modalCustomLongform)}
+        topicTitle={
+          modalCustomLongform
+            ? "Create Custom Long-Form Video (16:9)"
+            : (modalLongformPitch?.title ?? modalIdea?.topic_title ?? "")
         }
+        hookSummary={
+          modalCustomLongform
+            ? "Paste your topic, benchmarks, and reference URLs. Generates a 6–8 chapter widescreen breakdown."
+            : modalLongformPitch
+              ? modalLongformPitch.hook_paradox
+              : modalIdea
+                ? (selectedHooks[modalIdea.id] ??
+                    (Array.isArray(modalIdea.hook_options) && modalIdea.hook_options.length > 0
+                      ? modalIdea.hook_options[0]
+                      : modalIdea.angle_brief))
+                : ""
+        }
+        isLongform={Boolean(modalLongformPitch || modalCustomLongform)}
+        allowCustomTopic={modalCustomLongform}
+        defaultDurationMin={modalLongformPitch?.target_duration_min || 8}
         submitting={queuingLongform || Boolean(modalIdea && queuingIdeaId === modalIdea.id)}
         errorMsg={modalError}
         onClose={() => {
           if (!queuingIdeaId && !queuingLongform) {
             setModalIdea(null);
             setModalLongformPitch(null);
+            setModalCustomLongform(false);
             setModalError(null);
           }
         }}
