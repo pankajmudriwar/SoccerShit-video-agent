@@ -204,11 +204,12 @@ export default function StrategyPage() {
         const rawText = modalCustomLongform
           ? String(audioPayload.custom_topic || "").trim()
           : [
-              `Long-Form Title: ${modalLongformPitch?.title}`,
+              `Long-Form Story Title: ${modalLongformPitch?.title}`,
               `Format: ${modalLongformPitch?.format_type} (${targetMins} min)`,
-              `Paradox Hook: ${modalLongformPitch?.hook_paradox}`,
-              `Open Loop Payoff: ${modalLongformPitch?.open_loop_payoff}`,
-              `Chapter Outline:\n${(modalLongformPitch?.chapter_outline || []).map((c, i) => `${i + 1}. ${c}`).join("\n")}`,
+              `Paradox Hook: ${modalLongformPitch?.paradox_hook || modalLongformPitch?.hook_paradox || ""}`,
+              `Open Loop Question: ${modalLongformPitch?.open_loop_question || modalLongformPitch?.open_loop_payoff || ""}`,
+              modalLongformPitch?.unspoken_catch ? `Unspoken Catch: ${modalLongformPitch.unspoken_catch}` : "",
+              `6-Act Story Outline:\n${((modalLongformPitch?.act_outline || modalLongformPitch?.chapter_outline) || []).map((c, i) => `Act ${i + 1}: ${c}`).join("\n")}`,
               Array.isArray(modalLongformPitch?.source_urls) && modalLongformPitch.source_urls.length > 0
                 ? `Reference URLs: ${modalLongformPitch.source_urls.join(", ")}`
                 : "",
@@ -400,10 +401,10 @@ export default function StrategyPage() {
           <div className="studio-card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
             <div>
               <h2 className="text-base font-extrabold text-[#111111] dark:text-[#F8FAFC]">
-                16:9 Long-Form Watch-Hour Trend Scout (6–9 min)
+                16:9 InsiderForce Story &amp; Documentary Scout (5–6.5 min)
               </h2>
               <p className="mt-0.5 text-xs text-gray-600 dark:text-[#94A3B8]">
-                Combines GitHub Trending, Hacker News &amp; your Shorts library into high-retention deep dives.
+                Business moat breakdowns, hidden mechanisms &amp; industry clashes—zero fake coding tutorials.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -475,18 +476,18 @@ export default function StrategyPage() {
                     </button>
                   </div>
                   <p className="text-xs text-gray-700 dark:text-[#CBD5E1]">
-                    <strong>Hook Paradox:</strong> {pitch.hook_paradox}
+                    <strong>Paradox Hook:</strong> {pitch.paradox_hook || pitch.hook_paradox}
                   </p>
                   <p className="text-xs text-gray-600 dark:text-[#94A3B8]">
-                    <strong>Open Loop Payoff:</strong> {pitch.open_loop_payoff}
+                    <strong>Open Loop:</strong> {pitch.open_loop_question || pitch.open_loop_payoff}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {(pitch.chapter_outline || []).map((ch, cIdx) => (
+                    {((pitch.act_outline || pitch.chapter_outline) || []).map((ch, cIdx) => (
                       <span
                         key={cIdx}
                         className="rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 text-[11px] font-semibold text-gray-700 dark:border-[#1F2937] dark:bg-[#0F172A] dark:text-[#CBD5E1]"
                       >
-                        {cIdx + 1}. {ch}
+                        Act {cIdx + 1}: {ch}
                       </span>
                     ))}
                   </div>
@@ -968,9 +969,9 @@ export default function StrategyPage() {
         }
         hookSummary={
           modalCustomLongform
-            ? "Paste your topic, benchmarks, and reference URLs. Generates a 6–8 chapter widescreen breakdown."
+            ? "Paste your topic, business/benchmark facts, and reference URLs. Generates a 6-act InsiderForce documentary."
             : modalLongformPitch
-              ? modalLongformPitch.hook_paradox
+              ? (modalLongformPitch.paradox_hook || modalLongformPitch.hook_paradox || "")
               : modalIdea
                 ? (selectedHooks[modalIdea.id] ??
                     (Array.isArray(modalIdea.hook_options) && modalIdea.hook_options.length > 0

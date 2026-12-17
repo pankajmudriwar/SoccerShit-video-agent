@@ -215,11 +215,11 @@ def generate_longform_thumbnail(
     """Render 1280x720 warm ivory Founder-Wise thumbnail PNG/JPG via Playwright."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     html_str = build_longform_thumbnail_html(
-        metric_text=str(storyboard.get("thumbnail_metric") or "$600 → $0"),
-        circled_word=str(storyboard.get("thumbnail_circled_word") or "REPLACED"),
-        category_badge=str(storyboard.get("thumbnail_category") or "ARCHITECTURE"),
-        tool_name=str(storyboard.get("hero_tool_name") or storyboard.get("title") or "Local Stack"),
-        card_subtitle=str(storyboard.get("title") or "Deep Dive Breakdown"),
+        metric_text=str(storyboard.get("thumbnail_metric") or "26X FASTER"),
+        circled_word=str(storyboard.get("thumbnail_circled_word") or "EXPOSED"),
+        category_badge=str(storyboard.get("thumbnail_category") or "INVESTIGATION"),
+        tool_name=str(storyboard.get("hero_tool_name") or storyboard.get("title") or "Deep Dive"),
+        card_subtitle=str(storyboard.get("title") or "Investigative Breakdown"),
     )
     tmp_html = out_path.parent / f"{out_path.stem}_thumb.html"
     tmp_html.write_text(html_str, encoding="utf-8")

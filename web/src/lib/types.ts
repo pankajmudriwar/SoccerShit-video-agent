@@ -111,17 +111,21 @@ export interface YtStrategyRun {
 export interface LongformPitch {
   title: string;
   format_type:
-    | "top_tools_listicle"
-    | "head_to_head_showdown"
-    | "paradigm_shift_deep_dive"
-    | "zero_to_prod_build";
+    | "business_moat_breakdown"
+    | "hidden_mechanism_explainer"
+    | "industry_clash_showdown"
+    | "systemic_shift_documentary";
   target_duration_min: number;
   watch_hour_score: number;
-  hook_paradox: string;
-  open_loop_payoff: string;
+  paradox_hook?: string;
+  open_loop_question?: string;
+  unspoken_catch?: string;
+  hook_paradox?: string;
+  open_loop_payoff?: string;
   thumbnail_metric: string;
   thumbnail_circled_word: string;
-  chapter_outline: string[];
+  act_outline?: string[];
+  chapter_outline?: string[];
   source_urls?: string[];
   related_shorts_topics?: string[];
 }

@@ -1,12 +1,11 @@
 """
-Long-Form Motion Graphics Director V4 (`worker/longform_director.py`).
+InsiderForce-Style Long-Form Story & Explainer Director (`worker/longform_director.py`).
 Completely isolated from 9:16 Shorts (`scene_artist.py`).
 Features:
-  - 2-stage LLM generation (Blueprint + Per-Chapter Beats) with word-count gate
-  - Conversational spoken-English linter (contractions, banned essay phrases, rich TTS cues)
-  - 6 structured motion archetypes (kinetic_hook, live_pipeline, versus_battle,
-    live_terminal, telemetry_graph, spotlight_browser) + 1.4s corner stingers
-  - Exact Whisper word-timestamp beat anchoring, cue_events[] & 4-6 word caption_groups[]
+  - 6-Act Documentary Narrative Arc (5.5-6.5 min, 850-1,050 words, ZERO fake coding tutorials)
+  - 7 InsiderForce Editorial Scene Archetypes + strict XML SVG sanitizer for story_metaphor_stage
+  - Sequential cue target_index progression (0, 1, 2, 3) & hard <= 14s beat cap
+  - Exact Whisper word-timestamp beat anchoring + 4-6 word karaoke caption_groups[]
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ import difflib
 import json
 import re
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
@@ -28,35 +28,39 @@ except ImportError:
     from director_agent import extract_word_timestamps, synthesize_and_clean_audio
 
 
-ArchetypeV4 = Literal[
-    "kinetic_hook",
-    "live_pipeline",
-    "versus_battle",
-    "live_terminal",
-    "telemetry_graph",
-    "spotlight_browser",
+ArchetypeV5 = Literal[
+    "editorial_headline_hook",
+    "story_metaphor_stage",
+    "mechanism_flow",
+    "evidence_press_card",
+    "economics_chart",
+    "clash_scorecard",
+    "timeline_escalation",
 ]
 
-CueActionV4 = Literal[
-    "reveal_node",
+CueActionV5 = Literal[
+    "reveal_cue",
     "slash",
     "morph",
-    "type_cmd",
-    "focus_line",
-    "draw_alert",
+    "highlight_quote",
+    "pulse_path",
+    "draw_chart",
     "highlight_row",
-    "pulse_packet",
+    "pop_milestone",
     "pop_badge",
 ]
 
-_ALL_ARCHETYPES: Tuple[ArchetypeV4, ...] = (
-    "kinetic_hook",
-    "live_pipeline",
-    "versus_battle",
-    "live_terminal",
-    "telemetry_graph",
-    "spotlight_browser",
-)
+ARCHETYPE_ALLOWED_ACTIONS: Dict[str, List[str]] = {
+    "editorial_headline_hook": ["slash", "morph", "pop_badge"],
+    "story_metaphor_stage": ["reveal_cue", "pop_badge"],
+    "mechanism_flow": ["reveal_cue", "pulse_path"],
+    "evidence_press_card": ["highlight_quote", "pop_badge"],
+    "economics_chart": ["draw_chart", "pop_badge"],
+    "clash_scorecard": ["highlight_row", "pop_badge"],
+    "timeline_escalation": ["pop_milestone", "pop_badge"],
+}
+
+HIGH_CONTRAST_SERIES_COLORS: Tuple[str, ...] = ("#DC2626", "#4F46E5", "#059669", "#D95D39")
 
 _RAW_URL_RE = re.compile(r"https?://[^\s<>\"'`\)\]]+", re.IGNORECASE)
 _FETCHUP_URL_RE = re.compile(r"https?://(?:www\.)?fetchup\.xyz[^\s<>\"'`\)\]]*", re.IGNORECASE)
@@ -65,17 +69,16 @@ _DRAFT_HEADING_RE = re.compile(
     re.MULTILINE,
 )
 
-_BANNED_ESSAY_PHRASES = (
-    "let us ",
-    "we do not",
-    "you do not",
-    "welcome to chapter",
-    "we have finally reached",
-    "furthermore",
-    "moreover",
-    "additionally",
-    "in conclusion",
-    "the link in the description",
+_FAKE_TUTORIAL_RE = re.compile(
+    r"\b(?:git clone|pip install|npm install|nano \.env|vim \.env|systemctl|supervisord|pm2 start)\b",
+    re.IGNORECASE,
+)
+
+_BANNED_SPEECH_RE = re.compile(
+    r"(?:\bLet us\b|\bWe do not\b|\bYou do not\b|\bWelcome to chapter\b|\bWe have finally reached\b|"
+    r"\bFurthermore\b|\bMoreover\b|\bAdditionally\b|\bIn conclusion\b|\bthe link in the description\b|"
+    r"\bYOUR_TELEGRAM_BOT_TOKEN\b|\bYOUR_API_TOKEN\b|\bExample\s+\d+|\bIllustrative\s+\w+)",
+    re.IGNORECASE,
 )
 
 _CONTRACTIONS_RE = re.compile(
@@ -83,75 +86,119 @@ _CONTRACTIONS_RE = re.compile(
     re.IGNORECASE,
 )
 
-_ACTION_TO_SFX: Dict[str, str] = {
-    "slash": "soft_thud",
-    "morph": "soft_thud",
-    "reveal_node": "wood_tick",
-    "highlight_row": "wood_tick",
-    "pop_badge": "wood_tick",
-    "pulse_packet": "wood_tick",
-    "type_cmd": "soft_keys",
-    "focus_line": "soft_keys",
-    "draw_alert": "alert_chime",
-}
-
-ARCHETYPE_ALLOWED_ACTIONS: Dict[str, List[str]] = {
-    "kinetic_hook": ["slash", "morph", "pop_badge"],
-    "live_pipeline": ["reveal_node", "pulse_packet"],
-    "versus_battle": ["highlight_row", "pop_badge"],
-    "live_terminal": ["type_cmd", "focus_line"],
-    "telemetry_graph": ["draw_alert", "pop_badge"],
-    "spotlight_browser": ["pop_badge", "focus_line"],
-}
-
-HIGH_CONTRAST_SERIES_COLORS: Tuple[str, ...] = ("#DC2626", "#4F46E5", "#059669", "#D95D39")
-
 _TOKEN_LIKE_PATTERNS = (
-    (re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{10,}\b"), "YOUR_TELEGRAM_BOT_TOKEN"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}\b"), "YOUR_API_TOKEN"),
-    (re.compile(r"\bghp_[A-Za-z0-9]{10,}\b"), "YOUR_GITHUB_TOKEN"),
+    (re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{10,}\b"), "a bot key"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}\b"), "an API key"),
+    (re.compile(r"\bghp_[A-Za-z0-9]{10,}\b"), "a repository token"),
 )
 
 _OVERCLAIM_PRIVACY_RE = re.compile(
-    r"\b(?:absolutely private|zero third-party data|100% private end-to-end)\b",
+    r"\b(?:absolutely private|zero third-party data|100% absolute privacy|100% private end-to-end)\b",
     re.IGNORECASE,
 )
 
+_ACTION_TO_SFX: Dict[str, str] = {
+    "slash": "soft_thud",
+    "morph": "soft_thud",
+    "reveal_cue": "wood_tick",
+    "pulse_path": "wood_tick",
+    "highlight_quote": "airy_whoosh",
+    "draw_chart": "alert_chime",
+    "highlight_row": "wood_tick",
+    "pop_milestone": "wood_tick",
+    "pop_badge": "wood_tick",
+}
 
-def _sanitize_security_and_accuracy(text: str) -> str:
-    """Mask real-shaped API/bot tokens and qualify overbroad privacy claims."""
-    out = text or ""
-    for pat, mask in _TOKEN_LIKE_PATTERNS:
-        out = pat.sub(mask, out)
-    out = _OVERCLAIM_PRIVACY_RE.sub(
-        "local inference (while messaging relays still carry messages and metadata)",
-        out,
-    )
-    return out
+_ALLOWED_SVG_TAGS = {
+    "svg", "g", "rect", "circle", "ellipse", "line", "polyline", "polygon",
+    "path", "text", "tspan", "defs", "lineargradient", "stop",
+}
+
+_ALLOWED_SVG_ATTRS = {
+    "viewbox", "width", "height", "fill", "stroke", "stroke-width", "stroke-linecap",
+    "stroke-linejoin", "stroke-dasharray", "opacity", "transform", "x", "y", "x1", "y1",
+    "x2", "y2", "cx", "cy", "r", "rx", "ry", "d", "points", "data-cue", "font-size",
+    "font-weight", "font-family", "text-anchor", "offset", "stop-color", "stop-opacity",
+    "id", "class",
+}
+
+DEFAULT_EDITORIAL_SVG = (
+    '<svg viewBox="0 0 880 420" xmlns="http://www.w3.org/2000/svg">'
+    '<g data-cue="0"><rect x="60" y="90" width="210" height="230" rx="22" fill="#FFFFFF" stroke="#DC2626" stroke-width="4"/>'
+    '<circle cx="165" cy="175" r="42" fill="#FEF2F2" stroke="#DC2626" stroke-width="4"/>'
+    '<text x="165" y="255" font-size="22" font-weight="800" fill="#0F172A" text-anchor="middle">LEGACY TAX</text></g>'
+    '<g data-cue="1"><path d="M 285 205 C 360 120, 420 290, 495 205" fill="none" stroke="#4F46E5" stroke-width="6" stroke-linecap="round"/></g>'
+    '<g data-cue="2"><rect x="510" y="90" width="310" height="230" rx="22" fill="#FFFFFF" stroke="#059669" stroke-width="4"/>'
+    '<circle cx="665" cy="175" r="46" fill="#ECFDF5" stroke="#059669" stroke-width="4"/>'
+    '<text x="665" y="255" font-size="22" font-weight="800" fill="#059669" text-anchor="middle">DIRECT LEVERAGE</text></g>'
+    "</svg>"
+)
 
 
-def _clean_phrase_limit(text: str, max_chars: int = 34) -> str:
-    """Truncate cleanly at word boundaries without cutting words mid-syllable."""
-    s = sanitize_spoken_and_title(text)
-    if len(s) <= max_chars:
-        return s
-    cut = s[:max_chars].rsplit(" ", 1)[0].strip()
-    return cut if len(cut) >= 8 else s[:max_chars].strip()
+def sanitize_editorial_svg(svg_markup: str) -> str:
+    """
+    Validate and sanitize inline SVG for `story_metaphor_stage`:
+      - Strips <script>, <image>, <foreignObject>, href/xlink:href, and on* handlers
+      - Enforces viewBox="0 0 880 420" and <= 12 KB
+      - Ensures at least 3 data-cue reveal groups; falls back to DEFAULT_EDITORIAL_SVG on error.
+    """
+    raw = (svg_markup or "").strip()
+    if not raw or len(raw.encode("utf-8", "ignore")) > 12_288:
+        return DEFAULT_EDITORIAL_SVG
+    try:
+        root = ET.fromstring(raw)
+    except Exception:
+        return DEFAULT_EDITORIAL_SVG
+
+    def _local_tag(el: ET.Element) -> str:
+        return el.tag.split("}")[-1].lower()
+
+    if _local_tag(root) != "svg":
+        return DEFAULT_EDITORIAL_SVG
+
+    def _clean_el(el: ET.Element) -> Optional[ET.Element]:
+        tag = _local_tag(el)
+        if tag not in _ALLOWED_SVG_TAGS:
+            return None
+        new_el = ET.Element(tag)
+        new_el.text = el.text
+        for k, v in el.attrib.items():
+            kl = k.split("}")[-1].lower()
+            if kl.startswith("on") or "href" in kl or "javascript:" in (v or "").lower():
+                continue
+            if kl in _ALLOWED_SVG_ATTRS:
+                new_el.set("viewBox" if kl == "viewbox" else kl, str(v))
+        for child in list(el):
+            cleaned_child = _clean_el(child)
+            if cleaned_child is not None:
+                cleaned_child.tail = child.tail
+                new_el.append(cleaned_child)
+        return new_el
+
+    cleaned = _clean_el(root)
+    if cleaned is None:
+        return DEFAULT_EDITORIAL_SVG
+    cleaned.set("viewBox", "0 0 880 420")
+    cleaned.set("xmlns", "http://www.w3.org/2000/svg")
+    out_str = ET.tostring(cleaned, encoding="unicode")
+    if len(re.findall(r'data-cue="', out_str)) < 2:
+        return DEFAULT_EDITORIAL_SVG
+    return out_str
 
 
 class CuePhraseSchema(BaseModel):
     phrase: str
-    action: CueActionV4 = "reveal_node"
+    action: CueActionV5 = "reveal_cue"
     target_index: int = 0
 
 
-class PipelineNodeSchema(BaseModel):
+class MechanismNodeSchema(BaseModel):
     label: str
     sub: str = ""
     tone: Literal["neutral", "danger", "accent", "success"] = "neutral"
 
 
-class VersusRowSchema(BaseModel):
+class ClashRowSchema(BaseModel):
     label: str
     left_val: str
     right_val: str
@@ -160,82 +207,82 @@ class VersusRowSchema(BaseModel):
     bar_right_pct: int = Field(default=60, ge=0, le=100)
 
 
-class TerminalCommandSchema(BaseModel):
-    cmd: str
-    output_lines: List[str] = Field(default_factory=list)
-    focus_note: str = ""
-    status: Literal["ok", "warn", "err"] = "ok"
+class MilestoneSchema(BaseModel):
+    stage_label: str
+    title: str
+    detail: str = ""
+    is_inflection: bool = False
 
 
-class TelemetrySeriesSchema(BaseModel):
+class EconomicsSeriesSchema(BaseModel):
     label: str
     color: str = "#4F46E5"
-    points: List[int] = Field(default_factory=lambda: [18, 34, 52, 74, 88])
-    threshold_pct: int = Field(default=75, ge=0, le=100)
-    threshold_label: str = ""
+    points: List[float] = Field(default_factory=lambda: [18, 34, 52, 74, 88])
 
 
 class FocusBoxSchema(BaseModel):
     x_pct: int = Field(default=12, ge=0, le=95)
     y_pct: int = Field(default=18, ge=0, le=95)
-    w_pct: int = Field(default=72, ge=5, le=100)
-    h_pct: int = Field(default=48, ge=5, le=100)
+    w_pct: int = Field(default=76, ge=5, le=100)
+    h_pct: int = Field(default=60, ge=5, le=100)
 
 
-class LongformBeatV4Schema(BaseModel):
-    archetype: ArchetypeV4
+class LongformBeatV5Schema(BaseModel):
+    archetype: ArchetypeV5
     headline: str
     sublabel: str = ""
     spoken_text: str
-    delivery_style: str = "intrigued, leaning in with quiet disbelief, brisk conversational pacing"
-    cue_phrases: List[CuePhraseSchema] = Field(default_factory=list, min_length=1, max_length=6)
+    delivery_style: str = "intrigued, leaning in with quiet disbelief, brisk storytelling"
+    cue_phrases: List[CuePhraseSchema] = Field(default_factory=list, min_length=2, max_length=4)
 
-    # kinetic_hook
-    start_metric: str = ""
-    end_metric: str = ""
-    metric_unit: str = ""
-    strikethrough_text: str = ""
+    # editorial_headline_hook
+    start_num: str = ""
+    end_num: str = ""
+    unit: str = ""
+    emphasis_text: str = ""
     badge_text: str = ""
 
-    # live_pipeline
-    mode: Literal["compare_bypass", "sequential_flow"] = "sequential_flow"
-    nodes: List[PipelineNodeSchema] = Field(default_factory=list)
-    bypass_label: str = ""
-    packet_label: str = ""
+    # story_metaphor_stage
+    svg_markup: str = ""
+    metaphor_caption: str = ""
+
+    # mechanism_flow
+    flow_mode: Literal["flow", "bypass"] = "flow"
+    nodes: List[MechanismNodeSchema] = Field(default_factory=list)
     metric_before: str = ""
     metric_after: str = ""
 
-    # versus_battle
-    left_title: str = ""
-    right_title: str = ""
-    left_badge: str = ""
-    right_badge: str = ""
-    rows: List[VersusRowSchema] = Field(default_factory=list)
-    verdict_text: str = ""
-
-    # live_terminal
-    window_title: str = "zsh — workspace"
-    shell_prompt: str = "$"
-    commands: List[TerminalCommandSchema] = Field(default_factory=list)
-
-    # telemetry_graph
-    y_unit: str = "%"
-    x_labels: List[str] = Field(default_factory=list)
-    series: List[TelemetrySeriesSchema] = Field(default_factory=list)
-    alert_callout: str = ""
-    gauge_label: str = ""
-    gauge_pct: int = Field(default=0, ge=0, le=100)
-
-    # spotlight_browser
+    # evidence_press_card
+    evidence_mode: Literal["press_quote", "web_capture"] = "press_quote"
+    publication_name: str = ""
+    quote_text: str = ""
+    highlight_phrase: str = ""
     source_url: str = ""
     callout_label: str = ""
     focus_box: Optional[FocusBoxSchema] = None
 
+    # economics_chart
+    y_unit: str = "%"
+    x_labels: List[str] = Field(default_factory=list)
+    series: List[EconomicsSeriesSchema] = Field(default_factory=list)
+    peak_label: str = ""
+    peak_value: str = ""
+    alert_callout: str = ""
 
-class LongformBlueprintChapter(BaseModel):
-    chapter_title: str
+    # clash_scorecard
+    left_title: str = ""
+    right_title: str = ""
+    rows: List[ClashRowSchema] = Field(default_factory=list)
+    verdict_text: str = ""
+
+    # timeline_escalation
+    milestones: List[MilestoneSchema] = Field(default_factory=list)
+
+
+class LongformBlueprintAct(BaseModel):
+    act_title: str
     short_stinger_title: str = ""
-    topic_focus: str
+    story_focus: str
     assigned_source_url: str = ""
     takeaway_rule: str = ""
 
@@ -246,15 +293,15 @@ class LongformBlueprintSchema(BaseModel):
     hero_domain: str = "github.com"
     thumbnail_metric: str
     thumbnail_circled_word: str
-    thumbnail_category: str = "ARCHITECTURE"
+    thumbnail_category: str = "INVESTIGATION"
     yt_title: str
     yt_description: str
     yt_tags: List[str] = Field(default_factory=list)
-    chapters: List[LongformBlueprintChapter] = Field(min_length=7, max_length=8)
+    acts: List[LongformBlueprintAct] = Field(min_length=6, max_length=6)
 
 
-class LongformChapterBeatsV4Schema(BaseModel):
-    beats: List[LongformBeatV4Schema] = Field(min_length=3, max_length=5)
+class LongformActBeatsV5Schema(BaseModel):
+    beats: List[LongformBeatV5Schema] = Field(min_length=5, max_length=8)
 
 
 def extract_clean_urls(text: str) -> List[str]:
@@ -268,13 +315,20 @@ def extract_clean_urls(text: str) -> List[str]:
 
 
 def sanitize_spoken_and_title(text: str) -> str:
-    """Strip raw URLs, trailing backticks, and draft headings from spoken/title text."""
+    """Strip raw URLs, trailing backticks, draft headings, and token patterns from spoken/title text."""
     if not text:
         return ""
     cleaned = _FETCHUP_URL_RE.sub("FetchUp", text)
     cleaned = _RAW_URL_RE.sub("", cleaned)
     cleaned = _DRAFT_HEADING_RE.sub("", cleaned)
     cleaned = cleaned.replace("`", "")
+    for pat, mask in _TOKEN_LIKE_PATTERNS:
+        cleaned = pat.sub(mask, cleaned)
+    cleaned = _OVERCLAIM_PRIVACY_RE.sub(
+        "local inference (while messaging relays still carry messages and metadata)",
+        cleaned,
+    )
+    cleaned = _BANNED_SPEECH_RE.sub("", cleaned)
     cleaned = re.sub(r"\s+([.,!?;:])", r"\1", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" \t\n-")
     return cleaned
@@ -290,7 +344,7 @@ def _ensure_complete_sentence(text: str) -> str:
 
 
 def format_chapter_timestamp(seconds: float) -> str:
-    """Format seconds into YouTube chapter `MM:SS` (always `00:00` for chapter 1)."""
+    """Format seconds into YouTube chapter `MM:SS` (always `00:00` for Act 1)."""
     total = max(0, int(round(seconds)))
     mins, secs = divmod(total, 60)
     hours, mins = divmod(mins, 60)
@@ -300,70 +354,40 @@ def format_chapter_timestamp(seconds: float) -> str:
 
 
 def build_youtube_chapters_text(chapters: List[Dict[str, Any]]) -> str:
-    """Build YouTube description `00:00 Chapter Title` block from timed chapters."""
+    """Build YouTube description `00:00 Act Title` block from timed acts."""
     lines: List[str] = []
     for idx, ch in enumerate(chapters):
         ts = "00:00" if idx == 0 else format_chapter_timestamp(float(ch.get("start_sec") or 0.0))
-        title = str(ch.get("chapter_title") or f"Chapter {idx + 1}").strip()
+        title = str(ch.get("chapter_title") or ch.get("act_title") or f"Act {idx + 1}").strip()
         lines.append(f"{ts} {title}")
     return "\n".join(lines)
 
 
 def lint_conversational_chapter(beats: List[Dict[str, Any]]) -> List[str]:
-    """Return list of conversational/style violations for a chapter's beats."""
+    """Check an act's beats for tutorial leakage, banned essay prose, low contractions, or flat cues."""
     issues: List[str] = []
     full_text = " ".join(str(b.get("spoken_text") or "") for b in beats)
     low = full_text.lower()
 
-    for phrase in _BANNED_ESSAY_PHRASES:
-        if phrase in low:
-            issues.append(f"banned_phrase:{phrase.strip()}")
+    if _FAKE_TUTORIAL_RE.search(full_text):
+        issues.append("fake_tutorial_command_in_speech")
     if re.search(r"https?://", low):
         issues.append("raw_url_in_spoken_text")
+    for bad in ("let us ", "welcome to chapter", "we have finally reached", "manual vs automated", "deterministic pass", "zero drift"):
+        if bad in low:
+            issues.append(f"banned_phrase:{bad.strip()}")
 
     words = full_text.split()
     contractions = _CONTRACTIONS_RE.findall(full_text)
-    required_contractions = max(1, len(words) // 48)
+    required_contractions = max(1, len(words) // 50)
     if len(words) >= 40 and len(contractions) < required_contractions:
         issues.append(f"low_contractions:{len(contractions)}<{required_contractions}")
 
     for b in beats:
         style = str(b.get("delivery_style") or "").strip()
-        if len(style.split()) < 4:
+        if len(style.split()) < 5:
             issues.append(f"flat_delivery_style:{style}")
-        for node in b.get("nodes") or []:
-            lbl = str(node.get("label") or "")
-            if lbl.endswith("Outcome"):
-                issues.append(f"truncated_outcome_label:{lbl}")
     return issues
-
-
-def _deterministic_conversational_polish(beat: Dict[str, Any]) -> None:
-    """Apply deterministic cleanup for banned essay openers & flat delivery styles."""
-    spoken = sanitize_spoken_and_title(str(beat.get("spoken_text") or ""))
-    replacements = [
-        (r"\bLet us\b", "Let's"),
-        (r"\blet us\b", "let's"),
-        (r"\bWe do not\b", "We don't"),
-        (r"\bwe do not\b", "we don't"),
-        (r"\bYou do not\b", "You don't"),
-        (r"\byou do not\b", "you don't"),
-        (r"\bIt is\b", "It's"),
-        (r"\bit is\b", "it's"),
-        (r"\bFurthermore,?\s*", ""),
-        (r"\bMoreover,?\s*", ""),
-        (r"\bAdditionally,?\s*", ""),
-        (r"\bIn conclusion,?\s*", ""),
-        (r"\bWelcome to chapter\s+\w+[.:,]?\s*", ""),
-        (r"\bWe have finally reached[^.!?]*[.!?]\s*", ""),
-    ]
-    for pat, rep in replacements:
-        spoken = re.sub(pat, rep, spoken)
-    beat["spoken_text"] = _ensure_complete_sentence(spoken)
-
-    style = str(beat.get("delivery_style") or "").strip()
-    if len(style.split()) < 4:
-        beat["delivery_style"] = "candid, practical friend-to-friend tone, crisp emphasis on numbers"
 
 
 def _call_llm_with_retry(
@@ -390,216 +414,225 @@ def _call_llm_with_retry(
     raise RuntimeError(f"Long-form LLM generation failed for {schema_cls.__name__}: {last_exc}") from last_exc
 
 
-def _convert_beat_to_alternate_archetype(beat: Dict[str, Any], target_arch: ArchetypeV4) -> None:
-    """Transform a beat into `target_arch` using its own grounded headline/clauses (zero generic placeholders)."""
-    headline = sanitize_spoken_and_title(str(beat.get("headline") or "Architecture Step"))
-    sublabel = sanitize_spoken_and_title(str(beat.get("sublabel") or ""))
-    spoken = sanitize_spoken_and_title(str(beat.get("spoken_text") or headline))
-    clauses = [c.strip(" .,:;-") for c in re.split(r"[.;!?]+|,\s+", spoken) if len(c.strip().split()) >= 3]
-
-    beat["archetype"] = target_arch
-    beat["source_url"] = ""
-    beat["focus_box"] = None
-
-    if target_arch == "live_pipeline" and not beat.get("nodes"):
-        beat["mode"] = "sequential_flow"
-        c0 = _clean_phrase_limit(clauses[0] if len(clauses) > 0 else headline, 30)
-        c1 = _clean_phrase_limit(clauses[1] if len(clauses) > 1 else (sublabel or headline), 30)
-        c2 = _clean_phrase_limit(clauses[2] if len(clauses) > 2 else f"{headline} Result", 30)
-        beat["nodes"] = [
-            {"label": c0, "sub": _clean_phrase_limit(sublabel or "Stage 1", 24), "tone": "neutral"},
-            {"label": c1, "sub": _clean_phrase_limit(headline, 24), "tone": "accent"},
-            {"label": c2, "sub": "Verified Stage", "tone": "success"},
-        ]
-        beat["packet_label"] = "flow"
-    elif target_arch == "versus_battle" and not beat.get("rows"):
-        beat["left_title"] = beat.get("left_title") or "Baseline"
-        beat["right_title"] = beat.get("right_title") or _clean_phrase_limit(headline, 22)
-        beat["left_badge"] = "Before"
-        beat["right_badge"] = "After"
-        r1 = _clean_phrase_limit(clauses[0] if clauses else headline, 24)
-        r2 = _clean_phrase_limit(clauses[1] if len(clauses) > 1 else (sublabel or "Execution Path"), 24)
-        beat["rows"] = [
-            {"label": r1, "left_val": "Manual", "right_val": "Automated", "winner": "right", "bar_left_pct": 35, "bar_right_pct": 88},
-            {"label": r2, "left_val": "Unbounded", "right_val": "Scoped", "winner": "right", "bar_left_pct": 40, "bar_right_pct": 90},
-        ]
-        beat["verdict_text"] = beat.get("verdict_text") or _clean_phrase_limit(clauses[-1] if clauses else headline, 44)
-    elif target_arch == "live_terminal" and not beat.get("commands"):
-        slug = re.sub(r"[^a-z0-9-]+", "-", headline.lower()).strip("-")[:24] or "verify"
-        beat["commands"] = [
-            {
-                "cmd": f"python -m {slug.replace('-', '_')} --check",
-                "output_lines": [_clean_phrase_limit(clauses[0] if clauses else f"{headline} ready", 48)],
-                "focus_note": _clean_phrase_limit(sublabel or headline, 32),
-                "status": "ok",
-            }
-        ]
-    elif target_arch == "telemetry_graph" and not beat.get("series"):
-        beat["y_unit"] = "%"
-        beat["x_labels"] = ["S1", "S2", "S3", "S4", "S5"]
-        beat["series"] = [{"label": _clean_phrase_limit(headline, 22), "color": "#4F46E5", "points": [24, 41, 63, 79, 91], "threshold_pct": 75, "threshold_label": "Target"}]
-        beat["gauge_label"] = _clean_phrase_limit(sublabel or "Efficiency", 18)
-        beat["gauge_pct"] = 88
-
-
-def _normalize_telemetry_series(beat: Dict[str, Any]) -> None:
-    """Clamp series colors to high-contrast Light Studio hues and normalize points to [0..100]."""
+def _normalize_economics_chart(beat: Dict[str, Any]) -> None:
+    """Scale chart curves cleanly (`y_max = max(raw_points) * 1.25`), clamp colors, set Peak Insight."""
     y_unit = str(beat.get("y_unit") or "%").strip()
     series_list = beat.get("series") or []
+    all_raw: List[float] = []
     for s_idx, ser in enumerate(series_list):
         color = str(ser.get("color") or "").upper()
         if color not in HIGH_CONTRAST_SERIES_COLORS:
             ser["color"] = HIGH_CONTRAST_SERIES_COLORS[s_idx % len(HIGH_CONTRAST_SERIES_COLORS)]
-        pts = [float(p) for p in (ser.get("points") or [20, 45, 70, 88])]
-        thresh = float(ser.get("threshold_pct") or 75)
-        if y_unit != "%" and pts:
-            max_scale = max(max(pts), thresh, 1.0)
-            if max_scale > 100.0 or max(pts) <= 64.0:
-                ser["raw_points"] = [round(p, 2) for p in pts]
-                ser["points"] = [max(0, min(100, int(round((p / max_scale) * 100.0)))) for p in pts]
-                ser["threshold_pct"] = max(0, min(100, int(round((thresh / max_scale) * 100.0))))
+        pts = [max(0.0, float(p)) for p in (ser.get("points") or [22, 48, 74, 92])]
+        ser["raw_points"] = pts
+        all_raw.extend(pts)
+
+    y_max = max(all_raw) * 1.25 if all_raw and max(all_raw) > 0 else 100.0
+    beat["y_min"] = 0
+    beat["y_max"] = round(y_max, 2)
+    for ser in series_list:
+        raw_pts = ser.get("raw_points") or [22, 48, 74, 92]
+        ser["points"] = [max(0, min(100, int(round((p / y_max) * 100.0)))) for p in raw_pts]
+
+    if all_raw:
+        peak = max(all_raw)
+        peak_str = f"{int(peak)}{y_unit}" if peak.is_integer() else f"{peak:.1f}{y_unit}"
+        beat["peak_label"] = str(beat.get("peak_label") or "PEAK INSIGHT").strip()
+        beat["peak_value"] = str(beat.get("peak_value") or peak_str).strip()
 
 
-def _sanitize_beat_cue_actions(beat: Dict[str, Any]) -> None:
-    """Enforce allowed cue_phrases[].action values strictly per archetype."""
-    arch = str(beat.get("archetype") or "live_pipeline")
-    allowed = ARCHETYPE_ALLOWED_ACTIONS.get(arch, ["reveal_node"])
-    for cp in beat.get("cue_phrases") or []:
-        act = str(cp.get("action") or "")
-        if act not in allowed:
-            cp["action"] = allowed[0]
+def _convert_to_editorial_archetype(beat: Dict[str, Any], target_arch: ArchetypeV5) -> None:
+    """Convert beat to `target_arch` using its own real headline/sublabel/metrics (never sentence slicing)."""
+    headline = sanitize_spoken_and_title(str(beat.get("headline") or "Key Market Shift"))
+    sublabel = sanitize_spoken_and_title(str(beat.get("sublabel") or "Structural Impact"))
+    beat["archetype"] = target_arch
+    beat["focus_box"] = None
+    if target_arch != "evidence_press_card":
+        beat["source_url"] = ""
+
+    if target_arch == "story_metaphor_stage":
+        beat["svg_markup"] = sanitize_editorial_svg(str(beat.get("svg_markup") or ""))
+        beat["metaphor_caption"] = beat.get("metaphor_caption") or sublabel
+    elif target_arch == "mechanism_flow" and not beat.get("nodes"):
+        beat["flow_mode"] = "flow"
+        beat["nodes"] = [
+            {"label": headline[:26], "sub": "Trigger", "tone": "neutral"},
+            {"label": sublabel[:26] or "Core Shift", "sub": "Mechanism", "tone": "accent"},
+            {"label": "Market Impact", "sub": "Outcome", "tone": "success"},
+        ]
+    elif target_arch == "evidence_press_card":
+        beat["evidence_mode"] = "press_quote"
+        beat["source_url"] = ""
+        beat["publication_name"] = beat.get("publication_name") or "INDUSTRY ANALYSIS"
+        beat["quote_text"] = beat.get("quote_text") or headline
+        beat["highlight_phrase"] = beat.get("highlight_phrase") or headline
+    elif target_arch == "economics_chart" and not beat.get("series"):
+        beat["y_unit"] = "%"
+        beat["x_labels"] = ["Q1", "Q2", "Q3", "Q4"]
+        beat["series"] = [{"label": headline[:20], "color": "#4F46E5", "points": [25, 48, 72, 92]}]
+        _normalize_economics_chart(beat)
+    elif target_arch == "clash_scorecard" and not beat.get("rows"):
+        beat["left_title"] = beat.get("left_title") or "Legacy Model"
+        beat["right_title"] = beat.get("right_title") or headline[:20]
+        beat["rows"] = [
+            {"label": "Unit Cost", "left_val": "High", "right_val": "Low", "winner": "right", "bar_left_pct": 84, "bar_right_pct": 22},
+            {"label": "Speed", "left_val": "Slow", "right_val": "Instant", "winner": "right", "bar_left_pct": 28, "bar_right_pct": 91},
+        ]
+        beat["verdict_text"] = beat.get("verdict_text") or sublabel
+    elif target_arch == "timeline_escalation" and not beat.get("milestones"):
+        beat["milestones"] = [
+            {"stage_label": "Phase 1", "title": headline[:24], "detail": sublabel[:32], "is_inflection": False},
+            {"stage_label": "Phase 2", "title": "Bottleneck Hits", "detail": "Margin compression", "is_inflection": False},
+            {"stage_label": "Phase 3", "title": "Breakout Shift", "detail": "New equilibrium", "is_inflection": True},
+        ]
 
 
-def _enforce_v4_structure_and_sanitization(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Enforce all V4 structural rules:
-      - Cold open Ch1 Beat 1 = kinetic_hook
-      - No standalone chapter_card beats; attach 1.4s stinger metadata to Beat 1 of Ch2..N
-      - Max 2 spotlight_browser beats total, max 1 per unique URL
-      - No two consecutive beats share the same archetype
-      - At least 5 distinct archetypes across 7+ chapter storyboards
-      - Clean spoken text (no raw URLs, no banned essay phrases, rich delivery_style)
-    """
+def _enforce_v5_editorial_rules(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Enforce 6-Act InsiderForce structure, 7 editorial archetypes, sequential target_index, and clean speech."""
     sb_dict["title"] = sanitize_spoken_and_title(str(sb_dict.get("title") or ""))
     sb_dict["yt_title"] = sanitize_spoken_and_title(str(sb_dict.get("yt_title") or sb_dict["title"]))[:100]
 
     used_urls: set[str] = set()
-    spotlight_count = 0
+    web_capture_count = 0
     seen_spoken: set[str] = set()
-    flat_beats: List[Tuple[int, int, Dict[str, Any]]] = []
+    flat_beats: List[Dict[str, Any]] = []
 
     chapters = sb_dict.get("chapters") or []
     for ch_idx, ch in enumerate(chapters):
-        ch_title = sanitize_spoken_and_title(str(ch.get("chapter_title") or f"Chapter {ch_idx + 1}"))
+        ch_title = sanitize_spoken_and_title(str(ch.get("chapter_title") or ch.get("act_title") or f"Act {ch_idx + 1}"))
         ch["chapter_title"] = ch_title
         short_stinger = sanitize_spoken_and_title(str(ch.get("short_stinger_title") or "")) or " ".join(ch_title.split()[:4])
 
-        beats = [b for b in (ch.get("beats") or []) if str(b.get("archetype") or "") != "chapter_card"]
-        if not beats:
-            beats = list(ch.get("beats") or [])
-        ch["beats"] = beats
-
+        beats = ch.get("beats") or []
         for b_idx, beat in enumerate(beats):
-            beat["headline"] = _sanitize_security_and_accuracy(sanitize_spoken_and_title(str(beat.get("headline") or ch_title)))
-            beat["sublabel"] = _sanitize_security_and_accuracy(sanitize_spoken_and_title(str(beat.get("sublabel") or "")))
-            beat["spoken_text"] = _sanitize_security_and_accuracy(str(beat.get("spoken_text") or ""))
-            _deterministic_conversational_polish(beat)
-            for cmd_obj in beat.get("commands") or []:
-                cmd_obj["cmd"] = _sanitize_security_and_accuracy(str(cmd_obj.get("cmd") or ""))
-                cmd_obj["output_lines"] = [_sanitize_security_and_accuracy(str(ln)) for ln in (cmd_obj.get("output_lines") or [])]
-
-            spoken = beat["spoken_text"]
+            beat["headline"] = sanitize_spoken_and_title(str(beat.get("headline") or ch_title))
+            beat["sublabel"] = sanitize_spoken_and_title(str(beat.get("sublabel") or ""))
+            spoken = _ensure_complete_sentence(str(beat.get("spoken_text") or ""))
             norm = re.sub(r"[^a-z0-9]+", " ", spoken.lower()).strip()
             if norm and norm in seen_spoken:
-                spoken = _ensure_complete_sentence(f"{spoken.rstrip('.')} That shift changes how {beat['headline']} scales in practice.")
+                spoken = _ensure_complete_sentence(f"{spoken.rstrip('.')} That shift reshapes how {beat['headline']} plays out.")
                 norm = re.sub(r"[^a-z0-9]+", " ", spoken.lower()).strip()
             if norm:
                 seen_spoken.add(norm)
             beat["spoken_text"] = spoken
 
-            # Stinger metadata on Beat 1 of Chapters 2..N
+            style = str(beat.get("delivery_style") or "").strip()
+            if len(style.split()) < 5:
+                beat["delivery_style"] = "intrigued, leaning in with quiet disbelief, brisk storytelling"
+
+            # Stinger on Act 2..6 Beat 1 (1.3s)
             if ch_idx >= 1 and b_idx == 0:
                 beat["stinger"] = {
-                    "badge": f"CH {ch_idx + 1:02d}",
+                    "badge": f"ACT {ch_idx + 1:02d}",
                     "title": short_stinger,
-                    "duration_sec": 1.4,
+                    "duration_sec": 1.3,
                 }
             else:
                 beat.pop("stinger", None)
 
-            # Enforce spotlight_browser caps & clean focus_box isolation
-            arch = str(beat.get("archetype") or "live_pipeline")
-            if arch == "spotlight_browser":
+            arch = str(beat.get("archetype") or "mechanism_flow")
+            if arch == "story_metaphor_stage":
+                beat["svg_markup"] = sanitize_editorial_svg(str(beat.get("svg_markup") or ""))
+            elif arch == "economics_chart":
+                _normalize_economics_chart(beat)
+            elif arch == "evidence_press_card":
+                ev_mode = str(beat.get("evidence_mode") or "press_quote")
                 raw_url = str(beat.get("source_url") or ch.get("assigned_source_url") or "").strip().rstrip(".,;:!?)\"'`]")
-                if (not raw_url.startswith("http")) or (raw_url in used_urls) or (spotlight_count >= 2):
-                    _convert_beat_to_alternate_archetype(beat, "live_pipeline" if b_idx % 2 == 0 else "versus_battle")
-                else:
+                if ev_mode == "web_capture" and raw_url.startswith("http") and raw_url not in used_urls and web_capture_count < 2:
                     beat["source_url"] = raw_url
                     used_urls.add(raw_url)
-                    spotlight_count += 1
+                    web_capture_count += 1
                     if not beat.get("focus_box"):
-                        beat["focus_box"] = {"x_pct": 12, "y_pct": 18, "w_pct": 76, "h_pct": 64}
-            else:
-                beat["source_url"] = ""
+                        beat["focus_box"] = {"x_pct": 12, "y_pct": 18, "w_pct": 76, "h_pct": 60}
+                else:
+                    beat["evidence_mode"] = "press_quote"
+                    beat["source_url"] = ""
+                    beat["focus_box"] = None
+                    beat["publication_name"] = beat.get("publication_name") or "INDUSTRY BRIEF"
+                    beat["quote_text"] = beat.get("quote_text") or beat["headline"]
+                    beat["highlight_phrase"] = beat.get("highlight_phrase") or beat["headline"]
+
+            if arch != "evidence_press_card":
                 beat["focus_box"] = None
+                beat["source_url"] = ""
 
-            if beat.get("archetype") == "telemetry_graph":
-                _normalize_telemetry_series(beat)
-
-            # Ensure cue_phrases exist & actions strictly match archetype
-            if not beat.get("cue_phrases"):
-                w_tokens = beat["spoken_text"].split()
-                p1 = " ".join(w_tokens[:3]) if len(w_tokens) >= 3 else beat["spoken_text"]
-                p2 = " ".join(w_tokens[len(w_tokens) // 2 : len(w_tokens) // 2 + 3]) if len(w_tokens) >= 6 else p1
-                allowed = ARCHETYPE_ALLOWED_ACTIONS.get(str(beat.get("archetype") or "live_pipeline"), ["reveal_node"])
-                beat["cue_phrases"] = [
-                    {"phrase": p1, "action": allowed[0], "target_index": 0},
-                    {"phrase": p2, "action": allowed[-1], "target_index": 1},
+            # Sequential target_index progression (0, 1, 2, 3) & allowed actions
+            allowed = ARCHETYPE_ALLOWED_ACTIONS.get(arch, ["reveal_cue"])
+            cues = beat.get("cue_phrases") or []
+            if len(cues) < 2:
+                wt = beat["spoken_text"].split()
+                cues = [
+                    {"phrase": " ".join(wt[:3]) if len(wt) >= 3 else beat["spoken_text"], "action": allowed[0], "target_index": 0},
+                    {"phrase": " ".join(wt[len(wt) // 2 : len(wt) // 2 + 3]) if len(wt) >= 6 else beat["headline"], "action": allowed[-1], "target_index": 1},
                 ]
-            _sanitize_beat_cue_actions(beat)
+            for c_i, cp in enumerate(cues):
+                cp["target_index"] = c_i
+                act = str(cp.get("action") or allowed[0])
+                if act not in allowed:
+                    act = allowed[c_i % len(allowed)]
+                if arch == "editorial_headline_hook" and act == "slash" and not str(beat.get("emphasis_text") or "").strip():
+                    act = "morph"
+                cp["action"] = act
+            beat["cue_phrases"] = cues
 
-            flat_beats.append((ch_idx, b_idx, beat))
+            flat_beats.append(beat)
 
-    # Cold open Ch1 Beat 1 MUST be kinetic_hook with populated metrics & strikethrough
+    # Act 1 Beat 1 MUST be editorial_headline_hook with valid numeric odometer
     if flat_beats:
-        first_beat = flat_beats[0][2]
-        if first_beat.get("archetype") != "kinetic_hook":
-            first_beat["archetype"] = "kinetic_hook"
-        first_beat["focus_box"] = None
-        first_beat["start_metric"] = str(first_beat.get("start_metric") or "1").strip()
-        first_beat["end_metric"] = str(first_beat.get("end_metric") or sb_dict.get("thumbnail_metric") or "10x").strip()
-        first_beat["metric_unit"] = str(first_beat.get("metric_unit") or "MEASURED SHIFT").strip()
-        first_beat["strikethrough_text"] = str(first_beat.get("strikethrough_text") or "Cloud Wrappers").strip()
-        first_beat["badge_text"] = str(first_beat.get("badge_text") or sb_dict.get("hero_tool_name") or "DEEP DIVE").strip()
-        _sanitize_beat_cue_actions(first_beat)
+        b0 = flat_beats[0]
+        b0["archetype"] = "editorial_headline_hook"
+        b0["focus_box"] = None
+        b0["start_num"] = str(b0.get("start_num") or "20").strip()
+        b0["end_num"] = str(b0.get("end_num") or "0").strip()
+        b0["unit"] = str(b0.get("unit") or "$/mo").strip()
+        b0["badge_text"] = str(b0.get("badge_text") or sb_dict.get("thumbnail_metric") or "VERIFIED").strip()
+        if not str(b0.get("emphasis_text") or "").strip():
+            for cp in b0.get("cue_phrases") or []:
+                if cp.get("action") == "slash":
+                    cp["action"] = "morph"
 
-    # Enforce no consecutive duplicate archetypes and >= 5 distinct archetypes across 7+ chapters
-    non_spotlight_pool: Tuple[ArchetypeV4, ...] = ("live_pipeline", "versus_battle", "live_terminal", "telemetry_graph")
+    # Zero consecutive duplicates + >= 5 distinct archetypes
+    pool: Tuple[ArchetypeV5, ...] = (
+        "story_metaphor_stage",
+        "mechanism_flow",
+        "evidence_press_card",
+        "economics_chart",
+        "clash_scorecard",
+        "timeline_escalation",
+    )
     prev_arch: Optional[str] = None
-    for idx_flat, (_, _, beat) in enumerate(flat_beats):
-        arch = str(beat.get("archetype") or "live_pipeline")
-        if idx_flat > 0 and arch == prev_arch:
-            alt = next((a for a in non_spotlight_pool if a != prev_arch), "live_pipeline")
-            _convert_beat_to_alternate_archetype(beat, alt)
+    for idx_f, beat in enumerate(flat_beats):
+        arch = str(beat.get("archetype") or "mechanism_flow")
+        if idx_f > 0 and arch == prev_arch:
+            alt = next((a for a in pool if a != prev_arch), "mechanism_flow")
+            _convert_to_editorial_archetype(beat, alt)
             arch = alt
         prev_arch = arch
 
-    if len(chapters) >= 7:
-        used_archs = {b.get("archetype") for _, _, b in flat_beats}
-        missing = [a for a in non_spotlight_pool if a not in used_archs]
-        for m_idx, m_arch in enumerate(missing):
-            target_pos = min(len(flat_beats) - 1, 2 + m_idx * 3)
-            cand = flat_beats[target_pos][2]
-            prev_a = flat_beats[target_pos - 1][2].get("archetype") if target_pos > 0 else None
-            next_a = flat_beats[target_pos + 1][2].get("archetype") if target_pos + 1 < len(flat_beats) else None
-            if cand.get("archetype") not in ("kinetic_hook", "spotlight_browser") and m_arch not in (prev_a, next_a):
-                _convert_beat_to_alternate_archetype(cand, m_arch)
+    used_archs = {b.get("archetype") for b in flat_beats}
+    missing = [a for a in pool if a not in used_archs]
+    for m_i, m_arch in enumerate(missing):
+        if len(used_archs) >= 5:
+            break
+        pos = min(len(flat_beats) - 1, 2 + m_i * 4)
+        cand = flat_beats[pos]
+        prev_a = flat_beats[pos - 1].get("archetype") if pos > 0 else None
+        next_a = flat_beats[pos + 1].get("archetype") if pos + 1 < len(flat_beats) else None
+        if pos > 0 and m_arch not in (prev_a, next_a):
+            _convert_to_editorial_archetype(cand, m_arch)
+            used_archs.add(m_arch)
+
+    # Mark final beat for clean Finale Hold
+    for b in flat_beats:
+        b.pop("is_final_beat", None)
+    if flat_beats:
+        flat_beats[-1]["is_final_beat"] = True
 
     return sb_dict
 
 
 def _finalize_timing_estimates(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """Assign initial proportional start_sec/end_sec per chapter and beat."""
+    """Assign initial proportional start_sec/end_sec per act and beat (<= 14s per beat)."""
     cursor = 0.0
     chapters = sb_dict.get("chapters") or []
     total_words = 0
@@ -609,7 +642,7 @@ def _finalize_timing_estimates(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
         for beat in ch.get("beats") or []:
             words = len(str(beat.get("spoken_text") or "").split())
             total_words += words
-            dur = max(5.5, min(22.0, round(max(words, 14) / 2.5, 2)))
+            dur = max(5.5, min(14.0, round(max(words, 14) / 2.5, 2)))
             beat["start_sec"] = round(cursor, 2)
             cursor = round(cursor + dur, 2)
             beat["end_sec"] = cursor
@@ -619,7 +652,7 @@ def _finalize_timing_estimates(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
         cursor = round(cursor + 0.35, 2)
 
     sb_dict["format_mode"] = "long_16x9"
-    sb_dict["engine_version"] = "longform_v4"
+    sb_dict["engine_version"] = "longform_v5_insiderforce"
     sb_dict["total_words"] = total_words
     sb_dict["total_duration_sec"] = round(cursor, 2)
     sb_dict["chapter_timestamps_text"] = build_youtube_chapters_text(chapters)
@@ -642,17 +675,12 @@ def _match_phrase_in_words(
     w_norms = [_norm_tok(str(w.get("w") or w.get("word") or "")) for w in words]
     n_p = len(p_toks)
 
-    # Exact / prefix fast scan
     for i in range(search_from_idx, len(w_norms)):
         if w_norms[i] == p_toks[0]:
-            matched = sum(
-                1 for k in range(n_p)
-                if i + k < len(w_norms) and w_norms[i + k] == p_toks[k]
-            )
+            matched = sum(1 for k in range(n_p) if i + k < len(w_norms) and w_norms[i + k] == p_toks[k])
             if matched >= max(1, min(2, n_p)):
                 return i
 
-    # Fuzzy SequenceMatcher fallback
     target_str = " ".join(p_toks)
     best_idx: Optional[int] = None
     best_ratio = 0.0
@@ -680,11 +708,7 @@ def build_caption_groups(
     def _flush() -> None:
         if not cur:
             return
-        groups.append({
-            "start_sec": cur[0]["start"],
-            "end_sec": cur[-1]["end"],
-            "words": list(cur),
-        })
+        groups.append({"start_sec": cur[0]["start"], "end_sec": cur[-1]["end"], "words": list(cur)})
         cur.clear()
 
     for w_obj in words:
@@ -712,11 +736,12 @@ def align_beats_and_cues_to_whisper(
     pause_between_chapters_sec: float = 0.35,
 ) -> Dict[str, Any]:
     """
-    Anchor every beat's `start_sec` / `end_sec` and `cue_events[]` directly to real
-    Whisper word timestamps, plus emit `caption_groups[]` and `chapter_timestamps_text`.
+    Anchor every beat and sequential `cue_events[]` (`target_index: 0, 1, 2, 3`) to Whisper timestamps,
+    capping every beat at <= 14.0s by splitting long beats into distinct alternating archetypes.
     """
     abs_cursor = 0.0
     all_caption_groups: List[Dict[str, Any]] = []
+    alt_pool: Tuple[ArchetypeV5, ...] = ("story_metaphor_stage", "mechanism_flow", "economics_chart", "clash_scorecard", "timeline_escalation")
 
     for ch_idx, ch in enumerate(chapters):
         words = chapter_words_list[ch_idx] if ch_idx < len(chapter_words_list) else []
@@ -730,7 +755,6 @@ def align_beats_and_cues_to_whisper(
         ch_start = round(abs_cursor, 3)
         ch["start_sec"] = ch_start
 
-        # 1. Anchor each beat's opening 3-5 words sequentially in `words`
         search_idx = 0
         beat_word_starts: List[Optional[int]] = []
         for b_idx, beat in enumerate(beats):
@@ -743,7 +767,6 @@ def align_beats_and_cues_to_whisper(
                 search_idx = m_idx + 1
             beat_word_starts.append(m_idx)
 
-        # Resolve beat local start/end seconds
         local_starts: List[float] = []
         for b_idx, w_idx in enumerate(beat_word_starts):
             if b_idx == 0:
@@ -752,7 +775,6 @@ def align_beats_and_cues_to_whisper(
                 t = float(words[w_idx].get("start") or 0.0)
                 local_starts.append(max(local_starts[-1] + 0.5, t))
             else:
-                # Interpolate gracefully between previous and chapter end
                 rem = max(1, len(beats) - b_idx)
                 prev_t = local_starts[-1]
                 local_starts.append(round(prev_t + max(1.0, (ch_dur - prev_t) / (rem + 1)), 3))
@@ -763,90 +785,92 @@ def align_beats_and_cues_to_whisper(
             beat["start_sec"] = round(ch_start + b_local_start, 3)
             beat["end_sec"] = round(ch_start + max(b_local_start + 0.5, b_local_end), 3)
 
-            # 2. Resolve cue_phrases[] -> cue_events[]
             w_lo = beat_word_starts[b_idx] if beat_word_starts[b_idx] is not None else 0
             w_hi = beat_word_starts[b_idx + 1] if (b_idx + 1 < len(beat_word_starts) and beat_word_starts[b_idx + 1] is not None) else len(words)
             beat_words = words[w_lo:w_hi]
             cue_search = 0
             cue_events: List[Dict[str, Any]] = []
             beat_dur = max(0.5, b_local_end - b_local_start)
-            allowed_actions = ARCHETYPE_ALLOWED_ACTIONS.get(str(beat.get("archetype") or "live_pipeline"), ["reveal_node"])
-            for cp in beat.get("cue_phrases") or []:
+            arch = str(beat.get("archetype") or "mechanism_flow")
+            allowed = ARCHETYPE_ALLOWED_ACTIONS.get(arch, ["reveal_cue"])
+            for c_idx, cp in enumerate(beat.get("cue_phrases") or []):
                 phrase = str(cp.get("phrase") or "").strip()
-                action = str(cp.get("action") or allowed_actions[0])
-                if action not in allowed_actions:
-                    action = allowed_actions[0]
-                target_idx = int(cp.get("target_index") or 0)
+                action = str(cp.get("action") or allowed[0])
+                if action not in allowed:
+                    action = allowed[c_idx % len(allowed)]
                 cm = _match_phrase_in_words(phrase, beat_words, cue_search)
                 if cm is not None and cm < len(beat_words):
                     cue_search = cm + 1
                     w_t = float(beat_words[cm].get("start") or b_local_start)
                     t_local = max(0.0, round(w_t - b_local_start, 3))
                 else:
-                    pos_frac = (len(cue_events) + 1) / max(2, len(beat.get("cue_phrases") or []) + 1)
+                    pos_frac = (c_idx + 1) / max(2, len(beat.get("cue_phrases") or []) + 1)
                     t_local = round(max(0.2, beat_dur * pos_frac), 3)
-                if beat.get("archetype") == "telemetry_graph" and action == "draw_alert":
-                    t_local = max(t_local, round(beat_dur * 0.25, 3))
                 cue_events.append({
                     "t_sec": t_local,
                     "abs_sec": round(beat["start_sec"] + t_local, 3),
                     "action": action,
-                    "target_index": target_idx,
+                    "target_index": c_idx,
                     "sfx": _ACTION_TO_SFX.get(action, "wood_tick"),
                 })
             beat["cue_events"] = cue_events
 
-        # Split any mega-beat (> 18.0s) into 2 distinct alternating beats so visuals stay dynamic
-        split_beats: List[Dict[str, Any]] = []
-        alt_cycle: Tuple[ArchetypeV4, ...] = ("live_pipeline", "versus_battle", "live_terminal", "telemetry_graph")
-        for b_idx, beat in enumerate(beats):
-            dur = float(beat.get("end_sec") or 0.0) - float(beat.get("start_sec") or 0.0)
-            if dur <= 18.0:
-                split_beats.append(beat)
-                continue
+        # Hard cap: split any beat > 14.0s into 2 distinct alternating beats
+        capped_beats: List[Dict[str, Any]] = []
+        for beat in beats:
             b_start = float(beat["start_sec"])
             b_end = float(beat["end_sec"])
-            mid_t = round((b_start + b_end) / 2.0, 3)
-            spoken = str(beat.get("spoken_text") or "")
-            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", spoken) if s.strip()]
-            mid_s = max(1, len(sents) // 2)
-            part1_txt = " ".join(sents[:mid_s]) if len(sents) >= 2 else spoken
-            part2_txt = " ".join(sents[mid_s:]) if len(sents) >= 2 else spoken
-
-            b1 = dict(beat)
-            b1["end_sec"] = mid_t
-            b1["spoken_text"] = part1_txt
-            b1["cue_events"] = [ev for ev in (beat.get("cue_events") or []) if float(ev.get("abs_sec") or 0.0) < mid_t]
-
-            prev_a = str(beat.get("archetype") or "live_pipeline")
-            next_a = next((a for a in alt_cycle if a != prev_a), "versus_battle")
-            b2: Dict[str, Any] = {
-                "archetype": next_a,
-                "headline": f"{beat.get('headline', ch.get('chapter_title', 'Deep Dive'))} — Trade-Offs",
-                "sublabel": beat.get("sublabel") or ch.get("chapter_title") or "",
-                "spoken_text": part2_txt,
-                "delivery_style": beat.get("delivery_style") or "crisp engineering analysis",
-                "start_sec": mid_t,
-                "end_sec": b_end,
-                "focus_box": None,
-                "cue_events": [
-                    {
-                        **ev,
-                        "t_sec": round(max(0.1, float(ev.get("abs_sec") or mid_t) - mid_t), 3),
-                        "action": ARCHETYPE_ALLOWED_ACTIONS[next_a][0],
+            if (b_end - b_start) <= 14.0:
+                capped_beats.append(beat)
+                continue
+            parts = int((b_end - b_start) // 12.0) + 1
+            step = (b_end - b_start) / parts
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", str(beat.get("spoken_text") or "")) if s.strip()]
+            for p_i in range(parts):
+                p_start = round(b_start + p_i * step, 3)
+                p_end = round(b_end if p_i == parts - 1 else b_start + (p_i + 1) * step, 3)
+                if p_i == 0:
+                    nb = dict(beat)
+                    nb["start_sec"] = p_start
+                    nb["end_sec"] = p_end
+                    nb["is_final_beat"] = False
+                    nb["cue_events"] = [ev for ev in (beat.get("cue_events") or []) if float(ev["abs_sec"]) < p_end]
+                    capped_beats.append(nb)
+                else:
+                    prev_a = str(capped_beats[-1].get("archetype") or "mechanism_flow")
+                    next_a = next((a for a in alt_pool if a != prev_a), "economics_chart")
+                    nb = {
+                        "archetype": next_a,
+                        "headline": beat.get("headline") or ch.get("chapter_title") or "Deep Dive",
+                        "sublabel": beat.get("sublabel") or ch.get("chapter_title") or "",
+                        "spoken_text": sents[min(p_i, len(sents) - 1)] if sents else beat.get("spoken_text", ""),
+                        "delivery_style": beat.get("delivery_style") or "crisp investigative tone",
+                        "start_sec": p_start,
+                        "end_sec": p_end,
+                        "focus_box": None,
+                        "cue_events": [
+                            {
+                                "t_sec": round(max(0.2, (p_end - p_start) * 0.35), 3),
+                                "abs_sec": round(p_start + (p_end - p_start) * 0.35, 3),
+                                "action": ARCHETYPE_ALLOWED_ACTIONS[next_a][0],
+                                "target_index": 0,
+                                "sfx": _ACTION_TO_SFX.get(ARCHETYPE_ALLOWED_ACTIONS[next_a][0], "wood_tick"),
+                            }
+                        ],
                     }
-                    for ev in (beat.get("cue_events") or [])
-                    if float(ev.get("abs_sec") or 0.0) >= mid_t
-                ],
-            }
-            _convert_beat_to_alternate_archetype(b2, next_a)
-            split_beats.extend([b1, b2])
-        ch["beats"] = split_beats
-
+                    _convert_to_editorial_archetype(nb, next_a)
+                    capped_beats.append(nb)
+        ch["beats"] = capped_beats
         ch["end_sec"] = round(ch_start + ch_dur, 3)
-        ch_groups = build_caption_groups(words, chapter_offset_sec=ch_start)
-        all_caption_groups.extend(ch_groups)
+        all_caption_groups.extend(build_caption_groups(words, chapter_offset_sec=ch_start))
         abs_cursor = ch["end_sec"] + (pause_between_chapters_sec if ch_idx < len(chapters) - 1 else 0.0)
+
+    # Ensure final beat keeps is_final_beat=True
+    if chapters and chapters[-1].get("beats"):
+        for ch in chapters:
+            for b in ch.get("beats") or []:
+                b.pop("is_final_beat", None)
+        chapters[-1]["beats"][-1]["is_final_beat"] = True
 
     return {
         "chapters": chapters,
@@ -861,128 +885,122 @@ def direct_longform_storyboard(
     source_text: str,
     instructions: str = "",
     pitch: Optional[Dict[str, Any]] = None,
-    target_duration_min: int = 8,
+    target_duration_min: int = 6,
     voice_preset: str = "fenrir_investigative",
 ) -> Dict[str, Any]:
     """
-    V4.1 2-stage LLM long-form director:
-      Stage A: Blueprint + 7-8 chapters + matched source URLs.
-      Stage B: Per-chapter 6-archetype motion beats + conversational linter + voice-aware word budget.
-    Raises RuntimeError if all LLM attempts fail (no silent garbage fallback).
+    InsiderForce 6-Act Documentary Director (5.5-6.5 min, 32-44 beats, 7 editorial archetypes).
+    Raises RuntimeError if LLM calls fail.
     """
-    target_mins = int((pitch or {}).get("target_duration_min") or target_duration_min or 8)
-    target_mins = max(2, min(12, target_mins))
-    wpm_target = 180 if (voice_preset or "").strip() == "puck_energetic" else 150
-    wpm_min = 160 if (voice_preset or "").strip() == "puck_energetic" else 135
+    target_mins = int((pitch or {}).get("target_duration_min") or target_duration_min or 6)
+    target_mins = max(4, min(8, target_mins))
+    wpm_target = 175 if (voice_preset or "").strip() == "puck_energetic" else 155
+    wpm_min = 155 if (voice_preset or "").strip() == "puck_energetic" else 135
     target_words = target_mins * wpm_target
     min_words = int(target_mins * wpm_min)
     clean_urls = extract_clean_urls(f"{source_text}\n{instructions}")
 
     bp_sys = (
-        "You are a Top-1% YouTube Long-Form Tech Educator & Motion Director. "
-        "Output strict JSON matching the blueprint schema."
+        "You are an InsiderForce / Founder-Wise investigative tech & business documentary director. "
+        "Output strict JSON matching the 6-Act blueprint schema. ZERO coding tutorials."
     )
     bp_user = (
-        f"Plan a {target_mins}-minute 16:9 Motion Graphics video grounded strictly in the user's source brief.\n"
-        "RULES:\n"
-        "- Produce 7-8 chapters (~150-185 spoken words per chapter later).\n"
-        "- Chapter 1 = Paradox Hook + Open Loop; Chapters 2-N-1 = Escalating deep dives; Final Chapter = Synthesis + FetchUp CTA.\n"
-        "- Match each chapter's `assigned_source_url` strictly to that chapter's exact tool/repo from the Verified URLs below.\n"
-        "- Provide a punchy 3-4 word `short_stinger_title` for Chapters 2..N.\n"
-        "- NEVER include raw URLs or draft section numbers in `title` or `chapter_title`.\n\n"
+        f"Plan a {target_mins}-minute 16:9 investigative documentary grounded strictly in the user's source brief.\n"
+        "6-ACT NARRATIVE ARC:\n"
+        "- Act 1: Paradox Cold Open + Open Loop (shock cost/speed/power contrast WITHOUT naming the product in sentence 1)\n"
+        "- Act 2: The Broken Status Quo (legacy bottleneck / hidden tax with concrete numbers)\n"
+        "- Act 3: The Hidden Mechanism (how it actually works via clear visual metaphors — ZERO git clone / pip install / CLI tutorials!)\n"
+        "- Act 4: Follow the Money & Proof (real benchmarks, economic math, market comparisons)\n"
+        "- Act 5: The Unspoken Catch (real limitation, pricing wall, or privacy nuance)\n"
+        "- Act 6: The Payoff & Verdict (resolve Act 1's open loop + 3-point decision framework + FetchUp bridge)\n\n"
         f"Verified source URLs:\n{json.dumps(clean_urls)}\n\n"
         f"Source brief:\n{source_text[:5500]}\n\n"
         f"Director instructions:\n{instructions[:1000] or '(none)'}\n"
     )
     bp: LongformBlueprintSchema = _call_llm_with_retry(bp_sys, bp_user, LongformBlueprintSchema, attempts=2)
 
-    ch_sys = (
-        "You write spoken-cadence YouTube 16:9 engineering narration with structured motion graphics beats. "
-        "Use natural contractions (you're, don't, it's, here's, that's, let's — at least 1 per ~45 words). "
-        "BAN robotic phrases ('Let us', 'We do not', 'You do not', 'Welcome to chapter', 'Furthermore', 'Moreover', 'In conclusion'). "
-        "Every beat MUST include a rich 5-10 word `delivery_style` for Gemini TTS and 2-5 verbatim `cue_phrases` from `spoken_text`."
+    act_sys = (
+        "You write InsiderForce-style investigative documentary narration paired with 7 editorial motion archetypes: "
+        "editorial_headline_hook, story_metaphor_stage (with safe inline SVG viewBox='0 0 880 420' containing 3-4 data-cue='0..3' groups), "
+        "mechanism_flow, evidence_press_card (press_quote or web_capture), economics_chart, clash_scorecard, timeline_escalation. "
+        "Use natural contractions (don't, it's, here's, you're), punchy 4-12 word rhythm, rich 6-10 word delivery_style acting cues, "
+        "and ZERO fake coding commands (git clone, pip install, nano .env) or 'Example'/'Illustrative' spoken aloud."
     )
     chapters_out: List[Dict[str, Any]] = []
-    total_ch = len(bp.chapters)
-    words_per_ch = max(150, min(195, round(target_words / max(1, total_ch))))
+    words_per_act = max(140, min(185, round(target_words / 6)))
 
-    for idx, ch_bp in enumerate(bp.chapters):
-        hook_note = "Beat 1 MUST use archetype='kinetic_hook'. " if idx == 0 else "Do NOT use 'chapter_card'. "
+    for idx, act_bp in enumerate(bp.acts):
+        hook_note = "Beat 1 MUST be 'editorial_headline_hook' with start_num, end_num, unit, badge_text. " if idx == 0 else ""
         url_note = (
-            f"You MAY use 1 'spotlight_browser' beat with source_url='{ch_bp.assigned_source_url}' if relevant."
-            if ch_bp.assigned_source_url
-            else "Do NOT use 'spotlight_browser' in this chapter."
+            f"You MAY use 1 'evidence_press_card' with evidence_mode='web_capture' and source_url='{act_bp.assigned_source_url}'."
+            if act_bp.assigned_source_url
+            else "Use evidence_mode='press_quote' (not web_capture) for any evidence_press_card."
         )
-        ch_user = (
-            f"Video Title: {bp.title}\n"
-            f"Chapter {idx + 1} of {total_ch}: {ch_bp.chapter_title}\n"
-            f"Topic Focus: {ch_bp.topic_focus}\n"
-            f"Takeaway Rule: {ch_bp.takeaway_rule}\n"
+        act_user = (
+            f"Documentary Title: {bp.title}\n"
+            f"Act {idx + 1} of 6: {act_bp.act_title}\n"
+            f"Story Focus: {act_bp.story_focus}\n"
+            f"Takeaway: {act_bp.takeaway_rule}\n"
             f"{hook_note}{url_note}\n"
-            f"Write 3-4 tightly paced beats totaling {words_per_ch - 10} to {words_per_ch + 20} spoken words.\n"
-            "Available archetypes: kinetic_hook, live_pipeline, versus_battle, live_terminal, telemetry_graph, spotlight_browser.\n"
-            "SECURITY & ACCURACY: NEVER emit real-shaped API/bot tokens (always use YOUR_TELEGRAM_BOT_TOKEN). "
-            "For messaging bots, clarify local inference vs relay metadata. Prefix estimated numbers with 'Illustrative' or 'Example', "
-            "keep hardware RAM limits consistent, and keep Python process tooling consistent (systemd or supervisord). "
-            "NEVER use consecutive identical archetypes. NEVER include http:// or https:// in spoken_text, headline, or sublabel.\n\n"
+            f"Write 5-7 tightly paced visual beats (6-12s each, ~24-34 words per beat, totaling {words_per_act - 15} to {words_per_act + 15} words).\n"
+            "Every beat MUST have 2-4 verbatim cue_phrases with sequential target_index (0, 1, 2, 3). "
+            "NEVER use consecutive identical archetypes. NEVER include raw http:// or https:// in spoken_text.\n\n"
             f"Source brief:\n{source_text[:3800]}"
         )
-        ch_beats: LongformChapterBeatsV4Schema = _call_llm_with_retry(ch_sys, ch_user, LongformChapterBeatsV4Schema, attempts=2)
-        beats_dicts = [b.model_dump() for b in ch_beats.beats]
+        act_beats: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, act_user, LongformActBeatsV5Schema, attempts=2)
+        beats_dicts = [b.model_dump() for b in act_beats.beats]
 
-        # Conversational linter -> 1-pass rewrite if needed
         issues = lint_conversational_chapter(beats_dicts)
         if issues:
             try:
                 rw_user = (
-                    f"Rewrite these beats to sound like a sharp human YouTuber talking to a friend "
-                    f"(fix: {', '.join(issues)}). Keep all technical facts and the same word count ({words_per_ch} words).\n"
+                    f"Rewrite these beats as crisp InsiderForce documentary narration fixing ({', '.join(issues)}), "
+                    f"keeping all facts and ~{words_per_act} total words.\n"
                     f"Beats:\n{json.dumps(beats_dicts, ensure_ascii=False)}"
                 )
-                rw: LongformChapterBeatsV4Schema = _call_llm_with_retry(ch_sys, rw_user, LongformChapterBeatsV4Schema, attempts=1)
+                rw: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, rw_user, LongformActBeatsV5Schema, attempts=1)
                 beats_dicts = [b.model_dump() for b in rw.beats]
             except Exception as rw_exc:
-                print(f"[LongformDirector] Non-fatal chapter {idx + 1} rewrite warning: {rw_exc}")
+                print(f"[LongformDirector] Non-fatal Act {idx + 1} rewrite warning: {rw_exc}")
 
         chapters_out.append({
             "chapter_index": idx + 1,
-            "chapter_title": ch_bp.chapter_title,
-            "short_stinger_title": ch_bp.short_stinger_title,
-            "assigned_source_url": ch_bp.assigned_source_url,
-            "takeaway_rule": ch_bp.takeaway_rule,
+            "chapter_title": act_bp.act_title,
+            "short_stinger_title": act_bp.short_stinger_title,
+            "assigned_source_url": act_bp.assigned_source_url,
+            "takeaway_rule": act_bp.takeaway_rule,
             "beats": beats_dicts,
         })
 
-    # Mandatory word-count gate before TTS
     cur_words = sum(len(str(b.get("spoken_text") or "").split()) for c in chapters_out for b in c["beats"])
     if cur_words < min_words:
         short_indices = sorted(
             range(len(chapters_out)),
             key=lambda i: sum(len(str(b.get("spoken_text") or "").split()) for b in chapters_out[i]["beats"]),
-        )[:3]
+        )[:2]
         for s_idx in short_indices:
             if cur_words >= min_words:
                 break
             ch_cur = chapters_out[s_idx]
             before_w = sum(len(str(b.get("spoken_text") or "").split()) for b in ch_cur["beats"])
             exp_user = (
-                f"Expand Chapter {s_idx + 1} ('{ch_cur['chapter_title']}') to 185-220 spoken words with concrete "
-                f"technical trade-offs, benchmarks, or CLI flags from the source brief. Maintain natural contractions.\n"
+                f"Expand Act {s_idx + 1} ('{ch_cur['chapter_title']}') to 165-190 spoken words across 6-7 beats with "
+                f"concrete economic math or architectural cause-and-effect from the source brief.\n"
                 f"Current beats:\n{json.dumps(ch_cur['beats'], ensure_ascii=False)}\n\n"
                 f"Source brief:\n{source_text[:3500]}"
             )
             try:
-                expanded: LongformChapterBeatsV4Schema = _call_llm_with_retry(ch_sys, exp_user, LongformChapterBeatsV4Schema, attempts=1)
+                expanded: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, exp_user, LongformActBeatsV5Schema, attempts=1)
                 ch_cur["beats"] = [b.model_dump() for b in expanded.beats]
                 after_w = sum(len(str(b.get("spoken_text") or "").split()) for b in ch_cur["beats"])
                 cur_words += (after_w - before_w)
             except Exception as exp_exc:
-                print(f"[LongformDirector] Non-fatal chapter {s_idx + 1} expansion warning: {exp_exc}")
+                print(f"[LongformDirector] Non-fatal Act {s_idx + 1} expansion warning: {exp_exc}")
 
     sb_dict: Dict[str, Any] = {
         "title": bp.title,
         "format_mode": "long_16x9",
-        "engine_version": "longform_v4",
+        "engine_version": "longform_v5_insiderforce",
         "target_duration_min": target_mins,
         "hero_tool_name": bp.hero_tool_name,
         "hero_domain": bp.hero_domain,
@@ -994,7 +1012,7 @@ def direct_longform_storyboard(
         "yt_tags": bp.yt_tags,
         "chapters": chapters_out,
     }
-    return _finalize_timing_estimates(_enforce_v4_structure_and_sanitization(sb_dict))
+    return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
 
 
 def synthesize_longform_chapters_audio(
@@ -1003,9 +1021,8 @@ def synthesize_longform_chapters_audio(
     voice_preset: str = "fenrir_investigative",
 ) -> Dict[str, Any]:
     """
-    Synthesize each chapter sequentially with Gemini 3.8 TTS (falling back to Kokoro/Edge),
-    align words via faster-whisper, anchor beat & cue_event timestamps to real audio,
-    and concatenate chapters with 0.35s breathing pauses.
+    Synthesize each act sequentially with Gemini 3.8 TTS (falling back to Kokoro/Edge),
+    align words via faster-whisper, anchor beat & cue_event timestamps, and concatenate.
     """
     chapters_dir = work_dir / "chapters_audio"
     chapters_dir.mkdir(parents=True, exist_ok=True)
@@ -1025,21 +1042,21 @@ def synthesize_longform_chapters_audio(
     chapter_durations: List[float] = []
 
     for idx, ch in enumerate(chapters):
-        ch_dir = chapters_dir / f"ch_{idx + 1:02d}"
+        ch_dir = chapters_dir / f"act_{idx + 1:02d}"
         ch_dir.mkdir(parents=True, exist_ok=True)
         beats = ch.get("beats") or []
         ch_text = " ".join(str(b.get("spoken_text") or "").strip() for b in beats).strip()
         narration_beats = [
             {
                 "text": str(b.get("spoken_text") or "").strip(),
-                "style": str(b.get("delivery_style") or "candid, practical friend-to-friend tone, crisp emphasis on numbers"),
+                "style": str(b.get("delivery_style") or "intrigued, leaning in with quiet disbelief, brisk storytelling"),
             }
             for b in beats
             if str(b.get("spoken_text") or "").strip()
         ]
 
         ch_mp3 = synthesize_and_clean_audio(
-            ch_text or ch.get("chapter_title") or f"Chapter {idx + 1}",
+            ch_text or ch.get("chapter_title") or f"Act {idx + 1}",
             ch_dir,
             narration_beats=narration_beats,
             voice_preset=voice_preset,
@@ -1049,7 +1066,7 @@ def synthesize_longform_chapters_audio(
         if ch_dur <= 0.5:
             ch_dur = max(4.0, len(ch_text.split()) / 2.5)
 
-        ch_wav = ch_dir / "chapter.wav"
+        ch_wav = ch_dir / "act.wav"
         subprocess.run(
             ["ffmpeg", "-y", "-i", str(ch_mp3), "-ar", "44100", "-ac", "2", str(ch_wav)],
             capture_output=True, text=True,

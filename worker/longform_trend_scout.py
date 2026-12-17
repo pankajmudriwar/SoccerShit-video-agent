@@ -1,8 +1,12 @@
 """
-Long-Form Trend Scout & Watch-Hour Strategy Engine (`worker/longform_trend_scout.py`).
+InsiderForce-Style Long-Form Trend Scout (`worker/longform_trend_scout.py`).
 Completely isolated from the 9:16 Shorts pipeline.
 Fetches live GitHub Trending & Hacker News developer signals + existing Supabase Shorts
-topics, then scores 5 ranked 6-9 minute long-form video pitches via gemini-4-hydrogen.
+topics, then scores 5 ranked 5-6.5 minute investigative explainer pitches across 4 formats:
+  1. business_moat_breakdown
+  2. hidden_mechanism_explainer
+  3. industry_clash_showdown
+  4. systemic_shift_documentary
 """
 
 from __future__ import annotations
@@ -22,23 +26,24 @@ except ImportError:
 
 
 FormatType = Literal[
-    "top_tools_listicle",
-    "head_to_head_showdown",
-    "paradigm_shift_deep_dive",
-    "zero_to_prod_build",
+    "business_moat_breakdown",
+    "hidden_mechanism_explainer",
+    "industry_clash_showdown",
+    "systemic_shift_documentary",
 ]
 
 
 class LongformPitch(BaseModel):
     title: str
     format_type: FormatType
-    target_duration_min: int = Field(default=8, ge=6, le=10)
-    watch_hour_score: int = Field(default=88, ge=1, le=100)
-    hook_paradox: str
-    open_loop_payoff: str
+    target_duration_min: int = Field(default=6, ge=5, le=7)
+    watch_hour_score: int = Field(default=90, ge=1, le=100)
+    paradox_hook: str
+    open_loop_question: str
+    unspoken_catch: str
     thumbnail_metric: str
     thumbnail_circled_word: str
-    chapter_outline: List[str] = Field(min_length=6, max_length=8)
+    act_outline: List[str] = Field(min_length=6, max_length=6)
     source_urls: List[str] = Field(default_factory=list)
     related_shorts_topics: List[str] = Field(default_factory=list)
 
@@ -118,7 +123,7 @@ def fetch_hacker_news_top(limit: int = 15, timeout: int = 15) -> List[Dict[str, 
 
 
 def fetch_recent_shorts_topics(sb: Any, limit: int = 25) -> List[str]:
-    """Query Supabase video_jobs for recent Shorts topics to bundle into mega-guides."""
+    """Query Supabase video_jobs for recent Shorts topics to connect into long-form stories."""
     if sb is None:
         return []
     try:
@@ -153,100 +158,105 @@ def _fallback_pitches(
     hn_urls = [s["url"] for s in hn_stories[:3] if s.get("url")]
     return [
         {
-            "title": "7 Open-Source AI Tools Replacing $600/Month SaaS in 2026",
-            "format_type": "top_tools_listicle",
-            "target_duration_min": 8,
+            "title": "How Open-Source Desktop Agents Are Breaking the $200/Mo SaaS Seat Model",
+            "format_type": "business_moat_breakdown",
+            "target_duration_min": 6,
             "watch_hour_score": 94,
-            "hook_paradox": "Teams are paying $600/month for cloud AI wrappers when 7 local-first open-source tools do the same work at $0 API lock-in.",
-            "open_loop_payoff": "In the final chapter we combine all 7 into one zero-cost local stack that boots in 90 seconds.",
-            "thumbnail_metric": "$600 → $0",
-            "thumbnail_circled_word": "REPLACED",
-            "chapter_outline": [
-                "The $600/Month SaaS Trap",
-                "Tool 1-2: Local Inference & Embeddings",
-                "Tool 3-4: Autonomous Workflow Orchestration",
-                "Tool 5-6: Browser & Code Agents",
-                "Tool 7: Zero-Config Vector Memory",
-                "The Complete 90-Second Local Stack",
+            "paradox_hook": "Enterprise automation vendors charge $200 per seat for brittle cloud bots while lightweight local accessibility-tree agents finish the same workflows in 14 milliseconds.",
+            "open_loop_question": "If local models are this fast, why are Fortune 500 buyers still signing six-figure cloud contracts?",
+            "unspoken_catch": "Local inference eliminates token bills, but compliance, audit trails, and OS permission prompts still create real enterprise friction.",
+            "thumbnail_metric": "$200 → $0",
+            "thumbnail_circled_word": "BROKEN",
+            "act_outline": [
+                "The $200 Seat Paradox",
+                "The Hidden Cloud Tax",
+                "Inside the Accessibility Tree Trick",
+                "Margin Math & Benchmark Proof",
+                "The Enterprise Governance Catch",
+                "Who Wins Next Year",
             ],
-            "source_urls": repo_urls[:4],
+            "source_urls": repo_urls[:3],
             "related_shorts_topics": shorts_topics[:3],
         },
         {
-            "title": "AgentJam vs CrewAI vs LangGraph: Real Benchmark & Architecture Breakdown",
-            "format_type": "head_to_head_showdown",
-            "target_duration_min": 8,
-            "watch_hour_score": 91,
-            "hook_paradox": "Most multi-agent frameworks burn 4x more tokens on coordination than actual work.",
-            "open_loop_payoff": "At the end we reveal the latency-vs-reliability matrix from running the identical task across all three.",
-            "thumbnail_metric": "4X FASTER",
-            "thumbnail_circled_word": "BENCHMARK",
-            "chapter_outline": [
-                "Why Multi-Agent Benchmarks Lie",
-                "Architecture 1: Graph State Machines",
-                "Architecture 2: Role-Based Crews",
-                "Architecture 3: Lightweight MCP Swarms",
-                "Token Cost & Latency Head-to-Head",
-                "Which One Should You Ship?",
+            "title": "The 14ms Trick Making Vision-Only AI Agents Obsolete",
+            "format_type": "hidden_mechanism_explainer",
+            "target_duration_min": 6,
+            "watch_hour_score": 92,
+            "paradox_hook": "Streaming 1080p screenshots to a multimodal model burns 2 seconds per click—yet a 30-year-old OS accessibility API skips pixels entirely.",
+            "open_loop_question": "What happens the moment an app hides its UI inside a custom canvas?",
+            "unspoken_catch": "Accessibility trees fail on WebGL canvases and legacy Electron apps, forcing hybrid fallbacks.",
+            "thumbnail_metric": "26X FASTER",
+            "thumbnail_circled_word": "NO PIXELS",
+            "act_outline": [
+                "The 2-Second Screenshot Tax",
+                "Why Pixel Agents Misfire",
+                "How Native UI Trees Work",
+                "OSWorld Speed & Cost Proof",
+                "Where UI Trees Go Blind",
+                "The Hybrid Verdict",
             ],
-            "source_urls": (repo_urls + hn_urls)[:4],
+            "source_urls": (repo_urls + hn_urls)[:3],
             "related_shorts_topics": shorts_topics[:2],
         },
         {
-            "title": "Why Single AI Agents Keep Failing — And How Multi-Agent Swarms Fixed It",
-            "format_type": "paradigm_shift_deep_dive",
-            "target_duration_min": 7,
-            "watch_hour_score": 89,
-            "hook_paradox": "Giving one LLM 40 tools drops task accuracy below 35% — splitting it into 3 narrow agents pushes it past 90%.",
-            "open_loop_payoff": "In chapter 6 we walk through the exact handoff protocol that eliminates context rot.",
-            "thumbnail_metric": "35% → 90%",
-            "thumbnail_circled_word": "SWARMS",
-            "chapter_outline": [
-                "The Context Rot Cliff",
-                "Why Monolithic Prompts Break at Step 5",
-                "The Planner-Worker-Verifier Pattern",
-                "Deterministic Tool Contracts",
-                "Real Failure Logs vs Swarm Recovery",
-                "The 3-Rule Swarm Architecture",
+            "title": "Closed AI Wrappers vs Local Swarms: Who Owns the Margin in 2026?",
+            "format_type": "industry_clash_showdown",
+            "target_duration_min": 6,
+            "watch_hour_score": 91,
+            "paradox_hook": "Closed AI startups spent billions building mega-models, only to watch open-weight routers undercut their API pricing by 85% overnight.",
+            "open_loop_question": "Which layer of the stack actually keeps pricing power when intelligence commoditizes?",
+            "unspoken_catch": "Self-hosting shifts API spend into GPU ops and quantization maintenance.",
+            "thumbnail_metric": "85% MARGIN",
+            "thumbnail_circled_word": "SQUEEZE",
+            "act_outline": [
+                "The 85% Price Collapse",
+                "How Wrapper Margins Worked",
+                "The Open-Weight Routing Shift",
+                "Unit Economics Side-by-Side",
+                "The Hidden GPU Ops Catch",
+                "Where Moat Actually Lives",
             ],
             "source_urls": hn_urls[:3],
             "related_shorts_topics": shorts_topics[1:4],
         },
         {
-            "title": "Complete Local-First AI Coding Stack Setup From Scratch",
-            "format_type": "zero_to_prod_build",
-            "target_duration_min": 9,
-            "watch_hour_score": 88,
-            "hook_paradox": "You can run a private coding copilot with repo-wide indexing on a normal laptop with zero cloud telemetry.",
-            "open_loop_payoff": "In the final build step we wire automated PR reviews directly into your local terminal.",
-            "thumbnail_metric": "100% LOCAL",
-            "thumbnail_circled_word": "ZERO CLOUD",
-            "chapter_outline": [
-                "Hardware Reality Check (8GB vs 16GB)",
-                "Step 1: Quantized Coding Model Setup",
-                "Step 2: Local Codebase Indexing",
-                "Step 3: IDE & CLI Agent Integration",
-                "Step 4: Automated Test & Diff Loop",
-                "Daily Workflow & Speed Benchmarks",
+            "title": "Why Single-Prompt AI Agents Keep Stalling at Step 5",
+            "format_type": "systemic_shift_documentary",
+            "target_duration_min": 6,
+            "watch_hour_score": 89,
+            "paradox_hook": "Handing one frontier model 40 tools drops task completion below 35%—yet splitting the exact same model into narrow roles pushes reliability past 90%.",
+            "open_loop_question": "Why does adding more context actually make a single agent dumber?",
+            "unspoken_catch": "Multi-agent handoffs add orchestration latency unless state schemas stay strictly bounded.",
+            "thumbnail_metric": "35% → 90%",
+            "thumbnail_circled_word": "CONTEXT ROT",
+            "act_outline": [
+                "The Step-5 Failure Cliff",
+                "Tool Overload & Context Rot",
+                "Bounded Role Separation",
+                "Production Reliability Numbers",
+                "The Handoff Latency Catch",
+                "The 3-Rule Agent Verdict",
             ],
             "source_urls": repo_urls[:3],
             "related_shorts_topics": shorts_topics[:2],
         },
         {
-            "title": "5 Developer Databases Quietly Replacing Postgres + Redis + Pinecone",
-            "format_type": "top_tools_listicle",
-            "target_duration_min": 7,
-            "watch_hour_score": 86,
-            "hook_paradox": "Modern AI apps are collapsing 4 separate database bills into single embedded engines.",
-            "open_loop_payoff": "We show the exact single-file migration checklist in the final chapter.",
-            "thumbnail_metric": "4 → 1 DB",
-            "thumbnail_circled_word": "COLLAPSED",
-            "chapter_outline": [
-                "Why 4-Database Stacks Slow Teams Down",
-                "Embedded Analytics With DuckDB",
-                "Zero-Infra Vector Search",
-                "Edge SQLite Replication",
-                "Memory & Latency Tradeoffs",
+            "title": "The Quiet Consolidation Killing the 4-Database AI Stack",
+            "format_type": "systemic_shift_documentary",
+            "target_duration_min": 6,
+            "watch_hour_score": 87,
+            "paradox_hook": "AI startups routinely pay for Postgres, Redis, Pinecone, and Snowflake before shipping a single user—when embedded engines now handle all four in one process.",
+            "open_loop_question": "At what scale does single-node consolidation finally hit a wall?",
+            "unspoken_catch": "Embedded engines shine under 100GB, but multi-region write concurrency still demands distributed stores.",
+            "thumbnail_metric": "4 → 1 STACK",
+            "thumbnail_circled_word": "CONSOLIDATED",
+            "act_outline": [
+                "The 4-Bill Infrastructure Trap",
+                "Why Latency Multiplies Across Hops",
+                "Zero-Copy Embedded Engines",
+                "Throughput & Cloud Bill Math",
+                "The Multi-Write Scale Catch",
                 "When to Consolidate vs Split",
             ],
             "source_urls": (repo_urls + hn_urls)[:3],
@@ -262,7 +272,7 @@ def scout_longform_trends(
 ) -> Dict[str, Any]:
     """
     Pull live GitHub Trending + HN signals + recent Shorts topics and generate
-    5 watch-hour-scored long-form pitches across all 4 high-retention formats.
+    5 InsiderForce-style investigative explainer pitches (ZERO coding tutorials).
     """
     gh_repos = fetch_github_trending_repos(limit=10, timeout=15)
     hn_stories = fetch_hacker_news_top(limit=12, timeout=15)
@@ -272,28 +282,28 @@ def scout_longform_trends(
     model_used = "fallback_deterministic"
 
     prompt = (
-        "You are a YouTube Long-Form Watch-Hour Strategist for a developer & AI engineering channel.\n"
-        "Analyze these live developer signals and existing Shorts topics, then output EXACTLY 5 ranked "
-        "6-to-9 minute long-form video pitches covering ALL 4 formats:\n"
-        "- top_tools_listicle\n"
-        "- head_to_head_showdown\n"
-        "- paradigm_shift_deep_dive\n"
-        "- zero_to_prod_build\n\n"
+        "You are an InsiderForce / Founder-Wise investigative tech, AI & business documentary strategist.\n"
+        "Analyze these live developer signals and channel Shorts topics, then output EXACTLY 5 ranked "
+        "5-to-6.5 minute investigative explainer pitches across ONLY these 4 formats:\n"
+        "- business_moat_breakdown\n"
+        "- hidden_mechanism_explainer\n"
+        "- industry_clash_showdown\n"
+        "- systemic_shift_documentary\n\n"
+        "STRICT RULE: NEVER propose coding tutorials, 'build from scratch', or 'step-by-step setup' guides.\n"
         f"Optional user topic hint: {topic_hint or '(none)'}\n\n"
         f"GitHub Trending (last 7d): {json.dumps(gh_repos[:8], ensure_ascii=False)}\n\n"
         f"Hacker News Top Stories: {json.dumps(hn_stories[:10], ensure_ascii=False)}\n\n"
-        f"Existing Channel Shorts Topics (bundle related ones so Shorts can link to Long-Form): "
-        f"{json.dumps(shorts_topics[:15], ensure_ascii=False)}\n\n"
+        f"Existing Channel Shorts Topics: {json.dumps(shorts_topics[:15], ensure_ascii=False)}\n\n"
         "Return strict JSON matching schema: {\"pitches\": [...]}.\n"
-        "Each pitch must have: title, format_type, target_duration_min (6-10), watch_hour_score (1-100), "
-        "hook_paradox, open_loop_payoff, thumbnail_metric (2-3 words max), thumbnail_circled_word (1 word), "
-        "chapter_outline (6-8 short chapter titles), source_urls, related_shorts_topics."
+        "Each pitch MUST have: title, format_type, target_duration_min (5-7, default 6), watch_hour_score (1-100), "
+        "paradox_hook, open_loop_question, unspoken_catch, thumbnail_metric (2-3 words max), "
+        "thumbnail_circled_word (1-2 uppercase words), act_outline (EXACTLY 6 story acts), source_urls, related_shorts_topics."
     )
 
     try:
         parsed = call_with_fallback(
             role="story_writer",
-            system_instruction="You are a YouTube Long-Form Watch-Hour Strategist. Return strict JSON matching the schema.",
+            system_instruction="You are an InsiderForce investigative documentary strategist. Return strict JSON matching the schema.",
             user_input=prompt,
             schema_cls=LongformScoutOutput,
             timeout_sec=45.0,

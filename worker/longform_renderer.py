@@ -389,18 +389,28 @@ def render_longform_video(
         except Exception:
             browser = p.chromium.launch(headless=True, channel="chrome")
         try:
-            # Verify spotlight_browser beats upfront, falling back cleanly on blank/blocked captures
+            # Verify evidence_press_card (web_capture) & legacy spotlight_browser beats upfront
             for ch in chapters:
                 ch_idx = int(ch.get("chapter_index") or 1)
                 for b_idx, beat in enumerate(ch.get("beats") or []):
-                    if beat.get("archetype") == "spotlight_browser":
+                    is_web_ev = (
+                        beat.get("archetype") == "evidence_press_card"
+                        and beat.get("evidence_mode") == "web_capture"
+                    ) or beat.get("archetype") == "spotlight_browser"
+                    if is_web_ev:
                         src_url = str(beat.get("source_url") or "").strip()
                         ev_png = chunks_dir / f"spot_ch{ch_idx:02d}_b{b_idx + 1:02d}.png"
                         if src_url.startswith("http") and capture_evidence_screenshot(browser, src_url, ev_png):
                             beat["captured_image_uri"] = ev_png.resolve().as_uri()
+                            beat["archetype"] = "evidence_press_card"
+                            beat["evidence_mode"] = "web_capture"
                         else:
-                            beat["archetype"] = "live_pipeline"
+                            beat["archetype"] = "evidence_press_card"
+                            beat["evidence_mode"] = "press_quote"
                             beat["source_url"] = ""
+                            beat["focus_box"] = None
+                            beat["quote_text"] = beat.get("quote_text") or beat.get("headline") or ""
+                            beat["highlight_phrase"] = beat.get("highlight_phrase") or beat.get("headline") or ""
 
             page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
             page.goto(STAGE_HTML.resolve().as_uri(), wait_until="domcontentloaded")
