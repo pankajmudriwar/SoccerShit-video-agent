@@ -257,8 +257,11 @@ def run_gemini_vision_qa(
         return {"pass": False, "issues": [f"Missing contact sheet: {contact_sheet_path.name}"]}
 
     b64_img = base64.b64encode(contact_sheet_path.read_bytes()).decode("ascii")
-    target_model = (model or os.getenv("GEMINI_QA_MODEL") or "gemini-3.8-flash").strip()
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
+    primary_model = (model or os.getenv("GEMINI_QA_MODEL") or "gemini-3-flash-preview").strip()
+    cascade = [primary_model] + [
+        m for m in ("gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash")
+        if m != primary_model
+    ]
     payload = {
         "contents": [
             {
@@ -279,6 +282,8 @@ def run_gemini_vision_qa(
     last_err = "unknown error"
 
     for attempt in range(max_retries + 1):
+        cur_model = cascade[attempt % len(cascade)]
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{cur_model}:generateContent"
         try:
             resp = requester(
                 endpoint,
