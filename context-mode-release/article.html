@@ -1,0 +1,54 @@
+<p>A checkout test fails just before release. You ask your coding agent what happened and it comes back with a thousand lines of output. Here is the one line you probably wanted first.</p>
+<pre><code>0427  checkout  FAIL  expired key</code></pre>
+<p>Would you replace the key? Before doing that, ask the agent to show you the previous line.</p>
+<pre><code>0426  checkout  WARN  key rotated
+0427  checkout  FAIL  expired key
+0428  checkout  PASS  accepted</code></pre>
+<p>A key changed just before the failure, and the next test passed. One possibility is that a checkout process still held an old key. Another is that the tests ran on different workers. The log gives you a lead. You still need evidence to distinguish those explanations.</p>
+<!-- VIDEO -->
+<h2>How Context Mode handles large outputs</h2>
+<p><a href="https://github.com/mksglu/context-mode">Context Mode</a> is a local plugin for coding agents. It can run commands in a sandbox and keep their output in a searchable SQLite index. Instead of feeding a whole log into the conversation, the agent can request the lines relevant to a question. The original output stays available for follow-up searches.</p>
+<p>The useful part is what you can do after the first match. A summary might leave out the warning on line 426. With the full text indexed, you can ask for exactly the events around the failure.</p>
+<h2>Try the checkout puzzle locally</h2>
+<p>The OpenStackDaily Short uses simulated checkout events. This small Python example demonstrates the retrieval technique independently of the plugin. It measures neither token savings nor agent performance.</p>
+<p>Save the code below as <code>checkout_demo.py</code> and run <code>python3 checkout_demo.py</code> with Python 3 and a build of SQLite that includes <a href="https://www.sqlite.org/fts5.html">FTS5</a>. It creates a temporary database, searches 1,000 records and deletes the database on exit. No accounts, payment data or API keys are needed.</p>
+<pre><code>&quot;&quot;&quot;Reproduce the synthetic checkout puzzle using Python 3 and SQLite FTS5.&quot;&quot;&quot;
+import sqlite3
+import tempfile
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as folder:
+    db = sqlite3.connect(Path(folder) / &quot;sample.db&quot;)
+    db.execute(&quot;CREATE VIRTUAL TABLE logs USING fts5(line)&quot;)
+    events = {426: &quot;WARN  key rotated&quot;, 427: &quot;FAIL  expired key&quot;}
+    for n in range(1, 1001):
+        status = events.get(n, &quot;PASS  accepted&quot;)
+        line = f&quot;{n:04d}  checkout  {status}&quot;
+        db.execute(&quot;INSERT INTO logs(rowid, line) VALUES (?, ?)&quot;, (n, line))
+    db.commit()
+
+    hits = db.execute(
+        &quot;SELECT rowid, line FROM logs WHERE logs MATCH ?&quot;, (&quot;FAIL&quot;,)
+    ).fetchall()
+    print(&quot;Matches:&quot;, len(hits))
+    for rowid, line in hits:
+        print(line)
+        print(&quot;With neighboring rows:&quot;)
+        for (event,) in db.execute(
+            &quot;SELECT line FROM logs WHERE rowid BETWEEN ? AND ? ORDER BY rowid&quot;,
+            (rowid - 1, rowid + 1),
+        ):
+            print(event)
+    db.close()</code></pre>
+<h2>What the search returns</h2>
+<pre><code>Matches: 1
+0427  checkout  FAIL  expired key
+With neighboring rows:
+0426  checkout  WARN  key rotated
+0427  checkout  FAIL  expired key
+0428  checkout  PASS  accepted</code></pre>
+<p>The first query uses <code>MATCH</code> to find the word <code>FAIL</code>. The second uses the matching row number to fetch nearby events. In this example we assigned row numbers in time order. With real logs, sort by timestamp and follow a request ID or trace ID. Two adjacent lines may belong to completely different transactions.</p>
+<h2>A prompt to use on your next failing test</h2>
+<blockquote><p>Find the first checkout failure. Show the event immediately before and after it for the same request. Identify what changed. Separate facts from hypotheses, and tell me the smallest check that could disprove your leading explanation. Hide credentials and customer data.</p></blockquote>
+<p>For the expired key, compare the key <em>version identifiers</em> used by the failed request and a successful one. Check when each worker refreshed its configuration. Never paste a secret key into the conversation. Review and redact any excerpt before sending it to a hosted model, even if the search itself runs locally.</p>
+<p>For setup instructions, use the <a href="https://github.com/mksglu/context-mode#install">installation guide for your coding agent</a>. Find more practical guides in <a href="https://www.fetchup.xyz/category/technology/">FetchUp Technology</a> and more short walkthroughs on <a href="https://www.youtube.com/@openstackdaily">OpenStackDaily</a>.</p>

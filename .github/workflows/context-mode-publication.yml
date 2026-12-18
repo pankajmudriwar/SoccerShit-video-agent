@@ -1,0 +1,35 @@
+name: Publish Context Mode to OpenStackDaily and FetchUp
+on:
+  push:
+    branches: [publish/context-mode-e20d05eb]
+permissions:
+  contents: read
+concurrency:
+  group: context-mode-e20d05eb
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'pankajmudriwar/SoccerShit-video-agent' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: context-mode-release
+      - name: Check the release and run offline tests
+        working-directory: context-mode-release
+        run: |
+          /usr/bin/python3 -c "import requests" || sudo apt-get install -y python3-requests
+          /usr/bin/python3 publish.py
+          /usr/bin/python3 -m unittest -q test_publish
+      - name: Verify owner, publish video, verify video and publish article
+        working-directory: context-mode-release
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+        run: /usr/bin/python3 -I publish.py --publish

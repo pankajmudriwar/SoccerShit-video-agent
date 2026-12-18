@@ -1,0 +1,9 @@
+{
+ "title":"1,000 Log Lines, 1 Failed Payment. Can You Spot the Clue? #Shorts",
+ "description":"Can you find the clue before the reveal? A search for FAIL points to line 427, but the line above it changes what we should investigate.\n\nThis synthetic checkout demo shows the local search idea behind Context Mode, a plugin for coding agents. We used Python and SQLite FTS5 to illustrate the workflow. This is a simulation, not a measured plugin benchmark.\n\nProject: https://github.com/mksglu/context-mode\n\n#Shorts #Debugging #DeveloperTools",
+ "tags":["Context Mode","coding agents","SQLite FTS5","debugging","developer tools","OpenStackDaily"],
+ "categoryId":"28",
+ "slug":"context-mode-debugging-checkout-logs",
+ "article_title":"How Context Mode narrows a 1,000-line log and why the next search matters",
+ "excerpt":"A failed checkout returns one match. The line above it gives you a better question. Reproduce the example locally with Python and SQLite FTS5."
+}
