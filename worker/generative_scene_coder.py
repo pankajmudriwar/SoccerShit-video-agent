@@ -60,7 +60,7 @@ VISUAL_WORLDS: Dict[str, Dict[str, Any]] = {
         "is_dark": True,
         "style_rules": (
             "Pitch-black #080A0F + phosphor emerald #047857 + monospace live SQL/CLI code typing, "
-            "execution timers (e.g. 0.04s), and real benchmark bars."
+            "execution timers and benchmark bars only for verified measurements."
         ),
     },
     "editorial_magazine_noir": {
@@ -136,7 +136,7 @@ BESPOKE_LAYOUT_SPECS: Dict[str, str] = {
         "with live counter growth across the middle 20%-65% beat."
     ),
     "kinetic_metric_explosion": (
-        "Massive bold typographic stat reveal (e.g. 0.04s, 10M ROWS, $0) with dynamic counter roll (innerText tween), "
+        "Massive bold typographic stat reveal using a number quoted verbatim in this beat with dynamic counter roll (innerText tween), "
         "ambient radial glow, and animated highlight pill sweep."
     ),
     "safe_zone_debate_poll": (
@@ -277,7 +277,7 @@ def _normalize_light_studio_grays(css_str: str, html_str: str) -> tuple[str, str
 def _ensure_safe_stage_wrapper(sid: str, html_str: str) -> str:
     """Wrap bespoke HTML in .if-safe-stage if the model omitted it."""
     raw = str(html_str or "").strip()
-    if "if-safe-stage" in raw:
+    if "if-safe-stage" in raw or "bespoke-safe-stage" in raw:
         return raw
     return f'<div class="if-safe-stage" id="{sid}-stage">{raw}</div>'
 
@@ -916,8 +916,8 @@ def generate_bespoke_swiss_scene_result(
     en = float(beat["end"])
     dur = max(0.5, en - st)
     t_b1_end = round(st + dur * 0.20, 2)
-    t_b2_mid = round(st + dur * 0.48, 2)
-    t_b3_payoff = round(st + dur * 0.72, 2)
+    t_b2_mid = (beat.get("cues") or {}).get("c2", round(st + dur * 0.48, 2))
+    t_b3_payoff = (beat.get("cues") or {}).get("c3", round(st + dur * 0.72, 2))
     world_key = (visual_world or (art_direction or {}).get("visual_world_key") or "insiderforce_studio").strip()
     tokens = get_visual_world_tokens(world_key, surface_mode)
     token_css = _build_world_token_css(sid, tokens)
@@ -954,19 +954,19 @@ def generate_bespoke_swiss_scene_result(
         "- IFPrimitives.syllablePop(tl, '#" + sid + " .if-squircle', [st+0.1, st+0.6, st+1.1])\n"
         "- IFPrimitives.cameraPan(tl, '#" + sid + "-track', { fromX: 0, toX: -120, blurPx: 8 }, st + 1.5, 0.28)\n"
         "- IFPrimitives.maskReveal(tl, '#" + sid + "-pill', 'left', st + 0.5, 0.45)\n"
-        "- IFPrimitives.depthBars(tl, '#" + sid + "-bars', [{ label: 'Cloud', valueLabel: '42.8s', percent: 90, highlight: false }, { label: 'Local', valueLabel: '0.04s', percent: 18, highlight: true, color: '#047857' }], st + 0.4, 1.2)\n\n"
+        "- IFPrimitives.depthBars(tl, '#" + sid + "-bars', [{ label: 'Cloud', valueLabel: measuredBefore, percent: percentBefore, highlight: false }, { label: 'Local', valueLabel: measuredAfter, percent: percentAfter, highlight: true, color: '#047857' }], st + 0.4, 1.2)\n\n"
         "STRICT SAFE-ZONE, LABEL DIET & ANTI-FREEZE CONTRACT:\n"
         f"1. Scope ALL CSS selectors and element IDs strictly to #{sid} (e.g. #{sid}-stage, #{sid}-card). Use unique `s{scene_idx}_` prefixed variable names or `var`/scoped blocks in GSAP (NEVER redeclare `const st` or `const en`).\n"
         "2. Wrap ALL foreground content inside ONE unified `<div class=\"if-safe-stage\" id=\"" + sid + "-stage\">` "
-        "(top: 210px; left: 60px; width: 960px; height: 1010px; max vertical stack height <= 830px above the caption band). "
-        "NEVER place any readable text/button/SVG below y=1220px, above y=210px, past x=905px below y=840px, or past x=1032px above y=840px.\n"
-        "3. STRICT LABEL DIET (LITERAL METAPHORS, ZERO BULLET LISTS): Max 2-4 words on EVERY card badge, node label, or pill (never > 90 chars inside a card, never 3-bullet feature lists). Use `<div class=\"if-caption-line\" data-caption=\"true\">` at y:1090-1210px ONLY if showing a kinetic caption.\n"
+        "(top: 210px; left: 60px; width: 820px; height: 1010px; max vertical stack height <= 830px above the caption band). "
+        "NEVER place any readable text/button/SVG below y=1220px, above y=210px, or past x=880px at any time.\n"
+        "3. STRICT LABEL DIET (LITERAL METAPHORS, ZERO BULLET LISTS): Max 2-4 words on EVERY card badge, node label, or pill (never > 90 chars inside a card, never 3-bullet feature lists). Captions are added by the compiler. Do not render subtitles or narration.\n"
         "4. MANDATORY 3-BEAT CONTINUOUS CHOREOGRAPHY (100% deterministic on `tl`, NO setInterval/setTimeout, NO CSS animations, NO stuck filter:blur at mid-scene):\n"
         f"   - Beat 1 ({st:.2f}s->{t_b1_end:.2f}s, 0%-20%): Spring/optical entrance.\n"
         f"   - Beat 2 ({t_b1_end:.2f}s->{t_b3_payoff:.2f}s, 20%-65%): Live IFPrimitives action synced to narration (~{t_b2_mid:.2f}s).\n"
         f"   - Beat 3 ({t_b3_payoff:.2f}s->{en - 0.35:.2f}s, 65%-95%): Payoff morph / highlight / cameraPan finishing >= 0.4s before en.\n"
         "5. CONSISTENT FACTS & METRIC DIRECTION SANITY: Use ONLY numbers, versions, and prices from CANONICAL_FACT_SHEET. "
-        "Latency/cost reductions MUST animate downward (e.g. 4.2s -> 0.04s, NEVER 24ms -> 99ms labeled OPTIMIZED) and stay mathematically consistent within the scene.\n"
+        "Latency/cost reductions MUST animate downward and stay mathematically consistent within the scene.\n"
         "6. If `logos` is non-empty and Scene #1 or #3, render at least one harvested logo visibly (`<img src=\"./assets/logos/...\">`). NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
         "7. NO <script> tags, NO http(s):// external URLs (use ONLY relative ./assets/... paths).\n"
         f"8. On Scene 1 (st={st:.2f}), hero elements MUST be visible at t=0.0 (opacity:1) so Frame 0 is never blank.\n\n"
@@ -981,7 +981,10 @@ def generate_bespoke_swiss_scene_result(
         f"SCENE TIMING: st={st:.2f}s -> en={en:.2f}s (duration={dur:.2f}s)\n"
         f"ASSIGNED ARCHETYPE: {arch_key}\n"
         f"SPOKEN TEXT: \"{beat.get('text', '')}\"\n"
-        f"WORD TIMINGS: {json.dumps((beat.get('words') or [])[:24])}\n"
+        "Re-use the previous artifact. Change its state on the spoken verb and hold the result. "
+        "Move the camera only to direct attention. Never copy sample values. Use www.fetchup.xyz for FetchUp.\n"
+        f"REVEAL TIMES (absolute seconds): {json.dumps(beat.get('cues', {}))}\n"
+        f"WORD TIMINGS: {json.dumps((beat.get('words') or [])[:48])}\n"
         f"CANONICAL_FACT_SHEET: {fact_json}\n"
         f"ART DIRECTION BRIEF: {art_brief}\n"
         f"AVAILABLE VERIFIED ASSETS: {json.dumps(asset_info)}\n"

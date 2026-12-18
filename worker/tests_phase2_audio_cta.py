@@ -1,7 +1,7 @@
 """
 Phase 2 verification suite:
 1. 3-tier TTS cascade produces a valid MP3, respects TAIL_PAD_SEC >= 0.55, preserves n8n -> en-eight-en & intact API,
-   and falls back cleanly when Kokoro weights are not cached locally.
+   and falls back cleanly when primary voices fail.
 2. Curated BGM + typed sfx_events (tick, whoosh, marker, shatter, page_flip) mix into stereo master where BGM RMS
    during a silent speech pause is > -45 dBFS (audible, zero silent-BGM regressions).
 3. All 4 Phase 1 primitives + upgraded artifact_3d_cta emit valid timestamped sfx_events.
@@ -74,22 +74,6 @@ class TestPhase2AudioAndCTA(unittest.TestCase):
         self.assertIn("en-eight-en", spoken)
         self.assertIn("API", spoken)
 
-        old_auto = os.environ.get("KOKORO_AUTO_DOWNLOAD")
-        old_el = os.environ.get("ELEVENLABS_API_KEY")
-        os.environ["KOKORO_AUTO_DOWNLOAD"] = "false"
-        os.environ.pop("ELEVENLABS_API_KEY", None)
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                out_mp3 = synthesize_and_clean_audio("Self-host n8n and connect your API today.", Path(tmp))
-                self.assertTrue(out_mp3.exists())
-                self.assertGreater(out_mp3.stat().st_size, 5_000)
-        finally:
-            if old_auto is None:
-                os.environ.pop("KOKORO_AUTO_DOWNLOAD", None)
-            else:
-                os.environ["KOKORO_AUTO_DOWNLOAD"] = old_auto
-            if old_el is not None:
-                os.environ["ELEVENLABS_API_KEY"] = old_el
 
     def test_bgm_audible_during_pause_and_all_five_sfx_mix(self):
         bgm_list = ensure_bgm_loops(ROOT_DIR / "assets" / "bgm")
@@ -482,7 +466,7 @@ class TestPhase2AudioAndCTA(unittest.TestCase):
                 self.assertEqual(wf.getnchannels(), 1)
                 self.assertGreaterEqual(wf.getnframes() / wf.getframerate(), 15.0)
 
-            # 3. Fallback cascade: gemini-3.8-flash-tts timeout -> gemini-3.8-flash-lite-tts -> kokoro
+            # 3. Fallback cascade: gemini-3.8-flash-tts timeout -> gemini-3.8-flash-lite-tts -> edge-tts
             tried_models = []
 
             def fake_gem_synth(src, wav_p, *, model_name, **kw):
@@ -491,18 +475,17 @@ class TestPhase2AudioAndCTA(unittest.TestCase):
 
             with patch("worker.director_agent._synthesize_gemini_tts", side_effect=fake_gem_synth), \
                  patch("worker.director_agent._synthesize_elevenlabs", return_value=False), \
-                 patch("worker.director_agent._synthesize_kokoro", side_effect=lambda txt, p: (p.write_bytes(b"RIFF" + b"\x00" * 40 + pcm_16s[:48000]), True)[1]):
-                with wave.open(str(Path(tmp) / "k_dummy.wav"), "wb") as kwf:
-                    kwf.setnchannels(1)
-                    kwf.setsampwidth(2)
-                    kwf.setframerate(24000)
-                    kwf.writeframes(pcm_16s[:48000])
-                clean_k = (Path(tmp) / "k_dummy.wav").read_bytes()
-                with patch("worker.director_agent._synthesize_kokoro", side_effect=lambda txt, p: (p.write_bytes(clean_k), True)[1]):
-                    out_mp3 = synthesize_and_clean_audio("Test narration.", Path(tmp) / "run")
+                 patch("worker.director_agent._run_edge_tts") as edge:
+                async def write_audio(text, path, voice, rate):
+                    with wave.open(str(path), "wb") as wav:
+                        wav.setparams((1, 2, 24000, 0, "NONE", ""))
+                        wav.writeframes(pcm_16s)
+                edge.side_effect = write_audio
+                out_mp3 = synthesize_and_clean_audio("Test narration.", Path(tmp) / "run")
+                edge.assert_awaited_once()
             self.assertTrue(out_mp3.exists())
             self.assertEqual(tried_models, ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"])
-            self.assertTrue(get_last_tts_engine().startswith("kokoro:"))
+            self.assertTrue(get_last_tts_engine().startswith("edge-tts:"))
 
     def test_spoken_cadence_validator_and_narration_beats(self):
         from worker.director_agent import NarrationBeat, validate_spoken_cadence

@@ -70,7 +70,7 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         self.assertTrue(len(res["error_detail"]) > 5)
 
     def test_five_chapter_storyboard_targets_all_scenes_bespoke_and_passes_playwright(self):
-        # 5 sentences * ~6.4s = ~32s -> 5 chapters of 5.5-8.5s
+        # 5 sentences of 5.6s each fit the new 6.2s beat budget.
         words = []
         sentences = [
             "Police unlocked a locked iPhone in minutes using Cellebrite forensic hardware.",
@@ -82,7 +82,7 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         t = 0.0
         for sent in sentences:
             s_words = sent.split()
-            step = 6.4 / len(s_words)
+            step = 5.6 / len(s_words)
             for w in s_words:
                 words.append({"word": w, "start": round(t, 2), "end": round(t + step, 2)})
                 t += step
@@ -199,7 +199,8 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
         # Autopilot forces swiss_studio even when suggested row had cinematic_flux
         mock_sb = MagicMock()
         mock_sb.table.return_value.select.return_value.in_.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
-        mock_sb.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(
+        mock_sb.table.return_value.select.return_value.order.return_value.limit.return_value.maybe_single.return_value.execute.return_value = MagicMock(data={"id": "latest", "channel_metrics": {"topic_affinity": {}}})
+        mock_sb.table.return_value.select.return_value.eq.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(
             data=[{
                 "id": "idea-cin-1",
                 "topic_title": "OpenCode CLI Agent",
@@ -211,9 +212,9 @@ tl.fromTo("#scene1-title", { y: 18, autoAlpha: 0 }, { y: 0, autoAlpha: 1, durati
                 "reach_score": 95,
             }]
         )
-        mock_sb.table.return_value.insert.return_value.select.return_value.single.return_value.execute.return_value = MagicMock(data={"id": "job-sw-1"})
+        mock_sb.table.return_value.insert.return_value.execute.return_value = MagicMock(data=[{"id": "job-sw-1"}])
 
-        with patch.dict(os.environ, {"AUTOPILOT_ENABLED": "true", "AUTOPILOT_MODE": "draft_only", "AUTOPILOT_INTERVAL_HOURS": "0"}):
+        with patch("requests.post"), patch.dict(os.environ, {"GITHUB_TOKEN": "test", "AUTOPILOT_ENABLED": "true", "AUTOPILOT_MODE": "draft_only", "AUTOPILOT_INTERVAL_HOURS": "0"}):
             with patch("worker.topic_dedup.build_covered_ledger", return_value={"covered_titles": [], "covered_entities": set(), "raw_items": []}):
                 with patch("worker.topic_dedup.check_topic_uniqueness", return_value={"is_duplicate": False}):
                     res = run_autopilot_cycle(sb=mock_sb)

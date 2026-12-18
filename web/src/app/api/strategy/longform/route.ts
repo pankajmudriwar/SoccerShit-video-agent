@@ -61,12 +61,13 @@ export async function POST(req: NextRequest) {
     const bgmPreset = body.bgm_preset?.trim() || "auto";
     const videoCanvas = body.video_canvas === "dark_studio" ? "dark_studio" : "light_studio";
 
+    const minutes = Math.min(7, Math.max(5, pitch.target_duration_min || 6));
     const rawText = [
       `Long-Form Title: ${pitch.title}`,
-      `Format: ${pitch.format_type} (${pitch.target_duration_min || 8} min)`,
-      `Paradox Hook: ${pitch.hook_paradox}`,
-      `Open Loop Payoff: ${pitch.open_loop_payoff}`,
-      `Chapter Outline:\n${(pitch.chapter_outline || []).map((c, i) => `${i + 1}. ${c}`).join("\n")}`,
+      `Format: ${pitch.format_type} (${minutes} min)`,
+      `Paradox Hook: ${pitch.paradox_hook || pitch.hook_paradox || ""}`,
+      `Open Loop Payoff: ${pitch.open_loop_question || pitch.open_loop_payoff || ""}`,
+      `Chapter Outline:\n${(pitch.act_outline || pitch.chapter_outline || []).map((c, i) => `${i + 1}. ${c}`).join("\n")}`,
       Array.isArray(pitch.source_urls) && pitch.source_urls.length > 0
         ? `Reference URLs: ${pitch.source_urls.join(", ")}`
         : "",
@@ -80,7 +81,7 @@ export async function POST(req: NextRequest) {
       .insert({
         source_type: "text",
         raw_text: rawText,
-        instructions: `Generate a ${pitch.target_duration_min || 8}-minute 16:9 widescreen deep-dive video following the chapter outline.`,
+        instructions: `Generate a ${minutes}-minute 16:9 widescreen deep-dive video following the chapter outline.`,
         watermark_text: "",
         publish_mode: "review_before_upload",
         render_style: "swiss_studio",
@@ -93,7 +94,8 @@ export async function POST(req: NextRequest) {
             voice_preset: voicePreset,
             bgm_preset: bgmPreset,
             video_canvas: videoCanvas,
-            longform_pitch: pitch,
+            target_duration_min: minutes,
+            longform_pitch: { ...pitch, target_duration_min: minutes },
           },
         },
       })

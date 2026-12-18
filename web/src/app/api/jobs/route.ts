@@ -177,7 +177,7 @@ export async function POST(request: NextRequest) {
           format_mode: formatMode,
           ...(formatMode === "long_16x9"
             ? {
-                target_duration_min: targetDurationMin || 8,
+                target_duration_min: Math.min(7, Math.max(5, targetDurationMin || 6)),
                 ...(longformPitch ? { longform_pitch: longformPitch } : {}),
               }
             : {}),

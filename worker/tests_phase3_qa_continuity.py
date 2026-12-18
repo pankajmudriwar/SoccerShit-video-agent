@@ -220,10 +220,10 @@ class TestPhase3ContinuityAndQA(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
-            rep = run_pre_publish_qa(good_mp4, tts_engine="kokoro:am_michael", min_dur=3.0, max_dur=10.0)
+            rep = run_pre_publish_qa(good_mp4, tts_engine="gemini-3.8-flash-tts:Charon", min_dur=3.0, max_dur=10.0)
             self.assertTrue(rep["passed"])
             self.assertGreaterEqual(rep["score"], 85)
-            self.assertEqual(rep["tts_engine"], "kokoro:am_michael")
+            self.assertEqual(rep["tts_engine"], "gemini-3.8-flash-tts:Charon")
 
             # Silent audio MP4 must raise RuntimeError
             silent_mp4 = tmp_dir / "silent.mp4"

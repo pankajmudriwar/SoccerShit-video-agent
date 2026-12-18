@@ -155,6 +155,7 @@ def process_render_job(job_id: str) -> None:
             return
 
         # 3. Word-Level Whisper Alignment + Ground-Truth Script Alignment
+        t_direction = _time.monotonic()
         stage = "whisper_sync"
         update_job_status(sb, job_id, status="syncing", progress_percent=42, step_log="Running faster-whisper + ground-truth script alignment...")
         ts_path = work_dir / "timestamps.json"
@@ -181,6 +182,7 @@ def process_render_job(job_id: str) -> None:
             print(f"[Worker:{job_id[:8]}] Job cancelled before Playwright render; halting cleanly.")
             return
 
+        stage_timings["alignment_direction_sec"] = round(_time.monotonic() - t_direction, 2)
         # 5. Compile + Visual QA + Render + Storage Upload
         stage = "rendering_qa"
         render_out = compile_qa_and_render(
@@ -224,7 +226,7 @@ def process_render_job(job_id: str) -> None:
         }
 
         publish_mode = job.get("publish_mode", "review_before_upload")
-        if publish_mode == "review_before_upload":
+        if publish_mode not in ("auto_public", "auto_unlisted"):
             update_job_status(
                 sb, job_id,
                 status="awaiting_review",
@@ -238,15 +240,15 @@ def process_render_job(job_id: str) -> None:
                 return
             refreshed = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data
             qa_rep = ((refreshed.get("storyboard_json") or {}).get("meta") or {}).get("qa_report") or {}
-            qa_score = int(qa_rep.get("score") if qa_rep.get("score") is not None else 100)
-            min_qa = int(os.getenv("AUTOPILOT_MIN_QA_SCORE", "88"))
-            if qa_score < min_qa:
-                print(f"[Worker:{job_id[:8]}] QA score {qa_score} < {min_qa}; holding in awaiting_review instead of auto-publishing.")
+            from worker.delivery import eligible_for_auto_upload
+            qa_score = int(qa_rep.get("score") or 0)
+            min_qa = max(88, int(job_meta.get("min_qa_score") or os.getenv("AUTOPILOT_MIN_QA_SCORE", "88")))
+            if not eligible_for_auto_upload(qa_rep, min_qa):
                 update_job_status(
                     sb, job_id,
                     status="awaiting_review",
                     progress_percent=90,
-                    step_log=f"QA score {qa_score}/100 below {min_qa}; held for manual review.",
+                    step_log=f"Manual review required. QA {qa_score}/100, minimum {min_qa}.",
                     extra=meta_updates,
                 )
             else:

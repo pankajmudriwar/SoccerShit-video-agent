@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 import requests
+from worker.audience import ranked_candidates, topic
 from pydantic import BaseModel, Field
 
 try:
@@ -155,121 +156,27 @@ def _fallback_pitches(
     hn_stories: List[Dict[str, Any]],
     shorts_topics: List[str],
 ) -> List[Dict[str, Any]]:
-    repo_urls = [r["url"] for r in gh_repos[:4] if r.get("url")]
-    hn_urls = [s["url"] for s in hn_stories[:3] if s.get("url")]
-    return [
-        {
-            "title": "How Open-Source Desktop Agents Are Breaking the $200/Mo SaaS Seat Model",
-            "format_type": "business_moat_breakdown",
-            "target_duration_min": 6,
-            "watch_hour_score": 94,
-            "paradox_hook": "Enterprise automation vendors charge $200 per seat for brittle cloud bots while lightweight local accessibility-tree agents finish the same workflows in 14 milliseconds.",
-            "open_loop_question": "If local models are this fast, why are Fortune 500 buyers still signing six-figure cloud contracts?",
-            "unspoken_catch": "Local inference eliminates token bills, but compliance, audit trails, and OS permission prompts still create real enterprise friction.",
-            "thumbnail_metric": "$200 → $0",
-            "thumbnail_circled_word": "BROKEN",
-            "act_outline": [
-                "The $200 Seat Paradox",
-                "The Hidden Cloud Tax",
-                "Inside the Accessibility Tree Trick",
-                "Margin Math & Benchmark Proof",
-                "The Enterprise Governance Catch",
-                "Who Wins Next Year",
-            ],
-            "source_urls": repo_urls[:3],
-            "related_shorts_topics": shorts_topics[:3],
-        },
-        {
-            "title": "The 14ms Trick Making Vision-Only AI Agents Obsolete",
-            "format_type": "hidden_mechanism_explainer",
-            "target_duration_min": 6,
-            "watch_hour_score": 92,
-            "paradox_hook": "Streaming 1080p screenshots to a multimodal model burns 2 seconds per click—yet a 30-year-old OS accessibility API skips pixels entirely.",
-            "open_loop_question": "What happens the moment an app hides its UI inside a custom canvas?",
-            "unspoken_catch": "Accessibility trees fail on WebGL canvases and legacy Electron apps, forcing hybrid fallbacks.",
-            "thumbnail_metric": "26X FASTER",
-            "thumbnail_circled_word": "NO PIXELS",
-            "act_outline": [
-                "The 2-Second Screenshot Tax",
-                "Why Pixel Agents Misfire",
-                "How Native UI Trees Work",
-                "OSWorld Speed & Cost Proof",
-                "Where UI Trees Go Blind",
-                "The Hybrid Verdict",
-            ],
-            "source_urls": (repo_urls + hn_urls)[:3],
-            "related_shorts_topics": shorts_topics[:2],
-        },
-        {
-            "title": "Closed AI Wrappers vs Local Swarms: Who Owns the Margin in 2026?",
-            "format_type": "industry_clash_showdown",
-            "target_duration_min": 6,
-            "watch_hour_score": 91,
-            "paradox_hook": "Closed AI startups spent billions building mega-models, only to watch open-weight routers undercut their API pricing by 85% overnight.",
-            "open_loop_question": "Which layer of the stack actually keeps pricing power when intelligence commoditizes?",
-            "unspoken_catch": "Self-hosting shifts API spend into GPU ops and quantization maintenance.",
-            "thumbnail_metric": "85% MARGIN",
-            "thumbnail_circled_word": "SQUEEZE",
-            "act_outline": [
-                "The 85% Price Collapse",
-                "How Wrapper Margins Worked",
-                "The Open-Weight Routing Shift",
-                "Unit Economics Side-by-Side",
-                "The Hidden GPU Ops Catch",
-                "Where Moat Actually Lives",
-            ],
-            "source_urls": hn_urls[:3],
-            "related_shorts_topics": shorts_topics[1:4],
-        },
-        {
-            "title": "Why Single-Prompt AI Agents Keep Stalling at Step 5",
-            "format_type": "systemic_shift_documentary",
-            "target_duration_min": 6,
-            "watch_hour_score": 89,
-            "paradox_hook": "Handing one frontier model 40 tools drops task completion below 35%—yet splitting the exact same model into narrow roles pushes reliability past 90%.",
-            "open_loop_question": "Why does adding more context actually make a single agent dumber?",
-            "unspoken_catch": "Multi-agent handoffs add orchestration latency unless state schemas stay strictly bounded.",
-            "thumbnail_metric": "35% → 90%",
-            "thumbnail_circled_word": "CONTEXT ROT",
-            "act_outline": [
-                "The Step-5 Failure Cliff",
-                "Tool Overload & Context Rot",
-                "Bounded Role Separation",
-                "Production Reliability Numbers",
-                "The Handoff Latency Catch",
-                "The 3-Rule Agent Verdict",
-            ],
-            "source_urls": repo_urls[:3],
-            "related_shorts_topics": shorts_topics[:2],
-        },
-        {
-            "title": "The Quiet Consolidation Killing the 4-Database AI Stack",
-            "format_type": "systemic_shift_documentary",
-            "target_duration_min": 6,
-            "watch_hour_score": 87,
-            "paradox_hook": "AI startups routinely pay for Postgres, Redis, Pinecone, and Snowflake before shipping a single user—when embedded engines now handle all four in one process.",
-            "open_loop_question": "At what scale does single-node consolidation finally hit a wall?",
-            "unspoken_catch": "Embedded engines shine under 100GB, but multi-region write concurrency still demands distributed stores.",
-            "thumbnail_metric": "4 → 1 STACK",
-            "thumbnail_circled_word": "CONSOLIDATED",
-            "act_outline": [
-                "The 4-Bill Infrastructure Trap",
-                "Why Latency Multiplies Across Hops",
-                "Zero-Copy Embedded Engines",
-                "Throughput & Cloud Bill Math",
-                "The Multi-Write Scale Catch",
-                "When to Consolidate vs Split",
-            ],
-            "source_urls": (repo_urls + hn_urls)[:3],
-            "related_shorts_topics": shorts_topics[:2],
-        },
-    ]
-
-
-_TUTORIAL_LEAK_RE = re.compile(
-    r"\b(?:git clone|pip install|npm install|nano \.env|vim \.env|systemctl|systemd|supervisord|pm2(?:\s+start)?|zero_to_prod_build)\b",
-    re.IGNORECASE,
-)
+    """Use only named live developer projects when the strategist is unavailable."""
+    result = []
+    for repo in gh_repos:
+        name, url = repo.get("name", ""), repo.get("url", "")
+        desc = repo.get("description", "")
+        if not name or not url.startswith("https://github.com/") or not topic(desc):
+            continue
+        if any(name.split("/")[-1].lower() in t.lower() for t in shorts_topics):
+            continue
+        result.append(LongformPitch(
+            title=f"How {name} works under the hood",
+            format_type="hidden_mechanism_explainer",
+            paradox_hook=f"What does {name} actually do? {desc}",
+            open_loop_question="What changes for someone running this in production?",
+            unspoken_catch="Verify operational limits against the repository documentation.",
+            act_outline=[f"The task behind {name}", desc, "Trace one input", "Inspect the result",
+                         "Where the approach breaks", "Who should use it"],
+            thumbnail_metric="Inside the repo", thumbnail_circled_word="INSIDE",
+            watch_hour_score=60, source_urls=[url],
+        ).model_dump())
+    return result[:5]
 
 
 def _sanitize_pitch(pitch: Dict[str, Any]) -> Dict[str, Any]:
@@ -314,6 +221,9 @@ def scout_longform_trends(
         "- hidden_mechanism_explainer\n"
         "- industry_clash_showdown\n"
         "- systemic_shift_documentary\n\n"
+        "Focus on practical developer tools, open source, Linux, AI workflows, security and cloud operations. "
+        "Name a project, show a real problem, and copy its exact URL from the supplied signals. "
+        "Avoid unrelated viral topics, finance, politics, unsupported numbers and invented tests. "
         "STRICT RULE: NEVER propose coding tutorials, 'build from scratch', or 'step-by-step setup' guides.\n"
         f"Optional user topic hint: {topic_hint or '(none)'}\n\n"
         f"GitHub Trending (last 7d): {json.dumps(gh_repos[:8], ensure_ascii=False)}\n\n"
@@ -339,7 +249,11 @@ def scout_longform_trends(
     except Exception as exc:
         print(f"[LongformScout] LLM scoring fallback triggered: {type(exc).__name__}: {exc}")
 
+    ranked = ranked_candidates(pitches or [], gh_repos + hn_stories, {})
+    pitches = [{**data, "source_urls": urls, "watch_hour_score": score}
+               for _, score, urls, data in sorted(ranked, key=lambda row: -row[1])]
     if not pitches:
+        model_used = "fallback_deterministic"
         pitches = _fallback_pitches(gh_repos, hn_stories, shorts_topics)
 
     pitches = [_sanitize_pitch(p) for p in pitches]

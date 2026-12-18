@@ -19,7 +19,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from config import get_supabase_admin
+from worker.config import get_supabase_admin
 
 TARGET_SUBSCRIBERS = 1000
 TARGET_ENGAGED_VIEWS_90D = 10_000_000
@@ -76,12 +76,12 @@ def compute_monetization_status(
     if avg_hook_hold < 65.0:
         diagnosis = (
             f"Hook Hold {avg_hook_hold:.1f}% is below viral 65% breakout threshold—"
-            "prioritize shock/money hooks & broad mass-appeal AI/tech stories over narrow developer jargon."
+            "show the developer problem in frame one and test an earlier result."
         )
     elif avg_ret < 95.0:
         diagnosis = (
             f"Hook Hold is healthy ({avg_hook_hold:.1f}%), but Avg Retention ({avg_ret:.1f}%) needs tighter 38-44s "
-            "5-beat storytelling and stronger loop payoffs."
+            "storytelling and stronger loop payoffs."
         )
     else:
         diagnosis = (
@@ -113,12 +113,14 @@ def read_autopilot_settings(sb: Any) -> Dict[str, Any]:
     try:
         res = (
             sb.table("yt_strategy_runs")
-            .select("id, raw_brief")
+            .select("id, raw_brief, channel_metrics")
             .order("created_at", desc=True)
             .limit(1)
             .maybe_single()
             .execute()
         )
+        if "topic_affinity" in ((res.data or {}).get("channel_metrics") or {}):
+            settings["run_id"] = res.data.get("id")
         raw_brief = (res.data or {}).get("raw_brief")
         if isinstance(raw_brief, dict) and isinstance(raw_brief.get("autopilot_settings"), dict):
             saved = raw_brief["autopilot_settings"]
@@ -208,6 +210,9 @@ def run_autopilot_cycle(sb: Any = None, now_utc: Optional[datetime] = None) -> D
 
     def _pick_first_unique(candidates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         for cand in candidates:
+            from worker.audience import topic
+            if not cand.get("source_urls") or not topic(f"{cand.get('topic_title', '')} {cand.get('angle_brief', '')}"):
+                continue
             verdict = check_topic_uniqueness(cand, pub_ledger)
             if verdict["is_duplicate"]:
                 cid = cand.get("id")
@@ -224,46 +229,27 @@ def run_autopilot_cycle(sb: Any = None, now_utc: Optional[datetime] = None) -> D
             return cand
         return None
 
-    ideas_res = (
-        sb.table("yt_content_ideas")
-        .select("*")
-        .eq("status", "suggested")
-        .order("reach_score", desc=True)
-        .limit(15)
-        .execute()
-    )
-    ideas = ideas_res.data or []
-    chosen = _pick_first_unique(ideas)
+    def current_ideas(run_id):
+        if not run_id:
+            return []
+        return (sb.table("yt_content_ideas").select("*")
+                .eq("strategy_run_id", run_id).eq("status", "suggested")
+                .order("reach_score", desc=True).limit(15).execute().data or [])
+
+    chosen = _pick_first_unique(current_ideas(settings.get("run_id")))
     if not chosen:
-        print("[Autopilot] Zero unique suggested pitches remaining; refreshing trend_strategist...")
         from worker.trend_strategist import generate_and_persist_strategy
 
-        generate_and_persist_strategy()
-        ideas_res = (
-            sb.table("yt_content_ideas")
-            .select("*")
-            .eq("status", "suggested")
-            .order("reach_score", desc=True)
-            .limit(10)
-            .execute()
-        )
-        chosen = _pick_first_unique(ideas_res.data or [])
+        refreshed = generate_and_persist_strategy()
+        if refreshed.get("auto_draft_job_id"):
+            return {"action": "skipped", "reason": "draft_already_queued"}
+        chosen = _pick_first_unique(current_ideas(refreshed.get("strategy_run_id")))
 
     if not chosen:
         print("[Autopilot] No eligible unique suggested pitches available.")
         return {"action": "skipped", "reason": "no_pitches_available"}
 
-    # Normalize any legacy suggested rows away from cinematic slideshows to swiss_studio
-    try:
-        sb.table("yt_content_ideas").update({"recommended_style": "swiss_studio"}).eq("status", "suggested").neq("recommended_style", "swiss_studio").execute()
-    except Exception:
-        pass
-
-    # 4. Mark pitch queued & create video_jobs row (always locked to swiss_studio)
     idea_id = chosen.get("id")
-    if idea_id:
-        sb.table("yt_content_ideas").update({"status": "queued", "recommended_style": "swiss_studio"}).eq("id", idea_id).execute()
-
     publish_mode = "auto_public" if mode == "auto_publish" else "review_before_upload"
     render_style = "swiss_studio"
     hooks = chosen.get("hook_options") or []
@@ -275,6 +261,13 @@ def run_autopilot_cycle(sb: Any = None, now_utc: Optional[datetime] = None) -> D
         f"SOURCES: {', '.join(chosen.get('source_urls') or [])}"
     ).strip()
 
+    gh_tok = (os.getenv("GITHUB_TOKEN") or os.getenv("GITHUB_PAT") or "").strip()
+    owner = os.getenv("GITHUB_OWNER", "pankajmudriwar").strip()
+    repo = os.getenv("GITHUB_REPO", "SoccerShit-video-agent").strip()
+    if not gh_tok:
+        print("Missing dispatch token. Skipping job creation.")
+        return {"action": "error", "reason": "no_token"}
+
     ins_res = (
         sb.table("video_jobs")
         .insert({
@@ -282,36 +275,36 @@ def run_autopilot_cycle(sb: Any = None, now_utc: Optional[datetime] = None) -> D
             "render_style": render_style,
             "publish_mode": publish_mode,
             "source_type": "text",
-            "source_text": source_text,
+            "raw_text": source_text,
+            "storyboard_json": {"meta": {"min_qa_score": min_qa}},
             "instructions": f"[AUTOPILOT min_qa={min_qa}] {chosen.get('topic_title', '')[:140]}",
         })
-        .select("id")
-        .single()
         .execute()
     )
-    job_id = str((ins_res.data or {}).get("id") or "")
+    job_id = str((ins_res.data or [{}])[0].get("id") or "")
     if not job_id:
         return {"action": "error", "reason": "insert_failed"}
 
-    gh_tok = (os.getenv("GITHUB_TOKEN") or os.getenv("GITHUB_PAT") or "").strip()
-    owner = os.getenv("GITHUB_OWNER", "pankajmudriwar").strip()
-    repo = os.getenv("GITHUB_REPO", "SoccerShit-video-agent").strip()
-    if gh_tok:
-        try:
-            requests.post(
-                f"https://api.github.com/repos/{owner}/{repo}/dispatches",
-                headers={
-                    "Authorization": f"Bearer {gh_tok}",
-                    "Accept": "application/vnd.github+json",
-                },
-                json={
-                    "event_type": "render_video",
-                    "client_payload": {"job_id": job_id, "render_style": render_style},
-                },
-                timeout=10,
-            )
-        except Exception as disp_exc:
-            print(f"[Autopilot] GitHub dispatch warning for {job_id}: {str(disp_exc)[:120]}")
+    try:
+        requests.post(
+            f"https://api.github.com/repos/{owner}/{repo}/dispatches",
+            headers={
+                "Authorization": f"Bearer {gh_tok}",
+                "Accept": "application/vnd.github+json",
+            },
+            json={
+                "event_type": "render_video",
+                "client_payload": {"job_id": job_id, "render_style": render_style},
+            },
+            timeout=10,
+        ).raise_for_status()
+    except requests.RequestException:
+        sb.table("video_jobs").update({"status": "failed"}).eq("id", job_id).execute()
+        print(f"GitHub dispatch failed for {job_id}")
+        return {"action": "error", "reason": "dispatch_failed"}
+
+    if idea_id:
+        sb.table("yt_content_ideas").update({"status": "queued"}).eq("id", idea_id).execute()
 
     print(f"[Autopilot] Dispatched job {job_id} (mode={mode}, style={render_style}, min_qa={min_qa}).")
     return {"action": "dispatched", "job_id": job_id, "mode": mode, "idea_id": idea_id}

@@ -1246,7 +1246,7 @@ def self_healing_qa_loop(
         failing_sids = list(failures_by_sid.keys())
         print(f"[Self-Healing QA] Attempt {attempt + 1} flagged scenes: {failing_sids}. Regenerating failing snippets with Gemini...")
 
-        if not genai_client:
+        if not genai_client and theme.id != "swiss_studio":
             return False, qa_report
 
         scenes = sb_data.get("scenes", [])
@@ -1258,7 +1258,27 @@ def self_healing_qa_loop(
             sid = sc.get("scene_id")
             if sid in failures_by_sid:
                 if theme.id == "swiss_studio":
-                    # Swiss scenes are deterministic components; skip raw HTML Gemini rewrite to preserve clean UI geometry
+                    # Repair only the failing stage. Keep spoken timing and the mixed audio intact.
+                    from engine.compile_hyperframes import clean_whisper_words
+                    from engine.swiss_components import render_kinetic_phrase_block
+                    words = clean_whisper_words(json.loads(timestamps_path.read_text(encoding="utf-8")))
+                    st, en = sc["start_sec"], sc["end_sec"]
+                    tokens = [{"w": w["word"], "t": w["start"]} for w in words
+                              if st <= w["start"] < (sc.get("cut_sec") or en)]
+                    if not tokens:
+                        continue
+                    phrase, motion = render_kinetic_phrase_block(
+                        sid, tokens, sc["spoken_text"], sc.get("expected_keywords", []), st, en,
+                        font_size=56 if attempt == 0 else 44)
+                    sc.update(
+                        visual_grammar="aligned_phrase_repair", needs_flux_image=False,
+                        html_content=(f'<div class="scene-camera-wrap"><div style="position:absolute;'
+                                      f'top:330px;left:0;width:810px;height:220px">{phrase}</div>'
+                                      f'<div id="{sid}-line" style="position:absolute;left:0;top:560px;'
+                                      'height:8px;width:790px;background:#4F46E5"></div></div>'),
+                        gsap_script=motion + f' tl.fromTo("#{sid}-line", {{scaleX:0,transformOrigin:"left"}}, '
+                                             '{scaleX:1,duration:en-st,ease:"none"},st);',
+                    )
                     continue
                 feedback_txt = "\n".join(f"- {m}" for m in failures_by_sid[sid])
                 try:

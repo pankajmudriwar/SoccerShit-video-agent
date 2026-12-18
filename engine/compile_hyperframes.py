@@ -403,6 +403,21 @@ def compile_composition(
                 "    })(tl, gsap, HFMotion, window.IFPrimitives, __if_start, __if_mid, __if_end, __if_c1, __if_c2, __if_c3, __if_c4);"
             )
 
+        # Add timed typography outside the moving camera for layouts without native captions.
+        if (is_swiss and sc.get("spoken_text") and "swiss-kphrase" not in sc_html
+                and "if-caption-line" not in sc_html
+                and (sc.get("visual_grammar") != "kinetic_type_breather"
+                     or len(sc["spoken_text"].split()) > 16)):
+            from engine.swiss_components import render_kinetic_phrase_block
+            tokens = [{"w": w["word"], "t": w["start"]} for w in words if st <= w["start"] < cut_en]
+            if tokens:
+                phrase, animation = render_kinetic_phrase_block(
+                    sid, tokens, sc["spoken_text"], sc.get("expected_keywords") or [], st, en, font_size=40)
+                band = (f'<div style="position:absolute;top:1250px;left:70px;width:820px;'
+                        f'height:150px;z-index:50;text-align:center">{phrase}</div>')
+                sc_html = sc_html.rsplit("</div>", 1)[0] + band + "</div>"
+                wrapped_gsap += f"\n(function(st) {{ {animation} }})(__if_start);"
+
         # Invert watermark, progress bar, ambient EQ, and root accents cleanly at scene cut
         sc_js = f"""
   // === {sid.upper()} ({sc.get('visual_grammar', 'bespoke')} | {surface_mode}) : {st:.2f}s -> {en:.2f}s (cut @ {cut_en:.2f}s) ===
@@ -436,6 +451,14 @@ def compile_composition(
             scenes_js.append(f'  HFMotion.addSceneTransition(tl, "#{sid}", "#{next_sid}", {cut_en:.2f}, "{trans_type}");')
 
     shell_template = (ROOT_DIR / "engine" / "stage_shell.html").read_text(encoding="utf-8")
+    # Production embeds the pinned runtime, avoiding a CDN load per validation browser.
+    gsap_path = os.getenv("GSAP_RUNTIME_PATH")
+    if gsap_path:
+        runtime = Path(gsap_path).read_text(encoding="utf-8")
+        shell_template = shell_template.replace(
+            '<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>',
+            f"<script>{runtime}\n</script>",
+        )
     motion_lib_js = (ROOT_DIR / "engine" / "motion_lib.js").read_text(encoding="utf-8")
     if_prim_path = ROOT_DIR / "engine" / "insiderforce_primitives.js"
     if if_prim_path.exists():

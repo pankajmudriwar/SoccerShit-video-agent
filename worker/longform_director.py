@@ -1050,7 +1050,7 @@ def synthesize_longform_chapters_audio(
     voice_preset: str = "fenrir_investigative",
 ) -> Dict[str, Any]:
     """
-    Synthesize each act sequentially with Gemini 3.8 TTS (falling back to Kokoro/Edge),
+    Synthesize each act sequentially with Gemini 3.8 TTS (falling back to ElevenLabs/Edge),
     align words via faster-whisper, anchor beat & cue_event timestamps, and concatenate.
     """
     chapters_dir = work_dir / "chapters_audio"

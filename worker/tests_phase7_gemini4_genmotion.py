@@ -526,7 +526,7 @@ class TestPhase7Gemini4AndGenMotion(unittest.TestCase):
         from worker.qa_gate import evaluate_storyboard_semantics
         from worker.scene_artist import generate_swiss_storyboard
 
-        # 1. ALL-CAPS CTA words lowercased for Kokoro while preserving real acronyms
+        # 1. ALL-CAPS CTA words lowercased for speech while preserving real acronyms
         self.assertEqual(normalize_text_for_tts("Comment OWN about AI on iOS"), "Comment own about AI on iOS")
         self.assertEqual(normalize_text_for_tts("Comment STACK for the API"), "Comment stack for the API")
 

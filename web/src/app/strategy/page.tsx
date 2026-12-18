@@ -186,7 +186,7 @@ export default function StrategyPage() {
       if (!res.ok || !json.ok) {
         setErrorMsg(json.error ?? "Failed to dispatch long-form trend scout.");
       } else {
-        setLongformMsg("Long-form trend scout dispatched to GitHub Actions. Refresh in ~45s to see 5 watch-hour pitches.");
+        setLongformMsg("Long-form trend scout dispatched to GitHub Actions. Refresh in ~45s to see the new pitches.");
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to scout long-form trends");
@@ -200,7 +200,7 @@ export default function StrategyPage() {
       setQueuingLongform(true);
       setModalError(null);
       try {
-        const targetMins = audioPayload.target_duration_min || modalLongformPitch?.target_duration_min || 8;
+        const targetMins = audioPayload.target_duration_min || modalLongformPitch?.target_duration_min || 6;
         const rawText = modalCustomLongform
           ? String(audioPayload.custom_topic || "").trim()
           : [
@@ -231,7 +231,7 @@ export default function StrategyPage() {
             voice_preset: audioPayload.voice_preset,
             bgm_preset: audioPayload.bgm_preset,
             video_canvas: audioPayload.video_canvas,
-            ...(modalLongformPitch ? { longform_pitch: modalLongformPitch } : {}),
+            ...(modalLongformPitch ? { longform_pitch: { ...modalLongformPitch, target_duration_min: targetMins } } : {}),
           }),
         });
         const createJson = (await createRes.json()) as { job?: { id: string }; error?: string };
@@ -512,7 +512,7 @@ export default function StrategyPage() {
           typeof goal.bottleneck_diagnosis === "string" && goal.bottleneck_diagnosis
             ? goal.bottleneck_diagnosis
             : avgHookHold < 65
-              ? `Hook Hold ${avgHookHold.toFixed(1)}% is below viral 65% breakout threshold—prioritize shock/money hooks & broad mass-appeal AI/tech stories.`
+              ? `Hook Hold ${avgHookHold.toFixed(1)}% is below viral 65% breakout threshold—show a concrete technical problem earlier.`
               : "Hook Hold is strong—scale daily upload cadence to hit 10M engaged views.";
 
         return (
@@ -753,7 +753,7 @@ export default function StrategyPage() {
                   Settings
                 </Link>{" "}
                 and click <strong>Sync Studio &amp; Refresh Trends</strong> to generate your
-                first channel diagnosis and 5 ranked viral pitches.
+                first channel diagnosis and up to five relevant pitches.
               </p>
             )}
           </div>
@@ -772,7 +772,7 @@ export default function StrategyPage() {
                   if (typeof checkedCount !== "number") return null;
                   return (
                     <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                      100% Unique • Checked against {checkedCount} published videos
+                      Checked against {checkedCount} published videos
                     </span>
                   );
                 })()}
@@ -784,8 +784,7 @@ export default function StrategyPage() {
 
             {ideas.length === 0 ? (
               <div className="studio-card p-6 text-center text-xs text-gray-600">
-                No content pitches generated yet. Trigger a sync above to analyze live
-                trends.
+                No current pitches meet the channel criteria. Sync Studio &amp; Refresh Trends to check new sources.
               </div>
             ) : (
               ideas.map((idea) => {
@@ -802,7 +801,7 @@ export default function StrategyPage() {
                             #{idea.rank_order}
                           </span>
                           <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800">
-                            Reach Score {idea.reach_score}
+                            Topic score {idea.reach_score}
                           </span>
                           <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
                             {formatStyleLabel(idea.recommended_style)}
@@ -981,7 +980,7 @@ export default function StrategyPage() {
         }
         isLongform={Boolean(modalLongformPitch || modalCustomLongform)}
         allowCustomTopic={modalCustomLongform}
-        defaultDurationMin={modalLongformPitch?.target_duration_min || 8}
+        defaultDurationMin={modalLongformPitch?.target_duration_min || 6}
         submitting={queuingLongform || Boolean(modalIdea && queuingIdeaId === modalIdea.id)}
         errorMsg={modalError}
         onClose={() => {

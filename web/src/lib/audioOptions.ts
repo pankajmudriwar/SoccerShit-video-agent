@@ -19,7 +19,6 @@ export const VOICE_PRESET_OPTIONS: AudioPresetOption[] = [
   { value: "puck_energetic", label: "Puck — Energetic Builder" },
   { value: "orus_studio", label: "Orus — Crisp Broadcast" },
   { value: "kore_modern", label: "Kore — Clear Modern" },
-  { value: "kokoro_local", label: "Kokoro — Local Fallback" },
 ];
 
 export const DEFAULT_BGM_OPTIONS: AudioPresetOption[] = [

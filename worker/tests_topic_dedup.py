@@ -114,6 +114,7 @@ class TestTopicDedupEngine(unittest.TestCase):
             )
             # 3. Suggested ideas: #1 is duplicate (Exa), #2 is unique (Coolify)
             dup_idea = {
+                "strategy_run_id": "latest", "source_urls": ["https://github.com/example/repo"],
                 "id": "idea-dup",
                 "topic_title": "Google's Worst Nightmare Raised $500M: Exa",
                 "angle_brief": "Exa neural search engine.",
@@ -123,6 +124,7 @@ class TestTopicDedupEngine(unittest.TestCase):
                 "reach_score": 96,
             }
             uniq_idea = {
+                "strategy_run_id": "latest", "source_urls": ["https://github.com/example/repo"],
                 "id": "idea-uniq",
                 "topic_title": "Coolify Replaces Heroku On Any $5 VPS",
                 "angle_brief": "Deploy Docker apps without Vercel bills.",
@@ -131,15 +133,16 @@ class TestTopicDedupEngine(unittest.TestCase):
                 "recommended_style": "swiss_studio",
                 "reach_score": 91,
             }
-            mock_sb.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(
+            mock_sb.table.return_value.select.return_value.order.return_value.limit.return_value.maybe_single.return_value.execute.return_value = MagicMock(data={"id": "latest", "channel_metrics": {"topic_affinity": {}}})
+            mock_sb.table.return_value.select.return_value.eq.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(
                 data=[dup_idea, uniq_idea]
             )
-            mock_sb.table.return_value.insert.return_value.select.return_value.single.return_value.execute.return_value = MagicMock(
-                data={"id": "new-job-99"}
+            mock_sb.table.return_value.insert.return_value.execute.return_value = MagicMock(
+                data=[{"id": "new-job-99"}]
             )
 
             ledger = _make_ledger([("Why Exa Search Beats Google", ["exa"])])
-            with patch("worker.topic_dedup.build_covered_ledger", return_value=ledger), patch("requests.post"):
+            with patch("worker.topic_dedup.build_covered_ledger", return_value=ledger), patch("requests.post"), patch.dict(os.environ, {"GITHUB_TOKEN": "test"}):
                 out = run_autopilot_cycle(sb=mock_sb, now_utc=now_fixed)
 
             self.assertEqual(out["action"], "dispatched")

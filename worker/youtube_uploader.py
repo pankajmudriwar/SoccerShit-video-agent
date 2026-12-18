@@ -296,6 +296,9 @@ def upload_job_to_youtube(
         video_bytes: bytes = sb.storage.from_("job-exports").download(storage_path)
         local_mp4_path.write_bytes(video_bytes)
 
+    from worker.delivery import verify_export
+    report = ((job.get("storyboard_json") or {}).get("meta") or {}).get("qa_report") or {}
+    verify_export(local_mp4_path, expected_sha256=report.get("sha256", ""))
     creds = _get_oauth_credentials(sb)
     youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
 

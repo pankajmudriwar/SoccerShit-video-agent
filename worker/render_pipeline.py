@@ -21,6 +21,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict
 
+from worker.delivery import TARGET_BYTES, verify_export
 from audio_mix import mix_studio_audio
 from config import ROOT_DIR, get_channel_watermark, update_job_status
 from compile_hyperframes import compile_composition
@@ -36,8 +37,7 @@ from visual_qa import (  # noqa: E402
     wait_for_theme_fonts,
 )
 
-MAX_UPLOAD_MB = 42.0
-TARGET_SAFE_MB = 36
+MAX_UPLOAD_MB = TARGET_BYTES / 1_000_000
 
 
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -97,12 +97,12 @@ def enforce_mp4_size_limit(mp4_path: Path, max_mb: float = MAX_UPLOAD_MB) -> flo
     Ensure rendered MP4 uses balanced Shorts streaming settings and stays strictly
     below Supabase Free-tier upload limits (< 42 MB). Returns verified file size in MB.
     """
-    file_size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+    file_size_mb = os.path.getsize(mp4_path) / 1_000_000
     print(f"[RenderPipeline] Rendered MP4 size: {file_size_mb:.2f} MB ({mp4_path.name})")
 
     if file_size_mb > max_mb:
         duration_sec = _probe_video_duration_sec(mp4_path, fallback_sec=60.0)
-        target_kbps = max(400, min(5000, int(((TARGET_SAFE_MB * 8192) / duration_sec) - 128)))
+        target_kbps = max(400, min(5000, int(((max_mb * 8000 * 0.95) / duration_sec) - 128)))
         print(
             f"[RenderPipeline] MP4 size {file_size_mb:.2f} MB exceeds {max_mb:.1f} MB safety limit "
             f"(duration={duration_sec:.2f}s). Running compression pass at target_kbps={target_kbps}k..."
@@ -121,9 +121,10 @@ def enforce_mp4_size_limit(mp4_path: Path, max_mb: float = MAX_UPLOAD_MB) -> flo
         if res.returncode != 0 or not compressed_mp4.exists():
             raise RuntimeError(f"FFmpeg <42MB compression fallback failed:\n{res.stderr[-800:]}")
         shutil.move(str(compressed_mp4), str(mp4_path))
-        file_size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+        file_size_mb = os.path.getsize(mp4_path) / 1_000_000
         print(f"[RenderPipeline] Compressed MP4 size verified: {file_size_mb:.2f} MB")
 
+    verify_export(mp4_path)
     return file_size_mb
 
 
@@ -409,16 +410,12 @@ def compile_qa_and_render(
         max_retries=2,
         genai_client=genai_client,
     )
-    if not qa_passed:
-        print(f"[RenderPipeline] Visual QA warnings: {len(qa_report.get('failures', []))}. Proceeding to delivery render.")
-
-    # Persist final verified storyboard and anti-repetition metadata to Supabase
-    scenes = getattr(storyboard, "scenes", sb_dict.get("scenes", []))
-    scene_sigs = [
-        getattr(s, "visual_grammar", s.get("visual_grammar", "custom") if isinstance(s, dict) else "custom")
-        for s in scenes
-    ]
-    trans_pack = getattr(scenes[0], "transition_type", "whip_slide") if scenes else "whip_slide"
+    # Keep the actual repaired storyboard and failures with the review copy.
+    sb_dict = json.loads(sb_path.read_text(encoding="utf-8"))
+    failures = qa_report.get("failures") or []
+    scenes = sb_dict["scenes"]
+    scene_sigs = [sc.get("visual_grammar", "custom") for sc in scenes]
+    trans_pack = scenes[0].get("transition_type", "whip_slide") if scenes else "whip_slide"
 
     update_job_status(
         sb,
@@ -480,6 +477,12 @@ def compile_qa_and_render(
         tts_engine=tts_engine,
         storyboard=sb_dict,
     )
+    qa_report.update(visual_passed=qa_passed, visual_failures=failures[:12],
+                     sha256=verify_export(out_mp4), size_bytes=out_mp4.stat().st_size)
+    if not qa_passed:
+        qa_report["passed"] = False
+        qa_report["score"] = min(59, qa_report["score"])
+        qa_report["warnings"].append(f"Unresolved visual QA failures: {len(failures)}")
     existing_meta = sb_dict.get("meta") if isinstance(sb_dict.get("meta"), dict) else {}
     sb_dict["meta"] = {
         **existing_meta,
@@ -557,6 +560,7 @@ def compile_qa_and_render(
     timings["total_sec"] = round(
         float(timings.get("script_sec", 0.0))
         + float(timings.get("tts_sec", 0.0))
+        + float(timings.get("alignment_direction_sec", 0))
         + (_time.monotonic() - t_pipeline_start),
         2,
     )

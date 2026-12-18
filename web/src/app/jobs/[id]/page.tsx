@@ -458,11 +458,9 @@ export default function JobDetailPage({
           ? `Gemini 3.8 Lite TTS (${engVoice || "Fenrir"})`
           : eng.includes("gemini-3.8-flash-tts") || eng.includes("gemini")
             ? `Gemini 3.8 TTS (${engVoice || "Fenrir"})`
-            : eng.includes("kokoro")
-              ? "Kokoro Neural"
-              : eng.includes("elevenlabs")
-                ? "ElevenLabs"
-                : "Edge-TTS Fallback";
+            : eng.includes("elevenlabs")
+              ? "ElevenLabs"
+              : eng.includes("edge-tts") ? "Edge-TTS Fallback" : "Legacy voice";
         const qa = meta.qa_report;
         const hasResourceHub = Boolean(meta?.resource_bundle?.items?.length);
         return (

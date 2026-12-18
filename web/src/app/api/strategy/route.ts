@@ -66,18 +66,9 @@ export async function GET() {
     }
 
     const strategyRun = runRes.data ?? null;
-    let ideas = ideasRes.data ?? [];
-    if (strategyRun && ideas.length > 0) {
-      const latestRunIdeas = ideas.filter(
-        (idea: { strategy_run_id?: string }) => idea.strategy_run_id === strategyRun.id
-      );
-      if (latestRunIdeas.length > 0) {
-        ideas = latestRunIdeas.sort(
-          (a: { rank_order?: number }, b: { rank_order?: number }) =>
-            (a.rank_order ?? 99) - (b.rank_order ?? 99)
-        );
-      }
-    }
+    const ideas = (ideasRes.data ?? []).filter(
+      (idea) => strategyRun?.channel_metrics?.topic_affinity && idea.strategy_run_id === strategyRun.id && idea.status === "suggested"
+    ).sort((a, b) => a.rank_order - b.rank_order);
 
     return NextResponse.json({
       strategyRun,

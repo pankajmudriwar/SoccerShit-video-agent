@@ -45,7 +45,7 @@ export function StrategyGenerateModal({
   errorMsg,
   isLongform = false,
   allowCustomTopic = false,
-  defaultDurationMin = 8,
+  defaultDurationMin = 6,
   onClose,
   onConfirm,
 }: StrategyGenerateModalProps) {
@@ -72,7 +72,7 @@ export function StrategyGenerateModal({
       setBgmPreset(DEFAULT_BGM_PRESET);
     }
     setVideoCanvas(DEFAULT_VIDEO_CANVAS);
-    setTargetDurationMin(defaultDurationMin || 8);
+    setTargetDurationMin(Math.min(7, Math.max(5, defaultDurationMin || 6)));
     setCustomTopic("");
 
     let cancelled = false;
@@ -244,9 +244,9 @@ export function StrategyGenerateModal({
                 onChange={(e) => setTargetDurationMin(Number(e.target.value))}
                 className="studio-select text-xs font-bold"
               >
-                <option value={6}>6 min (~850–950 words)</option>
-                <option value={7}>7 min (~980–1,100 words)</option>
-                <option value={8}>8 min (~1,100–1,250 words — Default)</option>
+                <option value={5}>5 min</option>
+                <option value={6}>6 min (Default)</option>
+                <option value={7}>7 min</option>
               </select>
             </div>
           )}

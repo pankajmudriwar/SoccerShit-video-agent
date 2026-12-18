@@ -748,9 +748,21 @@ def render_kinetic_phrase_block(
     if not tokens:
         return f'<div id="{sid}-kphrase" class="{sid}-head headline-main swiss-kphrase" style="font-size: {font_size}px; color: #0F172A;"></div>', ""
 
-    # Paginate into rolling 6-8 word Whisper-synced chunks so long scenes never truncate mid-sentence
-    chunk_size = 7
-    chunks = [tokens[i : i + chunk_size] for i in range(0, len(tokens), chunk_size)]
+    tokens = [{"w": tok.get("w") or tok.get("word") or "", "t": tok.get("t", tok.get("start", st))}
+              for tok in tokens]
+    # Keep technical terms readable and avoid carrying a phrase across a sentence.
+    chunks = []
+    chunk = []
+    for token in tokens:
+        if chunk and (len(chunk) >= 4 or sum(len(t["w"]) + 1 for t in chunk) + len(token["w"]) > 26):
+            chunks.append(chunk)
+            chunk = []
+        chunk.append(token)
+        if token["w"].endswith((".", "?", "!", ",")):
+            chunks.append(chunk)
+            chunk = []
+    if chunk:
+        chunks.append(chunk)
     hi_set = {_norm_w(hw) for hw in (highlight_words or []) if _norm_w(hw)}
     page_htmls: List[str] = []
     js_lines: List[str] = []
@@ -787,7 +799,7 @@ def render_kinetic_phrase_block(
             spans.append(f'<span id="{sid}-kw-{global_wi}" class="{cls}">{html.escape(word_str)}</span>')
 
             raw_t = float(tok.get("t", chunk_start_t))
-            t_word = round(chunk_start_t + 0.02 if local_i == 0 else max(chunk_start_t + 0.04, min(en - 0.12, raw_t)), 2)
+            t_word = round(max(raw_t, chunk_start_t) if local_i == 0 else max(chunk_start_t + 0.04, min(en - 0.12, raw_t)), 2)
             if local_i > 0 and t_word > chunk_start_t + 0.03:
                 js_lines.append(f'    tl.set("#{sid}-kw-{global_wi}", {{ autoAlpha: 0.45, y: 10, color: "{muted_hex}" }}, {chunk_start_t:.2f});')
             target_color = accent_hex if is_power else "#0F172A"
@@ -1986,8 +1998,8 @@ def _render_persistent_hub_chapter(
     body_html = f"""
     <div style="position:relative;width:100%;max-width:780px;height:760px;align-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;">
       <div class="swiss-halo-patch" style="left:240px;top:760px;"></div>
-      <svg width="940" height="1320" viewBox="0 0 940 1320" style="position:absolute;inset:0;pointer-events:none;z-index:2;">
-        <line id="{sid}-ch-stem" x1="470" y1="980" x2="470" y2="540" stroke="var(--swiss-accent,#2563EB)" stroke-width="4" stroke-dasharray="11 9" stroke-linecap="round" />
+      <svg width="100%" height="100%" viewBox="0 0 780 760" style="position:absolute;inset:0;pointer-events:none;z-index:2;">
+        <line id="{sid}-ch-stem" x1="390" y1="735" x2="390" y2="370" stroke="var(--swiss-accent,#2563EB)" stroke-width="4" stroke-dasharray="11 9" stroke-linecap="round" />
       </svg>
       <div id="{sid}-ch-node" style="position:relative;z-index:5;display:flex;flex-direction:column;align-items:center;gap:28px;margin-bottom:260px;">
         <div class="swiss-pill-3d">{html.escape(num_txt)}</div>
@@ -2187,7 +2199,7 @@ def _render_price_zoom_highlighter(
     feats = "".join(
         f'<div style="display:flex;align-items:center;gap:12px;font-size:26px;font-weight:600;color:#4B5563;">'
         f'{get_swiss_icon("check_circle", 24, "#2563EB")}<span>{html.escape(f)}</span></div>'
-        for f in (pc.features or ["Per-seat monthly billing", "Cloud workspace limits"])[:3]
+        for f in (pc.features or [])[:3]
     )
     span = max(1.2, en - st)
     zoom_t = round(max(st + 0.35, min(en - 0.55, float(cues.get("c2", st + span * 0.42)))), 2)

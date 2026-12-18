@@ -141,8 +141,10 @@ class TestInsiderForceLongform(unittest.TestCase):
     def test_trend_scout_never_emits_zero_to_prod_build_tutorial(self):
         from worker.longform_trend_scout import _fallback_pitches
 
-        pitches = _fallback_pitches([], [], [])
-        self.assertEqual(len(pitches), 5)
+        self.assertEqual(_fallback_pitches([], [], []), [])
+        pitches = _fallback_pitches([{"name": "example/tool", "url": "https://github.com/example/tool",
+                                      "description": "Trace Kubernetes deployments"}], [], [])
+        self.assertEqual(len(pitches), 1)
         allowed = {
             "business_moat_breakdown",
             "hidden_mechanism_explainer",

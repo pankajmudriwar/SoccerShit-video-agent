@@ -254,6 +254,9 @@ def stitch_qa_and_upload_longform_job(
 
     update_job_status(sb, job_id, status="rendering", progress_percent=84, step_log="Running fail-closed visual motion & Vision QA gate...")
 
+    from worker.delivery import verify_export
+    max_upload_mb = float(os.getenv("LONGFORM_MAX_UPLOAD_MB", "45.0") or "45.0")
+    final_mb = enforce_supabase_size_limit(final_mp4, duration_sec=total_dur, max_mb=max_upload_mb)
     motion_res = run_pixel_motion_gate(final_mp4, interval_sec=2.0, min_mean_delta=1.5, caption_mask_ratio=0.18)
     audio_res = verify_audio_true_peak(final_mp4, max_true_peak_dbfs=-1.0)
 
@@ -270,6 +273,8 @@ def stitch_qa_and_upload_longform_job(
     qa_passed = bool(motion_res.get("pass")) and bool(audio_res.get("pass")) and bool(vision_res.get("pass"))
     qa_report = {
         "pass": qa_passed,
+        "sha256": verify_export(final_mp4),
+        "size_bytes": final_mp4.stat().st_size,
         "motion_gate": motion_res,
         "audio_gate": audio_res,
         "vision_qa": vision_res,
@@ -297,10 +302,6 @@ def stitch_qa_and_upload_longform_job(
             extra={"storyboard_json": storyboard},
         )
         raise RuntimeError(f"QA Gate Failed (fail-closed): {issues_summary}")
-
-    # Step D (PASS): Size guard <= 45 MB -> Supabase Storage upload -> Ready to Review
-    max_upload_mb = float(os.getenv("LONGFORM_MAX_UPLOAD_MB", "45.0") or "45.0")
-    final_mb = enforce_supabase_size_limit(final_mp4, duration_sec=total_dur, max_mb=max_upload_mb)
 
     video_storage_path = f"{job_id}/video_16x9.mp4"
     thumb_storage_path = f"{job_id}/thumb_16x9.jpg"

@@ -144,6 +144,19 @@ def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[
     passed = True
     leaked: List[str] = []
 
+    if re.search(r"\bfetchup\.(?!xyz\b)[a-z]+", all_plain, re.I):
+        leaked.append("incorrect FetchUp domain")
+    for scene in scenes:
+        if "start_sec" not in scene or "end_sec" not in scene:
+            continue
+        cues = [(scene.get("cues") or {}).get(f"c{i}") for i in range(1, 5)]
+        if not str(scene.get("spoken_text") or "").strip() or (
+            all(t is not None for t in cues)
+            and not scene["start_sec"] <= cues[0] < cues[1] < cues[2] < cues[3] < scene["end_sec"]
+        ):
+            passed = False
+            penalty += 25
+            warnings.append(f"Invalid narration or timing in {scene.get('scene_id')}")
     for tok in _BANNED_SAAS_LEAK_TOKENS:
         if tok.lower() in all_plain.lower() and tok.lower() not in full_spoken:
             leaked.append(tok)
@@ -162,9 +175,9 @@ def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[
     if isinstance(gmr, dict) and gmr:
         em_cnt = int(gmr.get("emergency_fallback_count") or 0)
         bespoke_cnt = int(gmr.get("bespoke_count") or 0)
-        total_sc = max(1, len(scenes))
+        total_sc = max(1, int(gmr.get("attempted_count", len(scenes))))
         is_swiss = (storyboard.get("render_style") == "swiss_studio")
-        if is_swiss and (bespoke_cnt < 4 or (bespoke_cnt / total_sc) < 0.70):
+        if is_swiss and (bespoke_cnt < min(4, total_sc) or (bespoke_cnt / total_sc) < 0.70):
             penalty += 50
             passed = False
             reasons = gmr.get("rejection_reasons") or []
@@ -361,6 +374,8 @@ def run_pre_publish_qa(
     if sem["leaked_tokens"]:
         checks["leaked_placeholder_tokens"] = sem["leaked_tokens"]
 
+    if tts_engine and tts_engine.startswith("edge-tts"):
+        warnings.append("Emergency voice fallback. Listen before publishing.")
     score = max(0, min(100, score))
     passed = bool(sem["passed"] and score >= 60)
     report = {

@@ -245,7 +245,7 @@ def _fetch_analytics_metrics(yt_analytics: Any, video_ids: List[str]) -> Tuple[D
             if not vid:
                 continue
             views = int(rec.get("views") or 0)
-            engaged = int(rec.get("engagedViews") if "engagedViews" in rec else views)
+            engaged = int(rec.get("engagedViews") or 0)
             rows_by_vid[vid] = {
                 "views": views,
                 "engaged_views": engaged,
@@ -298,7 +298,7 @@ def _load_video_jobs_lookup(sb: Any) -> Tuple[Dict[str, Dict[str, Any]], Dict[st
         try:
             res = sb.table("video_jobs").select("id, yt_video_id, yt_title, render_style, theme_id").order("created_at", desc=True).limit(150).execute()
         except Exception:
-            res = sb.table("video_jobs").select("id, yt_video_id, yt_title").order("created_at", desc=True).limit(150).execute()
+            res = sb.table("video_jobs").select("id, yt_video_id, yt_title, render_style").order("created_at", desc=True).limit(150).execute()
         for j in res.data or []:
             if j.get("yt_video_id"):
                 by_yt_id[str(j["yt_video_id"])] = j
@@ -352,7 +352,7 @@ def sync_youtube_studio_insights(max_videos: int = 50) -> Dict[str, Any]:
                 render_style = "cinematic_flux"
 
         views = int(a.get("views") if "views" in a else v["v3_views"])
-        engaged_views = int(a.get("engaged_views") if "engaged_views" in a else views)
+        engaged_views = int(a.get("engaged_views") if "engaged_views" in a else 0)
         records.append({
             "youtube_video_id": vid,
             "video_job_id": job_id,

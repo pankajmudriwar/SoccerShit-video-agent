@@ -160,7 +160,8 @@ def _find_bgm_track(
     custom_tracks = [p for p in all_tracks if p.name not in builtin_files and p.stem not in ("minimal_tech_pulse_104bpm", "obsidian_lofi_96bpm", "studio_focus_112bpm")]
     pool = custom_tracks if custom_tracks else tracks
     if job_id:
-        idx = abs(hash(job_id)) % len(pool)
+        import hashlib
+        idx = int(hashlib.sha256(job_id.encode()).hexdigest()[:8], 16) % len(pool)
         return pool[idx]
     for t in pool:
         if theme_id.lower() in t.stem.lower():

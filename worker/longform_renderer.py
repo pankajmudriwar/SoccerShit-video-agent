@@ -288,8 +288,11 @@ def compute_target_bitrates(duration_sec: float, max_mb: float = 45.0) -> tuple[
 
 def enforce_supabase_size_limit(mp4_path: Path, duration_sec: float, max_mb: float = 45.0) -> float:
     """Ensure `mp4_path` is <= `max_mb` MB before uploading to Supabase Storage (free tier 50 MB cap)."""
-    size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+    from worker.delivery import RELEASE_BYTES, verify_export
+    max_mb = min(max_mb, RELEASE_BYTES / 1_000_000)
+    size_mb = os.path.getsize(mp4_path) / 1_000_000
     if size_mb <= max_mb:
+        verify_export(mp4_path)
         return size_mb
 
     print(f"[LongformV4] Master MP4 is {size_mb:.1f} MB > {max_mb} MB limit; running bitrate-capped transcode...")
@@ -311,7 +314,7 @@ def enforce_supabase_size_limit(mp4_path: Path, duration_sec: float, max_mb: flo
         check=True, capture_output=True, text=True,
     )
     tmp_out.replace(mp4_path)
-    new_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+    new_mb = os.path.getsize(mp4_path) / 1_000_000
 
     if new_mb > max_mb:
         tight_kbps = max(250, int(video_kbps * 0.85))
@@ -331,8 +334,9 @@ def enforce_supabase_size_limit(mp4_path: Path, duration_sec: float, max_mb: flo
             check=True, capture_output=True, text=True,
         )
         tmp_out.replace(mp4_path)
-        new_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+        new_mb = os.path.getsize(mp4_path) / 1_000_000
 
+    verify_export(mp4_path, limit=int(max_mb * 1_000_000))
     return new_mb
 
 

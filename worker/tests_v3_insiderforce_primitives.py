@@ -697,8 +697,8 @@ class TestV3InsiderForcePrimitives(unittest.TestCase):
                 title="DuckDB 40x Faster",
                 recent_history=[],
             )
-        self.assertGreaterEqual(len(sb_80.scenes), 7)
-        self.assertLessEqual(len(sb_80.scenes), 8)
+        self.assertEqual(len(sb_80.scenes), 16)
+        self.assertEqual(" ".join(sc.spoken_text for sc in sb_80.scenes), " ".join(sentences))
         self.assertLessEqual(sb_80.scenes[-1].end_sec - sb_80.scenes[-1].start_sec, 6.0)
 
 

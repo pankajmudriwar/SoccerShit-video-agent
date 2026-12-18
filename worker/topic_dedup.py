@@ -210,7 +210,7 @@ def build_covered_ledger(sb: Any, include_live_youtube: bool = True) -> Dict[str
     try:
         jobs_res = (
             sb.table("video_jobs")
-            .select("id, status, yt_title, source_text, storyboard_json")
+            .select("id, status, yt_title, raw_text, storyboard_json")
             .neq("status", "cancelled")
             .order("created_at", desc=True)
             .limit(80)
@@ -223,8 +223,8 @@ def build_covered_ledger(sb: Any, include_live_youtube: bool = True) -> Dict[str
             tools = [str(it.get("name") or "").strip() for it in res_items if isinstance(it, dict) and it.get("name")]
 
             title_cand = (row.get("yt_title") or sb_json.get("title") or "").strip()
-            if not title_cand and row.get("source_text"):
-                first_line = str(row["source_text"]).splitlines()[0]
+            if not title_cand and row.get("raw_text"):
+                first_line = str(row["raw_text"]).splitlines()[0]
                 title_cand = re.sub(r"^TOPIC:\s*", "", first_line, flags=re.IGNORECASE).strip()[:100]
             if title_cand:
                 _add_item(title_cand, "video_jobs", tools=tools)

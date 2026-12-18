@@ -47,7 +47,7 @@ class ViralScriptOutput(BaseModel):
     )
     spoken_narration: str = Field(
         ...,
-        description="Clean spoken English narration ONLY (no <...> tags, no stage directions, no markdown bullets, 200-235 words).",
+        description="Clean spoken English narration ONLY (no <...> tags, no stage directions, no markdown bullets, 150-170 words).",
     )
     narration_beats: List[NarrationBeat] = Field(
         default_factory=list,
@@ -154,7 +154,7 @@ def fetch_latest_channel_strategy() -> Optional[Dict[str, Any]]:
         sb = get_supabase_admin()
         res = (
             sb.table("yt_strategy_runs")
-            .select("id, summary_diagnosis, winning_patterns, avoid_patterns, best_render_style")
+            .select("id, summary_diagnosis, winning_patterns, avoid_patterns, best_render_style, channel_metrics")
             .order("created_at", desc=True)
             .limit(1)
             .execute()
@@ -283,22 +283,22 @@ def pass1_generate_script(
             )
 
     user_prompt = (
-        f"Create a conversational, high-retention English short-form script strictly 200-235 spoken words (~75-85 seconds across 7-8 tight chapters of 8-11s each).\n"
+        f"Create a conversational, high-retention English short-form script strictly 150-170 spoken words (target 58-62 seconds with natural pauses).\n"
         f"Channel Watermark: {watermark or 'None'}\n"
         f"User Director Instructions: {instructions or 'Tell a vivid, credible Founder-Wise tech story at an 8th-grade reading level with concrete numbers.'}\n"
         f"{anti_repetition_clause}"
         f"{strategy_memory_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
-        "3-Hook Selector & Mandatory 6-Beat Founder-Wise Story Arc:\n"
-        "1. First draft 3 sharp 0-8s paradox/cost-or-speed curiosity hooks in `hook_candidates` BEFORE naming the tool.\n"
-        "2. Open `spoken_narration` directly with the strongest paradox hook, then follow this exact 6-Beat Story Arc:\n"
-        "   - Beat 1 (0-8s) — Paradox / Cost-or-Speed Shock Hook: Open with a concrete number and counter-intuitive twist BEFORE naming the tool "
-        "(e.g., 'A solo developer replaced a $4,800/month cloud data warehouse with a single local file — and queries ran 40x faster. The secret isn't expensive hardware...').\n"
-        "   - Beat 2 (8-18s) — The Broken Old Way: Show why existing paid SaaS or single-agent setups fail in real numbers.\n"
-        "   - Beat 3 (18-32s) — Introduce the Tool & Core Mechanism: Reveal the named open-source/AI tool (e.g., DuckDB, AgentJam, Ollama) and explain how its architecture works.\n"
-        "   - Beat 4 (32-52s) — Concrete Proof & Real Numbers: Walk through a specific real-world setup, benchmark, or workflow with tabular numbers.\n"
-        "   - Beat 5 (52-68s) — The Catch / Rule of Thumb: Give one honest limitation or practical rule so the breakdown feels credible rather than hype.\n"
-        "   - Beat 6 (68-80s) — Written Guide CTA (Max 6s): Close with 'We put the full setup commands, config files, and use cases into a free written guide on FetchUp — comment GUIDE and we'll send you the link'.\n\n"
+        "Write three hook_candidates for OpenStack Daily developers, then perform the strongest.\n"
+        "Follow one task or artifact through six beats.\n"
+        "hook (0-3s): in eight words or fewer show a surprising symptom or practical outcome.\n"
+        "problem (3-12s): ask the viewer to predict what happens. Make the stakes specific.\n"
+        "reveal (12-24s): name the tool and explain one mechanism in plain English.\n"
+        "proof (24-43s): demonstrate an input, action and observable output. Reuse the same example.\n"
+        "catch (43-54s): expose a limitation or second clue. Separate observation from inference.\n"
+        "cta (54-62s): answer the opening question and leave one concrete next step.\n"
+        "Use only supplied facts. Label simulations. Never invent results, commands, savings, quotes, "
+        "security advisories or first-person tests. No promised guides or replies.\n"
         "Requirements for `theme_recommendation`:\n"
         "- Choose the exact matching theme_id:\n"
         "  * `warm_documentary` for biography, history, legendary investors, psychology, storytelling.\n"
@@ -316,14 +316,16 @@ def pass1_generate_script(
         "- NAMED-PROOF SCRIPT GATE: NEVER write vague unnamed scripts relying on 'a device', 'new reports', or 'extraction tools' without explicitly naming the actual tool, product, company, or source from SOURCE MATERIAL (e.g., Cellebrite, GrayKey, OpenCode, RustDesk).\n"
         "- BANNED FILLER PHRASES: 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
         "- Zero markdown, zero sound-effect brackets.\n"
-        "- FINAL SENTENCE RULE (PLATFORM-NEUTRAL FOR YOUTUBE SHORTS & INSTAGRAM REELS — NEVER say 'and subscribe'): End with the Beat 6 FetchUp `comment GUIDE` CTA (strictly <= 6s spoken)."
+        "- Keep the final line under twelve words. Leave room for the payoff."
     )
 
     out = call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
     if out.narration_beats:
         joined = strip_speech_tags(" ".join(b.text for b in out.narration_beats if b.text))
-        if len(joined.split()) >= 20 and len(strip_speech_tags(out.spoken_narration).split()) < 20:
+        if len(joined.split()) >= 20:
             out.spoken_narration = joined
+        else:
+            out.narration_beats = []
     out.spoken_narration = strip_speech_tags(out.spoken_narration)
     cadence_hits = validate_spoken_cadence(out.spoken_narration)
     if cadence_hits:
@@ -361,7 +363,7 @@ def normalize_text_for_tts(narration: str) -> str:
     out = re.sub(r"\$(\d+(?:\.\d+)?)B\b", r"\1 billion dollars", out)
     out = re.sub(r"\$(\d+(?:\.\d+)?)/mo\b", r"\1 dollars a month", out, flags=re.IGNORECASE)
     out = re.sub(r"\$0\b", "zero dollars", out)
-    # Lowercase pronounceable ALL-CAPS CTA words so Kokoro speaks them instead of spelling O-W-N (preserves AI, API, PDF, iOS, MDM)
+    # Lowercase pronounceable ALL-CAPS CTA words so the voice speaks them instead of spelling O-W-N (preserves AI, API, PDF, iOS, MDM)
     out = re.sub(
         r"\b(" + "|".join(_ALLCAPS_SPOKEN_WORDS) + r")\b",
         lambda m: m.group(1).lower(),
@@ -380,7 +382,7 @@ async def _run_edge_tts(text: str, out_mp3: Path, voice: str, rate: str) -> None
 
 
 def select_tts_voice_and_rate(narration: str) -> tuple[str, str]:
-    """Auto-select authoritative Indian English Edge-TTS voice and crisp Shorts +15% cadence."""
+    """Auto-select authoritative Indian English Edge-TTS voice and measured fallback cadence."""
     explicit_voice = os.getenv("TTS_VOICE", "").strip()
     explicit_rate = os.getenv("TTS_RATE", "").strip()
     india_pattern = re.compile(
@@ -388,10 +390,10 @@ def select_tts_voice_and_rate(narration: str) -> tuple[str, str]:
         re.IGNORECASE,
     )
     if explicit_voice:
-        return explicit_voice, explicit_rate or "+15%"
+        return explicit_voice, explicit_rate or "+3%"
     if india_pattern.search(narration or ""):
-        return "en-IN-PrabhatNeural", explicit_rate or "+15%"
-    return "en-US-AndrewMultilingualNeural", explicit_rate or "+15%"
+        return "en-IN-PrabhatNeural", explicit_rate or "+3%"
+    return "en-US-AndrewMultilingualNeural", explicit_rate or "+3%"
 
 
 def _synthesize_elevenlabs(text: str, out_mp3: Path) -> bool:
@@ -425,72 +427,6 @@ def _synthesize_elevenlabs(text: str, out_mp3: Path) -> bool:
     except Exception as exc:
         print(f"[AudioTTS] ElevenLabs failed ({type(exc).__name__}: {str(exc)[:120]}); falling back to Tier 2.")
     return False
-
-
-def _ensure_kokoro_weights(cache_dir: Path) -> tuple[Path, Path]:
-    """Locate or download quantized Kokoro-82M ONNX weights into cache_dir (never committed to git)."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    model_path = cache_dir / "kokoro-v1.0.int8.onnx"
-    voices_path = cache_dir / "voices-v1.0.bin"
-    if model_path.exists() and model_path.stat().st_size > 1_000_000 and voices_path.exists() and voices_path.stat().st_size > 100_000:
-        return model_path, voices_path
-
-    if os.getenv("KOKORO_AUTO_DOWNLOAD", "true").strip().lower() == "false":
-        raise FileNotFoundError("Kokoro weights not cached and KOKORO_AUTO_DOWNLOAD=false")
-
-    import requests
-
-    urls = {
-        model_path: os.getenv(
-            "KOKORO_MODEL_URL",
-            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx",
-        ),
-        voices_path: os.getenv(
-            "KOKORO_VOICES_URL",
-            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
-        ),
-    }
-    for dest, url in urls.items():
-        if dest.exists() and dest.stat().st_size > 100_000:
-            continue
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        with requests.get(url, stream=True, timeout=45) as r:
-            r.raise_for_status()
-            with open(tmp, "wb") as f:
-                for chunk in r.iter_content(chunk_size=1024 * 256):
-                    if chunk:
-                        f.write(chunk)
-        tmp.replace(dest)
-    return model_path, voices_path
-
-
-def _synthesize_kokoro(text: str, out_wav: Path) -> bool:
-    """Tier 2 TTS: Free CPU-friendly Kokoro-82M neural voice via kokoro-onnx."""
-    try:
-        import wave
-        import numpy as np
-        from kokoro_onnx import Kokoro
-    except Exception as exc:
-        print(f"[AudioTTS] kokoro-onnx unavailable ({type(exc).__name__}); falling back to Tier 3 Edge-TTS.")
-        return False
-
-    try:
-        cache_dir = Path(os.getenv("KOKORO_CACHE_DIR", str(Path.home() / ".cache" / "kokoro-onnx"))).expanduser()
-        model_path, voices_path = _ensure_kokoro_weights(cache_dir)
-        voice = os.getenv("KOKORO_VOICE", "am_michael").strip() or "am_michael"
-        speed = float(os.getenv("KOKORO_SPEED", "1.14"))
-        kokoro = Kokoro(str(model_path), str(voices_path))
-        samples, sr = kokoro.create(text, voice=voice, speed=speed, lang="en-us")
-        pcm = np.clip(np.asarray(samples, dtype=np.float32) * 32767.0, -32768, 32767).astype(np.int16)
-        with wave.open(str(out_wav), "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(int(sr))
-            wf.writeframes(pcm.tobytes())
-        return out_wav.exists() and out_wav.stat().st_size > 2000
-    except Exception as exc:
-        print(f"[AudioTTS] Kokoro synthesis failed ({type(exc).__name__}: {str(exc)[:120]}); falling back to Tier 3 Edge-TTS.")
-        return False
 
 
 _LAST_TTS_ENGINE = "gemini-3.8-flash-tts"
@@ -786,7 +722,7 @@ def synthesize_and_clean_audio(
     1. gemini-3.8-flash-tts (Primary, multi-part beat acting direction)
     2. gemini-3.8-flash-lite-tts (Secondary)
     3. Optional ElevenLabs (only if ELEVENLABS_API_KEY set)
-    4. Kokoro-82M (Offline Fallback) -> Edge-TTS (Final Emergency Fallback)
+    4. Edge-TTS (Final Emergency Fallback)
     Preserves original spelling on screen and strips <...> speech tags from Whisper/captions.
     """
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -800,12 +736,12 @@ def synthesize_and_clean_audio(
     voice, rate = select_tts_voice_and_rate(clean_text)
     raw_input: Optional[Path] = None
     engine_used = "edge-tts"
-    preset_key = (voice_preset or "fenrir_investigative").strip()
+    preset_key = voice_preset if voice_preset in VOICE_PRESETS else "fenrir_investigative"
     gemini_voice = VOICE_PRESETS.get(preset_key, "Fenrir")
     tts_source = narration_beats if narration_beats else narration
 
     global _LAST_TTS_ENGINE
-    if preset_key != "kokoro_local" and _synthesize_gemini_tts(
+    if _synthesize_gemini_tts(
         tts_source,
         raw_wav,
         model_name="gemini-3.8-flash-tts",
@@ -814,7 +750,7 @@ def synthesize_and_clean_audio(
     ):
         raw_input = _tighten_dead_air_wav(raw_wav, trimmed_wav)
         engine_used = f"gemini-3.8-flash-tts:{gemini_voice}"
-    elif preset_key != "kokoro_local" and _synthesize_gemini_tts(
+    elif _synthesize_gemini_tts(
         tts_source,
         raw_wav,
         model_name="gemini-3.8-flash-lite-tts",
@@ -826,15 +762,13 @@ def synthesize_and_clean_audio(
     elif _synthesize_elevenlabs(tts_narration, raw_mp3):
         raw_input = raw_mp3
         engine_used = "elevenlabs"
-    elif _synthesize_kokoro(tts_narration, raw_wav):
-        raw_input = _tighten_dead_air_wav(raw_wav, trimmed_wav)
-        engine_used = f"kokoro:{os.getenv('KOKORO_VOICE', 'am_michael')}"
     else:
         try:
             asyncio.run(_run_edge_tts(tts_narration, raw_mp3, voice, rate))
         except Exception:
             fallback_voice = "en-IN-NeerjaNeural" if "en-IN" in voice else "en-US-BrianMultilingualNeural"
-            asyncio.run(_run_edge_tts(tts_narration, raw_mp3, fallback_voice, rate))
+            voice = fallback_voice
+            asyncio.run(_run_edge_tts(tts_narration, raw_mp3, voice, rate))
         raw_input = raw_mp3
         engine_used = f"edge-tts:fallback:{voice}@{rate}"
 

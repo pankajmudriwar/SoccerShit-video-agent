@@ -63,6 +63,7 @@ async function main() {
     serveUrl,
     id: "InsiderForceLongform",
     inputProps: props,
+    browserExecutable: process.env.CHROME_EXECUTABLE_PATH || null,
     ...(binariesDirectory ? { binariesDirectory } : {}),
   });
 
@@ -73,6 +74,7 @@ async function main() {
     crf: 25,
     muted: true,
     inputProps: props,
+    browserExecutable: process.env.CHROME_EXECUTABLE_PATH || null,
     frameRange: [chunk.startFrame, chunk.endFrame],
     outputLocation: outPath,
     ...(binariesDirectory ? { binariesDirectory } : {}),

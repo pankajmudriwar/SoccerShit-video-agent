@@ -383,7 +383,16 @@ def _split_long_sentence_at_clause(
         left = sent_words[: best_idx + 1]
         right = sent_words[best_idx + 1 :]
         return _split_long_sentence_at_clause(left, max_sec) + _split_long_sentence_at_clause(right, max_sec)
-    return [sent_words]
+    # Long unpunctuated speech still needs a reveal. Prefer an audible pause near the middle.
+    splits = [i for i in range(3, len(sent_words) - 2)
+              if sent_words[i]["start"] - sent_words[0]["start"] >= 1.7
+              and sent_words[-1]["end"] - sent_words[i]["start"] >= 1.7]
+    if not splits:
+        return [sent_words]
+    split = min(splits, key=lambda i: abs(sent_words[i]["start"] - midpoint_t)
+                - min(0.6, sent_words[i]["start"] - sent_words[i-1]["end"]))
+    return (_split_long_sentence_at_clause(sent_words[:split], max_sec)
+            + _split_long_sentence_at_clause(sent_words[split:], max_sec))
 
 
 def _compute_beat_cues(buf: List[Dict[str, Any]], st: float, en: float, is_first: bool) -> Dict[str, float]:
@@ -533,6 +542,12 @@ def segment_narration_into_beats(
             cues["c3"] = round(max(cues["c2"] + 0.30, min(cues["c3"], beat_end - 0.70)), 2)
             cues["c4"] = round(max(cues["c3"] + 0.25, min(cues["c4"], beat_end - 0.28)), 2)
 
+        # Derive cues only after packing. Keep even tiny final phrases within their window.
+        if beat_end <= beat_start:
+            raise ValueError("Non-positive aligned scene duration")
+        if not (beat_start <= cues["c1"] < cues["c2"] < cues["c3"] < cues["c4"] < beat_end):
+            cues = {f"c{i+1}": round(beat_start + (beat_end-beat_start)*f, 4)
+                    for i, f in enumerate((0, .25, .52, .78))}
         beats.append({
             "start": beat_start,
             "end": beat_end,
@@ -1917,13 +1932,13 @@ def _call_gemini_full_swiss_storyboard(
     system_prompt = (
         f"You are an Apple / Linear-grade YouTube Shorts Motion Director (Swiss Minimalist Kinetic UI, year {CURRENT_YEAR}).\n"
         f"Plan ALL {len(beats)} scenes in ONE JSON object `{{\"scenes\": [...]}}` matching `SwissScenePlan` for each beat in order.\n"
-        f"Available `component_type` values (ZERO REPEATS across the video): {SWISS_COMPONENT_TYPES}\n"
+        f"Available `component_type` values (choose by relevance): {SWISS_COMPONENT_TYPES}\n"
         f"Recent video sequence to differentiate from: {recent_grammar_seq or []}\n"
         f"Available monochrome `icon` keys: {ALL_ICON_KEYS}\n\n"
         "STRICT RULES:\n"
         f"- Beat 1 MUST use `component_type = '{opening_grammar}'`.\n"
-        f"- Final Beat ({len(beats)}) MUST use `debate_poll_cta` or `artifact_3d_cta` (never before the final beat).\n"
-        "- ZERO REPEATS: Every scene in `scenes` must have a unique `component_type`.\n"
+        "- End with the spoken takeaway. Only use a debate poll for an explicit choice between two options.\n"
+        "- Continue the same artifact across adjacent beats when it changes state. Prefer relevance over novelty.\n"
         "- ZERO DUMMY PLACEHOLDERS & ZERO FABRICATED KPIs: Derive every label/number strictly from the script.\n"
         "- `shatter_pricing_card` ONLY once max, strictly on a paid cost (> $0). Use `price_odometer_drop` for $0/free.\n"
         "- Populate `brand_name`, `brand_domain`, `github_repo` (only if verified in script), `capture_url`, and `cascade_items`.\n"
@@ -2120,79 +2135,30 @@ def generate_swiss_storyboard(
     from worker.visual_assets import capture_webpage_screenshot, is_blocked_or_invented_url
 
     resolved_watermark = get_channel_watermark(watermark)
-    if planned_overrides:
+    beats = segment_narration_into_beats(
+        timestamps_data, min_sec=2.6 if planned_overrides else 4.0,
+        max_sec=4.6 if planned_overrides else 6.2,
+    )
+    if len(beats) < 3:
         beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
-    else:
-        beats = segment_narration_into_beats(timestamps_data, min_sec=7.5, max_sec=11.0)
-        if len(beats) < 3:
-            beats = segment_narration_into_beats(timestamps_data, min_sec=2.6, max_sec=4.6)
-        # Keep storyboards at 7-8 tight chapters (8-11s each) on Founder-Wise 75-85s arcs
-        while len(beats) > 8:
-            min_i = min(range(len(beats) - 1), key=lambda i: (beats[i]["end"] - beats[i]["start"]) + (beats[i + 1]["end"] - beats[i + 1]["start"]))
-            a, b = beats[min_i], beats[min_i + 1]
-            merged_words = list(a.get("words") or []) + list(b.get("words") or [])
-            merged = dict(a)
-            merged.update({
-                "start": a["start"],
-                "end": b["end"],
-                "cut_sec": b.get("cut_sec", b["end"]),
-                "mid": round((a["start"] + b["end"]) / 2.0, 2),
-                "start_kw": (a.get("start_kw") or a.get("start_word") or (a.get("words", [{}])[0].get("word", "") if a.get("words") else "")),
-                "end_kw": (b.get("end_kw") or b.get("end_word") or (b.get("words", [{}])[-1].get("word", "") if b.get("words") else "") or a.get("end_kw", "")),
-                "text": (str(a.get("text") or "").strip() + " " + str(b.get("text") or "").strip()).strip(),
-                "words": merged_words,
-                "cues": a.get("cues"),
-            })
-            beats[min_i : min_i + 2] = [merged]
-
-    # Cap final CTA beat to <= 5.5s (splitting long 6.5s+ trailing segments so CTA never freezes)
-    if beats and (beats[-1]["end"] - beats[-1]["start"]) > 6.5:
-        last_b = beats[-1]
-        last_dur = last_b["end"] - last_b["start"]
-        cta_target = min(5.2, max(3.6, last_dur * 0.42))
-        split_t = round(last_b["end"] - cta_target, 2)
-        words_l = list(last_b.get("words") or [])
-        if words_l and len(words_l) >= 6:
-            split_idx = next((i for i, w in enumerate(words_l) if float(w.get("start", 0)) >= split_t), len(words_l) // 2)
-            split_idx = max(3, min(len(words_l) - 3, split_idx))
-            actual_split = round(float(words_l[split_idx].get("start", split_t)), 2)
-            w1, w2 = words_l[:split_idx], words_l[split_idx:]
-            b1 = dict(last_b)
-            b1.update({
-                "end": actual_split,
-                "cut_sec": actual_split,
-                "mid": round((last_b["start"] + actual_split) / 2.0, 2),
-                "text": " ".join(str(x.get("word", "")) for x in w1).strip(),
-                "words": w1,
-                "start_kw": str(w1[0].get("word", "")),
-                "end_kw": str(w1[-1].get("word", "")),
-            })
-            b2 = dict(last_b)
-            b2.update({
-                "start": actual_split,
-                "end": last_b["end"],
-                "cut_sec": last_b.get("cut_sec", last_b["end"]),
-                "mid": round((actual_split + last_b["end"]) / 2.0, 2),
-                "text": " ".join(str(x.get("word", "")) for x in w2).strip(),
-                "words": w2,
-                "start_kw": str(w2[0].get("word", "")),
-                "end_kw": str(w2[-1].get("word", "")),
-            })
-            beats[-1:] = [b1, b2]
-        elif last_dur > 6.5:
-            actual_split = round(last_b["end"] - 4.8, 2)
-            txt_words = str(last_b.get("text") or "").split()
-            half = max(1, len(txt_words) // 2)
-            b1 = dict(last_b)
-            b1.update({"end": actual_split, "cut_sec": actual_split, "mid": round((last_b["start"] + actual_split) / 2.0, 2), "text": " ".join(txt_words[:half])})
-            b2 = dict(last_b)
-            b2.update({"start": actual_split, "mid": round((actual_split + last_b["end"]) / 2.0, 2), "text": " ".join(txt_words[half:]) or last_b.get("text", "")})
-            beats[-1:] = [b1, b2]
-    for _b in beats:
-        if not _b.get("start_kw"):
-            _b["start_kw"] = _b.get("start_word") or (_b.get("words", [{}])[0].get("word", "") if _b.get("words") else "")
-        if not _b.get("end_kw"):
-            _b["end_kw"] = _b.get("end_word") or (_b.get("words", [{}])[-1].get("word", "") if _b.get("words") else "")
+    # A trailing hold or imported timeline can leave an oversized final beat.
+    if beats and beats[-1]["end"] - beats[-1]["start"] > 6.5:
+        tail = beats[-1]
+        tokens = [{"word": w.get("w") or w.get("word"),
+                   "start": float(w.get("t", w.get("start"))),
+                   "end": float(w.get("e", w.get("end")))} for w in tail["words"]]
+        groups = _split_long_sentence_at_clause(tokens, max_sec=5.9)
+        if len(groups) > 1:
+            parts = []
+            for i, group in enumerate(groups):
+                st = group[0]["start"]
+                en = groups[i+1][0]["start"] if i+1 < len(groups) else tail["end"]
+                text = " ".join(w["word"] for w in group)
+                parts.append({**tail, "text": text, "start": st, "end": en, "cut_sec": en,
+                              "mid": (st+en)/2, "start_kw": group[0]["word"], "end_kw": group[-1]["word"],
+                              "cues": _compute_beat_cues(group, st, en, False),
+                              "words": [{"w": w["word"], "t": w["start"], "e": w["end"]} for w in group]})
+            beats[-1:] = parts
     from worker.llm_router import get_role_cascade
 
     model_candidates = get_role_cascade("bespoke_coder")
@@ -2231,7 +2197,12 @@ def generate_swiss_storyboard(
             opening_grammar=chosen_opener,
             recent_grammar_seq=recent_seq,
         )
-    hero_bespoke_indices = set(range(1, len(beats) + 1))
+    # Spend the scene-code budget on the opening, evidence and payoff.
+    budget = max(1, int(os.getenv("MAX_BESPOKE_SCENES", "8")))
+    priority = sorted(range(1, len(beats) + 1), key=lambda i: (
+        i not in (1, len(beats)), not bool(re.search(r"\d|because|instead|but ", beats[i-1]["text"], re.I)),
+        -(beats[i-1]["end"] - beats[i-1]["start"])))
+    hero_bespoke_indices = set(priority[:budget])
     bespoke_calls_made = 0
     bespoke_count = 0
     swiss_count = 0
@@ -2304,16 +2275,19 @@ def generate_swiss_storyboard(
                 plan = _build_default_spec_for_grammar(replacement_comp, idx, len(beats), beat, plan.headline, plan.surface_mode)
 
         is_final_beat = (idx == len(beats))
-        if is_final_beat and plan.component_type not in ("debate_poll_cta", "artifact_3d_cta"):
-            cta_comp = "debate_poll_cta" if "debate_poll_cta" not in used_grammars else "artifact_3d_cta"
-            plan = _build_default_spec_for_grammar(cta_comp, idx, len(beats), beat, plan.headline, plan.surface_mode)
-        elif not is_final_beat and plan.component_type in ("debate_poll_cta", "artifact_3d_cta"):
-            replacement_comp = _pick_unused_grammar(idx, len(beats), beat, used_grammars, chosen_opener, shatter_count)
-            plan = _build_default_spec_for_grammar(replacement_comp, idx, len(beats), beat, plan.headline, plan.surface_mode)
-
-        if plan.component_type in used_grammars:
-            replacement_comp = _pick_unused_grammar(idx, len(beats), beat, used_grammars, chosen_opener, shatter_count)
-            plan = _build_default_spec_for_grammar(replacement_comp, idx, len(beats), beat, plan.headline, plan.surface_mode)
+        if not planned_overrides:
+            text = beat["text"].lower()
+            poll = is_final_beat and "?" in text and " or " in text
+            incompatible = (
+                (plan.component_type in ("debate_poll_cta", "artifact_3d_cta") and not poll)
+                or (plan.component_type in ("price_zoom_highlighter", "price_odometer_drop", "shatter_pricing_card")
+                    and not re.search(r"\$\d|\b(?:price|costs?|dollars?|paid|free|subscription)\b", text))
+                or (plan.component_type == "terminal_command_runner" and
+                    (not plan.terminal or not plan.terminal.command or plan.terminal.command.lower() not in text))
+            )
+            if incompatible:
+                plan = _build_default_spec_for_grammar(
+                    "kinetic_type_breather", idx, len(beats), beat, plan.headline, plan.surface_mode)
 
         if len(scenes) > 0 and plan.surface_mode == scenes[-1].surface_mode:
             prev_m = scenes[-1].surface_mode if scenes[-1].surface_mode in surface_cycle else "primary"
@@ -2594,6 +2568,7 @@ def generate_swiss_storyboard(
         resource_bundle=resource_bundle,
         gen_motion_report={
             "bespoke_count": bespoke_count,
+            "attempted_count": bespoke_calls_made,
             "swiss_count": swiss_count,
             "emergency_fallback_count": emergency_fallback_count,
             "rejection_reasons": rejection_reasons[:10],
