@@ -20,24 +20,39 @@ from typing import Any, Dict, List, Optional
 
 from playwright.sync_api import sync_playwright
 
-try:
-    from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
-    from worker.config import ROOT_DIR, get_genai_client, get_supabase_admin, is_job_cancelled, save_github_run_id, update_job_status
-    from worker.ingest import ingest_job_source
-    from worker.longform_audio import mix_longform_master_audio
-    from worker.longform_director import direct_longform_storyboard, synthesize_longform_chapters_audio
-    from worker.longform_qa import build_full_arc_contact_sheet, run_gemini_vision_qa, run_pixel_motion_gate, verify_audio_true_peak
-    from worker.longform_renderer import capture_evidence_screenshot, enforce_supabase_size_limit
-    from worker.longform_thumbnail import generate_longform_thumbnail
-except ImportError:
-    from compile_micro_beats import compile_micro_beats, validate_micro_beats
-    from config import ROOT_DIR, get_genai_client, get_supabase_admin, is_job_cancelled, save_github_run_id, update_job_status
-    from ingest import ingest_job_source
-    from longform_audio import mix_longform_master_audio
-    from longform_director import direct_longform_storyboard, synthesize_longform_chapters_audio
-    from longform_qa import build_full_arc_contact_sheet, run_gemini_vision_qa, run_pixel_motion_gate, verify_audio_true_peak
-    from longform_renderer import capture_evidence_screenshot, enforce_supabase_size_limit
-    from longform_thumbnail import generate_longform_thumbnail
+_WORKER_DIR = str(Path(__file__).resolve().parent)
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+for _p in (_REPO_ROOT, _WORKER_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
+from worker.config import ROOT_DIR, get_genai_client, get_supabase_admin, update_job_status
+from worker.ingest import ingest_job_source
+from worker.longform_audio import mix_longform_master_audio
+from worker.longform_director import direct_longform_storyboard, synthesize_longform_chapters_audio
+from worker.longform_qa import build_full_arc_contact_sheet, run_gemini_vision_qa, run_pixel_motion_gate, verify_audio_true_peak
+from worker.longform_renderer import capture_evidence_screenshot, enforce_supabase_size_limit
+from worker.longform_thumbnail import generate_longform_thumbnail
+
+
+def save_github_run_id(sb: Any, job_id: str) -> None:
+    raw_run_id = (os.environ.get("GITHUB_RUN_ID") or "").strip()
+    if not raw_run_id:
+        return
+    try:
+        run_id = int(raw_run_id)
+        sb.table("video_jobs").update({"github_run_id": run_id}).eq("id", job_id).execute()
+    except Exception as exc:
+        print(f"[LongformWorker:{job_id[:8]}] Non-fatal github_run_id update warning: {str(exc)[:120]}")
+
+
+def is_job_cancelled(sb: Any, job_id: str) -> bool:
+    try:
+        res = sb.table("video_jobs").select("status").eq("id", job_id).maybe_single().execute()
+        return ((res.data or {}).get("status") or "").strip().lower() == "cancelled"
+    except Exception:
+        return False
 
 
 def _capture_verified_evidence(storyboard: Dict[str, Any], evidence_dir: Path) -> None:

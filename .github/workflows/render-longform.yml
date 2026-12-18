@@ -110,7 +110,7 @@ jobs:
         if: steps.params.outputs.action == 'render-longform'
         shell: bash
         run: |
-          python -u worker/longform_pipeline.py prepare \
+          python -u -m worker.longform_pipeline prepare \
             --job-id "${{ steps.params.outputs.job_id }}" \
             --out-dir longform_prep
 
@@ -273,7 +273,7 @@ jobs:
       - name: Stitch Chunks, Run Fail-Closed QA Gate & Upload
         shell: bash
         run: |
-          python -u worker/longform_pipeline.py stitch-qa-upload \
+          python -u -m worker.longform_pipeline stitch-qa-upload \
             --job-id "${{ needs.prepare.outputs.job_id }}" \
             --prep-dir longform_prep \
             --chunks-dir longform_chunks \
