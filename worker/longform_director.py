@@ -70,14 +70,16 @@ _DRAFT_HEADING_RE = re.compile(
 )
 
 _FAKE_TUTORIAL_RE = re.compile(
-    r"\b(?:git clone|pip install|npm install|nano \.env|vim \.env|systemctl|supervisord|pm2 start)\b",
+    r"\b(?:git clone|pip install|npm install|nano \.env|vim \.env|systemctl|systemd|supervisord|pm2(?:\s+start)?)\b",
     re.IGNORECASE,
 )
 
 _BANNED_SPEECH_RE = re.compile(
     r"(?:\bLet us\b|\bWe do not\b|\bYou do not\b|\bWelcome to chapter\b|\bWe have finally reached\b|"
     r"\bFurthermore\b|\bMoreover\b|\bAdditionally\b|\bIn conclusion\b|\bthe link in the description\b|"
-    r"\bYOUR_TELEGRAM_BOT_TOKEN\b|\bYOUR_API_TOKEN\b|\bExample\s+\d+|\bIllustrative\s+\w+)",
+    r"\bManual vs Automated\b|\bDeterministic Pass\b|"
+    r"\bYOUR_TELEGRAM_BOT_TOKEN\b|\bYOUR_API_TOKEN\b|\bYOUR_API_KEY\b|"
+    r"(?<!for\s)(?<!an\s)\b(?:Example|Illustrative)\b(?:\s*[:\-]|\s+\d+|\s+\w+)?)",
     re.IGNORECASE,
 )
 
@@ -373,9 +375,11 @@ def lint_conversational_chapter(beats: List[Dict[str, Any]]) -> List[str]:
         issues.append("fake_tutorial_command_in_speech")
     if re.search(r"https?://", low):
         issues.append("raw_url_in_spoken_text")
-    for bad in ("let us ", "welcome to chapter", "we have finally reached", "manual vs automated", "deterministic pass", "zero drift"):
+    for bad in ("let us ", "welcome to chapter", "we have finally reached", "manual vs automated", "deterministic pass", "zero drift", "your_api_key", "your_api_token"):
         if bad in low:
             issues.append(f"banned_phrase:{bad.strip()}")
+    if re.search(r"(?<!for\s)(?<!an\s)\b(?:Example|Illustrative)\b", full_text, re.IGNORECASE):
+        issues.append("visual_prefix_in_speech")
 
     words = full_text.split()
     contractions = _CONTRACTIONS_RE.findall(full_text)
@@ -441,6 +445,22 @@ def _normalize_economics_chart(beat: Dict[str, Any]) -> None:
         beat["peak_value"] = str(beat.get("peak_value") or peak_str).strip()
 
 
+def _clean_phrase(text: str, max_words: int = 4, max_chars: int = 28) -> str:
+    """Return a clean word-boundary phrase without mid-word clipping or trailing prepositions."""
+    words = sanitize_spoken_and_title(text or "").split()
+    out: List[str] = []
+    cur_len = 0
+    for w in words[:max_words]:
+        add_len = len(w) + (1 if out else 0)
+        if out and cur_len + add_len > max_chars:
+            break
+        out.append(w)
+        cur_len += add_len
+    while len(out) > 1 and out[-1].lower().rstrip(".,:") in {"to", "of", "for", "with", "in", "on", "by", "the", "a", "an", "and", "or"}:
+        out.pop()
+    return " ".join(out) or "Core Shift"
+
+
 def _convert_to_editorial_archetype(beat: Dict[str, Any], target_arch: ArchetypeV5) -> None:
     """Convert beat to `target_arch` using its own real headline/sublabel/metrics (never sentence slicing)."""
     headline = sanitize_spoken_and_title(str(beat.get("headline") or "Key Market Shift"))
@@ -456,8 +476,8 @@ def _convert_to_editorial_archetype(beat: Dict[str, Any], target_arch: Archetype
     elif target_arch == "mechanism_flow" and not beat.get("nodes"):
         beat["flow_mode"] = "flow"
         beat["nodes"] = [
-            {"label": headline[:26], "sub": "Trigger", "tone": "neutral"},
-            {"label": sublabel[:26] or "Core Shift", "sub": "Mechanism", "tone": "accent"},
+            {"label": _clean_phrase(headline, 3, 24), "sub": "Trigger", "tone": "neutral"},
+            {"label": _clean_phrase(sublabel or "Core Shift", 3, 24), "sub": "Mechanism", "tone": "accent"},
             {"label": "Market Impact", "sub": "Outcome", "tone": "success"},
         ]
     elif target_arch == "evidence_press_card":
@@ -469,11 +489,11 @@ def _convert_to_editorial_archetype(beat: Dict[str, Any], target_arch: Archetype
     elif target_arch == "economics_chart" and not beat.get("series"):
         beat["y_unit"] = "%"
         beat["x_labels"] = ["Q1", "Q2", "Q3", "Q4"]
-        beat["series"] = [{"label": headline[:20], "color": "#4F46E5", "points": [25, 48, 72, 92]}]
+        beat["series"] = [{"label": _clean_phrase(headline, 2, 20), "color": "#4F46E5", "points": [25, 48, 72, 92]}]
         _normalize_economics_chart(beat)
     elif target_arch == "clash_scorecard" and not beat.get("rows"):
         beat["left_title"] = beat.get("left_title") or "Legacy Model"
-        beat["right_title"] = beat.get("right_title") or headline[:20]
+        beat["right_title"] = beat.get("right_title") or _clean_phrase(headline, 2, 20)
         beat["rows"] = [
             {"label": "Unit Cost", "left_val": "High", "right_val": "Low", "winner": "right", "bar_left_pct": 84, "bar_right_pct": 22},
             {"label": "Speed", "left_val": "Slow", "right_val": "Instant", "winner": "right", "bar_left_pct": 28, "bar_right_pct": 91},
@@ -481,7 +501,7 @@ def _convert_to_editorial_archetype(beat: Dict[str, Any], target_arch: Archetype
         beat["verdict_text"] = beat.get("verdict_text") or sublabel
     elif target_arch == "timeline_escalation" and not beat.get("milestones"):
         beat["milestones"] = [
-            {"stage_label": "Phase 1", "title": headline[:24], "detail": sublabel[:32], "is_inflection": False},
+            {"stage_label": "Phase 1", "title": _clean_phrase(headline, 3, 24), "detail": _clean_phrase(sublabel, 4, 30), "is_inflection": False},
             {"stage_label": "Phase 2", "title": "Bottleneck Hits", "detail": "Margin compression", "is_inflection": False},
             {"stage_label": "Phase 3", "title": "Breakout Shift", "detail": "New equilibrium", "is_inflection": True},
         ]
@@ -741,6 +761,7 @@ def align_beats_and_cues_to_whisper(
     """
     abs_cursor = 0.0
     all_caption_groups: List[Dict[str, Any]] = []
+    global_words: List[Dict[str, Any]] = []
     alt_pool: Tuple[ArchetypeV5, ...] = ("story_metaphor_stage", "mechanism_flow", "economics_chart", "clash_scorecard", "timeline_escalation")
 
     for ch_idx, ch in enumerate(chapters):
@@ -862,6 +883,14 @@ def align_beats_and_cues_to_whisper(
                     capped_beats.append(nb)
         ch["beats"] = capped_beats
         ch["end_sec"] = round(ch_start + ch_dur, 3)
+        for w_obj in words:
+            w_txt = str(w_obj.get("w") or w_obj.get("word") or "").strip()
+            if w_txt:
+                global_words.append({
+                    "w": w_txt,
+                    "start": round(ch_start + float(w_obj.get("start") or 0.0), 3),
+                    "end": round(ch_start + float(w_obj.get("end") or 0.0), 3),
+                })
         all_caption_groups.extend(build_caption_groups(words, chapter_offset_sec=ch_start))
         abs_cursor = ch["end_sec"] + (pause_between_chapters_sec if ch_idx < len(chapters) - 1 else 0.0)
 
@@ -875,6 +904,7 @@ def align_beats_and_cues_to_whisper(
     return {
         "chapters": chapters,
         "caption_groups": all_caption_groups,
+        "words": global_words,
         "total_duration_sec": round(abs_cursor, 3),
         "chapter_timestamps_text": build_youtube_chapters_text(chapters),
     }
@@ -893,11 +923,10 @@ def direct_longform_storyboard(
     Raises RuntimeError if LLM calls fail.
     """
     target_mins = int((pitch or {}).get("target_duration_min") or target_duration_min or 6)
-    target_mins = max(4, min(8, target_mins))
-    wpm_target = 175 if (voice_preset or "").strip() == "puck_energetic" else 155
-    wpm_min = 155 if (voice_preset or "").strip() == "puck_energetic" else 135
-    target_words = target_mins * wpm_target
-    min_words = int(target_mins * wpm_min)
+    target_mins = max(5, min(7, target_mins))
+    wpm_target = 162 if (voice_preset or "").strip() == "puck_energetic" else 150
+    target_words = max(820, min(980, target_mins * wpm_target))
+    min_words = 800
     clean_urls = extract_clean_urls(f"{source_text}\n{instructions}")
 
     bp_sys = (
@@ -1106,18 +1135,20 @@ def synthesize_longform_chapters_audio(
 
     storyboard["chapters"] = aligned["chapters"]
     storyboard["caption_groups"] = aligned["caption_groups"]
+    storyboard["words"] = aligned.get("words") or []
     storyboard["total_duration_sec"] = aligned["total_duration_sec"]
     storyboard["chapter_timestamps_text"] = aligned["chapter_timestamps_text"]
 
     ts_master = work_dir / "longform_timestamps.json"
     ts_master.write_text(
-        json.dumps({"duration": aligned["total_duration_sec"], "caption_groups": aligned["caption_groups"]}, indent=2),
+        json.dumps({"duration": aligned["total_duration_sec"], "caption_groups": aligned["caption_groups"], "words": aligned.get("words") or []}, indent=2),
         encoding="utf-8",
     )
 
     return {
         "audio_path": full_mp3,
         "timestamps_path": ts_master,
+        "words": aligned.get("words") or [],
         "duration_sec": aligned["total_duration_sec"],
         "storyboard": storyboard,
     }

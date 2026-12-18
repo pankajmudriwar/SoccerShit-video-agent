@@ -1,0 +1,30 @@
+{
+  "name": "insiderforce-longform-remotion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Remotion v4 16:9 InsiderForce documentary renderer",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "studio": "remotion studio src/index.ts",
+    "plan-chunks": "node scripts/plan-chunks.mjs",
+    "render-chunk": "node scripts/render-chunk.mjs",
+    "stitch-chunks": "node scripts/stitch-chunks.mjs"
+  },
+  "dependencies": {
+    "@remotion/bundler": "^4.0.280",
+    "@remotion/cli": "^4.0.280",
+    "@remotion/renderer": "^4.0.280",
+    "@remotion/shapes": "^4.0.280",
+    "@remotion/transitions": "^4.0.280",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.280",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.5",
+    "typescript": "^5.7.2"
+  }
+}

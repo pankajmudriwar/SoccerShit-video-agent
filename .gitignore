@@ -11,6 +11,10 @@ web/.env*
 node_modules/
 web/node_modules/
 web/.next/
+remotion/node_modules/
+remotion/.remotion/
+remotion/out/
+remotion/public/evidence/
 hyperframes_project/node_modules/
 hyperframes_project/.hyperframes/
 hyperframes_project/.thumbnails/

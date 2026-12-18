@@ -1,0 +1,434 @@
+"""
+Isolated 16:9 Long-Form Remotion v4 Pipeline Orchestrator (`worker/longform_pipeline.py`).
+Supports both:
+  1. Split 3-job GitHub Actions matrix mode (`prepare` -> `render_chunks` -> `stitch-qa-upload`)
+  2. Unified local/CLI end-to-end execution (`run_end_to_end`)
+Zero modifications to 9:16 Shorts (`render_pipeline.py`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import traceback
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from playwright.sync_api import sync_playwright
+
+try:
+    from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
+    from worker.config import ROOT_DIR, get_genai_client, get_supabase_admin, is_job_cancelled, save_github_run_id, update_job_status
+    from worker.ingest import ingest_job_source
+    from worker.longform_audio import mix_longform_master_audio
+    from worker.longform_director import direct_longform_storyboard, synthesize_longform_chapters_audio
+    from worker.longform_qa import build_full_arc_contact_sheet, run_gemini_vision_qa, run_pixel_motion_gate, verify_audio_true_peak
+    from worker.longform_renderer import capture_evidence_screenshot, enforce_supabase_size_limit
+    from worker.longform_thumbnail import generate_longform_thumbnail
+except ImportError:
+    from compile_micro_beats import compile_micro_beats, validate_micro_beats
+    from config import ROOT_DIR, get_genai_client, get_supabase_admin, is_job_cancelled, save_github_run_id, update_job_status
+    from ingest import ingest_job_source
+    from longform_audio import mix_longform_master_audio
+    from longform_director import direct_longform_storyboard, synthesize_longform_chapters_audio
+    from longform_qa import build_full_arc_contact_sheet, run_gemini_vision_qa, run_pixel_motion_gate, verify_audio_true_peak
+    from longform_renderer import capture_evidence_screenshot, enforce_supabase_size_limit
+    from longform_thumbnail import generate_longform_thumbnail
+
+
+def _capture_verified_evidence(storyboard: Dict[str, Any], evidence_dir: Path) -> None:
+    """Pre-capture max 2 verified web_capture screenshots; downgrade failed/blank ones to press_quote."""
+    chapters = storyboard.get("chapters") or []
+    needs_capture = any(
+        (b.get("archetype") == "evidence_press_card" and b.get("evidence_mode") == "web_capture" and str(b.get("source_url") or "").startswith("http"))
+        for ch in chapters
+        for b in (ch.get("beats") or [])
+    )
+    if not needs_capture:
+        return
+
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(headless=True)
+        except Exception:
+            browser = p.chromium.launch(headless=True, channel="chrome")
+        try:
+            captured_count = 0
+            used_urls: set[str] = set()
+            for ch in chapters:
+                ch_idx = int(ch.get("chapter_index") or 1)
+                for b_idx, beat in enumerate(ch.get("beats") or []):
+                    if beat.get("archetype") != "evidence_press_card" or beat.get("evidence_mode") != "web_capture":
+                        continue
+                    src_url = str(beat.get("source_url") or "").strip()
+                    fname = f"spot_ch{ch_idx:02d}_b{b_idx + 1:02d}.png"
+                    ev_png = evidence_dir / fname
+                    if (
+                        captured_count < 2
+                        and src_url.startswith("http")
+                        and src_url not in used_urls
+                        and capture_evidence_screenshot(browser, src_url, ev_png)
+                    ):
+                        captured_count += 1
+                        used_urls.add(src_url)
+                        beat["captured_image_path"] = f"evidence/{fname}"
+                        beat["captured_image_uri"] = ev_png.resolve().as_uri()
+                    else:
+                        beat["evidence_mode"] = "press_quote"
+                        beat["source_url"] = ""
+                        beat["focus_box"] = None
+                        beat["quote_text"] = beat.get("quote_text") or beat.get("headline") or ""
+                        beat["highlight_phrase"] = beat.get("highlight_phrase") or beat.get("headline") or ""
+        finally:
+            browser.close()
+
+
+def prepare_longform_job(
+    sb: Any,
+    job_id: str,
+    out_dir: Path,
+    github_output_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Job 1 (`prepare`):
+      1. direct_longform_storyboard
+      2. synthesize_longform_chapters_audio (with faster-whisper word timestamps)
+      3. pre-capture verified web_capture evidence images
+      4. compile_micro_beats + validate_micro_beats
+      5. generate_longform_thumbnail (thumbnail.jpg)
+      6. mix_longform_master_audio (master.wav with -14.0 LUFS & true-peak <= -1.0 dBFS assertion)
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = out_dir / "_work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
+    job = res.data
+    if not job:
+        raise RuntimeError(f"Job {job_id} not found.")
+    save_github_run_id(sb, job_id)
+    if is_job_cancelled(sb, job_id):
+        raise RuntimeError("Job cancelled before prepare_longform_job.")
+
+    sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
+    job_meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
+    voice_preset = str(job.get("voice_preset") or job_meta.get("voice_preset") or "fenrir_investigative").strip()
+    bgm_preset = str(job.get("bgm_preset") or job_meta.get("bgm_preset") or "auto").strip()
+    raw_target_min = job.get("target_duration_min") or job_meta.get("target_duration_min") or 6
+    try:
+        target_duration_min = max(5, min(7, int(raw_target_min)))
+    except Exception:
+        target_duration_min = 6
+
+    update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...")
+    source_text = ingest_job_source(sb, job, work_dir)
+    genai_client = get_genai_client()
+    storyboard = direct_longform_storyboard(
+        genai_client,
+        source_text=source_text,
+        instructions=(job.get("instructions") or "").strip(),
+        pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
+        target_duration_min=target_duration_min,
+        voice_preset=voice_preset,
+    )
+    if is_job_cancelled(sb, job_id):
+        raise RuntimeError("Job cancelled during scripting.")
+
+    update_job_status(sb, job_id, status="audio", progress_percent=28, step_log="Synthesizing Gemini 3.8 TTS & Whisper word timestamps...")
+    audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset)
+    storyboard = audio_out["storyboard"]
+    if is_job_cancelled(sb, job_id):
+        raise RuntimeError("Job cancelled during audio synthesis.")
+
+    _capture_verified_evidence(storyboard, out_dir / "evidence")
+
+    props = compile_micro_beats(storyboard, words=audio_out.get("words"))
+    validate_micro_beats(props)
+
+    thumb_path = out_dir / "thumbnail.jpg"
+    generate_longform_thumbnail(thumb_path, storyboard)
+
+    master_wav = out_dir / "master.wav"
+    audio_meta = mix_longform_master_audio(
+        voiceover_path=audio_out["audio_path"],
+        props=props,
+        out_wav_path=master_wav,
+        work_dir=work_dir,
+        bgm_preset=bgm_preset,
+        job_id=job_id,
+    )
+    props["audio_meta"] = audio_meta
+
+    props_path = out_dir / "props.json"
+    props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
+    (out_dir / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
+
+    total_chunks = 1 if float(props.get("total_duration_sec") or 0.0) <= 90.0 else 6
+    chunk_matrix = list(range(total_chunks))
+
+    if github_output_path:
+        with open(github_output_path, "a", encoding="utf-8") as gh_out:
+            gh_out.write(f"total_chunks={total_chunks}\n")
+            gh_out.write(f"chunk_matrix={json.dumps(chunk_matrix)}\n")
+            gh_out.write(f"duration_sec={props['total_duration_sec']}\n")
+
+    update_job_status(
+        sb,
+        job_id,
+        status="rendering",
+        progress_percent=45,
+        step_log=f"Compiled {len(props['scenes'])} micro-beat scenes ({total_chunks} matrix chunks)...",
+    )
+    return {
+        "props_path": props_path,
+        "master_wav": master_wav,
+        "thumbnail_path": thumb_path,
+        "total_chunks": total_chunks,
+        "chunk_matrix": chunk_matrix,
+        "props": props,
+        "storyboard": storyboard,
+        "audio_meta": audio_meta,
+    }
+
+
+def stitch_qa_and_upload_longform_job(
+    sb: Any,
+    job_id: str,
+    prep_dir: Path,
+    chunks_dir: Path,
+    artifacts_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Job 3 (`stitch_and_upload`) fail-closed pipeline:
+      Step A: Stitch chunks + seam check + mux master.wav -> final_16x9.mp4
+      Step B: Pixel-Motion Gate (every 2.0s, bottom 18% masked, delta >= 1.5) + audio true-peak <= -1.0 dBFS
+      Step C: 8-Frame 1920x540 Contact Sheet + Strict Fail-Closed Gemini Flash Vision QA
+      Step D: Pass -> enforce_supabase_size_limit(<= 45 MB), upload MP4 + thumbnail, mark Ready to Review.
+              Fail -> save final_16x9.mp4 + qa_contact_sheet.jpg artifacts, log exact issues[], exit non-zero.
+    """
+    props_path = prep_dir / "props.json"
+    sb_path = prep_dir / "storyboard.json"
+    master_wav = prep_dir / "master.wav"
+    thumb_path = prep_dir / "thumbnail.jpg"
+
+    props = json.loads(props_path.read_text(encoding="utf-8"))
+    storyboard = json.loads(sb_path.read_text(encoding="utf-8"))
+    total_dur = float(props.get("total_duration_sec") or 0.0)
+
+    final_mp4 = prep_dir / "final_16x9.mp4"
+    stitch_script = ROOT_DIR / "remotion" / "scripts" / "stitch-chunks.mjs"
+    subprocess.run(
+        [
+            "node",
+            str(stitch_script),
+            "--props", str(props_path),
+            "--chunks-dir", str(chunks_dir),
+            "--audio", str(master_wav),
+            "--out", str(final_mp4),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+
+    update_job_status(sb, job_id, status="rendering", progress_percent=84, step_log="Running fail-closed visual motion & Vision QA gate...")
+
+    motion_res = run_pixel_motion_gate(final_mp4, interval_sec=2.0, min_mean_delta=1.5, caption_mask_ratio=0.18)
+    audio_res = verify_audio_true_peak(final_mp4, max_true_peak_dbfs=-1.0)
+
+    qa_sheet = prep_dir / "qa_contact_sheet.jpg"
+    build_full_arc_contact_sheet(
+        mp4_path=final_mp4,
+        duration_sec=total_dur,
+        act_bounds=props.get("act_bounds") or [],
+        out_jpg_path=qa_sheet,
+    )
+    vision_res = run_gemini_vision_qa(qa_sheet)
+
+    all_issues: List[str] = list(motion_res.get("issues") or []) + list(audio_res.get("issues") or []) + list(vision_res.get("issues") or [])
+    qa_passed = bool(motion_res.get("pass")) and bool(audio_res.get("pass")) and bool(vision_res.get("pass"))
+    qa_report = {
+        "pass": qa_passed,
+        "motion_gate": motion_res,
+        "audio_gate": audio_res,
+        "vision_qa": vision_res,
+        "issues": all_issues,
+    }
+
+    if not qa_passed:
+        if artifacts_dir is not None:
+            artifacts_dir.mkdir(parents=True, exist_ok=True)
+            if final_mp4.exists():
+                shutil.copy2(final_mp4, artifacts_dir / "final_16x9.mp4")
+            if qa_sheet.exists():
+                shutil.copy2(qa_sheet, artifacts_dir / "qa_contact_sheet.jpg")
+
+        meta = dict(storyboard.get("meta") or {})
+        meta["qa_report"] = qa_report
+        storyboard["meta"] = meta
+        issues_summary = "; ".join(all_issues)[:500] or "Unknown QA failure"
+        update_job_status(
+            sb,
+            job_id,
+            status="failed",
+            step_log=f"QA gate blocked upload: {issues_summary[:200]}",
+            error_message=f"QA Gate Failed (fail-closed): {issues_summary}",
+            extra={"storyboard_json": storyboard},
+        )
+        raise RuntimeError(f"QA Gate Failed (fail-closed): {issues_summary}")
+
+    # Step D (PASS): Size guard <= 45 MB -> Supabase Storage upload -> Ready to Review
+    max_upload_mb = float(os.getenv("LONGFORM_MAX_UPLOAD_MB", "45.0") or "45.0")
+    final_mb = enforce_supabase_size_limit(final_mp4, duration_sec=total_dur, max_mb=max_upload_mb)
+
+    video_storage_path = f"{job_id}/video_16x9.mp4"
+    thumb_storage_path = f"{job_id}/thumb_16x9.jpg"
+    with open(final_mp4, "rb") as vf:
+        sb.storage.from_("job-exports").upload(
+            path=video_storage_path,
+            file=vf.read(),
+            file_options={"content-type": "video/mp4", "upsert": "true"},
+        )
+    video_public_url = sb.storage.from_("job-exports").get_public_url(video_storage_path)
+
+    thumb_public_url = None
+    if thumb_path.exists():
+        with open(thumb_path, "rb") as tf:
+            sb.storage.from_("job-exports").upload(
+                path=thumb_storage_path,
+                file=tf.read(),
+                file_options={"content-type": "image/jpeg", "upsert": "true"},
+            )
+        thumb_public_url = sb.storage.from_("job-exports").get_public_url(thumb_storage_path)
+
+    meta = dict(storyboard.get("meta") or {})
+    meta.update({
+        "format_mode": "long_16x9",
+        "engine_version": "remotion_v4_insiderforce",
+        "duration_sec": total_dur,
+        "upload_size_mb": round(final_mb, 2),
+        "qa_report": qa_report,
+        "chapter_timestamps_text": storyboard.get("chapter_timestamps_text", ""),
+    })
+    storyboard["meta"] = meta
+
+    chapters_block = storyboard.get("chapter_timestamps_text") or ""
+    yt_desc = str(storyboard.get("yt_description") or "").strip()
+    if chapters_block and chapters_block not in yt_desc:
+        yt_desc = f"{yt_desc}\n\nChapters:\n{chapters_block}".strip()
+
+    update_job_status(
+        sb,
+        job_id,
+        status="awaiting_review",
+        progress_percent=95,
+        step_log="Long-Form Remotion v4 ready for review (QA Passed).",
+        extra={
+            "storyboard_json": storyboard,
+            "video_storage_path": video_storage_path,
+            "video_public_url": video_public_url,
+            "thumbnail_public_url": thumb_public_url,
+            "yt_title": str(storyboard.get("yt_title") or storyboard.get("title") or "")[:100],
+            "yt_description": yt_desc,
+            "yt_tags": storyboard.get("yt_tags") or ["AI", "Tech Strategy", "Documentary"],
+        },
+    )
+    return {
+        "ok": True,
+        "video_public_url": video_public_url,
+        "thumbnail_public_url": thumb_public_url,
+        "upload_size_mb": round(final_mb, 2),
+        "qa_report": qa_report,
+    }
+
+
+def run_longform_end_to_end(sb: Any, job_id: str, work_dir: Path) -> Dict[str, Any]:
+    """Run full prepare -> Remotion chunk render -> stitch & fail-closed QA upload sequentially."""
+    prep_dir = work_dir / "prep"
+    chunks_dir = work_dir / "chunks"
+    artifacts_dir = work_dir / "qa_failed"
+    prep = prepare_longform_job(sb, job_id, prep_dir)
+
+    ev_src = prep_dir / "evidence"
+    ev_dst = ROOT_DIR / "remotion" / "public" / "evidence"
+    if ev_src.exists():
+        shutil.copytree(ev_src, ev_dst, dirs_exist_ok=True)
+
+    render_script = ROOT_DIR / "remotion" / "scripts" / "render-chunk.mjs"
+    total_chunks = int(prep["total_chunks"])
+    chunks_dir.mkdir(parents=True, exist_ok=True)
+    for idx in range(total_chunks):
+        subprocess.run(
+            [
+                "node",
+                str(render_script),
+                "--props", str(prep["props_path"]),
+                "--chunk-index", str(idx),
+                "--total-chunks", str(total_chunks),
+                "--out", str(chunks_dir / f"chunk_{idx}.mp4"),
+            ],
+            check=True,
+            timeout=900,
+        )
+
+    return stitch_qa_and_upload_longform_job(
+        sb=sb,
+        job_id=job_id,
+        prep_dir=prep_dir,
+        chunks_dir=chunks_dir,
+        artifacts_dir=artifacts_dir,
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Long-Form Remotion v4 Matrix Pipeline")
+    parser.add_argument("stage", choices=["prepare", "stitch-qa-upload", "run"])
+    parser.add_argument("--job-id", required=True)
+    parser.add_argument("--out-dir", default="longform_prep")
+    parser.add_argument("--prep-dir", default="longform_prep")
+    parser.add_argument("--chunks-dir", default="longform_chunks")
+    parser.add_argument("--artifacts-dir", default="longform_qa_failed")
+    args = parser.parse_args()
+
+    sb = get_supabase_admin()
+    try:
+        if args.stage == "prepare":
+            gh_out = os.getenv("GITHUB_OUTPUT")
+            prepare_longform_job(
+                sb=sb,
+                job_id=args.job_id,
+                out_dir=Path(args.out_dir),
+                github_output_path=(Path(gh_out) if gh_out else None),
+            )
+        elif args.stage == "stitch-qa-upload":
+            stitch_qa_and_upload_longform_job(
+                sb=sb,
+                job_id=args.job_id,
+                prep_dir=Path(args.prep_dir),
+                chunks_dir=Path(args.chunks_dir),
+                artifacts_dir=Path(args.artifacts_dir),
+            )
+        else:
+            run_longform_end_to_end(sb=sb, job_id=args.job_id, work_dir=ROOT_DIR / ".temp" / "longform_jobs" / args.job_id)
+        return 0
+    except Exception as exc:
+        print(traceback.format_exc())
+        if "QA Gate Failed" not in str(exc):
+            update_job_status(
+                sb,
+                args.job_id,
+                status="failed",
+                step_log=f"Long-form pipeline error: {str(exc)[:200]}",
+                error_message=f"{type(exc).__name__} [longform_{args.stage}]: {str(exc)[:600]}",
+            )
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

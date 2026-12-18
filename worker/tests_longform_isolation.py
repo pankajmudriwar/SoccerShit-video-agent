@@ -313,6 +313,390 @@ class TestInsiderForceLongform(unittest.TestCase):
             new_mb = enforce_supabase_size_limit(big_mp4, duration_sec=5.0, max_mb=cap_mb)
             self.assertLessEqual(new_mb, cap_mb)
 
+    def test_micro_beats_hook_clamp_dead_gap_intensity_and_chunk_planner(self):
+        from worker.compile_micro_beats import (
+            compile_micro_beats,
+            plan_transition_safe_chunks,
+            validate_micro_beats,
+        )
+
+        # Build a storyboard with a 7.5s beat to test 4.0-6.0s splitting + 2.00s dead-gap injection + FPS clamping
+        sb = {
+            "title": "Why Vision Agents Stall",
+            "hero_tool_name": "UI Tree Engine",
+            "hero_domain": "github.com",
+            "chapters": [
+                {
+                    "chapter_index": 1,
+                    "chapter_title": "The 200 Dollar Tax",
+                    "start_sec": 0.0,
+                    "end_sec": 12.0,
+                    "beats": [
+                        {
+                            "archetype": "editorial_headline_hook",
+                            "headline": "The 200 Dollar Tax",
+                            "start_num": "200",
+                            "end_num": "0",
+                            "unit": "$/mo",
+                            "emphasis_text": "Cloud Wrappers",
+                            "badge_text": "26X FASTER",
+                            "spoken_text": "Cloud vendors charge two hundred a month, yet local trees solve it in fourteen milliseconds cleanly.",
+                            "start_sec": 0.0,
+                            "end_sec": 7.4,
+                            "cue_events": [
+                                {"t_sec": 0.0, "abs_sec": 0.0, "action": "reveal_cue", "target_index": 0, "sfx": "soft_thud"},
+                                {"t_sec": 5.8, "abs_sec": 5.8, "action": "pop_badge", "target_index": 1, "sfx": "wood_tick"},
+                            ],
+                        },
+                        {
+                            "archetype": "mechanism_flow",
+                            "headline": "Direct OS Tree",
+                            "spoken_text": "Every button and label already sits inside the operating system memory tree.",
+                            "start_sec": 7.4,
+                            "end_sec": 12.0,
+                            "cue_events": [
+                                {"t_sec": 2.4, "abs_sec": 9.8, "action": "pulse_path", "target_index": 1, "sfx": "wood_tick"},
+                            ],
+                        },
+                    ],
+                },
+            ],
+            "total_duration_sec": 12.0,
+            "caption_groups": [],
+        }
+        words = [
+            {"w": "Cloud", "start": 0.05, "end": 0.35},
+            {"w": "vendors", "start": 0.36, "end": 0.70},
+            {"w": "charge", "start": 0.71, "end": 1.10},
+            {"w": "two", "start": 1.12, "end": 1.40},
+            {"w": "hundred", "start": 1.42, "end": 1.75},
+            {"w": "yet", "start": 2.84, "end": 3.10},
+            {"w": "local", "start": 3.20, "end": 3.60},
+            {"w": "trees", "start": 3.65, "end": 4.10},
+            {"w": "run", "start": 4.20, "end": 4.60},
+            {"w": "fast", "start": 4.70, "end": 5.20},
+            {"w": "all", "start": 5.30, "end": 5.80},
+            {"w": "day.", "start": 5.85, "end": 6.40},
+            {"w": "Every", "start": 7.45, "end": 7.90},
+            {"w": "label", "start": 8.20, "end": 8.80},
+            {"w": "lives", "start": 9.20, "end": 9.80},
+            {"w": "locally.", "start": 10.20, "end": 11.40},
+        ]
+
+        for test_fps in (24, 30, 60):
+            props = compile_micro_beats(sb, words=words, fps=test_fps)
+            validate_micro_beats(props)
+            self.assertEqual(props["fps"], test_fps)
+            self.assertEqual(props["width"], 1920)
+            self.assertEqual(props["height"], 1080)
+
+            # Check First 3s hook clamping (Beat 2 strictly <= int(2.85 * fps), never rounds past 3.0s)
+            mbs0 = props["scenes"][0]["micro_beats"]
+            self.assertGreaterEqual(mbs0[0]["frame"], 0)
+            self.assertLessEqual(mbs0[0]["frame"], int(0.4 * test_fps))
+            early = [mb for mb in mbs0 if mb["frame"] <= int(2.85 * test_fps)]
+            self.assertGreaterEqual(len(early), 2)
+            for mb in early:
+                self.assertLess(mb["frame"] / float(test_fps), 3.0)
+
+            # Check transition-safe chunk planner in Python AND Node script
+            sum_scene_frames = sum(s["durationInFrames"] for s in props["scenes"]) - sum(s.get("transitionOutFrames", 0) for s in props["scenes"])
+            self.assertEqual(sum_scene_frames, props["durationInFrames"])
+
+            chunks = plan_transition_safe_chunks(props["durationInFrames"], 3, props["transition_windows"])
+            self.assertEqual(sum(e - s + 1 for s, e in chunks), props["durationInFrames"])
+            for c_i in range(1, len(chunks)):
+                boundary = chunks[c_i][0]
+                self.assertEqual(boundary, chunks[c_i - 1][1] + 1)
+                for ts, te in props["transition_windows"]:
+                    self.assertFalse(ts < boundary <= te + 1, f"Chunk split inside transition [{ts}, {te}] at {boundary}")
+
+        # Verify Node plan-chunks.mjs produces valid contiguous non-transition splits
+        with tempfile.TemporaryDirectory() as tmp:
+            props = compile_micro_beats(sb, words=words, fps=24)
+            p_file = Path(tmp) / "props.json"
+            p_file.write_text(json.dumps(props), encoding="utf-8")
+            node_out = subprocess.check_output(
+                ["node", str(ROOT / "remotion" / "scripts" / "plan-chunks.mjs"), "--props", str(p_file), "--chunks", "3"],
+                text=True,
+            )
+            js_chunks = json.loads(node_out)
+            self.assertEqual(sum(c["frameCount"] for c in js_chunks), props["durationInFrames"])
+            for c in js_chunks[1:]:
+                for ts, te in props["transition_windows"]:
+                    self.assertFalse(ts < c["startFrame"] <= te + 1)
+
+        # Negative tests on validate_micro_beats: gap > 2.05s, stuck (primitive, target_index), consecutive breathe
+        bad_gap = json.loads(json.dumps(props))
+        bad_gap["scenes"][0]["micro_beats"][1]["t_sec"] = 2.35
+        bad_gap["scenes"][0]["micro_beats"][1]["frame"] = int(round(2.35 * 24))
+        if len(bad_gap["scenes"][0]["micro_beats"]) > 2 and bad_gap["scenes"][0]["micro_beats"][1]["t_sec"] == 2.35:
+            bad_gap["scenes"][0]["micro_beats"].pop(1)
+        # Force explicit 2.2s gap between mb0 and mb1
+        bad_gap["scenes"][0]["micro_beats"][0]["t_sec"] = 0.0
+        bad_gap["scenes"][0]["micro_beats"][1]["t_sec"] = 2.20
+        bad_gap["scenes"][0]["micro_beats"][1]["frame"] = 53
+        with self.assertRaises(ValueError):
+            validate_micro_beats(bad_gap)
+
+        bad_pair = json.loads(json.dumps(props))
+        bad_pair["scenes"][0]["micro_beats"][1]["primitive"] = bad_pair["scenes"][0]["micro_beats"][0]["primitive"]
+        bad_pair["scenes"][0]["micro_beats"][1]["target_index"] = bad_pair["scenes"][0]["micro_beats"][0]["target_index"]
+        with self.assertRaises(ValueError):
+            validate_micro_beats(bad_pair)
+
+        bad_breathe = json.loads(json.dumps(props))
+        bad_breathe["scenes"][0]["micro_beats"][0]["intensity"] = "breathe"
+        bad_breathe["scenes"][0]["micro_beats"][1]["intensity"] = "breathe"
+        with self.assertRaises(ValueError):
+            validate_micro_beats(bad_breathe)
+
+    def test_audio_tension_riser_bgm_drop_envelope_and_true_peak(self):
+        import math
+        import struct
+        import wave
+        from worker.longform_audio import compute_bgm_drop_gain, mix_longform_master_audio
+        from worker.sfx_synth import ensure_longform_v4_sfx_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            sfx = ensure_longform_v4_sfx_pack(tmp_dir / "sfx")
+            self.assertIn("tension_riser", sfx)
+            for name, wav_path in sfx.items():
+                with wave.open(str(wav_path), "rb") as wf:
+                    raw = wf.readframes(wf.getnframes())
+                vals = struct.unpack(f"<{len(raw) // 2}h", raw)
+                peak_db = 20.0 * math.log10(max(1e-6, max(abs(v) for v in vals) / 32767.0))
+                self.assertLessEqual(peak_db, -18.0, f"SFX {name} peak {peak_db:.2f} > -18 dBFS")
+
+            # BGM drop envelope: smooth 60ms attack, -35 dB floor for 0.7s, smooth 250ms release
+            g_before = compute_bgm_drop_gain(1.0, [2.0])
+            g_mid_attack = compute_bgm_drop_gain(1.97, [2.0])
+            g_floor = compute_bgm_drop_gain(2.30, [2.0])
+            g_after = compute_bgm_drop_gain(3.10, [2.0])
+            self.assertAlmostEqual(g_before, 1.0, places=4)
+            self.assertGreater(g_mid_attack, 0.02)
+            self.assertLess(g_mid_attack, 0.98)
+            self.assertAlmostEqual(20.0 * math.log10(g_floor), -35.0, delta=0.1)
+            self.assertAlmostEqual(g_after, 1.0, places=4)
+
+            # Full audio master check (voiceover + BGM drops + tension_riser -> <= -1.0 dBFS true-peak)
+            voice_wav = tmp_dir / "voice.wav"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=6:sample_rate=48000",
+                    "-af", "volume=-16dB", "-ac", "2", str(voice_wav),
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            props = {
+                "total_duration_sec": 6.65,
+                "act_bounds": [[0.0, 2.0], [2.0, 4.0], [4.0, 6.65]],
+                "scenes": [
+                    {
+                        "micro_beats": [
+                            {"t_sec": 0.0, "sfx": "soft_thud"},
+                            {"t_sec": 1.85, "sfx": "soft_thud"},
+                            {"t_sec": 3.5, "sfx": "wood_tick"},
+                        ]
+                    }
+                ],
+                "audio_cues": {"tension_riser_targets": [3.0, 5.0], "bgm_drop_times": [1.85, 4.5]},
+            }
+            master_wav = tmp_dir / "master.wav"
+            meta = mix_longform_master_audio(voice_wav, props, master_wav, tmp_dir)
+            self.assertTrue(master_wav.exists())
+            self.assertLessEqual(meta["true_peak_dbfs"], -1.0)
+
+    def test_vision_qa_fail_closed_parser_and_retries(self):
+        from worker.longform_qa import parse_vision_qa_response, run_gemini_vision_qa
+
+        # Strict schema validation rejects malformed / missing bool / non-str issues
+        self.assertFalse(parse_vision_qa_response("not json")["pass"])
+        self.assertFalse(parse_vision_qa_response('{"pass": "true", "issues": []}')["pass"])
+        self.assertFalse(parse_vision_qa_response('{"pass": true, "issues": [123]}')['pass'])
+        self.assertTrue(parse_vision_qa_response('```json\n{"pass": true, "issues": []}\n```')["pass"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = Path(tmp) / "sheet.jpg"
+            Image.new("RGB", (1920, 540), (247, 245, 240)).save(sheet, format="JPEG")
+
+            # Missing API key -> fail closed
+            res_nokey = run_gemini_vision_qa(sheet, api_key="")
+            self.assertFalse(res_nokey["pass"])
+
+            # Transient 503 x3 -> retries max 2 times then fails closed
+            calls = {"n": 0}
+
+            def _fake_503(*args, **kwargs):
+                calls["n"] += 1
+                m = MagicMock()
+                m.status_code = 503
+                return m
+
+            res_503 = run_gemini_vision_qa(sheet, api_key="dummy-key", post_fn=_fake_503, sleep_fn=lambda _: None)
+            self.assertFalse(res_503["pass"])
+            self.assertEqual(calls["n"], 3)
+
+            # Timeout -> retries then fails closed
+            def _fake_timeout(*args, **kwargs):
+                raise TimeoutError("30s timeout")
+
+            res_to = run_gemini_vision_qa(sheet, api_key="dummy-key", post_fn=_fake_timeout, sleep_fn=lambda _: None)
+            self.assertFalse(res_to["pass"])
+
+            # Valid strict JSON -> passes
+            def _fake_ok(*args, **kwargs):
+                m = MagicMock()
+                m.status_code = 200
+                m.json.return_value = {"candidates": [{"content": {"parts": [{"text": '{"pass": true, "issues": []}'}]}}]}
+                return m
+
+            res_ok = run_gemini_vision_qa(sheet, api_key="dummy-key", post_fn=_fake_ok, sleep_fn=lambda _: None)
+            self.assertTrue(res_ok["pass"])
+            self.assertEqual(res_ok["issues"], [])
+
+    def test_director_bans_fake_tutorials_systemd_pm2_and_spoken_prefixes(self):
+        from worker.longform_director import lint_conversational_chapter, sanitize_spoken_and_title
+
+        issues = lint_conversational_chapter([
+            {
+                "spoken_text": "Run systemd and pm2 start with YOUR_API_KEY and Manual vs Automated. Example pricing breaks.",
+                "delivery_style": "flat",
+            }
+        ])
+        self.assertIn("fake_tutorial_command_in_speech", issues)
+        self.assertTrue(any("banned_phrase" in i for i in issues))
+        self.assertIn("visual_prefix_in_speech", issues)
+
+        cleaned = sanitize_spoken_and_title("Example dashboard costs $50 with YOUR_API_KEY.")
+        self.assertNotIn("YOUR_API_KEY", cleaned)
+        self.assertNotIn("Example", cleaned)
+
+    def test_remotion_six_second_smoke_render_and_pixel_motion_gate(self):
+        from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
+        from worker.longform_qa import run_pixel_motion_gate
+
+        sb = {
+            "title": "Why Cloud Wrappers Lose 85% Margin",
+            "hero_tool_name": "UI Tree Engine",
+            "chapters": [
+                {
+                    "chapter_index": 1,
+                    "chapter_title": "The $200 Paradox",
+                    "start_sec": 0.0,
+                    "end_sec": 3.0,
+                    "beats": [
+                        {
+                            "archetype": "editorial_headline_hook",
+                            "headline": "Why Cloud Wrappers Lose Margin",
+                            "sublabel": "Accessibility trees vs pixel streaming",
+                            "start_num": "200",
+                            "end_num": "0",
+                            "unit": "$/mo",
+                            "emphasis_text": "Cloud Wrappers",
+                            "badge_text": "26X FASTER",
+                            "spoken_text": "Cloud agents cost two hundred a month yet local trees run fast.",
+                            "start_sec": 0.0,
+                            "end_sec": 3.0,
+                            "cue_events": [
+                                {"t_sec": 0.0, "abs_sec": 0.0, "action": "reveal_cue", "target_index": 0, "sfx": "soft_thud"},
+                                {"t_sec": 1.85, "abs_sec": 1.85, "action": "slash", "target_index": 1, "sfx": "soft_thud"},
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "chapter_index": 2,
+                    "chapter_title": "Native UI Trees",
+                    "short_stinger_title": "UI Trees",
+                    "start_sec": 3.0,
+                    "end_sec": 5.35,
+                    "beats": [
+                        {
+                            "archetype": "mechanism_flow",
+                            "headline": "Inside Native UI Trees",
+                            "sublabel": "Direct OS tree lookup skips pixels",
+                            "flow_mode": "bypass",
+                            "nodes": [
+                                {"label": "User Action", "sub": "Trigger", "tone": "neutral"},
+                                {"label": "Vision OCR", "sub": "2000ms Tax", "tone": "danger"},
+                                {"label": "OS UI Tree", "sub": "14ms Direct", "tone": "success"},
+                            ],
+                            "spoken_text": "Instead of screenshots, native UI trees jump straight to controls.",
+                            "start_sec": 3.0,
+                            "end_sec": 5.35,
+                            "cue_events": [
+                                {"t_sec": 0.4, "abs_sec": 3.4, "action": "pulse_path", "target_index": 0, "sfx": "wood_tick"},
+                                {"t_sec": 1.8, "abs_sec": 4.8, "action": "reveal_cue", "target_index": 1, "sfx": "alert_chime"},
+                            ],
+                        }
+                    ],
+                },
+            ],
+            "total_duration_sec": 5.35,
+            "caption_groups": [
+                {
+                    "start_sec": 0.0,
+                    "end_sec": 2.8,
+                    "words": [
+                        {"w": "Cloud", "start": 0.0, "end": 0.4},
+                        {"w": "agents", "start": 0.4, "end": 0.9},
+                        {"w": "burn", "start": 0.9, "end": 1.5},
+                        {"w": "$200", "start": 1.5, "end": 2.2},
+                    ],
+                },
+                {
+                    "start_sec": 3.0,
+                    "end_sec": 5.8,
+                    "words": [
+                        {"w": "Native", "start": 3.0, "end": 3.7},
+                        {"w": "trees", "start": 3.7, "end": 4.4},
+                        {"w": "take", "start": 4.4, "end": 5.0},
+                        {"w": "14ms.", "start": 5.0, "end": 5.8},
+                    ],
+                },
+            ],
+        }
+        words = [w for g in sb["caption_groups"] for w in g["words"]]
+        props = compile_micro_beats(sb, words=words, fps=24, finale_hold_sec=0.65)
+        self.assertEqual(props["durationInFrames"], 144)
+        validate_micro_beats(props)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            p_path = tmp_dir / "smoke_props.json"
+            p_path.write_text(json.dumps(props), encoding="utf-8")
+            out_mp4 = tmp_dir / "smoke_144f.mp4"
+
+            res = subprocess.run(
+                [
+                    "node",
+                    str(ROOT / "remotion" / "scripts" / "render-chunk.mjs"),
+                    "--props", str(p_path),
+                    "--chunk-index", "0",
+                    "--total-chunks", "1",
+                    "--out", str(out_mp4),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            print("[SMOKE_RENDER]", res.stdout.strip().splitlines()[-1])
+            self.assertTrue(out_mp4.exists())
+
+            gate = run_pixel_motion_gate(
+                out_mp4,
+                sample_times=[0.2, 2.2, 4.2],
+                min_mean_delta=1.5,
+                caption_mask_ratio=0.18,
+            )
+            print("[SMOKE_PIXEL_MOTION_GATE]", json.dumps(gate))
+            self.assertTrue(gate["pass"], f"Pixel motion gate failed: {gate}")
+            self.assertGreaterEqual(gate["frame0_stddev"], 5.0)
+            self.assertGreaterEqual(gate["min_delta"], 1.5)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

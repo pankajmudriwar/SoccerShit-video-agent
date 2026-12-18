@@ -293,49 +293,113 @@ def ensure_sfx_pack(sfx_dir: Path) -> Dict[str, Path]:
     }
 
 
+def _cap_wav_peak_dbfs(samples: List[float], max_dbfs: float = -18.0) -> List[float]:
+    """Scale sample buffer so peak strictly satisfies `<= max_dbfs` (e.g., -18 dBFS)."""
+    max_amp = 10.0 ** (max_dbfs / 20.0) * 0.96  # slight headroom under -18.0 dBFS
+    cur_peak = max((abs(x) for x in samples), default=0.0)
+    if cur_peak > max_amp and cur_peak > 0.0:
+        scale = max_amp / cur_peak
+        return [x * scale for x in samples]
+    return samples
+
+
+def synthesize_tension_riser(out_path: Path, max_dbfs: float = -18.0) -> Path:
+    """
+    Synthesize a 1.2s filtered low-mid swell (`tension_riser.wav`) with peak strictly <= -18 dBFS.
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    dur = 1.2
+    n = int(round(dur * SR))
+    two_pi = 2.0 * math.pi
+    rng = random.Random(7788)
+    raw_l: List[float] = []
+    raw_r: List[float] = []
+    lp_l = 0.0
+    lp_r = 0.0
+    for i in range(n):
+        t = i / SR
+        p = min(1.0, t / dur)
+        # Smooth rising swell that peaks near 1.08s and releases cleanly over final 120ms to avoid clicks
+        attack = min(1.0, (p / 0.90) ** 2.2)
+        release = 1.0 if p <= 0.90 else max(0.0, (1.0 - p) / 0.10)
+        env = attack * release
+        freq = 58.0 + 185.0 * (p ** 1.6)
+        tonal = (math.sin(two_pi * freq * t) * 0.62 + math.sin(two_pi * freq * 2.0 * t) * 0.28)
+        alpha = 0.02 + 0.14 * p
+        lp_l = lp_l + alpha * ((rng.random() * 2.0 - 1.0) - lp_l)
+        lp_r = lp_r + alpha * ((rng.random() * 2.0 - 1.0) - lp_r)
+        raw_l.append((tonal + lp_l * 0.55) * env)
+        raw_r.append((tonal + lp_r * 0.55) * env)
+
+    raw_l = _lowpass_warmth_filter(raw_l, 2600.0, SR)
+    raw_r = _lowpass_warmth_filter(raw_r, 2600.0, SR)
+    joint_peak = max(max((abs(x) for x in raw_l), default=0.0), max((abs(x) for x in raw_r), default=0.0))
+    max_amp = 10.0 ** (max_dbfs / 20.0) * 0.94
+    scale = (max_amp / joint_peak) if joint_peak > 0 else 1.0
+    raw_l = [x * scale for x in raw_l]
+    raw_r = [x * scale for x in raw_r]
+    return _write_stereo_wav(out_path, raw_l, raw_r, sample_rate=SR)
+
+
+def _wav_peak_abs(path: Path) -> float:
+    try:
+        with wave.open(str(path), "rb") as wf:
+            frames = wf.readframes(wf.getnframes())
+        if not frames:
+            return 0.0
+        vals = struct.unpack(f"<{len(frames) // 2}h", frames)
+        return max((abs(v) for v in vals), default=0) / 32767.0
+    except Exception:
+        return 1.0
+
+
 def ensure_longform_v4_sfx_pack(sfx_dir: Path) -> Dict[str, Path]:
-    """Generate 5 low-fatigue V4 micro-SFX WAVs (lowpass < 5kHz, peak <= 0.95)."""
+    """Generate 6 low-fatigue long-form micro-SFX WAVs (lowpass < 5kHz, peak strictly <= -18 dBFS)."""
     sfx_dir.mkdir(parents=True, exist_ok=True)
     two_pi = 2.0 * math.pi
     rng = random.Random(4096)
+    max_amp_limit = 10.0 ** (-18.0 / 20.0)
 
-    # 1. soft_thud.wav (~140ms warm low-mid impact)
+    def _needs_build(p: Path, min_bytes: int) -> bool:
+        return (not p.exists()) or p.stat().st_size < min_bytes or _wav_peak_abs(p) > max_amp_limit
+
+    # 1. soft_thud.wav (~140ms warm low-mid impact, peak <= -18 dBFS)
     thud_p = sfx_dir / "soft_thud.wav"
-    if not thud_p.exists() or thud_p.stat().st_size < 500:
+    if _needs_build(thud_p, 500):
         n = int(0.14 * SR)
         samples = [
-            math.sin(two_pi * (125.0 - 55.0 * (i / n)) * (i / SR)) * math.exp(-26.0 * (i / SR)) * min(1.0, (i / SR) / 0.004) * 0.65
+            math.sin(two_pi * (125.0 - 55.0 * (i / n)) * (i / SR)) * math.exp(-26.0 * (i / SR)) * min(1.0, (i / SR) / 0.004)
             for i in range(n)
         ]
-        samples = _lowpass_warmth_filter(samples, 4200.0, SR)
+        samples = _cap_wav_peak_dbfs(_lowpass_warmth_filter(samples, 4200.0, SR), -18.0)
         _write_stereo_wav(thud_p, samples, samples)
 
-    # 2. wood_tick.wav (~42ms crisp subtle wooden click)
+    # 2. wood_tick.wav (~42ms crisp subtle wooden click, peak <= -18 dBFS)
     wtick_p = sfx_dir / "wood_tick.wav"
-    if not wtick_p.exists() or wtick_p.stat().st_size < 400:
+    if _needs_build(wtick_p, 400):
         n = int(0.042 * SR)
         samples = [
             (math.sin(two_pi * 880.0 * (i / SR)) * 0.55 + math.sin(two_pi * 430.0 * (i / SR)) * 0.45)
-            * math.exp(-115.0 * (i / SR)) * min(1.0, (i / SR) / 0.002) * 0.5
+            * math.exp(-115.0 * (i / SR)) * min(1.0, (i / SR) / 0.002)
             for i in range(n)
         ]
-        samples = _lowpass_warmth_filter(samples, 4400.0, SR)
+        samples = _cap_wav_peak_dbfs(_lowpass_warmth_filter(samples, 4400.0, SR), -18.0)
         _write_stereo_wav(wtick_p, samples, samples)
 
-    # 3. airy_whoosh.wav (~240ms gentle filtered breath whoosh)
+    # 3. airy_whoosh.wav (~240ms gentle filtered breath whoosh, peak <= -18 dBFS)
     awhoosh_p = sfx_dir / "airy_whoosh.wav"
-    if not awhoosh_p.exists() or awhoosh_p.stat().st_size < 800:
+    if _needs_build(awhoosh_p, 800):
         n = int(0.24 * SR)
         raw = [
-            (rng.random() * 2.0 - 1.0) * (math.sin(math.pi * (i / n)) ** 1.4) * 0.52
+            (rng.random() * 2.0 - 1.0) * (math.sin(math.pi * (i / n)) ** 1.4)
             for i in range(n)
         ]
-        filtered = _lowpass_warmth_filter(raw, 2800.0, SR)
+        filtered = _cap_wav_peak_dbfs(_lowpass_warmth_filter(raw, 2800.0, SR), -18.0)
         _write_stereo_wav(awhoosh_p, filtered, filtered)
 
-    # 4. soft_keys.wav (~160ms muffled key-tap cluster)
+    # 4. soft_keys.wav (~160ms muffled key-tap cluster, peak <= -18 dBFS)
     keys_p = sfx_dir / "soft_keys.wav"
-    if not keys_p.exists() or keys_p.stat().st_size < 600:
+    if _needs_build(keys_p, 600):
         n = int(0.16 * SR)
         samples = [0.0] * n
         for tap_t in (0.0, 0.045, 0.095):
@@ -344,20 +408,25 @@ def ensure_longform_v4_sfx_pack(sfx_dir: Path) -> Dict[str, Path]:
                 if idx0 + j < n:
                     tj = j / SR
                     samples[idx0 + j] += math.sin(two_pi * 720.0 * tj) * math.exp(-140.0 * tj) * 0.35
-        samples = _lowpass_warmth_filter(samples, 4000.0, SR)
+        samples = _cap_wav_peak_dbfs(_lowpass_warmth_filter(samples, 4000.0, SR), -18.0)
         _write_stereo_wav(keys_p, samples, samples)
 
-    # 5. alert_chime.wav (~220ms quiet muted pulse)
+    # 5. alert_chime.wav (~220ms quiet muted pulse, peak <= -18 dBFS)
     chime_p = sfx_dir / "alert_chime.wav"
-    if not chime_p.exists() or chime_p.stat().st_size < 800:
+    if _needs_build(chime_p, 800):
         n = int(0.22 * SR)
         samples = [
             (math.sin(two_pi * 660.0 * (i / SR)) * 0.6 + math.sin(two_pi * 990.0 * (i / SR)) * 0.3)
-            * math.exp(-14.0 * (i / SR)) * min(1.0, (i / SR) / 0.006) * 0.45
+            * math.exp(-14.0 * (i / SR)) * min(1.0, (i / SR) / 0.006)
             for i in range(n)
         ]
-        samples = _lowpass_warmth_filter(samples, 4200.0, SR)
+        samples = _cap_wav_peak_dbfs(_lowpass_warmth_filter(samples, 4200.0, SR), -18.0)
         _write_stereo_wav(chime_p, samples, samples)
+
+    # 6. tension_riser.wav (1.2s filtered swell, peak <= -18 dBFS)
+    riser_p = sfx_dir / "tension_riser.wav"
+    if _needs_build(riser_p, 2000):
+        synthesize_tension_riser(riser_p, max_dbfs=-18.0)
 
     return {
         "soft_thud": thud_p,
@@ -365,6 +434,7 @@ def ensure_longform_v4_sfx_pack(sfx_dir: Path) -> Dict[str, Path]:
         "airy_whoosh": awhoosh_p,
         "soft_keys": keys_p,
         "alert_chime": chime_p,
+        "tension_riser": riser_p,
     }
 
 

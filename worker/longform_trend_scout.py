@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
@@ -265,6 +266,30 @@ def _fallback_pitches(
     ]
 
 
+_TUTORIAL_LEAK_RE = re.compile(
+    r"\b(?:git clone|pip install|npm install|nano \.env|vim \.env|systemctl|systemd|supervisord|pm2(?:\s+start)?|zero_to_prod_build)\b",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_pitch(pitch: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip any tutorial commands or zero_to_prod_build leakage from scouted pitches."""
+    out = dict(pitch)
+    if out.get("format_type") not in (
+        "business_moat_breakdown",
+        "hidden_mechanism_explainer",
+        "industry_clash_showdown",
+        "systemic_shift_documentary",
+    ):
+        out["format_type"] = "hidden_mechanism_explainer"
+    for k in ("title", "paradox_hook", "open_loop_question", "unspoken_catch", "thumbnail_metric", "thumbnail_circled_word"):
+        out[k] = _TUTORIAL_LEAK_RE.sub("", str(out.get(k) or "")).strip()
+    out["act_outline"] = [_TUTORIAL_LEAK_RE.sub("", str(a or "")).strip() or f"Act {i + 1}" for i, a in enumerate((out.get("act_outline") or [])[:6])]
+    while len(out["act_outline"]) < 6:
+        out["act_outline"].append(f"Act {len(out['act_outline']) + 1}")
+    return out
+
+
 def scout_longform_trends(
     sb: Any = None,
     topic_hint: str = "",
@@ -316,6 +341,8 @@ def scout_longform_trends(
 
     if not pitches:
         pitches = _fallback_pitches(gh_repos, hn_stories, shorts_topics)
+
+    pitches = [_sanitize_pitch(p) for p in pitches]
 
     result = {
         "scouted_at": datetime.now(timezone.utc).isoformat(),
