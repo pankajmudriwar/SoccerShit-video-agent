@@ -7,6 +7,14 @@ from worker.trend_strategist import fetch_youtube_breakout_shorts
 
 
 class Recommendations(unittest.TestCase):
+    def test_different_problems_on_same_platform_are_distinct(self):
+        from worker.topic_dedup import add_candidate_to_ledger, check_topic_uniqueness
+        ledger = {"items": [], "covered_entities": []}
+        original = "Find the cause of missing logs on Linux"
+        add_candidate_to_ledger(ledger, {"topic_title": original})
+        self.assertFalse(check_topic_uniqueness("Find a slow SQL query on Linux", ledger)["is_duplicate"])
+        self.assertTrue(check_topic_uniqueness(original, ledger)["is_duplicate"])
+
     def test_history_filters_and_shrinks(self):
         def row(title, n, duration=40, pct=50):
             return dict(title=title, duration_sec=duration, views=n, engaged_views=n,

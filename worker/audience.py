@@ -5,8 +5,8 @@ from urllib.parse import urlsplit
 
 TOPICS = {
     "Cloud & operations": r"openstack|kubernetes|k8s|cloud|aws|azure|gcp|docker|containers?|devops|linux|servers?|hosting|self.host\w*|infrastructure|deploy\w*|terraform|raspberry pi|vps",
-    "Developer tools": r"github|git|open.source|repos?|repositories|developers?|coding|code|debug\w*|programming|software|api[s]?|cli|sql\w*|databases?|postgres\w*|python|javascript|typescript|rust|saas|backend\w*|frontend\w*|terminal|web apps?",
-    "AI workflows": r"ai agents?|coding agents?|agentic|llms?|local ai|ai tools?|ai models?|ai subscriptions?|context mode|web vitals|inference|mcp|rag|ollama|n8n|automat\w*|workflows?|chatgpt|claude|copilot",
+    "Developer tools": r"github|git|open.source|repos?|repositories|developers?|coding|code|debug\w*|programming|software|api[s]?|cli|sql\w*|databases?|postgres\w*|python|javascript|typescript|rust|saas|backend\w*|frontend\w*|terminal|web apps?|context mode|log lines?|(?:core )?(?:web )?vitals? metrics|core (?:web )?vitals",
+    "AI workflows": r"ai agents?|coding agents?|agentic|llms?|local ai|ai tools?|ai models?|ai subscriptions?|inference|mcp|rag|ollama|n8n|automat\w*|workflows?|chatgpt|claude|copilot",
     "Security": r"cybersecurity|security|ssh|passkeys?|passwords?|vulnerabilit\w*|cve|patch\w*|encryption|privacy|auth|authentication|authorization|oauth|backups?",
 }
 EXCLUDE = re.compile(r"\b(rbi|sensex|nifty|stock market|personal finance|mortgages?|loans?|wealth|crypto trading|medical|ct scans?|diagnosis|celebrity|elections?|football|recipes?|food|wildlife|real estate|travel agents?|trading bots?|video games?|sports betting)\b", re.I)

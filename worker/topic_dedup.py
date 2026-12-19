@@ -31,6 +31,15 @@ FILLER_STOPWORDS: Set[str] = {
     "google", "nightmare", "worst", "raised", "beats", "runs", "model",
 }
 
+# A shared verb or broad platform alone cannot establish a repeated story.
+# These words still participate in full title similarity and token overlap.
+GENERIC_ENTITIES = set((
+    "find fix detect run build save check inspect avoid test compare use debug trace monitor deploy "
+    "verify restore make install prevent reduce protect replace try watch meet learn get keep see "
+    "does could should can here before after never only now still did show start instead "
+    "linux docker kubernetes cloud aws git python server developers developer security database sql"
+).split())
+
 KNOWN_HERO_ENTITIES: Tuple[str, ...] = (
     "nano banana", "openai dot", "claude code", "google nano banana",
     "n8n", "exa", "openclaw", "hermes", "openhands", "nanobot",
@@ -69,7 +78,7 @@ def extract_hero_entities(text: str, extra_tools: Optional[List[str]] = None) ->
 
     def _add(ent: str) -> None:
         e = normalize_title_text(ent)
-        if not e or e in FILLER_STOPWORDS or len(e) <= 1:
+        if not e or e in FILLER_STOPWORDS or e in GENERIC_ENTITIES or len(e) <= 1:
             return
         if e not in seen:
             seen.add(e)
@@ -96,7 +105,7 @@ def extract_hero_entities(text: str, extra_tools: Optional[List[str]] = None) ->
         cand_low = normalize_title_text(cand)
         if cand_low and cand_low not in FILLER_STOPWORDS:
             # Avoid adding 2-word phrase if both words are stopwords
-            words = [w for w in cand_low.split() if w not in FILLER_STOPWORDS]
+            words = [w for w in cand_low.split() if w not in FILLER_STOPWORDS and w not in GENERIC_ENTITIES]
             if words:
                 _add(" ".join(words))
 
@@ -217,6 +226,8 @@ def build_covered_ledger(sb: Any, include_live_youtube: bool = True) -> Dict[str
             .execute()
         )
         for row in jobs_res.data or []:
+            if row.get("status") == "failed":
+                continue
             sb_json = row.get("storyboard_json") if isinstance(row.get("storyboard_json"), dict) else {}
             meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
             res_items = ((meta.get("resource_bundle") or {}).get("items") or []) if isinstance(meta.get("resource_bundle"), dict) else []
