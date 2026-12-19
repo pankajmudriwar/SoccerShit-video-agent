@@ -1,294 +1,294 @@
 [
  {
   "start": 0.0,
-  "end": 6.02,
+  "end": 7.32,
   "kind": "receipt",
   "top": "One order.",
   "bottom": "Four jackets."
  },
  {
-  "start": 6.02,
-  "end": 8.26,
+  "start": 7.32,
+  "end": 15.43,
   "kind": "jacket",
   "top": "One jacket",
   "bottom": "comes back."
  },
  {
-  "start": 8.26,
-  "end": 19.34,
+  "start": 15.43,
+  "end": 23.25,
   "kind": "send",
   "top": "Send the",
   "bottom": "refund."
  },
  {
-  "start": 19.34,
-  "end": 24.06,
+  "start": 23.25,
+  "end": 29.03,
   "kind": "timeout",
   "top": "Time's up.",
   "bottom": "Now what?"
  },
  {
-  "start": 24.06,
-  "end": 29.28,
+  "start": 29.03,
+  "end": 36.02,
   "kind": "choice",
   "top": "You decide.",
   "bottom": "Try again?"
  },
  {
-  "start": 29.28,
-  "end": 35.84,
+  "start": 36.02,
+  "end": 43.34,
   "kind": "ledger2",
   "top": "One return.",
   "bottom": "Two refunds?"
  },
  {
-  "start": 35.84,
-  "end": 42.1,
+  "start": 43.34,
+  "end": 50.246,
   "kind": "rewind",
   "top": "Rewind",
   "bottom": "the clock."
  },
  {
-  "start": 42.1,
-  "end": 46.08,
+  "start": 50.246,
+  "end": 58.916,
   "kind": "drop",
   "top": "Path A.",
   "bottom": "Never arrived."
  },
  {
-  "start": 46.08,
-  "end": 55.04,
+  "start": 58.916,
+  "end": 65.056,
   "kind": "ledger0",
   "top": "Check the",
   "bottom": "record."
  },
  {
-  "start": 55.04,
-  "end": 61.64,
+  "start": 65.056,
+  "end": 73.336,
   "kind": "send",
   "top": "Path B.",
   "bottom": "Delivered."
  },
  {
-  "start": 61.64,
-  "end": 68.06,
+  "start": 73.336,
+  "end": 81.056,
   "kind": "ledger1",
   "top": "One refund",
   "bottom": "recorded."
  },
  {
-  "start": 68.06,
-  "end": 73.68,
+  "start": 81.056,
+  "end": 87.216,
   "kind": "reply",
   "top": "The reply",
   "bottom": "gets lost."
  },
  {
-  "start": 73.68,
-  "end": 78.44,
+  "start": 87.216,
+  "end": 93.226,
   "kind": "fork",
   "top": "Same screen.",
   "bottom": "Different facts."
  },
  {
-  "start": 78.44,
-  "end": 85.93,
+  "start": 93.226,
+  "end": 102.124,
   "kind": "timeout",
   "top": "Unknown",
   "bottom": "outcome."
  },
  {
-  "start": 85.93,
-  "end": 91.57,
+  "start": 102.124,
+  "end": 109.574,
   "kind": "jacket",
   "top": "Three left.",
   "bottom": "One returned."
  },
  {
-  "start": 91.57,
-  "end": 99.79,
+  "start": 109.574,
+  "end": 118.714,
   "kind": "stack",
   "top": "Partial",
   "bottom": "refunds."
  },
  {
-  "start": 99.79,
-  "end": 106.35,
+  "start": 118.714,
+  "end": 125.664,
   "kind": "ledger1",
   "top": "Start at",
   "bottom": "$150."
  },
  {
-  "start": 106.35,
-  "end": 113.31,
+  "start": 125.664,
+  "end": 135.114,
   "kind": "two",
   "top": "A new",
   "bottom": "request."
  },
  {
-  "start": 113.31,
-  "end": 120.97,
+  "start": 135.114,
+  "end": 144.004,
   "kind": "ledger2",
   "top": "Only $100",
   "bottom": "remains."
  },
  {
-  "start": 120.97,
-  "end": 129.15,
+  "start": 144.004,
+  "end": 153.274,
   "kind": "compare",
   "top": "Spot the",
   "bottom": "difference."
  },
  {
-  "start": 129.15,
-  "end": 135.79,
+  "start": 153.274,
+  "end": 161.322,
   "kind": "ticket",
   "top": "One decision.",
   "bottom": "One ticket."
  },
  {
-  "start": 135.79,
-  "end": 142.69,
+  "start": 161.322,
+  "end": 169.032,
   "kind": "coat",
   "top": "Keep your",
   "bottom": "ticket."
  },
  {
-  "start": 142.69,
-  "end": 151.27,
+  "start": 169.032,
+  "end": 178.682,
   "kind": "ticket",
   "top": "Return",
   "bottom": "number 42."
  },
  {
-  "start": 151.27,
-  "end": 159.43,
+  "start": 178.682,
+  "end": 187.792,
   "kind": "save",
   "top": "Save it",
   "bottom": "before sending."
  },
  {
-  "start": 159.43,
-  "end": 166.99,
+  "start": 187.792,
+  "end": 197.052,
   "kind": "key",
   "top": "The same",
   "bottom": "key."
  },
  {
-  "start": 166.99,
-  "end": 174.89,
+  "start": 197.052,
+  "end": 205.972,
   "kind": "replay",
   "top": "Repeat the",
   "bottom": "request."
  },
  {
-  "start": 174.89,
-  "end": 183.83,
+  "start": 205.972,
+  "end": 216.012,
   "kind": "cache",
   "top": "Read the",
   "bottom": "first result."
  },
  {
-  "start": 183.83,
-  "end": 193.21,
+  "start": 216.012,
+  "end": 226.712,
   "kind": "ledger1",
   "top": "Still just",
   "bottom": "one refund."
  },
  {
-  "start": 193.21,
-  "end": 200.81,
+  "start": 226.712,
+  "end": 235.732,
   "kind": "jacket",
   "top": "Another",
   "bottom": "zipper."
  },
  {
-  "start": 200.81,
-  "end": 207.31,
+  "start": 235.732,
+  "end": 243.372,
   "kind": "two",
   "top": "Same price.",
   "bottom": "New decision."
  },
  {
-  "start": 207.31,
-  "end": 214.79,
+  "start": 243.372,
+  "end": 251.662,
   "kind": "compare",
   "top": "Intent is",
   "bottom": "the clue."
  },
  {
-  "start": 214.79,
-  "end": 221.13,
+  "start": 251.662,
+  "end": 259.392,
   "kind": "lock",
   "top": "Two workers.",
   "bottom": "One record."
  },
  {
-  "start": 221.13,
-  "end": 229.19,
+  "start": 259.392,
+  "end": 268.332,
   "kind": "save",
   "top": "Claim it",
   "bottom": "once."
  },
  {
-  "start": 229.19,
-  "end": 237.55,
+  "start": 268.332,
+  "end": 278.022,
   "kind": "restart",
   "top": "After a",
   "bottom": "restart."
  },
  {
-  "start": 237.55,
-  "end": 243.42,
+  "start": 278.022,
+  "end": 284.326,
   "kind": "clock",
   "top": "How long",
   "bottom": "is it safe?"
  },
  {
-  "start": 243.42,
-  "end": 251.3,
+  "start": 284.326,
+  "end": 293.346,
   "kind": "clock",
   "top": "At least",
   "bottom": "24 hours."
  },
  {
-  "start": 251.3,
-  "end": 258.48,
+  "start": 293.346,
+  "end": 301.686,
   "kind": "key",
   "top": "Check the",
   "bottom": "details."
  },
  {
-  "start": 258.48,
-  "end": 265.92,
+  "start": 301.686,
+  "end": 310.176,
   "kind": "cache",
   "top": "An error",
   "bottom": "can repeat."
  },
  {
-  "start": 265.92,
-  "end": 272.9,
+  "start": 310.176,
+  "end": 318.696,
   "kind": "human",
   "top": "Pause and",
   "bottom": "verify."
  },
  {
-  "start": 272.9,
-  "end": 281.04,
+  "start": 318.696,
+  "end": 327.776,
   "kind": "test",
   "top": "Try this",
   "bottom": "in a sandbox."
  },
  {
-  "start": 281.04,
-  "end": 289.78,
+  "start": 327.776,
+  "end": 338.306,
   "kind": "ledger1",
   "top": "Count the",
   "bottom": "refunds."
  },
  {
-  "start": 289.78,
-  "end": 298.03,
+  "start": 338.306,
+  "end": 347.758,
   "kind": "check",
   "top": "Before you",
   "bottom": "retry."
