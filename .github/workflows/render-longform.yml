@@ -11,23 +11,100 @@ permissions:
   actions: read
   contents: read
 jobs:
-  review:
+  prepare:
     if: inputs.job_id == 'd878ef56-0b1c-4e1f-af2a-1199785183f7'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      action: ${{ steps.params.outputs.action }}
+      job_id: ${{ steps.params.outputs.job_id }}
+      topic_hint: ${{ steps.params.outputs.topic_hint }}
+      total_chunks: ${{ steps.prep_worker.outputs.total_chunks || '1' }}
+      chunk_matrix: ${{ steps.prep_worker.outputs.chunk_matrix || '[0]' }}
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+      GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
+      LOGO_CACHE_DIR: ~/.cache/reelshort-logos
+
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine long-form parameters
+        id: params
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            JOB_ID="${{ github.event.client_payload.job_id || '' }}"
+            TOPIC_HINT="${{ github.event.client_payload.topic_hint || '' }}"
+            if [ "${{ github.event.action }}" = "scout_longform_trends" ]; then
+              ACTION="scout-longform"
+            else
+              ACTION="render-longform"
+            fi
+          else
+            JOB_ID="${{ github.event.inputs.job_id || '' }}"
+            TOPIC_HINT="${{ github.event.inputs.topic_hint || '' }}"
+            ACTION="${{ github.event.inputs.action || 'render-longform' }}"
+          fi
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+          echo "topic_hint=$TOPIC_HINT" >> "$GITHUB_OUTPUT"
+          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
         with:
-          name: longform-prep-d878ef56-0b1c-4e1f-af2a-1199785183f7
-          run-id: 50432718851
-          github-token: ${{ github.token }}
-          path: prep
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Install worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r worker/requirements.txt
+
+      - name: Install Playwright Chromium & FFmpeg (render-longform only)
+        if: steps.params.outputs.action == 'render-longform'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          playwright install chromium
+          playwright install-deps chromium || true
+
+      - name: Execute Scout Action
+        if: steps.params.outputs.action == 'scout-longform'
+        shell: bash
+        run: |
+          python -u worker/main.py --action scout-longform --topic-hint "${{ steps.params.outputs.topic_hint }}"
+
+      - name: Prepare Micro-Beats, Master Audio & Thumbnail
+        id: prep_worker
+        if: steps.params.outputs.action == 'render-longform'
+        shell: bash
+        run: |
+          python -u -m worker.longform_pipeline prepare \
+            --job-id "${{ steps.params.outputs.job_id }}" \
+            --out-dir longform_prep
+
+      - name: Upload Prepared Long-Form Assets
+        if: steps.params.outputs.action == 'render-longform'
+        uses: actions/upload-artifact@v4
+        with:
+          name: longform-prep-${{ steps.params.outputs.job_id }}
+          path: longform_prep/
+          retention-days: 1
+
+
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
-          mkdir review
-          cp prep/{storyboard.json,props.json,thumbnail.jpg} review/
-          ffmpeg -loglevel error -i prep/master.wav -c:a aac -b:a 160k review/mix.m4a
+          mkdir compact
+          cp longform_prep/{props.json,storyboard.json} compact/
+          ffmpeg -loglevel error -i longform_prep/master.wav -c:a aac -b:a 160k compact/mix.m4a
+          find longform_prep -name tts_engine.txt -exec cat {} \; > compact/engines.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: episode-review
-          path: review/
+          name: compact
+          path: compact
           retention-days: 1

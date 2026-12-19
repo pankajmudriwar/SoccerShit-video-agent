@@ -143,14 +143,8 @@ def prepare_longform_job(
     update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...")
     source_text = ingest_job_source(sb, job, work_dir)
     genai_client = get_genai_client()
-    storyboard = direct_longform_storyboard(
-        genai_client,
-        source_text=source_text,
-        instructions=(job.get("instructions") or "").strip(),
-        pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
-        target_duration_min=target_duration_min,
-        voice_preset=voice_preset,
-    )
+    from worker.refund_episode import storyboard as approved_script
+    storyboard = approved_script()
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")
 
