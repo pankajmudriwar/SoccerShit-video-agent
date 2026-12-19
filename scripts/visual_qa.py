@@ -1267,7 +1267,7 @@ def self_healing_qa_loop(
                     if not tokens:
                         continue
                     from engine.scene_repair import repair_scene
-                    repair_scene(sc, tokens, attempt)
+                    repair_scene(sc, tokens, attempt, full_script)
                     continue
                 feedback_txt = "\n".join(f"- {m}" for m in failures_by_sid[sid])
                 try:

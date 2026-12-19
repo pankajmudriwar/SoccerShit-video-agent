@@ -110,3 +110,13 @@ class ReleaseQuality(unittest.TestCase):
             gsap_code='tl.set("#scene1-stage", { opacity:1 }, st);')
         result = validate_generated_scene(1,scene,0,5,check_motion_liveness=False)
         self.assertTrue(result["ok"], result)
+
+    def test_log_repair_explains_state_without_repeating_caption(self):
+        from engine.scene_repair import repair_scene
+        scene = dict(scene_id="scene1", spoken_text="Your pod crashed.", headline="Your Crashed",
+                     start_sec=0, end_sec=4)
+        repair_scene(scene, [{"w":"crashed", "t":2}], 1, "kubectl logs POD -c CONTAINER --previous")
+        self.assertNotIn("Your Crashed",scene["html_content"])
+        self.assertIn("Current",scene["html_content"])
+        self.assertIn("--previous",scene["html_content"])
+        self.assertEqual(scene["html_content"].count("crashed"),1)
