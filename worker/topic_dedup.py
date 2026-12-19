@@ -70,7 +70,7 @@ def extract_meaningful_tokens(text: str) -> Set[str]:
 
 
 def extract_hero_entities(text: str, extra_tools: Optional[List[str]] = None) -> List[str]:
-    """Extract canonical hero entities (known tools/models, GitHub owner/repo, proper nouns)."""
+    """Extract canonical hero entities (known tools/models, GitHub owner/repo, explicit resources)."""
     raw = text or ""
     low = normalize_title_text(raw)
     found: List[str] = []
@@ -99,16 +99,8 @@ def extract_hero_entities(text: str, extra_tools: Optional[List[str]] = None) ->
         if re.search(rf"\b{re.escape(ent)}\b", low):
             _add(ent)
 
-    # 4. Capitalized proper nouns / product names in original text (skipping sentence-start stopwords)
-    for m in re.finditer(r"\b([A-Z][A-Za-z0-9.\-]{2,}(?:\s+[A-Z][A-Za-z0-9.\-]{2,})?)\b", raw):
-        cand = m.group(1).strip()
-        cand_low = normalize_title_text(cand)
-        if cand_low and cand_low not in FILLER_STOPWORDS:
-            # Avoid adding 2-word phrase if both words are stopwords
-            words = [w for w in cand_low.split() if w not in FILLER_STOPWORDS and w not in GENERIC_ENTITIES]
-            if words:
-                _add(" ".join(words))
-
+    # Capitalization alone is not product evidence. Unlisted names still
+    # participate in fuzzy title matching and token overlap.
     return found
 
 
@@ -351,7 +343,7 @@ def check_topic_uniqueness(candidate: Any, ledger: Dict[str, Any]) -> Dict[str, 
 
         # Rule 2: Fuzzy similarity (title & title+hook)
         title_ratio = difflib.SequenceMatcher(None, norm_cand, it_norm).ratio()
-        if title_ratio >= 0.60:
+        if title_ratio >= 0.82 or (title_ratio >= 0.60 and cand_tokens.intersection(extract_meaningful_tokens(it_title))):
             return {
                 "is_duplicate": True,
                 "reason": "fuzzy_title_similarity",

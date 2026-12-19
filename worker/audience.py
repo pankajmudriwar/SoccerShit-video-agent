@@ -9,7 +9,7 @@ TOPICS = {
     "AI workflows": r"ai agents?|coding agents?|agentic|llms?|local ai|ai tools?|ai models?|ai subscriptions?|inference|mcp|rag|ollama|n8n|automat\w*|workflows?|chatgpt|claude|copilot",
     "Security": r"cybersecurity|security|ssh|passkeys?|passwords?|vulnerabilit\w*|cve|patch\w*|encryption|privacy|auth|authentication|authorization|oauth|backups?",
 }
-EXCLUDE = re.compile(r"\b(rbi|sensex|nifty|stock market|personal finance|mortgages?|loans?|wealth|crypto trading|medical|ct scans?|diagnosis|celebrity|elections?|football|recipes?|food|wildlife|real estate|travel agents?|trading bots?|video games?|sports betting)\b", re.I)
+EXCLUDE = re.compile(r"\b(rbi|sensex|nifty|stock market|personal finance|mortgages?|loans?|wealth|crypto trading|medical|ct scans?|diagnosis|celebrity|elections?|football|recipes?|food|wildlife|real estate|travel agents?|trading bots?|video games?|gaming|cyberpunk|gameplay|sports betting)\b", re.I)
 ACTION = re.compile(r"\b(debug|fix|build|find|test|compare|deploy|trace|reduce|replace|save|run|detect|protect|avoid|restore|inspect|monitor|migrate|install|measure|automate|troubleshoot|verify)\w*\b", re.I)
 
 
@@ -128,6 +128,24 @@ def priority(idea, group, sources, signals, profile):
     return min(100, round(score)), why
 
 
+def supported_claims(idea, source_text):
+    """Reject high-risk claims without direct support. This is a screen, not fact verification."""
+    title = idea.get("topic_title") or idea.get("title") or ""
+    story = " ".join([title, idea.get("angle_brief", ""), idea.get("paradox_hook", ""),
+                      idea.get("unspoken_catch", ""), idea.get("open_loop_question", ""),
+                      *idea.get("hook_options", []), *idea.get("act_outline", [])]).lower()
+    source = source_text.lower()
+    # Support for a new feature does not imply that an existing feature was removed.
+    if re.search(r"\b(?:replaces|replacing|ditching|abandoning|dead|killing|discontinued|shutting down)\b", title, re.I):
+        if not re.search(r"\b(?:replac\w*|discontinu\w*|dropping|retir\w*|deprecat\w*|shutting down)\b", source):
+            return False
+    if re.search(r"\b(?:already compromised|unlimited access|harvesting your|secretly stealing|guaranteed|100% safe)\b", story):
+        return False
+    # Check prices, percentages, multiples, large figures and measured quantities.
+    quantities = r"(?:[$€£₹]\s?\d[\d,.]*|\b\d+(?:[.,]\d+)?\s?(?:%|[x×]|(?:gb|mb|tb|years?|dollars?|seconds?|minutes?|hours?|times)\b)|\b\d{3,}\b)"
+    return all(match in source for match in re.findall(quantities, story))
+
+
 def ranked_candidates(ideas, signals, profile):
     sources = {item["url"]: item for item in signals if (item.get("url") or "").startswith("https://")}
     for idea in ideas:
@@ -150,6 +168,10 @@ def ranked_candidates(ideas, signals, profile):
                 continue
             urls.append(url)
         if not urls:
+            continue
+        facts = " ".join(sources[u].get(k) or "" for u in urls
+                         for k in ("title", "name", "description") if not sources[u].get("video_id"))
+        if not facts or not supported_claims(idea, facts):
             continue
         score, why = priority(idea, group, [sources[u] for u in urls], signals, profile)
         if "why_now" in idea or "paradox_hook" in idea:

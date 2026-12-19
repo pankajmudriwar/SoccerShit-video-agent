@@ -69,3 +69,20 @@ class Recommendations(unittest.TestCase):
         for item in results["pitches"]:
             LongformPitch(**item)
             self.assertIn("New channel test", item["why_now"])
+
+    def test_source_support_for_headlines_and_hidden_claims(self):
+        from worker.audience import supported_claims
+        source = "GitLab now supports another SSH option"
+        self.assertFalse(supported_claims({"title": "Why GitLab is Replacing SSH Keys"}, source))
+        self.assertFalse(supported_claims({"title": "GitLab SSH", "unspoken_catch": "100x faster"}, source))
+        self.assertFalse(supported_claims({"title": "GitLab SSH", "hook_options": ["Only $4.99"]}, source))
+        self.assertTrue(supported_claims({"title": "What changed in GitLab SSH?"}, source))
+
+    def test_unrelated_history_cannot_veto_technical_titles(self):
+        from worker.topic_dedup import add_candidate_to_ledger, check_topic_uniqueness
+        ledger = {"items": [], "covered_entities": []}
+        for title in ["Which plate are you stealing first?", "Stop Paying For TeamViewer With This Free Alternative"]:
+            add_candidate_to_ledger(ledger, {"topic_title": title})
+        pitch = {"topic_title": "Stop paying for stale GitHub Actions runs from AI agents",
+                 "hook_options": ["Which test run still matters?"]}
+        self.assertFalse(check_topic_uniqueness(pitch, ledger)["is_duplicate"])
