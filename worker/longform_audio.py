@@ -109,8 +109,13 @@ def render_dropped_bgm_wav(
     pcm.frombytes(raw_bytes)
     n_frames = len(pcm) // 2
     drops = [float(t) for t in drop_times if 0.05 <= float(t) < total_dur_sec]
-    if drops:
-        for i in range(n_frames):
+    # Only samples inside an envelope can change. Merge overlapping windows
+    # so the minimum of both gains is applied once.
+    processed = 0
+    for drop in sorted(drops):
+        start = max(processed, int((drop - 0.060) * sample_rate))
+        processed = min(n_frames, math.ceil((drop + 0.70 + 0.250) * sample_rate))
+        for i in range(start, processed):
             t = i / float(sample_rate)
             g = compute_bgm_drop_gain(t, drops)
             if g < 0.9999:

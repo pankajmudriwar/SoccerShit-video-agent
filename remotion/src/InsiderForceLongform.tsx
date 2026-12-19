@@ -1,3 +1,4 @@
+import { IllustratedStory } from "./IllustratedStory";
 import React from "react";
 import { AbsoluteFill } from "remotion";
 import { TransitionSeries, springTiming } from "@remotion/transitions";
@@ -38,6 +39,7 @@ const SceneRouter: React.FC<{ scene: SceneProps }> = ({ scene }) => {
 };
 
 export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
+  if (props.illustrations?.length) return <IllustratedStory {...props} />;
   const scenes = props.scenes ?? [];
   const slideFromRight = slide({ direction: "from-right" });
   const wipeFromLeft = wipe({ direction: "from-left" });

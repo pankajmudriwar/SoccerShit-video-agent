@@ -33,6 +33,7 @@ from worker.longform_audio import mix_longform_master_audio
 from worker.longform_director import direct_longform_storyboard, synthesize_longform_chapters_audio
 from worker.longform_qa import build_full_arc_contact_sheet, run_gemini_vision_qa, run_pixel_motion_gate, verify_audio_true_peak
 from worker.longform_renderer import capture_evidence_screenshot, enforce_supabase_size_limit
+from worker.longform_illustrations import illustrated_shots, repeated_lines
 from worker.longform_thumbnail import generate_longform_thumbnail
 
 
@@ -151,19 +152,34 @@ def prepare_longform_job(
         target_duration_min=target_duration_min,
         voice_preset=voice_preset,
     )
+    if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
+        raise ValueError("Repeated narration after chapter repair. Review the script before synthesis.")
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")
 
-    update_job_status(sb, job_id, status="audio", progress_percent=28, step_log="Synthesizing Gemini 3.8 TTS & Whisper word timestamps...")
-    audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset)
+    update_job_status(sb, job_id, status="audio", progress_percent=28, step_log="Synthesizing narration and aligning chapter cues...")
+
+    def chapter_progress(number, total, backup):
+        if is_job_cancelled(sb, job_id):
+            raise RuntimeError("Job cancelled during narration.")
+        action = "Matching backup voice" if backup else "Recording narration"
+        update_job_status(sb, job_id, status="audio", progress_percent=28 + int(12*(number-1)/total),
+                          step_log=f"{action} for chapter {number} of {total}...")
+
+    audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset,
+                                                   on_chapter=chapter_progress)
     storyboard = audio_out["storyboard"]
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during audio synthesis.")
 
-    _capture_verified_evidence(storyboard, out_dir / "evidence")
+    if storyboard.get("visual_world") != "context_mode":
+        _capture_verified_evidence(storyboard, out_dir / "evidence")
 
     props = compile_micro_beats(storyboard, words=audio_out.get("words"))
     validate_micro_beats(props)
+    if storyboard.get("visual_world") == "context_mode":
+        props["illustrations"] = illustrated_shots(storyboard)
+        props["brand"] = job.get("watermark_text") or "OpenStack Daily"
 
     thumb_path = out_dir / "thumbnail.jpg"
     generate_longform_thumbnail(thumb_path, storyboard)
@@ -261,13 +277,15 @@ def stitch_qa_and_upload_longform_job(
     audio_res = verify_audio_true_peak(final_mp4, max_true_peak_dbfs=-1.0)
 
     qa_sheet = prep_dir / "qa_contact_sheet.jpg"
-    build_full_arc_contact_sheet(
+    sheet = build_full_arc_contact_sheet(
         mp4_path=final_mp4,
         duration_sec=total_dur,
         act_bounds=props.get("act_bounds") or [],
         out_jpg_path=qa_sheet,
     )
-    vision_res = run_gemini_vision_qa(qa_sheet)
+    passages = [" ".join(w["w"] for w in storyboard.get("words", [])
+                         if t-3 <= w["start"] < t+3) for t in sheet["sample_times"]]
+    vision_res = run_gemini_vision_qa(qa_sheet, passages=passages)
 
     all_issues: List[str] = list(motion_res.get("issues") or []) + list(audio_res.get("issues") or []) + list(vision_res.get("issues") or [])
     qa_passed = bool(motion_res.get("pass")) and bool(audio_res.get("pass")) and bool(vision_res.get("pass"))

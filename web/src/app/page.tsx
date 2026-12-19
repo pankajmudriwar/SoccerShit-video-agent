@@ -321,7 +321,7 @@ export default function CreatePage() {
             <p className="mt-1.5 text-[11px] font-medium text-[#6B7280] dark:text-[#94A3B8]">
               {formatMode === "short_9x16"
                 ? "Context Mode pairs illustrated scenes with word-synced captions. Auto also uses this style for Shorts."
-                : "Long-form videos use the separate widescreen renderer."}
+                : "Long-form videos use Context Mode in widescreen with animated diagrams and timed captions."}
             </p>
           </fieldset>
 
@@ -333,7 +333,7 @@ export default function CreatePage() {
             <div className="grid grid-cols-2 gap-2">
               {[
                 { value: "short_9x16" as const, label: "Short (9:16)", sub: "45–85s Vertical" },
-                { value: "long_16x9" as const, label: "Long-Form (16:9)", sub: "6–9m Widescreen" },
+                { value: "long_16x9" as const, label: "Long-Form (16:9)", sub: "5–7m target" },
               ].map((opt) => (
                 <button
                   key={opt.value}

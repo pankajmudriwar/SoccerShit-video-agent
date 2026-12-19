@@ -176,6 +176,11 @@ export const CaptionGroupSchema = z.object({
 });
 
 export const PropsSchema = z.object({
+  brand: z.string().optional(),
+  illustrations: z.array(z.object({
+    start:z.number(), end:z.number(), reveal:z.number(), kind:z.string(), chapter:z.string(),
+    top:z.string(), bottom:z.string(), bg:z.string(), fg:z.string(), accent:z.string(), svg:z.string(),
+  })).optional(),
   fps: z.number().int().default(24),
   width: z.number().int().default(1920),
   height: z.number().int().default(1080),

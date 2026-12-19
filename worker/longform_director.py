@@ -219,7 +219,7 @@ class MilestoneSchema(BaseModel):
 class EconomicsSeriesSchema(BaseModel):
     label: str
     color: str = "#4F46E5"
-    points: List[float] = Field(default_factory=lambda: [18, 34, 52, 74, 88])
+    points: List[float] = Field(default_factory=list)
 
 
 class FocusBoxSchema(BaseModel):
@@ -230,6 +230,9 @@ class FocusBoxSchema(BaseModel):
 
 
 class LongformBeatV5Schema(BaseModel):
+    illustration: Literal["auto","expired","access","receipt","crash","logs","scan","store","chip","file","node","flow","compare","steps"] = "auto"
+    subject_label: str = ""
+    result_label: str = ""
     archetype: ArchetypeV5
     headline: str
     sublabel: str = ""
@@ -427,7 +430,7 @@ def _normalize_economics_chart(beat: Dict[str, Any]) -> None:
         color = str(ser.get("color") or "").upper()
         if color not in HIGH_CONTRAST_SERIES_COLORS:
             ser["color"] = HIGH_CONTRAST_SERIES_COLORS[s_idx % len(HIGH_CONTRAST_SERIES_COLORS)]
-        pts = [max(0.0, float(p)) for p in (ser.get("points") or [22, 48, 74, 92])]
+        pts = [max(0.0, float(p)) for p in (ser.get("points") or [])]
         ser["raw_points"] = pts
         all_raw.extend(pts)
 
@@ -435,7 +438,7 @@ def _normalize_economics_chart(beat: Dict[str, Any]) -> None:
     beat["y_min"] = 0
     beat["y_max"] = round(y_max, 2)
     for ser in series_list:
-        raw_pts = ser.get("raw_points") or [22, 48, 74, 92]
+        raw_pts = ser.get("raw_points") or []
         ser["points"] = [max(0, min(100, int(round((p / y_max) * 100.0)))) for p in raw_pts]
 
     if all_raw:
@@ -473,38 +476,9 @@ def _convert_to_editorial_archetype(beat: Dict[str, Any], target_arch: Archetype
     if target_arch == "story_metaphor_stage":
         beat["svg_markup"] = sanitize_editorial_svg(str(beat.get("svg_markup") or ""))
         beat["metaphor_caption"] = beat.get("metaphor_caption") or sublabel
-    elif target_arch == "mechanism_flow" and not beat.get("nodes"):
-        beat["flow_mode"] = "flow"
-        beat["nodes"] = [
-            {"label": _clean_phrase(headline, 3, 24), "sub": "Trigger", "tone": "neutral"},
-            {"label": _clean_phrase(sublabel or "Core Shift", 3, 24), "sub": "Mechanism", "tone": "accent"},
-            {"label": "Market Impact", "sub": "Outcome", "tone": "success"},
-        ]
-    elif target_arch == "evidence_press_card":
-        beat["evidence_mode"] = "press_quote"
-        beat["source_url"] = ""
-        beat["publication_name"] = beat.get("publication_name") or "INDUSTRY ANALYSIS"
-        beat["quote_text"] = beat.get("quote_text") or headline
-        beat["highlight_phrase"] = beat.get("highlight_phrase") or headline
-    elif target_arch == "economics_chart" and not beat.get("series"):
-        beat["y_unit"] = "%"
-        beat["x_labels"] = ["Q1", "Q2", "Q3", "Q4"]
-        beat["series"] = [{"label": _clean_phrase(headline, 2, 20), "color": "#4F46E5", "points": [25, 48, 72, 92]}]
+    # Leave absent evidence empty. The illustrated renderer uses spoken labels.
+    elif target_arch == "economics_chart" and beat.get("series"):
         _normalize_economics_chart(beat)
-    elif target_arch == "clash_scorecard" and not beat.get("rows"):
-        beat["left_title"] = beat.get("left_title") or "Legacy Model"
-        beat["right_title"] = beat.get("right_title") or _clean_phrase(headline, 2, 20)
-        beat["rows"] = [
-            {"label": "Unit Cost", "left_val": "High", "right_val": "Low", "winner": "right", "bar_left_pct": 84, "bar_right_pct": 22},
-            {"label": "Speed", "left_val": "Slow", "right_val": "Instant", "winner": "right", "bar_left_pct": 28, "bar_right_pct": 91},
-        ]
-        beat["verdict_text"] = beat.get("verdict_text") or sublabel
-    elif target_arch == "timeline_escalation" and not beat.get("milestones"):
-        beat["milestones"] = [
-            {"stage_label": "Phase 1", "title": _clean_phrase(headline, 3, 24), "detail": _clean_phrase(sublabel, 4, 30), "is_inflection": False},
-            {"stage_label": "Phase 2", "title": "Bottleneck Hits", "detail": "Margin compression", "is_inflection": False},
-            {"stage_label": "Phase 3", "title": "Breakout Shift", "detail": "New equilibrium", "is_inflection": True},
-        ]
 
 
 def _enforce_v5_editorial_rules(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -597,14 +571,14 @@ def _enforce_v5_editorial_rules(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
 
             flat_beats.append(beat)
 
-    # Act 1 Beat 1 MUST be editorial_headline_hook with valid numeric odometer
+    # Keep the hook, leaving any unsupported metric empty.
     if flat_beats:
         b0 = flat_beats[0]
         b0["archetype"] = "editorial_headline_hook"
         b0["focus_box"] = None
-        b0["start_num"] = str(b0.get("start_num") or "20").strip()
-        b0["end_num"] = str(b0.get("end_num") or "0").strip()
-        b0["unit"] = str(b0.get("unit") or "$/mo").strip()
+        b0["start_num"] = str(b0.get("start_num") or "").strip()
+        b0["end_num"] = str(b0.get("end_num") or "").strip()
+        b0["unit"] = str(b0.get("unit") or "").strip()
         b0["badge_text"] = str(b0.get("badge_text") or sb_dict.get("thumbnail_metric") or "VERIFIED").strip()
         if not str(b0.get("emphasis_text") or "").strip():
             for cp in b0.get("cue_phrases") or []:
@@ -688,7 +662,7 @@ def _match_phrase_in_words(
     words: List[Dict[str, Any]],
     search_from_idx: int,
 ) -> Optional[int]:
-    """Monotonic fuzzy window match of `phrase` inside `words[search_from_idx:]`."""
+    """Prefer the complete phrase before considering fuzzy candidates."""
     p_toks = [_norm_tok(t) for t in (phrase or "").split() if _norm_tok(t)]
     if not p_toks or search_from_idx >= len(words):
         return None
@@ -696,10 +670,8 @@ def _match_phrase_in_words(
     n_p = len(p_toks)
 
     for i in range(search_from_idx, len(w_norms)):
-        if w_norms[i] == p_toks[0]:
-            matched = sum(1 for k in range(n_p) if i + k < len(w_norms) and w_norms[i + k] == p_toks[k])
-            if matched >= max(1, min(2, n_p)):
-                return i
+        if w_norms[i:i+n_p] == p_toks:
+            return i
 
     target_str = " ".join(p_toks)
     best_idx: Optional[int] = None
@@ -936,12 +908,12 @@ def direct_longform_storyboard(
     bp_user = (
         f"Plan a {target_mins}-minute 16:9 investigative documentary grounded strictly in the user's source brief.\n"
         "6-ACT NARRATIVE ARC:\n"
-        "- Act 1: Paradox Cold Open + Open Loop (shock cost/speed/power contrast WITHOUT naming the product in sentence 1)\n"
-        "- Act 2: The Broken Status Quo (legacy bottleneck / hidden tax with concrete numbers)\n"
+        "- Act 1: Begin with one concrete dilemma the audience can solve. Leave its answer open.\n"
+        "- Act 2: Show the failure or the user need step by step.\n"
         "- Act 3: The Hidden Mechanism (how it actually works via clear visual metaphors — ZERO git clone / pip install / CLI tutorials!)\n"
-        "- Act 4: Follow the Money & Proof (real benchmarks, economic math, market comparisons)\n"
+        "- Act 4: Demonstrate the consequence using only source-backed evidence.\n"
         "- Act 5: The Unspoken Catch (real limitation, pricing wall, or privacy nuance)\n"
-        "- Act 6: The Payoff & Verdict (resolve Act 1's open loop + 3-point decision framework + FetchUp bridge)\n\n"
+        "- Act 6: The Payoff & Verdict (resolve Act 1's open loop + 3-point decision framework)\n\n"
         f"Verified source URLs:\n{json.dumps(clean_urls)}\n\n"
         f"Source brief:\n{source_text[:5500]}\n\n"
         f"Director instructions:\n{instructions[:1000] or '(none)'}\n"
@@ -955,17 +927,31 @@ def direct_longform_storyboard(
         "Use natural contractions (don't, it's, here's, you're), punchy 4-12 word rhythm, rich 6-10 word delivery_style acting cues, "
         "and ZERO fake coding commands (git clone, pip install, nano .env) or 'Example'/'Illustrative' spoken aloud."
     )
+    from worker.longform_illustrations import repeated_lines
+    act_sys += (
+        " Every beat needs an illustration from the schema plus subject_label and result_label, "
+        "two distinct verbatim short phrases from this beat of at most 22 characters each. "
+        "Use a concise standalone headline. Show the physical object or state change. "
+        "No invented numbers, sample chart data, stage directions in speech, fabricated quotes or unsupported claims. "
+        "A fictional example must be introduced as hypothetical. Do not promise a guide or link unless supplied."
+    )
     chapters_out: List[Dict[str, Any]] = []
     words_per_act = max(140, min(185, round(target_words / 6)))
 
     for idx, act_bp in enumerate(bp.acts):
-        hook_note = "Beat 1 MUST be 'editorial_headline_hook' with start_num, end_num, unit, badge_text. " if idx == 0 else ""
+        hook_note = "Beat 1 MUST be 'editorial_headline_hook' with a concise concrete hook. Leave numbers blank unless present in the source. " if idx == 0 else ""
         url_note = (
             f"You MAY use 1 'evidence_press_card' with evidence_mode='web_capture' and source_url='{act_bp.assigned_source_url}'."
             if act_bp.assigned_source_url
             else "Use evidence_mode='press_quote' (not web_capture) for any evidence_press_card."
         )
+        prior = [b for c in chapters_out for b in c["beats"]]
+        continuity = " ".join(b["spoken_text"] for b in prior[-3:])
         act_user = (
+            f"Continue after this narration without recapping it: {continuity}\n"
+            f"Earlier scenes: {[b['headline'] for b in prior]}\n"
+            f"Only cover this act. Save the final verdict and audience question for act six.\n"
+            f"Creative constraints: {instructions[:1000]}\n"
             f"Documentary Title: {bp.title}\n"
             f"Act {idx + 1} of 6: {act_bp.act_title}\n"
             f"Story Focus: {act_bp.story_focus}\n"
@@ -980,12 +966,15 @@ def direct_longform_storyboard(
         beats_dicts = [b.model_dump() for b in act_beats.beats]
 
         issues = lint_conversational_chapter(beats_dicts)
+        repeats = repeated_lines(beats_dicts, prior)
+        if repeats:
+            issues.append(f"Replace these repeated lines with new details: {repeats[:3]}")
         if issues:
             try:
                 rw_user = (
                     f"Rewrite these beats as crisp InsiderForce documentary narration fixing ({', '.join(issues)}), "
                     f"keeping all facts and ~{words_per_act} total words.\n"
-                    f"Beats:\n{json.dumps(beats_dicts, ensure_ascii=False)}"
+                    f"Continue after {continuity}. Ground all claims in {source_text[:3800]}\nBeats:\n{json.dumps(beats_dicts, ensure_ascii=False)}"
                 )
                 rw: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, rw_user, LongformActBeatsV5Schema, attempts=1)
                 beats_dicts = [b.model_dump() for b in rw.beats]
@@ -1020,7 +1009,11 @@ def direct_longform_storyboard(
             )
             try:
                 expanded: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, exp_user, LongformActBeatsV5Schema, attempts=1)
-                ch_cur["beats"] = [b.model_dump() for b in expanded.beats]
+                candidate = [b.model_dump() for b in expanded.beats]
+                others = [b for chapter in chapters_out if chapter is not ch_cur for b in chapter['beats']]
+                if repeated_lines(candidate, others):
+                    continue
+                ch_cur["beats"] = candidate
                 after_w = sum(len(str(b.get("spoken_text") or "").split()) for b in ch_cur["beats"])
                 cur_words += (after_w - before_w)
             except Exception as exp_exc:
@@ -1031,6 +1024,7 @@ def direct_longform_storyboard(
         "format_mode": "long_16x9",
         "engine_version": "longform_v5_insiderforce",
         "target_duration_min": target_mins,
+        "visual_world": "context_mode",
         "hero_tool_name": bp.hero_tool_name,
         "hero_domain": bp.hero_domain,
         "thumbnail_metric": bp.thumbnail_metric,
@@ -1048,6 +1042,8 @@ def synthesize_longform_chapters_audio(
     storyboard: Dict[str, Any],
     work_dir: Path,
     voice_preset: str = "fenrir_investigative",
+    consistent_backup: bool = False,
+    on_chapter=None,
 ) -> Dict[str, Any]:
     """
     Synthesize each act sequentially with Gemini 3.8 TTS (falling back to ElevenLabs/Edge),
@@ -1070,7 +1066,10 @@ def synthesize_longform_chapters_audio(
     chapter_words_list: List[List[Dict[str, Any]]] = []
     chapter_durations: List[float] = []
 
+    narrator = None
     for idx, ch in enumerate(chapters):
+        if on_chapter:
+            on_chapter(idx + 1, len(chapters), consistent_backup)
         ch_dir = chapters_dir / f"act_{idx + 1:02d}"
         ch_dir.mkdir(parents=True, exist_ok=True)
         beats = ch.get("beats") or []
@@ -1084,13 +1083,25 @@ def synthesize_longform_chapters_audio(
             if str(b.get("spoken_text") or "").strip()
         ]
 
-        ch_mp3 = synthesize_and_clean_audio(
-            ch_text or ch.get("chapter_title") or f"Act {idx + 1}",
-            ch_dir,
-            narration_beats=narration_beats,
-            voice_preset=voice_preset,
-        )
-        ts_data = extract_word_timestamps(ch_mp3, ch_dir / "timestamps.json", canonical_script=ch_text)
+        if consistent_backup:
+            import asyncio
+            from worker.longform_voice import record
+            ch_mp3, ts_data = asyncio.run(record(ch_text, ch_dir))
+            speaker = "edge-tts:en-US-AndrewMultilingualNeural"
+        else:
+            ch_mp3 = synthesize_and_clean_audio(
+                ch_text or ch.get("chapter_title") or f"Act {idx + 1}",
+                ch_dir, narration_beats=narration_beats, voice_preset=voice_preset,
+            )
+            engine = (ch_dir / "tts_engine.txt").read_text().strip()
+            # Gemini model tiers can share the same voice. Never switch speaker mid-story.
+            speaker = "gemini:"+engine.split(":")[-1] if engine.startswith("gemini") else engine
+            if idx and speaker != narrator:
+                print("[Longform] Narrator changed. Re-synthesizing every chapter with one voice.")
+                return synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset, consistent_backup=True, on_chapter=on_chapter)
+            ts_data = extract_word_timestamps(ch_mp3, ch_dir / "timestamps.json", canonical_script=ch_text)
+        narrator = speaker
+        storyboard.setdefault("meta", {})["tts_engine"] = narrator
         ch_dur = float(ts_data.get("duration") or 0.0)
         if ch_dur <= 0.5:
             ch_dur = max(4.0, len(ch_text.split()) / 2.5)

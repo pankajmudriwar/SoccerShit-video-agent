@@ -284,6 +284,9 @@ def upload_job_to_youtube(
     from googleapiclient.http import MediaFileUpload
 
     job_id = job["id"]
+    if job.get("yt_video_id"):
+        print("[YouTube] Existing video recorded. Skipping duplicate upload.")
+        return {"yt_video_id": job["yt_video_id"], "yt_url": job.get("yt_url")}
     update_job_status(sb, job_id, status="uploading", progress_percent=92, step_log="Authenticating YouTube OAuth2 & preparing upload...")
 
     # Download MP4 from Supabase Storage if running in upload-only mode
@@ -329,6 +332,17 @@ def upload_job_to_youtube(
     video_id = response["id"]
     yt_url = f"https://www.youtube.com/watch?v={video_id}" if is_longform else f"https://youtube.com/shorts/{video_id}"
 
+    # Save the remote ID before optional work. A failed accessory must not duplicate a video.
+    update_job_status(sb, job_id, progress_percent=98, extra={"yt_video_id":video_id, "yt_url":yt_url})
+    if is_longform and not local_cover_path:
+        try:
+            cover_bytes = sb.storage.from_("job-exports").download(f"{job_id}/thumb_16x9.jpg")
+            if cover_bytes.startswith(bytes.fromhex("ffd8")):
+                work_dir.mkdir(parents=True, exist_ok=True)
+                local_cover_path = work_dir / "longform-cover.jpg"
+                local_cover_path.write_bytes(cover_bytes)
+        except Exception:
+            pass
     # Set custom thumbnail if available (best-effort, non-fatal)
     poster_url = str(
         (job.get("thumbnail_public_url") if is_longform else "")
@@ -348,6 +362,7 @@ def upload_job_to_youtube(
     res_bundle = sb_meta.get("resource_bundle")
     article_meta = dict(sb_meta.get("fetchup_article") or {}) if isinstance(sb_meta.get("fetchup_article"), dict) else {}
     fetchup_url = str(article_meta.get("wp_post_url") or "").strip()
+    posted = False
     if pinned_comment and (privacy_status in ("public", "unlisted") or scheduled_at):
         posted = post_cta_comment(
             youtube,
@@ -389,6 +404,24 @@ def upload_job_to_youtube(
     if sb_json or article_meta:
         next_meta = dict(sb_meta)
         next_meta["custom_thumbnail_set"] = custom_thumb_ok
+        next_meta["comment_posted"] = bool(posted)
+        if is_longform and sb_meta.get("caption_language") == "en":
+            from worker.youtube_captions import upload_english_track
+            next_meta["english_captions_uploaded"] = upload_english_track(
+                youtube, video_id, sb_json.get("caption_groups") or [], work_dir)
+        try:
+            results = youtube.videos().list(part="status,snippet",id=video_id).execute().get("items", [])
+            if results:
+                item = results[0]
+                next_meta["youtube_verification"] = {
+                    "privacy": item["status"]["privacyStatus"],
+                    "channel": item["snippet"]["channelTitle"],
+                    "title": item["snippet"]["title"],
+                    "tags": len(item["snippet"].get("tags", [])),
+                    "description_matches": item["snippet"]["description"].strip() == body["snippet"]["description"].strip(),
+                }
+        except Exception as exc:
+            print("[YouTube] Metadata readback unavailable:", type(exc).__name__)
         if article_meta:
             next_meta["fetchup_article"] = article_meta
         extra_payload["storyboard_json"] = {**sb_json, "meta": next_meta}
