@@ -57,10 +57,10 @@ def generate_youtube_strategy(
         f"FINAL VIDEO NARRATION:\n{script_text}\n\n"
         f"CREATOR NOTES:\n{instructions or 'Maximize Shorts discovery and thoughtful comments.'}\n\n"
         "Requirements:\n"
-        "- `title`: High-CTR curiosity/authority hook <= 65 characters. Never use all-caps clickbait.\n"
+        "- `title`: Compare a search query, a visible failure and a practical payoff internally. Choose one <= 65 characters. Front-load the specific technology or user problem and match the first spoken promise. Only use claims demonstrated in the narration. Never use all-caps clickbait.\n"
         "- `description`: 2-line punchy hook, 3 short bullet takeaways, then `#Shorts` and 3-5 focused hashtags.\n"
-        "- `tags`: 12-18 targeted broad + long-tail search tags, combined character length under 480 characters.\n"
-        "- `pinned_comment`: If the narration ends with a keyword CTA (e.g., 'Comment STACK'), deliver the promised resource list/links or setup summary matching that exact keyword; otherwise write an open-ended polarizing A/B debate question encouraging replies.\n"
+        "- `tags`: Use only directly relevant entity, problem and solution search tags, combined character length under 480 characters.\n"
+        "- `pinned_comment`: If the narration ends with a keyword CTA (e.g., 'Comment STACK'), deliver the promised resource list/links or setup summary matching that exact keyword; otherwise write one specific question about the viewer’s actual setup or tradeoff.\n"
         "- `category_id`: Numeric YouTube category ID string (e.g., '28' for Science & Technology, '27' for Education)."
     )
     return call_gemini_structured(client, model, system_prompt, user_prompt, YouTubeMetadata, role="story_writer")

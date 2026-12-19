@@ -129,7 +129,7 @@ class TestPhase6StoryAndAutopilot(unittest.TestCase):
         self.assertEqual(goal["current_subscribers"], 42)
         self.assertEqual(goal["subs_gap"], 958)
         self.assertEqual(goal["engaged_views_gap"], 10_000_000 - 4070)
-        self.assertIn("65%", goal["bottleneck_diagnosis"])
+        self.assertIn("40.7%", goal["bottleneck_diagnosis"])
 
         # Active manual job in flight -> autopilot must yield cleanly
         mock_sb = MagicMock()

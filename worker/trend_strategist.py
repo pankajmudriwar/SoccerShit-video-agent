@@ -27,7 +27,7 @@ for _p in (str(WORKER_DIR), str(ROOT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from worker.audience import TOPICS, audience_profile, evergreen_candidates, GUIDES, ranked_candidates, topic
+from worker.audience import discovery_queries, TOPICS, performance, audience_profile, evergreen_candidates, GUIDES, ranked_candidates, topic
 from config import get_genai_client, get_supabase_admin
 from director_agent import call_gemini_structured
 from topic_dedup import add_candidate_to_ledger, build_covered_ledger, check_topic_uniqueness
@@ -103,10 +103,12 @@ def build_channel_performance_digest(
     def _score_video(v: Dict[str, Any]) -> float:
         ev = float(v.get("engaged_views") or 0)
         ret = float(v.get("avg_view_percentage") or 0)
-        subs_per_1k = (float(v.get("subscribers_gained") or 0) / max(1.0, ev)) * 1000.0
-        return ev * 0.02 + ret * 1.4 + subs_per_1k * 8.0
+        from math import log2
+        minutes = float(v.get("estimated_minutes_watched") or 0)
+        return (log2(1 + ev) + log2(1 + minutes) + min(100, ret)/15) * ev/(ev+40)
 
-    ranked = sorted(measured_videos, key=_score_video, reverse=True)
+    ranked = sorted((v for v in measured_videos if int(v.get("engaged_views") or 0) >= 10),
+                    key=_score_video, reverse=True)
 
     def _compact_vid(v: Dict[str, Any]) -> Dict[str, Any]:
         ev = max(1, int(v.get("engaged_views") or 1))
@@ -119,14 +121,14 @@ def build_channel_performance_digest(
             "render_style": v.get("render_style", "unknown"),
             "views": int(v.get("views") or 0),
             "engaged_views": int(v.get("engaged_views") or 0),
-            "hook_hold_ratio": float(v.get("hook_hold_ratio") or 0),
+            "minutes_watched": float(v.get("estimated_minutes_watched") or 0),
             "avg_view_percentage": float(v.get("avg_view_percentage") or 0),
             "subs_per_1k_engaged": round((float(v.get("subscribers_gained") or 0) / ev) * 1000.0, 2),
             "deciles": {"10pct": p10, "50pct": p50, "100pct": p100},
         }
 
     top_videos = [_compact_vid(v) for v in ranked[:5]]
-    bottom_videos = [_compact_vid(v) for v in reversed(ranked[-5:])]
+    bottom_videos = [_compact_vid(v) for v in reversed(ranked[max(5, len(ranked)-5):])]
 
     drop_patterns: List[str] = []
     for v in insights[:15]:
@@ -227,14 +229,14 @@ def _fetch_zero_quota_live_trends() -> Dict[str, Any]:
     import requests
 
     lines: List[str] = []
-    citations: List[Dict[str, str]] = []
+    citations: List[Dict[str, Any]] = []
     seen_urls = set()
 
-    def _add_citation(title: str, url: str) -> None:
+    def _add_citation(title: str, url: str, score: int = 0) -> None:
         u = (url or "").strip()
         if u and u not in seen_urls:
             seen_urls.add(u)
-            citations.append({"title": (title or "")[:120], "url": u})
+            citations.append({"title": (title or "")[:120], "url": u, "score": score})
 
     # 1. Google News RSS (AI/Tech + Infrastructure)
     rss_feeds = [
@@ -276,7 +278,7 @@ def _fetch_zero_quota_live_trends() -> Dict[str, Any]:
                     score = int(it.get("score") or 0)
                     if title:
                         hn_lines.append(f"- {title} ({score} pts) [{url}]")
-                        _add_citation(title, url)
+                        _add_citation(title, url, score)
                 except Exception:
                     continue
             if hn_lines:
@@ -343,7 +345,7 @@ def fetch_live_google_trends(genai_client: Any, niches: List[str]) -> Dict[str, 
             client=genai_client,
             use_google_search=True,
         )
-        citations: List[Dict[str, str]] = []
+        citations: List[Dict[str, Any]] = []
         cands = getattr(resp, "candidates", None) or []
         if cands:
             gm = getattr(cands[0], "grounding_metadata", None)
@@ -379,14 +381,15 @@ def fetch_live_google_trends(genai_client: Any, niches: List[str]) -> Dict[str, 
     }
 
 
-def fetch_youtube_breakout_shorts(sb: Any, queries: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-    """Run 3 lightweight YouTube Data API v3 Shorts searches (last 7 days, ~300 quota units)."""
+def fetch_youtube_breakout_shorts(sb: Any, queries: Optional[List[str]] = None, *, longform=False) -> List[Dict[str, Any]]:
+    """YouTube search duration is a proxy for format. Never infer actual Shorts placement."""
     from googleapiclient.discovery import build
+    from worker.youtube_analytics_sync import parse_iso8601_duration
 
     q_list = (queries or [
-        "free AI GitHub tools software",
-        "AI agents automation workflow",
-        "Linux Kubernetes self hosting cloud debugging",
+        "open source alternatives paid software",
+        "AI coding agents mistakes",
+        "self hosted Linux tools",
     ])[:3]
     published_after = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -405,7 +408,8 @@ def fetch_youtube_breakout_shorts(sb: Any, queries: Optional[List[str]] = None) 
                 part="snippet",
                 q=q,
                 type="video",
-                videoDuration="short",
+                videoDuration="medium" if longform else "short",
+                relevanceLanguage="en",
                 order="viewCount",
                 publishedAfter=published_after,
                 maxResults=8,
@@ -425,22 +429,37 @@ def fetch_youtube_breakout_shorts(sb: Any, queries: Optional[List[str]] = None) 
     try:
         v_res = youtube.videos().list(
             id=",".join(found_ids[:24]),
-            part="snippet,statistics",
+            part="snippet,statistics,contentDetails",
         ).execute()
         for v in v_res.get("items") or []:
             vid = v["id"]
             snip = v.get("snippet", {})
             stats = v.get("statistics", {})
+            seconds = parse_iso8601_duration(v.get("contentDetails", {}).get("duration", ""))
+            if not (240 <= seconds <= 1200 if longform else 0 < seconds <= 180):
+                continue
+            if not topic(snip.get("title") or "") or snip.get("liveBroadcastContent", "none") != "none":
+                continue
+            try:
+                published = datetime.fromisoformat(snip["publishedAt"].replace("Z", "+00:00"))
+                age = (datetime.now(timezone.utc) - published).total_seconds() / 86400
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not 0 <= age <= 7:
+                continue
             breakouts.append({
+                "duration_sec": seconds,
+                "published_at": snip["publishedAt"],
+                "views_per_day": round(int(stats.get("viewCount") or 0) / max(.25, age)),
                 "video_id": vid,
-                "url": f"https://youtube.com/shorts/{vid}",
+                "url": f"https://youtube.com/watch?v={vid}",
                 "title": (snip.get("title") or "").strip(),
                 "channel": (snip.get("channelTitle") or "").strip(),
                 "query": query_by_id.get(vid, ""),
                 "views": int(stats.get("viewCount") or 0),
                 "likes": int(stats.get("likeCount") or 0),
             })
-        breakouts.sort(key=lambda x: x["views"], reverse=True)
+        breakouts.sort(key=lambda x: x["views_per_day"], reverse=True)
     except Exception as v_err:
         print(f"[TrendStrategist] Breakout stats lookup failed: {str(v_err)[:120]}")
 
@@ -475,11 +494,8 @@ def select_unique_pitches_with_backfill(
                 continue
             if sum(x.why_now.startswith(group + " • ") for x in accepted) >= 2:
                 continue
-            reason = "channel history" if group in (profile or {}) else "new topic to test"
-            yield StrategyIdeaOutput(**{**data, "reach_score": score, "source_urls": urls,
-                                         "why_now": f"{group} • {reason}. {data['why_now']}"})
+            yield StrategyIdeaOutput(**{**data, "reach_score": score, "source_urls": urls})
 
-    from itertools import chain
 
     def fill_from_docs():
         if signals is None:
@@ -490,7 +506,7 @@ def select_unique_pitches_with_backfill(
 
     if signals is not None:
         signals = list(signals) + [{"title": name, "url": url} for name, url, _, _ in GUIDES]
-    for idea in chain(eligible(candidates), eligible(fill_from_docs())):
+    for idea in eligible(candidates):
         verdict = check_topic_uniqueness(idea.model_dump(), batch_ledger)
         if verdict["is_duplicate"]:
             filtered_count += 1
@@ -537,6 +553,13 @@ def select_unique_pitches_with_backfill(
         except Exception as bf_exc:
             print(f"[TrendStrategist] Backfill retry warning: {str(bf_exc)[:140]}")
 
+    if len(accepted) < target_count:
+        for idea in eligible(fill_from_docs()):
+            if not check_topic_uniqueness(idea.model_dump(), batch_ledger)["is_duplicate"]:
+                accepted.append(idea)
+                add_candidate_to_ledger(batch_ledger, idea.model_dump())
+                if len(accepted) >= target_count:
+                    break
     return accepted[:target_count], filtered_count
 
 
@@ -605,9 +628,12 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     history = [v for v in insights_rows if topic(v.get("title") or "")
                and 0 < int(v.get("duration_sec") or 0) <= 180]
     profile = audience_profile(history)
+    evidence = performance(history)
     digest = build_channel_performance_digest(history, jobs_by_id=jobs_by_id)
     digest["inferred_niches"] = sorted(TOPICS, key=lambda g: profile.get(g, 55), reverse=True)
     digest["channel_metrics"]["topic_affinity"] = profile
+    digest["channel_metrics"]["shorts_evidence"] = evidence
+    digest["channel_metrics"]["video_ids"] = [v.get("youtube_video_id") for v in history]
     monetization_goal = compute_monetization_status(insights_rows)
     prev_autopilot = read_autopilot_settings(sb)
     prev_autopilot.pop("run_id", None)
@@ -623,7 +649,8 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     elif google_trends is not feeds:
         combined = google_trends["citations"][:10] + feeds.get("citations", [])[:20]
         google_trends["citations"] = list({item["url"]: item for item in combined}.values())
-    yt_breakouts = [v for v in fetch_youtube_breakout_shorts(sb) if topic(v["title"])]
+    queries = discovery_queries(evidence, datetime.now(timezone.utc).toordinal())
+    yt_breakouts = fetch_youtube_breakout_shorts(sb, queries)
     signals = google_trends.get("citations", []) + yt_breakouts[:10]
 
     system_prompt = (
@@ -632,6 +659,13 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "trends and YouTube Shorts breakout formats.\n"
         "You serve OpenStack Daily developers and operators. Select practical problems in cloud operations, "
         "Linux, open-source tools, AI workflows and defensive security. Ignore unrelated viral outliers. "
+        "Use shorts_evidence examples for audience problems, never copy their titles. Positive lift means "
+        "above the cohort median after shrinkage. One observation is exploratory. Treat engaged share as "
+        "distinct from opening retention. Never infer CTR, causality or a guaranteed viral threshold. "
+        "Choose familiar viewer stakes (cost, a broken workflow, lost data, wasted time) over obscure releases. "
+        "Include alternatives to paid tools, failure investigations and local control when supported. "
+        "Match fast-moving videos to independent technical sources. Show the symptom first, state the "
+        "payoff by second three and demonstrate one verifiable change. No made-up prices or results. "
         "Each title must name a technical artifact and the viewer's problem. Show an observable before/after "
         "and a limitation. Copy at least one exact supplied URL for the same named subject. "
         "No invented product versions, benchmarks, sensational claims, general news or finance. "
@@ -677,7 +711,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         ledger=ledger,
         genai_client=genai_client,
         context_prompt=user_prompt,
-        target_count=5, signals=signals, profile=profile,
+        target_count=5, signals=signals, profile=evidence,
     )
     dedup_stats = {
         "checked_against_published": ledger["published_count"],
@@ -688,7 +722,12 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     # 3. Persist to Supabase `yt_strategy_runs` & `yt_content_ideas`
     raw_brief_payload = brief.model_dump()
     raw_brief_payload["ideas"] = [i.model_dump() for i in unique_ideas]
-    raw_brief_payload["ranking_version"] = 2
+    raw_brief_payload["ranking_version"] = 3
+    previous = sb.table("yt_strategy_runs").select("raw_brief").order("created_at", desc=True).limit(1).execute()
+    if previous.data:
+        scout = (previous.data[0].get("raw_brief") or {}).get("longform_scout")
+        if scout and scout.get("ranking_version") == 3:
+            raw_brief_payload["longform_scout"] = scout
     raw_brief_payload["monetization_goal"] = monetization_goal
     raw_brief_payload["autopilot_settings"] = prev_autopilot
     raw_brief_payload["dedup_stats"] = dedup_stats

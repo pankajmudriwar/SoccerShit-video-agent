@@ -57,6 +57,7 @@ def compute_monetization_status(
     sub_from_insights = sum(int(v.get("subscribers_gained") or 0) for v in insights)
     current_subs = max(sub_from_stats, sub_from_insights)
 
+    insights = [v for v in insights if int(v.get("duration_sec", 1) or 0) in range(1, 181)]
     current_engaged_90d = sum(int(v.get("engaged_views") or 0) for v in insights)
     measured = [v for v in insights if float(v.get("avg_view_percentage") or 0) > 0]
     hook_pool = measured or insights
@@ -73,21 +74,11 @@ def compute_monetization_status(
     views_gap = max(0, TARGET_ENGAGED_VIEWS_90D - current_engaged_90d)
     req_daily_views = round(views_gap / max(1, days_remaining))
 
-    if avg_hook_hold < 65.0:
-        diagnosis = (
-            f"Hook Hold {avg_hook_hold:.1f}% is below viral 65% breakout threshold—"
-            "show the developer problem in frame one and test an earlier result."
-        )
-    elif avg_ret < 95.0:
-        diagnosis = (
-            f"Hook Hold is healthy ({avg_hook_hold:.1f}%), but Avg Retention ({avg_ret:.1f}%) needs tighter 38-44s "
-            "storytelling and stronger loop payoffs."
-        )
-    else:
-        diagnosis = (
-            f"Retention ({avg_ret:.1f}%) & Hook Hold ({avg_hook_hold:.1f}%) are breakout-ready—"
-            "scale upload cadence and double down on top outlier formats."
-        )
+    diagnosis = (
+        f"Engaged views accounted for {avg_hook_hold:.1f}% of views on measured Shorts. "
+        "Compare openings using the retention curves of similar-length videos."
+        if measured else "Waiting for measured Shorts results."
+    )
 
     return {
         "deadline": YPP_DEADLINE_ISO,
@@ -101,8 +92,6 @@ def compute_monetization_status(
         "required_daily_engaged_views": req_daily_views,
         "current_avg_hook_hold": avg_hook_hold,
         "current_avg_retention": avg_ret,
-        "target_hook_hold": 65.0,
-        "target_retention": 100.0,
         "bottleneck_diagnosis": diagnosis,
     }
 

@@ -35,7 +35,6 @@ jobs:
     outputs:
       action: ${{ steps.params.outputs.action }}
       job_id: ${{ steps.params.outputs.job_id }}
-      topic_hint: ${{ steps.params.outputs.topic_hint }}
       total_chunks: ${{ steps.prep_worker.outputs.total_chunks || '1' }}
       chunk_matrix: ${{ steps.prep_worker.outputs.chunk_matrix || '[0]' }}
 
@@ -55,22 +54,11 @@ jobs:
         id: params
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            JOB_ID="${{ github.event.client_payload.job_id || '' }}"
-            TOPIC_HINT="${{ github.event.client_payload.topic_hint || '' }}"
-            if [ "${{ github.event.action }}" = "scout_longform_trends" ]; then
-              ACTION="scout-longform"
-            else
-              ACTION="render-longform"
-            fi
-          else
-            JOB_ID="${{ github.event.inputs.job_id || '' }}"
-            TOPIC_HINT="${{ github.event.inputs.topic_hint || '' }}"
-            ACTION="${{ github.event.inputs.action || 'render-longform' }}"
-          fi
           echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
-          echo "topic_hint=$TOPIC_HINT" >> "$GITHUB_OUTPUT"
           echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+        env:
+          JOB_ID: ${{ github.event.client_payload.job_id || inputs.job_id || '' }}
+          ACTION: ${{ github.event.action == 'scout_longform_trends' && 'scout-longform' || inputs.action || 'render-longform' }}
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -95,7 +83,11 @@ jobs:
         if: steps.params.outputs.action == 'scout-longform'
         shell: bash
         run: |
-          python -u worker/main.py --action scout-longform --topic-hint "${{ steps.params.outputs.topic_hint }}"
+          python -u worker/main.py --action scout-longform --topic-hint "$TOPIC_HINT"
+        env:
+          TOPIC_HINT: ${{ github.event.client_payload.topic_hint || inputs.topic_hint || '' }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
 
       - name: Prepare Micro-Beats, Master Audio & Thumbnail
         id: prep_worker

@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 TOPICS = {
     "Cloud & operations": r"openstack|kubernetes|k8s|cloud|aws|azure|gcp|docker|containers?|devops|linux|servers?|hosting|self.host\w*|infrastructure|deploy\w*|terraform|raspberry pi|vps",
     "Developer tools": r"github|git|open.source|repos?|repositories|developers?|coding|code|debug\w*|programming|software|api[s]?|cli|sql\w*|databases?|postgres\w*|python|javascript|typescript|rust|saas|backend\w*|frontend\w*|terminal|web apps?",
-    "AI workflows": r"ai agents?|coding agents?|agentic|llms?|local ai|ai tools?|ai models?|inference|mcp|rag|ollama|n8n|automat\w*|workflows?|chatgpt|claude|copilot",
+    "AI workflows": r"ai agents?|coding agents?|agentic|llms?|local ai|ai tools?|ai models?|ai subscriptions?|context mode|web vitals|inference|mcp|rag|ollama|n8n|automat\w*|workflows?|chatgpt|claude|copilot",
     "Security": r"cybersecurity|security|ssh|passkeys?|passwords?|vulnerabilit\w*|cve|patch\w*|encryption|privacy|auth|authentication|authorization|oauth|backups?",
 }
 EXCLUDE = re.compile(r"\b(rbi|sensex|nifty|stock market|personal finance|mortgages?|loans?|wealth|crypto trading|medical|ct scans?|diagnosis|celebrity|elections?|football|recipes?|food|wildlife|real estate|travel agents?|trading bots?|video games?|sports betting)\b", re.I)
@@ -38,35 +38,119 @@ def audience_profile(rows):
     }
 
 
-def ranked_candidates(ideas, signals, profile):
-    """Require a supplied URL and compatible evidence. Keep the model vote small."""
-    sources = {}
+INTENTS = {
+    "cost savings": r"free|paying|subscriptions?|cheaper|bills?|costs?|savings?|paid|pricing",
+    "local control": r"local(?:ly)?|offline|self.host\w*|private|raspberry pi|home ?lab",
+    "failure diagnosis": r"fail\w*|slow\w*|broken|crash\w*|leak\w*|bugs?|debug\w*|missing|errors?|timeout\w*|broke",
+    "workflow automation": r"agents?|automat\w*|workflows?|skills?|mcp",
+    "tradeoffs": r"vs|versus|replac\w*|instead|switch\w*|alternatives?",
+}
+
+
+def intents(title):
+    return [k for k, pattern in INTENTS.items() if re.search(r"\b(?:" + pattern + r")\b", title, re.I)]
+
+
+def performance(rows, longform=False):
+    """Compare only measured results within a duration cohort. Two prior videos at baseline."""
+    from math import log2
+    from statistics import median
+    samples = []
+    for v in rows:
+        title = v.get("title") or ""
+        seconds = int(v.get("duration_sec") or 0)
+        reach = int(v.get("views" if longform else "engaged_views") or 0)
+        pct = min(100, float(v.get("avg_view_percentage") or 0))
+        minutes = float(v.get("estimated_minutes_watched") or 0)
+        if (seconds > 180) != longform or seconds <= 0 or not topic(title):
+            continue
+        if reach >= 10 and pct > 0 and minutes > 0:
+            samples.append((title, reach, pct, minutes))
+    if not samples:
+        return {"measured": 0, "signals": {}, "examples": []}
+    baseline = [median(col) for col in list(zip(*samples))[1:]]
+    grouped = defaultdict(list)
+    ranked = []
+    for title, reach, pct, minutes in samples:
+        # Bound each result to +/- two doublings. Give low samples less influence.
+        gains = [max(-2, min(2, log2(x / base))) for x, base in zip((reach, pct, minutes), baseline)]
+        weights = (.3, .2, .5) if longform else (.45, .3, .25)
+        lift = sum(w*g for w, g in zip(weights, gains)) * (reach / (reach + 40))
+        for key in [topic(title), *intents(title)]:
+            grouped[key].append(lift)
+        ranked.append((lift, title))
+    return {"measured": len(samples),
+            "signals": {k: {"n": len(v), "lift": round(sum(v)/(2+len(v)), 3)} for k, v in grouped.items()},
+            "examples": [t for gain, t in sorted(ranked, reverse=True)[:4] if gain > 0]}
+
+
+def terms(text):
+    words = set(re.findall(r"[a-z0-9]{4,}|\b(?:aws|gcp|k8s|n8n|ssh|mcp|git|sql|rag|cli|api|gpu|llm)\b", text.lower()))
+    return words - set(("with this that have your from will what when using into about just more than these open "
+                        "source tools tool github software free best latest code developer developers without first "
+                        "every make faster build guide news should after before stop start change changes here "
+                        "really works work update time save avoid test find check hidden running").split())
+
+
+def priority(idea, group, sources, signals, profile):
+    from math import log10
+    title = idea.get("topic_title") or idea["title"]
+    keys = intents(title)
+    history = profile.get("signals", {})
+    angle = max((k for k in keys if k in history), key=lambda k: history[k]["n"], default=None)
+    group_gain = history.get(group, {}).get("lift", 0)
+    gain = .45 * group_gain + .55 * history.get(angle, {}).get("lift", group_gain)
+    evidence = angle or group
+    count = history.get(evidence, {}).get("n", 0)
+    why = f"{evidence} · {count} measured" if count else "New channel test"
+    # Demand can support an angle independently of its primary factual citation.
+    matches = []
     for item in signals:
-        url = (item.get("url") or "").strip()
-        if url.startswith("https://"):
-            sources[url] = " ".join(item.get(k) or "" for k in ("title", "name", "description"))
+        speed = item.get("views_per_day", 0)
+        if not speed:
+            continue
+        shared = terms(title) & terms(item.get("title", ""))
+        if len(shared) >= 2 or any(word in shared for word in ("docker","kubernetes","ollama","postgresql","raspberry","openstack","terraform")):
+            matches.append(speed)
+    speed = max(matches, default=0)
+    external = min(18, 4 * log10(1 + speed))
+    if speed:
+        why += f" · related YouTube video ~{speed:,} views/day"
+    else:
+        why += " · no direct YouTube match"
+    community = max((s.get("stars") or s.get("score") or 0 for s in sources), default=0)
+    model = idea.get("reach_score") or idea.get("watch_hour_score") or 0
+    score = (46 + max(-12, min(12, gain * 12)) + external + min(6, 2 * log10(1+community))
+             + (6 if keys else 0) + (4 if ACTION.search(title) else 0) + (4 if topic(title) else 0)
+             + (5 if any(not s.get("video_id") for s in sources) else 0) + .06 * model)
+    return min(100, round(score)), why
+
+
+def ranked_candidates(ideas, signals, profile):
+    sources = {item["url"]: item for item in signals if (item.get("url") or "").startswith("https://")}
     for idea in ideas:
         title = idea.get("topic_title") or idea.get("title") or ""
         brief = idea.get("angle_brief") or idea.get("paradox_hook") or ""
         group = topic(title) or topic(brief)
-        if not group or EXCLUDE.search(title + " " + brief):
+        if not title or not group or EXCLUDE.search(title + " " + brief):
             continue
-        tokens = set(re.findall(r"[a-z0-9]{4,}|\b(?:aws|gcp|k8s|n8n|ssh|mcp|git|sql|rag|cli|api)\b", (title + " " + brief).lower()))
-        tokens -= set("with this that have your from will what when using into about just more than these open source tools tool github software free best latest code developer developers without first every make faster build guide news".split())
         urls = []
-        for url in idea.get("source_urls") or []:
-            if url not in sources or EXCLUDE.search(sources[url]):
+        for url in dict.fromkeys(idea.get("source_urls") or []):
+            if url not in sources:
                 continue
-            evidence = sources[url] + " " + urlsplit(url).path
-            if tokens.intersection(re.findall(r"[a-z0-9]{4,}|\b(?:aws|gcp|k8s|n8n|ssh|mcp|git|sql|rag|cli|api)\b", evidence.lower())):
-                urls.append(url)
+            text = " ".join(sources[url].get(k) or "" for k in ("title", "name", "description"))
+            evidence = terms(text + " " + urlsplit(url).path)
+            if EXCLUDE.search(text) or not (terms(title) & evidence or len(terms(brief) & evidence) >= 2):
+                continue
+            if not topic(title) and not topic(text):
+                continue
+            urls.append(url)
         if not urls:
             continue
-        action = ACTION.search(title)
-        model = idea.get("reach_score") or idea.get("watch_hour_score") or 0
-        score = round(35 + profile.get(group, 55) * .4 + (15 if action else 0)
-                      + (5 if topic(title) else 0) + model * .1)
-        yield group, min(100, score), list(dict.fromkeys(urls)), idea
+        score, why = priority(idea, group, [sources[u] for u in urls], signals, profile)
+        if "why_now" in idea or "paradox_hook" in idea:
+            idea = {**idea, "why_now": f"{group} • {why}"}
+        yield group, score, urls, idea
 
 
 # Stable primary sources for practical demonstrations. Never describe these as breaking news.
@@ -120,3 +204,19 @@ def evergreen_candidates():
         yield dict(topic_title=title, angle_brief=brief, source_urls=[url], reach_score=60,
                    why_now="Evergreen demonstration from the official documentation.",
                    hook_options=[title, *hooks[name]])
+
+
+def discovery_queries(profile, day):
+    """Reserve one of three searches for exploration outside the two best known angles."""
+    queries = {
+        "cost savings": "free open source software alternatives",
+        "workflow automation": "AI coding agent workflow mistakes",
+        "local control": "self hosted Linux tools",
+        "failure diagnosis": "Docker Kubernetes debugging",
+        "tradeoffs": "local AI vs cloud AI",
+        "Security": "developer security mistakes",
+    }
+    def weight(key):
+        return profile.get("signals", {}).get(key, {}).get("lift", 0)
+    ordered = sorted(queries, key=weight, reverse=True)
+    return [queries[key] for key in [*ordered[:2], ordered[2 + day % (len(ordered)-2)]]]

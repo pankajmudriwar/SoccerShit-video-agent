@@ -453,7 +453,7 @@ export default function StrategyPage() {
                           {pitch.format_type.replace(/_/g, " ")}
                         </span>
                         <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800">
-                          Watch-Hour Score {pitch.watch_hour_score}
+                          Topic score {pitch.watch_hour_score}
                         </span>
                         <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
                           ~{pitch.target_duration_min} min (16:9)
@@ -462,6 +462,7 @@ export default function StrategyPage() {
                       <h3 className="text-base font-extrabold text-[#111111] dark:text-[#F8FAFC]">
                         {pitch.title}
                       </h3>
+                      {pitch.why_now && <p className="text-xs text-gray-500">{pitch.why_now}</p>}
                     </div>
                     <button
                       type="button"
@@ -511,9 +512,7 @@ export default function StrategyPage() {
         const diagnosis =
           typeof goal.bottleneck_diagnosis === "string" && goal.bottleneck_diagnosis
             ? goal.bottleneck_diagnosis
-            : avgHookHold < 65
-              ? `Hook Hold ${avgHookHold.toFixed(1)}% is below viral 65% breakout threshold—show a concrete technical problem earlier.`
-              : "Hook Hold is strong—scale daily upload cadence to hit 10M engaged views.";
+            : "Compare opening retention on similar-length Shorts.";
 
         return (
           <section className="studio-card space-y-4 border-2 border-[#111114]/15 bg-white p-4 sm:p-5">
@@ -527,7 +526,7 @@ export default function StrategyPage() {
                 </h2>
               </div>
               <div className="text-right font-mono text-xs font-bold text-[#4B5563]">
-                Hook {avgHookHold.toFixed(1)}% / 65%+ • Ret {avgRetention.toFixed(1)}% / 100%+
+                Engaged share {avgHookHold.toFixed(1)}% • Avg viewed {avgRetention.toFixed(1)}%
               </div>
             </div>
 
@@ -670,7 +669,7 @@ export default function StrategyPage() {
               </div>
             </div>
             <div className="studio-card p-3.5">
-              <div className="text-[11px] font-medium text-gray-500">Avg Hook Hold</div>
+              <div className="text-[11px] font-medium text-gray-500">Engaged share</div>
               <div className="mt-1 text-xl font-extrabold text-[#111111]">
                 {avgHookHold.toFixed(1)}%
               </div>
@@ -940,7 +939,7 @@ export default function StrategyPage() {
                     </div>
                     <div className="flex items-center gap-2 text-[11px] font-semibold">
                       <span className="rounded-md bg-gray-100 px-2 py-1 text-gray-800">
-                        Hook{" "}
+                        Engaged share{" "}
                         {(
                           Number(video.hook_hold_ratio || 0) <= 1
                             ? Number(video.hook_hold_ratio || 0) * 100

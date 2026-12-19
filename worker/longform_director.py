@@ -903,6 +903,9 @@ def direct_longform_storyboard(
 
     bp_sys = (
         "You are an InsiderForce / Founder-Wise investigative tech & business documentary director. "
+        "Write yt_title around a concrete technology and an actual viewer decision. Make the first "
+        "act demonstrate the stakes. Use thumbnail text that adds a second clue without repeating the "
+        "title. Never invent numbers or promise outcomes that the final act cannot demonstrate. "
         "Output strict JSON matching the 6-Act blueprint schema. ZERO coding tutorials."
     )
     bp_user = (

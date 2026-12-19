@@ -1,0 +1,47 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from worker.audience import discovery_queries, performance, ranked_candidates
+from worker.trend_strategist import fetch_youtube_breakout_shorts
+
+
+class Recommendations(unittest.TestCase):
+    def test_history_filters_and_shrinks(self):
+        def row(title, n, duration=40, pct=50):
+            return dict(title=title, duration_sec=duration, views=n, engaged_views=n,
+                        avg_view_percentage=pct, estimated_minutes_watched=n)
+        rows = [row("Free SaaS alternative", 600), row("Linux tools", 60), row("Debug Docker", 30),
+                row("OpenStack", 20, 400), row("AI tools for real estate", 5000),
+                row("Git tutorials", 9), row("GitHub news", 100, pct=0)]
+        profile = performance(rows)
+        self.assertEqual(profile["measured"], 3)
+        self.assertTrue(0 < profile["signals"]["cost savings"]["lift"] < 1)
+        self.assertEqual(performance(rows, True)["measured"], 1)
+        self.assertFalse(performance(rows[:3], True)["signals"])
+        self.assertNotEqual(discovery_queries(profile, 0), discovery_queries(profile, 1))
+
+    def test_demand_is_specific_and_outranks_model_guess(self):
+        url = "https://docs.example.org/reference"
+        item = dict(topic_title="Fix Docker cache misses", source_urls=[url], reach_score=1)
+        doc = dict(url=url, title="Docker cache")
+        def score(title, model):
+            demand = dict(title=title, views_per_day=20000)
+            return next(ranked_candidates([dict(item, reach_score=model)], [doc, demand], {}))[1]
+        self.assertGreater(score("Docker cache explained", 1), score("Free Linux tools", 100))
+        self.assertFalse(list(ranked_candidates([item], [dict(url=url, title="Linux tools")], {})))
+
+    @patch("worker.trend_strategist.get_oauth_credentials")
+    @patch("googleapiclient.discovery.build")
+    def test_search_duration_and_velocity(self, build, creds):
+        yt = build.return_value
+        yt.search.return_value.list.return_value.execute.return_value = {"items": [{"id": {"videoId": "v"}}]}
+        def video(vid, duration, hours, views):
+            when = datetime.now(timezone.utc) - timedelta(hours=hours)
+            return dict(id=vid, snippet=dict(title="Debug Docker", publishedAt=when.isoformat()),
+                        statistics=dict(viewCount=views), contentDetails=dict(duration=duration))
+        yt.videos.return_value.list.return_value.execute.return_value = {"items": [
+            video("slow", "PT50S", 120, 1000), video("fast", "PT40S", 1, 100),
+            video("long", "PT6M", 10, 1200), video("gap", "PT3M45S", 10, 1500)]}
+        self.assertEqual([x["video_id"] for x in fetch_youtube_breakout_shorts(None)], ["fast", "slow"])
+        self.assertEqual([x["video_id"] for x in fetch_youtube_breakout_shorts(None, longform=True)], ["long"])

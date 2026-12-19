@@ -30,7 +30,7 @@ export async function GET() {
         .from("yt_video_insights")
         .select("*")
         .order("engaged_views", { ascending: false })
-        .limit(25),
+        .limit(100),
       sb
         .from("yt_content_ideas")
         .select("*")
@@ -72,7 +72,10 @@ export async function GET() {
 
     return NextResponse.json({
       strategyRun,
-      insights: insightsRes.data ?? [],
+      insights: (insightsRes.data ?? []).filter((video) =>
+        !strategyRun?.channel_metrics?.video_ids ||
+        strategyRun.channel_metrics.video_ids.includes(video.youtube_video_id)
+      ),
       ideas,
       schemaPending: false,
     });

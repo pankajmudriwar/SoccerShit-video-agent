@@ -117,6 +117,7 @@ export interface LongformPitch {
     | "systemic_shift_documentary";
   target_duration_min: number;
   watch_hour_score: number;
+  why_now?: string;
   paradox_hook?: string;
   open_loop_question?: string;
   unspoken_catch?: string;
