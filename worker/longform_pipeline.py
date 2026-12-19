@@ -154,13 +154,13 @@ def prepare_longform_job(
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during audio synthesis.")
 
-    _capture_verified_evidence(storyboard, out_dir / "evidence")
+    storyboard["meta"] = {"tts_engine":"en-US-AndrewMultilingualNeural", "format_mode":"long_16x9"}
 
     props = compile_micro_beats(storyboard, words=audio_out.get("words"))
     validate_micro_beats(props)
 
     thumb_path = out_dir / "thumbnail.jpg"
-    generate_longform_thumbnail(thumb_path, storyboard)
+    shutil.copy2('episode.jpg',thumb_path)
 
     master_wav = out_dir / "master.wav"
     audio_meta = mix_longform_master_audio(

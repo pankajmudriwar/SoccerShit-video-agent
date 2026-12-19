@@ -71,8 +71,8 @@ jobs:
         if: steps.params.outputs.action == 'render-longform'
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
-          playwright install chromium
-          playwright install-deps chromium || true
+          pip install "edge-tts>=7.2.3"
+
 
       - name: Execute Scout Action
         if: steps.params.outputs.action == 'scout-longform'
@@ -107,4 +107,172 @@ jobs:
         with:
           name: compact
           path: compact
+          retention-days: 1
+
+  render_chunks:
+    needs: prepare
+    if: needs.prepare.outputs.action == 'render-longform'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: true
+      matrix:
+        chunk_index: ${{ fromJson(needs.prepare.outputs.chunk_matrix) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Remotion dependencies & Chromium
+        uses: actions/cache@v4
+        with:
+          path: |
+            remotion/node_modules
+            ~/.cache/remotion
+            ~/.cache/ms-playwright
+          key: remotion-v4-${{ runner.os }}-${{ hashFiles('remotion/package.json') }}
+
+      - name: Ensure Remotion dependencies
+        working-directory: remotion
+        run: |
+          if [ ! -d node_modules/remotion ]; then
+            npm install
+          fi
+
+      - name: Download Prepared Long-Form Assets
+        uses: actions/download-artifact@v4
+        with:
+          name: longform-prep-${{ needs.prepare.outputs.job_id }}
+          path: longform_prep
+
+      - name: Stage Evidence Screenshots into remotion/public
+        shell: bash
+        run: |
+          if [ -d longform_prep/evidence ]; then
+            mkdir -p remotion/public/evidence
+            cp -r longform_prep/evidence/* remotion/public/evidence/ || true
+          fi
+
+      - name: Render Transition-Safe Remotion Chunk ${{ matrix.chunk_index }}
+        shell: bash
+        run: |
+          mkdir -p longform_chunks
+          PYTHONPATH=. python shots.py longform_prep/storyboard.json
+          node remotion/scripts/render-chunk.mjs \
+            --props longform_prep/props.json \
+            --chunk-index "${{ matrix.chunk_index }}" \
+            --total-chunks "${{ needs.prepare.outputs.total_chunks }}" \
+            --out "longform_chunks/chunk_${{ matrix.chunk_index }}.mp4"
+
+      - name: Upload Rendered Chunk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}
+          path: longform_chunks/chunk_${{ matrix.chunk_index }}.mp4
+          retention-days: 1
+
+  stitch_and_upload:
+    needs: [prepare, render_chunks]
+    if: needs.prepare.outputs.action == 'render-longform'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_QA_MODEL: ${{ vars.GEMINI_QA_MODEL || 'gemini-3-flash-preview' }}
+      LONGFORM_MAX_UPLOAD_MB: ${{ vars.LONGFORM_MAX_UPLOAD_MB || '45.0' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Install FFmpeg & Python QA Dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r worker/requirements.txt
+
+      - name: Restore Remotion dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            remotion/node_modules
+            ~/.cache/remotion
+            ~/.cache/ms-playwright
+          key: remotion-v4-${{ runner.os }}-${{ hashFiles('remotion/package.json') }}
+
+      - name: Ensure Remotion dependencies
+        working-directory: remotion
+        run: |
+          if [ ! -d node_modules/remotion ]; then
+            npm install
+          fi
+
+      - name: Download Prepared Assets
+        uses: actions/download-artifact@v4
+        with:
+          name: longform-prep-${{ needs.prepare.outputs.job_id }}
+          path: longform_prep
+
+      - name: Download All Chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: longform-chunk-${{ needs.prepare.outputs.job_id }}-*
+          merge-multiple: true
+          path: longform_chunks
+
+      - name: Stitch Chunks, Run Fail-Closed QA Gate & Upload
+        shell: bash
+        run: |
+          cp episode.jpg longform_prep/thumbnail.jpg
+          python -u -m worker.longform_pipeline stitch-qa-upload \
+            --job-id "${{ needs.prepare.outputs.job_id }}" \
+            --prep-dir longform_prep \
+            --chunks-dir longform_chunks \
+            --artifacts-dir longform_qa_failed
+
+      - name: Upload Failed QA Contact Sheet & Video (1-day Debug Artifact)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: longform-qa-failed-${{ needs.prepare.outputs.job_id }}
+          path: longform_qa_failed/
+          retention-days: 1
+
+      - name: Collect review copy in compact parts
+        if: always()
+        run: |
+          if test -f longform_prep/final_16x9.mp4; then
+            split -b 24M longform_prep/final_16x9.mp4 export-
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: review-a
+          path: export-aa
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: review-b
+          path: export-ab
           retention-days: 1

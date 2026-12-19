@@ -1084,13 +1084,9 @@ def synthesize_longform_chapters_audio(
             if str(b.get("spoken_text") or "").strip()
         ]
 
-        ch_mp3 = synthesize_and_clean_audio(
-            ch_text or ch.get("chapter_title") or f"Act {idx + 1}",
-            ch_dir,
-            narration_beats=narration_beats,
-            voice_preset=voice_preset,
-        )
-        ts_data = extract_word_timestamps(ch_mp3, ch_dir / "timestamps.json", canonical_script=ch_text)
+        import asyncio
+        from worker.episode_voice import record
+        ch_mp3, ts_data = asyncio.run(record(ch_text, ch_dir))
         ch_dur = float(ts_data.get("duration") or 0.0)
         if ch_dur <= 0.5:
             ch_dur = max(4.0, len(ch_text.split()) / 2.5)

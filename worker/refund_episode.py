@@ -9,7 +9,7 @@ ledger2|One return.|Two refunds?|Because in one version of this story, Maya gets
 rewind|Rewind|the clock.|The mistake happens in the gap between doing something and knowing it happened. Let's slow those few seconds right down.
 
 Two paths to the same timeout
-drop|Path A.|Never sent.|Watch the small envelope. It's carrying the refund request. Halfway to the payment service, the connection breaks. Nothing arrives.
+drop|Path A.|Never arrived.|Watch the small envelope. It's carrying the refund request. Halfway to the payment service, the connection breaks. Nothing arrives.
 ledger0|Check the|record.|The payment service has no new refund. Your shop still has the full two hundred dollars from that sale.
 send|Path B.|Delivered.|Now rewind. Same jacket, same customer, same instruction. This time, the envelope makes it all the way across.
 ledger1|One refund|recorded.|The payment service records a fifty dollar refund. That leaves a hundred and fifty on the original order before fees.
