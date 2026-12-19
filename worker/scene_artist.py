@@ -1936,7 +1936,7 @@ def _call_gemini_full_swiss_storyboard(
         f"Recent video sequence to differentiate from: {recent_grammar_seq or []}\n"
         f"Available monochrome `icon` keys: {ALL_ICON_KEYS}\n\n"
         "STRICT RULES:\n"
-        f"- Beat 1 MUST use `component_type = '{opening_grammar}'`.\n"
+        f"- Consider {opening_grammar} for beat 1 only if it depicts the opening symptom.\n"
         "- End with the spoken takeaway. Only use a debate poll for an explicit choice between two options.\n"
         "- Continue the same artifact across adjacent beats when it changes state. Prefer relevance over novelty.\n"
         "- ZERO DUMMY PLACEHOLDERS & ZERO FABRICATED KPIs: Derive every label/number strictly from the script.\n"

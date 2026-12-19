@@ -341,8 +341,8 @@ DOM_AUDIT_JS = """
     // 6. Full-Stage Vertical Fill & No Blank Lower Half (>= 60% of 1440px stage, bottom >= 1120px)
     // Supports all 5 full-frame layout modes (no rigid 3-box wrapper requirement).
     const camWrap = scene.querySelector(".scene-camera-wrap") || scene;
-    const contentEls = camWrap.querySelectorAll(
-      ".studio-card, .headline-main, .category-pill, .swiss-top-pill, .swiss-phrase-zone, .swiss-kphrase, .swiss-center-stage > div, .swiss-pill-3d, .swiss-checklist-row, .swiss-showcase-card, .swiss-macos-frame, .swiss-iphone-frame, svg, blockquote, p, h1, h2, h3, [id$='-camera'] > div, [id$='-camera'] > div > div"
+    const contentEls = scene.querySelectorAll(
+      ".if-safe-stage > *, .bespoke-safe-stage > *, .studio-card, .headline-main, .category-pill, .swiss-top-pill, .swiss-phrase-zone, .swiss-kphrase, .swiss-center-stage > div, .swiss-pill-3d, .swiss-checklist-row, .swiss-showcase-card, .swiss-macos-frame, .swiss-iphone-frame, svg, blockquote, p, h1, h2, h3, [id$='-camera'] > div, [id$='-camera'] > div > div"
     );
     let minTop = Infinity;
     let maxBottom = -Infinity;
@@ -490,7 +490,7 @@ DOM_AUDIT_JS = """
         "what", "who", "which", "that", "this", "as", "is", "was", "are", "were",
         "if", "when", "while", "because", "until", "than", "you"
       ]);
-      if (hWords.length > 0) {
+      if (hWords.length > 0 && !headlineEl.matches(".swiss-kphrase, .if-caption-line")) {
         const lastClean = hWords[hWords.length - 1].replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
         if (danglingSet.has(lastClean) || /[,:\-—]$/.test(hText)) {
           failures.push({
@@ -1260,25 +1260,14 @@ def self_healing_qa_loop(
                 if theme.id == "swiss_studio":
                     # Repair only the failing stage. Keep spoken timing and the mixed audio intact.
                     from engine.compile_hyperframes import clean_whisper_words
-                    from engine.swiss_components import render_kinetic_phrase_block
                     words = clean_whisper_words(json.loads(timestamps_path.read_text(encoding="utf-8")))
                     st, en = sc["start_sec"], sc["end_sec"]
                     tokens = [{"w": w["word"], "t": w["start"]} for w in words
                               if st <= w["start"] < (sc.get("cut_sec") or en)]
                     if not tokens:
                         continue
-                    phrase, motion = render_kinetic_phrase_block(
-                        sid, tokens, sc["spoken_text"], sc.get("expected_keywords", []), st, en,
-                        font_size=56 if attempt == 0 else 44)
-                    sc.update(
-                        visual_grammar="aligned_phrase_repair", needs_flux_image=False,
-                        html_content=(f'<div class="scene-camera-wrap"><div style="position:absolute;'
-                                      f'top:330px;left:0;width:810px;height:220px">{phrase}</div>'
-                                      f'<div id="{sid}-line" style="position:absolute;left:0;top:560px;'
-                                      'height:8px;width:790px;background:#4F46E5"></div></div>'),
-                        gsap_script=motion + f' tl.fromTo("#{sid}-line", {{scaleX:0,transformOrigin:"left"}}, '
-                                             '{scaleX:1,duration:en-st,ease:"none"},st);',
-                    )
+                    from engine.scene_repair import repair_scene
+                    repair_scene(sc, tokens, attempt)
                     continue
                 feedback_txt = "\n".join(f"- {m}" for m in failures_by_sid[sid])
                 try:

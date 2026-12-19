@@ -52,7 +52,7 @@ def _merge_whisper_fragments(raw_words: List[Dict[str, Any]]) -> List[Dict[str, 
 
 def _tokenize_canonical_script(script_text: str) -> List[str]:
     """Split canonical script into clean display tokens while preserving em-dash breaks cleanly."""
-    normalized = script_text.replace("—", "— ").replace("--", "— ")
+    normalized = re.sub(r"--(?![a-zA-Z0-9])", "— ", script_text.replace("—", "— "))
     return [tok.strip() for tok in normalized.split() if tok.strip()]
 
 

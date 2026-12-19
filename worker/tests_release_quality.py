@@ -72,3 +72,15 @@ class ReleaseQuality(unittest.TestCase):
             candidates = list(evergreen_candidates())
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["source_urls"], [GUIDES[0][1]])
+
+    def test_command_flags_survive_alignment_and_repair(self):
+        from worker.audio_sync import _tokenize_canonical_script
+        from engine.scene_repair import repair_scene
+        command = "kubectl logs api-pod -c worker --previous"
+        self.assertEqual(_tokenize_canonical_script(command), command.split())
+        scene = dict(scene_id="scene1", spoken_text=command, start_sec=0, end_sec=5,
+                     headline="Find the logs")
+        repair_scene(scene, [{"w": word, "t": i*.5} for i, word in enumerate(command.split())])
+        self.assertIn('nowrap">--previous</span>', scene["html_content"])
+        self.assertIn('nowrap">-c</span>', scene["html_content"])
+        self.assertIn("Find the logs", scene["html_content"])

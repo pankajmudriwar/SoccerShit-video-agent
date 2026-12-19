@@ -319,14 +319,29 @@ def pass1_generate_script(
         "- Keep the final line under twelve words. Leave room for the payoff."
     )
 
-    out = call_gemini_structured(client, model, system_prompt, user_prompt, ViralScriptOutput)
-    if out.narration_beats:
-        joined = strip_speech_tags(" ".join(b.text for b in out.narration_beats if b.text))
-        if len(joined.split()) >= 20:
-            out.spoken_narration = joined
-        else:
-            out.narration_beats = []
-    out.spoken_narration = strip_speech_tags(out.spoken_narration)
+    def draft(prompt: str) -> ViralScriptOutput:
+        script = call_gemini_structured(client, model, system_prompt, prompt, ViralScriptOutput)
+        if script.narration_beats:
+            joined = strip_speech_tags(" ".join(b.text for b in script.narration_beats if b.text))
+            if len(joined.split()) >= 20:
+                script.spoken_narration = joined
+            else:
+                script.narration_beats = []
+        script.spoken_narration = strip_speech_tags(script.spoken_narration)
+        return script
+
+    out = draft(user_prompt)
+    count = len(out.spoken_narration.split())
+    if not 145 <= count <= 175:
+        try:
+            revised = draft(user_prompt + f"\nThe previous narration was {count} words. Rewrite to 160 words. "
+                            "Use 8/23/32/50/30/17 words across the six beats. Explain the demonstration "
+                            "and limitations in concrete language. No padding or new factual claims.\n"
+                            + out.spoken_narration)
+            if abs(len(revised.spoken_narration.split()) - 160) < abs(count - 160):
+                out = revised
+        except Exception as exc:
+            print(f"[Director] Length revision unavailable ({type(exc).__name__}).")
     cadence_hits = validate_spoken_cadence(out.spoken_narration)
     if cadence_hits:
         print(f"[Director] Spoken-cadence warning (essay connectors detected): {cadence_hits}")
