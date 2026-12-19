@@ -49,7 +49,7 @@ class StrategyBriefOutput(BaseModel):
     winning_patterns: List[str] = Field(..., min_length=4, max_length=6)
     avoid_patterns: List[str] = Field(..., min_length=3, max_length=5)
     best_render_style: Literal["swiss_studio"] = Field(default="swiss_studio")
-    ideas: List[StrategyIdeaOutput] = Field(..., min_length=5, max_length=12)
+    ideas: List[StrategyIdeaOutput] = Field(..., min_length=0, max_length=12)
 
 
 class BackfillIdeasOutput(BaseModel):
@@ -697,22 +697,34 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         f"YOUTUBE SHORTS BREAKOUT VELOCITY (LAST 7 DAYS):\n{json.dumps(yt_breakouts[:10], indent=2)}\n"
     )
 
-    brief = call_gemini_structured(
-        genai_client,
-        "gemini-4-carbon",
-        system_prompt,
-        user_prompt,
-        StrategyBriefOutput,
-        role="deep_strategist",
-    )
-
+    from worker.story_examples import verified_examples
+    documents, examples = verified_examples()
+    signals += documents
+    fallback = False
+    try:
+        brief = call_gemini_structured(
+            genai_client, "gemini-4-carbon", system_prompt, user_prompt,
+            StrategyBriefOutput, role="deep_strategist",
+        )
+    except Exception as exc:
+        print(f"[TrendStrategist] Using documentation after {type(exc).__name__}")
+        fallback = True
+        brief = StrategyBriefOutput(
+            summary_diagnosis=f"Live writing unavailable. Ranking documented demonstrations against {evidence['measured']} measured Shorts. Review the examples before generating.",
+            winning_patterns=["Start with the symptom.", "Demonstrate one change.",
+                              "Verify the result.", "Show a limitation."],
+            avoid_patterns=["Unsupported claims", "Generic releases", "Repeated topics"],
+            ideas=[],
+        )
     unique_ideas, filtered_dups = select_unique_pitches_with_backfill(
-        candidates=brief.ideas,
+        candidates=brief.ideas + [StrategyIdeaOutput(**x) for x in examples],
         ledger=ledger,
-        genai_client=genai_client,
+        genai_client=None if fallback else genai_client,
         context_prompt=user_prompt,
         target_count=5, signals=signals, profile=evidence,
     )
+    if not unique_ideas:
+        raise RuntimeError("No supported Shorts pitches. Keeping previous recommendations.")
     dedup_stats = {
         "checked_against_published": ledger["published_count"],
         "filtered_duplicates": filtered_dups,
@@ -723,6 +735,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     raw_brief_payload = brief.model_dump()
     raw_brief_payload["ideas"] = [i.model_dump() for i in unique_ideas]
     raw_brief_payload["ranking_version"] = 3
+    raw_brief_payload["writer_fallback"] = fallback
     previous = sb.table("yt_strategy_runs").select("raw_brief").order("created_at", desc=True).limit(1).execute()
     if previous.data:
         scout = (previous.data[0].get("raw_brief") or {}).get("longform_scout")
@@ -740,6 +753,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "best_render_style": "swiss_studio",
         "channel_metrics": digest["channel_metrics"],
         "trend_signals": {
+            "documents": documents,
             "google_citations": google_trends.get("citations", []),
             "youtube_breakouts": yt_breakouts[:10],
         },
@@ -768,7 +782,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     if idea_rows:
         sb.table("yt_content_ideas").insert(idea_rows).execute()
 
-    auto_job_id = maybe_auto_draft_top_pitch(sb, idea_rows)
+    auto_job_id = None if fallback else maybe_auto_draft_top_pitch(sb, idea_rows)
 
     print(
         f"[TrendStrategist] Saved strategy run {run_id} ({digest['videos_analyzed']} videos analyzed, "

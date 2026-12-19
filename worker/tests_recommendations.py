@@ -53,3 +53,19 @@ class Recommendations(unittest.TestCase):
             video("long", "PT6M", 10, 1200), video("gap", "PT3M45S", 10, 1500)]}
         self.assertEqual([x["video_id"] for x in fetch_youtube_breakout_shorts(None)], ["fast", "slow"])
         self.assertEqual([x["video_id"] for x in fetch_youtube_breakout_shorts(None, longform=True)], ["long"])
+
+    @patch("worker.story_examples.requests.get")
+    @patch("worker.longform_trend_scout.call_with_fallback", side_effect=TimeoutError)
+    @patch("worker.longform_trend_scout.fetch_hacker_news_top", return_value=[])
+    @patch("worker.longform_trend_scout.fetch_github_trending_repos", return_value=[])
+    def test_scout_without_model(self, github, hackernews, model, get):
+        from types import SimpleNamespace
+        from worker.longform_trend_scout import scout_longform_trends, LongformPitch
+        get.side_effect = lambda url, timeout: SimpleNamespace(
+            ok=True, url=url, text="memory context microsoft cancel-in-progress")
+        results = scout_longform_trends(sb=None, persist_to_supabase=False)
+        self.assertEqual(results["model_used"], "fallback_deterministic")
+        self.assertGreaterEqual(len(results["pitches"]), 3)
+        for item in results["pitches"]:
+            LongformPitch(**item)
+            self.assertIn("New channel test", item["why_now"])

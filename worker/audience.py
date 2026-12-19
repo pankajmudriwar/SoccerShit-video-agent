@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 TOPICS = {
     "Cloud & operations": r"openstack|kubernetes|k8s|cloud|aws|azure|gcp|docker|containers?|devops|linux|servers?|hosting|self.host\w*|infrastructure|deploy\w*|terraform|raspberry pi|vps",
-    "Developer tools": r"github|git|open.source|repos?|repositories|developers?|coding|code|debug\w*|programming|software|api[s]?|cli|sql\w*|databases?|postgres\w*|python|javascript|typescript|rust|saas|backend\w*|frontend\w*|terminal|web apps?|context mode|log lines?|(?:core )?(?:web )?vitals? metrics|core (?:web )?vitals",
+    "Developer tools": r"github|git|open.source|repos?|repositories|developers?|coding|code|debug\w*|programming|software|api[s]?|cli|sql\w*|databases?|postgres\w*|python|javascript|typescript|rust|saas|backend\w*|frontend\w*|terminal|web apps?|context mode|log lines?|(?:core )?(?:web )?vitals? metrics|core (?:web )?vitals|libreoffice|microsoft office",
     "AI workflows": r"ai agents?|coding agents?|agentic|llms?|local ai|ai tools?|ai models?|ai subscriptions?|inference|mcp|rag|ollama|n8n|automat\w*|workflows?|chatgpt|claude|copilot",
     "Security": r"cybersecurity|security|ssh|passkeys?|passwords?|vulnerabilit\w*|cve|patch\w*|encryption|privacy|auth|authentication|authorization|oauth|backups?",
 }
@@ -102,7 +102,7 @@ def priority(idea, group, sources, signals, profile):
     gain = .45 * group_gain + .55 * history.get(angle, {}).get("lift", group_gain)
     evidence = angle or group
     count = history.get(evidence, {}).get("n", 0)
-    why = f"{evidence} · {count} measured" if count else "New channel test"
+    why = (f"{angle} · " if angle else "") + (f"{count} measured videos" if count else "New channel test")
     # Demand can support an angle independently of its primary factual citation.
     matches = []
     for item in signals:
@@ -110,7 +110,9 @@ def priority(idea, group, sources, signals, profile):
         if not speed:
             continue
         shared = terms(title) & terms(item.get("title", ""))
-        if len(shared) >= 2 or any(word in shared for word in ("docker","kubernetes","ollama","postgresql","raspberry","openstack","terraform")):
+        phrases = ("local ai", "claude code", "microsoft office", "github actions", "raspberry pi")
+        same_subject = any(x in title.lower() and x in item.get("title", "").lower() for x in phrases)
+        if len(shared) >= 2 or same_subject or shared.intersection({"docker", "kubernetes", "ollama", "postgresql", "openstack", "terraform"}):
             matches.append(speed)
     speed = max(matches, default=0)
     external = min(18, 4 * log10(1 + speed))
@@ -132,6 +134,8 @@ def ranked_candidates(ideas, signals, profile):
         title = idea.get("topic_title") or idea.get("title") or ""
         brief = idea.get("angle_brief") or idea.get("paradox_hook") or ""
         group = topic(title) or topic(brief)
+        if re.search(r"ghost in the machine|changes everything|game changer|you won.t believe|the future of", title, re.I):
+            continue
         if not title or not group or EXCLUDE.search(title + " " + brief):
             continue
         urls = []

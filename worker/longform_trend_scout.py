@@ -139,7 +139,7 @@ def _fallback_pitches(
         if any(name.split("/")[-1].lower() in t.lower() for t in shorts_topics):
             continue
         result.append(LongformPitch(
-            title=f"How {name} works under the hood",
+            title=f"{name}: {desc[:65].rstrip()}",
             format_type="hidden_mechanism_explainer",
             paradox_hook=f"What does {name} actually do? {desc}",
             open_loop_question="What changes for someone running this in production?",
@@ -150,6 +150,9 @@ def _fallback_pitches(
             watch_hour_score=60, source_urls=[url],
         ).model_dump())
     return result[:5]
+
+
+_TUTORIAL_LEAK_RE = re.compile(r"\b(?:zero_to_prod_build|step[- ]by[- ]step (?:setup|tutorial))\b", re.I)
 
 
 def _sanitize_pitch(pitch: Dict[str, Any]) -> Dict[str, Any]:
@@ -194,7 +197,9 @@ def scout_longform_trends(
     ledger = build_covered_ledger(sb, include_live_youtube=False) if sb is not None else {"items": [], "covered_entities": []}
     queries = discovery_queries(profile if profile["measured"] else shorts, datetime.now(timezone.utc).toordinal())
     videos = fetch_youtube_breakout_shorts(sb, queries, longform=True) if sb is not None else []
-    signals = gh_repos + hn_stories + videos[:10]
+    from worker.story_examples import verified_examples
+    documents, examples = verified_examples(longform=True)
+    signals = gh_repos + hn_stories + videos[:10] + documents
 
     pitches: Optional[List[Dict[str, Any]]] = None
     model_used = "fallback_deterministic"
@@ -245,7 +250,8 @@ def scout_longform_trends(
     selected = []
     used_urls = set()
     groups = []
-    for batch in (pitches or [], _fallback_pitches(gh_repos, hn_stories, shorts_topics)):
+    primary = (pitches or []) + examples
+    for batch in (primary, _fallback_pitches(gh_repos, hn_stories, shorts_topics)):
         ranked = ranked_candidates(batch, signals, profile)
         for group, score, urls, data in sorted(ranked, key=lambda row: -row[1]):
             pitch = _sanitize_pitch({**data, "source_urls": urls, "watch_hour_score": score})
@@ -260,9 +266,11 @@ def scout_longform_trends(
             if len(selected) == 5:
                 break
         if selected:
-            if batch is not pitches:
+            if batch is not primary or not pitches:
                 model_used = "fallback_deterministic"
             break
+    if not selected:
+        raise RuntimeError("No supported long-form pitches. Keeping previous recommendations.")
     pitches = selected
 
     result = {
@@ -291,6 +299,6 @@ def scout_longform_trends(
                 brief["longform_scout"] = result
                 sb.table("yt_strategy_runs").update({"raw_brief": brief}).eq("id", row["id"]).execute()
         except Exception as db_exc:
-            print(f"[LongformScout] Non-fatal Supabase persist warning: {db_exc}")
+            raise RuntimeError("Could not save long-form recommendations") from db_exc
 
     return result
