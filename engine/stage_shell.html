@@ -977,6 +977,22 @@
 
 {{ CAPTIONS_JS }}
 
+      // Muted slate text is intended for paper surfaces. Recover contrast in dark terminal panels.
+      document.querySelectorAll('.scene-bespoke .scene-camera-wrap *').forEach(function(el) {
+        if (!Array.from(el.childNodes).some(n => n.nodeType === 3 && n.textContent.trim())) return;
+        if (getComputedStyle(el).color !== 'rgb(71, 85, 105)') return;
+        let node = el;
+        while (node && !node.classList.contains('scene')) {
+          const bg = getComputedStyle(node).backgroundColor.match(/[0-9.]+/g);
+          if (bg && (bg.length === 3 || Number(bg[3]) >= 0.95)) {
+            const [r, g, b] = bg.slice(0, 3).map(Number);
+            if (Math.max(r, g, b) <= 76) el.style.setProperty('color', '#E2E8F0', 'important');
+            break;
+          }
+          node = node.parentElement;
+        }
+      });
+
       // Deterministic auto-fit guard: prevent inner hero diagrams from overflowing below y=1220px
       document.querySelectorAll('.if-safe-stage').forEach(function(stageEl) {
         try {

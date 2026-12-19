@@ -255,7 +255,7 @@ def pass1_generate_script(
 
     system_prompt = (
         "You are an elite viral YouTube Shorts & Reels strategist and scriptwriter.\n"
-        "Strictly follow the viral scriptwriting rules in the workspace skill below:\n\n"
+        "Use 150-170 words across six beats. Copy command syntax exactly, including hyphens. Never verbalize flags in display text. Follow these style guidelines:\n\n"
         f"{skill_md}\n\n"
         f"AVAILABLE ART DIRECTION THEMES:\n{themes_json}\n"
     )
@@ -319,29 +319,57 @@ def pass1_generate_script(
         "- Keep the final line under twelve words. Leave room for the payoff."
     )
 
+    commands = list(dict.fromkeys(re.findall(
+        r"\bkubectl logs [\w.-]+ -c [\w-]+(?: --previous)?", source_text
+    )))
+    if len(commands) > 2 or not any(cmd.endswith(" --previous") for cmd in commands):
+        commands = []
+
+    def distance_text(text):
+        return abs(len(text.split()) - 160) + sum(180 for cmd in commands if cmd not in text)
+
     def draft(prompt: str) -> ViralScriptOutput:
         script = call_gemini_structured(client, model, system_prompt, prompt, ViralScriptOutput)
-        if script.narration_beats:
-            joined = strip_speech_tags(" ".join(b.text for b in script.narration_beats if b.text))
-            if len(joined.split()) >= 20:
-                script.spoken_narration = joined
-            else:
-                script.narration_beats = []
-        script.spoken_narration = strip_speech_tags(script.spoken_narration)
+        canonical = strip_speech_tags(script.spoken_narration)
+        joined = strip_speech_tags(" ".join(b.text for b in script.narration_beats if b.text))
+        if len(joined.split()) >= 20 and distance_text(joined) <= distance_text(canonical):
+            script.spoken_narration = joined
+        else:
+            # A shorter beat summary must never replace a fully written script.
+            script.spoken_narration = canonical
+            script.narration_beats = []
+            sentences = re.split(r"(?<=[.!?])\s+", canonical)
+            for i, sentence in enumerate(sentences):
+                role = ("hook" if i == 0 else "cta" if i == len(sentences)-1 else
+                        "catch" if i == len(sentences)-2 else "problem" if i == 1 else
+                        "reveal" if i == 2 else "proof")
+                script.narration_beats.append(NarrationBeat(beat=role, style=BEAT_STYLE_DEFAULTS[role], text=sentence))
         return script
 
+    if commands:
+        user_prompt += ("\nKeep these CLI examples exactly as supplied, with literal flags. Explain POD and CONTAINER "
+                        "as placeholders. Do not insert spaces inside an identifier. " + " | ".join(commands))
     out = draft(user_prompt)
     count = len(out.spoken_narration.split())
-    if not 145 <= count <= 175:
+    if distance_text(out.spoken_narration) > 15:
         try:
             revised = draft(user_prompt + f"\nThe previous narration was {count} words. Rewrite to 160 words. "
                             "Use 8/23/32/50/30/17 words across the six beats. Explain the demonstration "
                             "and limitations in concrete language. No padding or new factual claims.\n"
                             + out.spoken_narration)
-            if abs(len(revised.spoken_narration.split()) - 160) < abs(count - 160):
+            if distance_text(revised.spoken_narration) < distance_text(out.spoken_narration):
                 out = revised
         except Exception as exc:
             print(f"[Director] Length revision unavailable ({type(exc).__name__}).")
+    if commands and any(cmd not in out.spoken_narration for cmd in commands):
+        # Replace paraphrased commands with the supplied comparison, preserving the other beats.
+        proof = " ".join(cmd + "." for cmd in commands)
+        replacement = NarrationBeat(beat="proof", style=BEAT_STYLE_DEFAULTS["proof"], text=proof)
+        beats = [b for b in out.narration_beats if not re.search(r"kubectl logs|dash dash previous", b.text, re.I)]
+        pos = next((i for i, b in enumerate(beats) if b.beat in ("proof", "catch", "cta")), len(beats))
+        beats.insert(pos, replacement)
+        out.narration_beats = beats
+        out.spoken_narration = strip_speech_tags(" ".join(b.text for b in beats))
     cadence_hits = validate_spoken_cadence(out.spoken_narration)
     if cadence_hits:
         print(f"[Director] Spoken-cadence warning (essay connectors detected): {cadence_hits}")

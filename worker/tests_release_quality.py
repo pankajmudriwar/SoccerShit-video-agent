@@ -84,3 +84,29 @@ class ReleaseQuality(unittest.TestCase):
         self.assertIn('nowrap">--previous</span>', scene["html_content"])
         self.assertIn('nowrap">-c</span>', scene["html_content"])
         self.assertIn("Find the logs", scene["html_content"])
+
+    def test_full_script_beats_short_summary_and_keeps_flags(self):
+        from unittest.mock import patch
+        from worker import director_agent as director
+        cmd = "kubectl logs POD -c CONTAINER --previous"
+        text = "Check the logs. " + "word " * 150 + cmd
+        candidate = director.ViralScriptOutput(
+            title="Find the logs", spoken_narration=text,
+            narration_beats=[director.NarrationBeat(text="short " * 75)])
+        with patch.object(director,"fetch_recent_video_styles",return_value=[]), \
+             patch.object(director,"fetch_latest_channel_strategy",return_value=None), \
+             patch.object(director,"call_gemini_structured",return_value=candidate):
+            result = director.pass1_generate_script(None, cmd, "", "")
+        self.assertEqual(result.spoken_narration, text)
+        self.assertEqual(" ".join(b.text for b in result.narration_beats), text)
+
+    def test_muted_text_on_dark_terminal_keeps_contrast(self):
+        from worker.generative_scene_coder import GeneratedBespokeScene, validate_generated_scene
+        scene = GeneratedBespokeScene(
+            layout_metaphor="Terminal logs", css="",
+            html='<div class="if-safe-stage" id="scene1-stage"><div style="background:#0F172A;padding:46px;height:520px">'
+                 '<h1 style="font-size:64px;color:white">Crash logs</h1>'
+                 '<span style="font-size:42px;color:#475569">kubectl logs --previous</span></div></div>',
+            gsap_code='tl.set("#scene1-stage", { opacity:1 }, st);')
+        result = validate_generated_scene(1,scene,0,5,check_motion_liveness=False)
+        self.assertTrue(result["ok"], result)
