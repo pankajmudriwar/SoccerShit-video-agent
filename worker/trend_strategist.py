@@ -27,7 +27,7 @@ for _p in (str(WORKER_DIR), str(ROOT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from worker.audience import TOPICS, audience_profile, ranked_candidates, topic
+from worker.audience import TOPICS, audience_profile, evergreen_candidates, GUIDES, ranked_candidates, topic
 from config import get_genai_client, get_supabase_admin
 from director_agent import call_gemini_structured
 from topic_dedup import add_candidate_to_ledger, build_covered_ledger, check_topic_uniqueness
@@ -471,13 +471,26 @@ def select_unique_pitches_with_backfill(
             return
         ranked = ranked_candidates([x.model_dump() for x in batch], signals, profile or {})
         for group, score, urls, data in sorted(ranked, key=lambda r: r[1], reverse=True):
+            if any(set(urls).intersection(x.source_urls) for x in accepted):
+                continue
             if sum(x.why_now.startswith(group + " • ") for x in accepted) >= 2:
                 continue
             reason = "channel history" if group in (profile or {}) else "new topic to test"
             yield StrategyIdeaOutput(**{**data, "reach_score": score, "source_urls": urls,
                                          "why_now": f"{group} • {reason}. {data['why_now']}"})
 
-    for idea in eligible(candidates):
+    from itertools import chain
+
+    def fill_from_docs():
+        if signals is None:
+            return
+        for task in evergreen_candidates():
+            candidate = StrategyIdeaOutput(**task)
+            yield candidate
+
+    if signals is not None:
+        signals = list(signals) + [{"title": name, "url": url} for name, url, _, _ in GUIDES]
+    for idea in chain(eligible(candidates), eligible(fill_from_docs())):
         verdict = check_topic_uniqueness(idea.model_dump(), batch_ledger)
         if verdict["is_duplicate"]:
             filtered_count += 1
@@ -603,11 +616,13 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     # 2. Live Internet & YouTube Breakout Signals
     google_trends = fetch_live_google_trends(genai_client, digest["inferred_niches"])
     # Grounding often returns bare publisher domains. Supply named items too.
-    feeds = _fetch_zero_quota_live_trends()
+    feeds = (google_trends if google_trends.get("model") == "rss_hn_github_fallback"
+             else _fetch_zero_quota_live_trends())
     if not google_trends.get("citations"):
         google_trends = feeds
-    else:
-        google_trends["citations"] = google_trends["citations"][:10] + feeds.get("citations", [])[:20]
+    elif google_trends is not feeds:
+        combined = google_trends["citations"][:10] + feeds.get("citations", [])[:20]
+        google_trends["citations"] = list({item["url"]: item for item in combined}.values())
     yt_breakouts = [v for v in fetch_youtube_breakout_shorts(sb) if topic(v["title"])]
     signals = google_trends.get("citations", []) + yt_breakouts[:10]
 

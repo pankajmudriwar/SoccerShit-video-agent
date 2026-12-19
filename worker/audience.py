@@ -16,6 +16,8 @@ ACTION = re.compile(r"\b(debug|fix|build|find|test|compare|deploy|trace|reduce|r
 def topic(text):
     if EXCLUDE.search(text):
         return None
+    if re.search(r"\b(?:security|cybersecurity|breach|hijacked|vulnerabilit\w*|cve|data leak|supply chain attack)\b", text, re.I):
+        return "Security"
     counts = {k: len(re.findall(r"\b(?:" + v + r")\b", text, re.I)) for k, v in TOPICS.items()}
     best = max(counts, key=counts.get)
     return best if counts[best] else None
@@ -60,8 +62,61 @@ def ranked_candidates(ideas, signals, profile):
                 urls.append(url)
         if not urls:
             continue
-        action = ACTION.search(title + " " + brief)
+        action = ACTION.search(title)
         model = idea.get("reach_score") or idea.get("watch_hour_score") or 0
-        score = round(39 + profile.get(group, 55) * .4 + (15 if action else 0)
+        score = round(35 + profile.get(group, 55) * .4 + (15 if action else 0)
                       + (5 if topic(title) else 0) + model * .1)
         yield group, min(100, score), list(dict.fromkeys(urls)), idea
+
+
+# Stable primary sources for practical demonstrations. Never describe these as breaking news.
+GUIDES = [
+    ("Git bisect", "https://git-scm.com/docs/git-bisect",
+     "Find the Git commit that broke a passing test",
+     "Start git bisect with a known bad and a known good revision. Test the selected commit, mark it good or bad, and repeat. Show the first bad commit and git bisect reset. A flaky test can mislead the search."),
+    ("Kubernetes", "https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/",
+     "Find the missing logs after a Kubernetes container restarts",
+     "Compare kubectl logs POD -c CONTAINER with kubectl logs POD -c CONTAINER --previous. Highlight which container instance each returns. The previous instance must still be available."),
+    ("Ollama", "https://docs.ollama.com/faq",
+     "Check whether Ollama is using your GPU",
+     "Run ollama ps with a model loaded. Inspect the PROCESSOR column for CPU, GPU or a split. Explain model placement separately from speed. Never invent a benchmark."),
+    ("PostgreSQL", "https://www.postgresql.org/docs/current/using-explain.html",
+     "Inspect a slow PostgreSQL query before adding an index",
+     "Use EXPLAIN on a SELECT to locate the scan and estimate. Explain why a sequential scan may be sensible on a small table. Avoid claiming cost units are milliseconds."),
+    ("Docker", "https://docs.docker.com/build/cache/optimize/",
+     "Fix Docker builds that reinstall dependencies on every edit",
+     "Compare copying the whole project before npm install with copying package files first, installing dependencies, then copying source. Show cache invalidation after a source edit versus a dependency change."),
+]
+
+
+def evergreen_candidates():
+    import requests
+    from concurrent.futures import ThreadPoolExecutor
+
+    def available(row):
+        name, url, *_ = row
+        terms = {"Git bisect": "git bisect", "Kubernetes": "--previous", "Ollama": "ollama ps",
+                 "PostgreSQL": "sequential scan", "Docker": "npm install"}
+        try:
+            response = requests.get(url, timeout=5)
+            return (response.ok and urlsplit(response.url).hostname == urlsplit(url).hostname
+                    and terms[name] in response.text.lower())
+        except requests.RequestException:
+            return False
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        valid = {row[1] for row, ok in zip(GUIDES, pool.map(available, GUIDES)) if ok}
+
+    for name, url, title, brief in GUIDES:
+        if url not in valid:
+            continue
+        hooks = {
+            "Git bisect": ("Which commit broke the test?", "Stop checking every commit by hand."),
+            "Kubernetes": ("Your pod restarted. Where did the logs go?", "The crash is in the previous container."),
+            "Ollama": ("Is that model actually on your GPU?", "A loaded model can split across processors."),
+            "PostgreSQL": ("Does this query need another index?", "Query cost is not milliseconds."),
+            "Docker": ("One edit. Every dependency installs again.", "Which line broke the build cache?"),
+        }
+        yield dict(topic_title=title, angle_brief=brief, source_urls=[url], reach_score=60,
+                   why_now="Evergreen demonstration from the official documentation.",
+                   hook_options=[title, *hooks[name]])

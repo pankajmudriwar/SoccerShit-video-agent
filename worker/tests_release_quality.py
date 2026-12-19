@@ -61,3 +61,14 @@ class ReleaseQuality(unittest.TestCase):
                     fp.truncate(size)
                 with self.assertRaises(ValueError):
                     verify_export(p, limit=100_000_000)
+
+    def test_security_stories_and_available_documentation(self):
+        from unittest.mock import patch, Mock
+        from worker.audience import topic, GUIDES, evergreen_candidates
+        self.assertEqual(topic("Redis Hijacked: The GitHub Breach"), "Security")
+        self.assertEqual(topic("0security: Open Source Security Agents"), "Security")
+        with patch("requests.get", side_effect=lambda url, **kw: Mock(
+                url=url, ok=url == GUIDES[0][1], text="git bisect")):
+            candidates = list(evergreen_candidates())
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["source_urls"], [GUIDES[0][1]])
