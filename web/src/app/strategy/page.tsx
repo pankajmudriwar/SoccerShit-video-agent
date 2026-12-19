@@ -45,7 +45,7 @@ function formatCompact(num: number | undefined | null): string {
 }
 
 function formatStyleLabel(style: string | null | undefined): string {
-  if (style === "swiss_studio") return "Kinetic UI (Swiss)";
+  if (style === "swiss_studio") return "Context Mode";
   if (style === "cinematic_flux") return "Cinematic Visuals";
   return "Auto Style";
 }

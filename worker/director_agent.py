@@ -315,6 +315,10 @@ def pass1_generate_script(
         "- HARD-BANNED CORPORATE PR BUZZWORDS (never use): 'latency barrier', 'heavy neural tasks', 'silicon accelerators', 'enterprise APIs', 'raw embeddings', 'context windows', 'seamless integration', 'game-changer', 'paradigm shift', 'revolutionizing'.\n"
         "- NAMED-PROOF SCRIPT GATE: NEVER write vague unnamed scripts relying on 'a device', 'new reports', or 'extraction tools' without explicitly naming the actual tool, product, company, or source from SOURCE MATERIAL (e.g., Cellebrite, GrayKey, OpenCode, RustDesk).\n"
         "- BANNED FILLER PHRASES: 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
+        "- Show one concrete puzzle, then trace a single artifact through the explanation. "
+        "Give each step a visible action, a consequence and a reason to care. "
+        "Separate commands into individual sentences. End with a practical check or limitation. "
+        "Use only evidence in the source. Avoid abstract commentary.\n"
         "- Zero markdown, zero sound-effect brackets.\n"
         "- Keep the final line under twelve words. Leave room for the payoff."
     )
@@ -932,6 +936,12 @@ def pass2_direct_storyboard(
     Direct bespoke storyboard routed cleanly to either `swiss_studio` Minimalist Kinetic UI
     or `cinematic_flux` Full-Bleed Storytelling.
     """
+    if ((render_style or "auto").strip().lower() in ("swiss_studio", "auto")
+            and os.getenv("SHORTS_VISUAL_STYLE", "context_mode") == "context_mode"):
+        from worker.context_director import direct
+        directed = direct(client, script.title, timestamps_data, watermark, instructions)
+        if directed:
+            return directed
     chosen_style = resolve_render_style(render_style, script.title, script.spoken_narration, instructions)
     print(f"[Director] Resolved render_style='{chosen_style}' (requested='{render_style}')")
 

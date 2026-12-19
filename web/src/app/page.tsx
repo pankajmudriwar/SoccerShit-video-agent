@@ -22,7 +22,7 @@ export default function CreatePage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [instructions, setInstructions] = useState("");
   const [watermark, setWatermark] = useState("");
-  const [renderStyle, setRenderStyle] = useState<RenderStyle>("auto");
+  const [renderStyle, setRenderStyle] = useState<RenderStyle>("swiss_studio");
   const [bgmPreset, setBgmPreset] = useState(DEFAULT_BGM_PRESET);
   const [bgmOptions, setBgmOptions] = useState<AudioPresetOption[]>(DEFAULT_BGM_OPTIONS);
   const [voicePreset, setVoicePreset] = useState(DEFAULT_VOICE_PRESET);
@@ -276,12 +276,12 @@ export default function CreatePage() {
                 {
                   value: "auto" as RenderStyle,
                   label: "Auto",
-                  sub: "Smart route",
+                  sub: "Studio default",
                 },
                 {
                   value: "swiss_studio" as RenderStyle,
-                  label: "Kinetic UI",
-                  sub: "Apple / Swiss",
+                  label: "Context Mode",
+                  sub: "Animated diagrams",
                 },
                 {
                   value: "cinematic_flux" as RenderStyle,
@@ -319,7 +319,9 @@ export default function CreatePage() {
               ))}
             </div>
             <p className="mt-1.5 text-[11px] font-medium text-[#6B7280] dark:text-[#94A3B8]">
-              Kinetic UI excels for SaaS, AI workflows, GitHub tools, comparisons &amp; finance explainers.
+              {formatMode === "short_9x16"
+                ? "Context Mode pairs illustrated scenes with word-synced captions. Auto also uses this style for Shorts."
+                : "Long-form videos use the separate widescreen renderer."}
             </p>
           </fieldset>
 

@@ -307,6 +307,7 @@ def compile_composition(
         theme_id = detect_theme_for_topic(sb_raw.get("title", ""), json.dumps(sb_raw))
     theme = get_theme(theme_id)
     is_swiss = (theme.id == "swiss_studio" or sb_raw.get("render_style") == "swiss_studio")
+    context_mode = sb_raw.get("visual_world") == "context_mode"
     if is_swiss and theme.id != "swiss_studio":
         theme = get_theme("swiss_studio")
 
@@ -315,7 +316,7 @@ def compile_composition(
     if candidate_wm.lower() == "soccershit" and os.getenv("ALLOW_SOCCERSHIT_BRAND", "").strip().lower() != "true":
         candidate_wm = ""
     watermark = candidate_wm
-    watermark_style = "" if watermark else "display: none;"
+    watermark_style = "" if watermark and not context_mode else "display: none;"
     title = sb_raw.get("title", "Viral ReelShort Master")
 
     scenes_data = sb_raw.get("scenes", [])
@@ -404,7 +405,7 @@ def compile_composition(
             )
 
         # Add timed typography outside the moving camera for layouts without native captions.
-        if (is_swiss and sc.get("spoken_text") and "swiss-kphrase" not in sc_html
+        if (is_swiss and not context_mode and sc.get("spoken_text") and "swiss-kphrase" not in sc_html
                 and "if-caption-line" not in sc_html
                 and (sc.get("visual_grammar") != "kinetic_type_breather"
                      or len(sc["spoken_text"].split()) > 16)):
@@ -439,18 +440,45 @@ def compile_composition(
     tl.fromTo(["#{sid} .headline-main", ".{sid}-pill", ".{sid}-head"], {{ y: 16 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.22, ease: "power3.out" }}, __if_start + 0.02);
   }}"""
 
+        if context_mode:
+            # Open the incoming page above the outgoing art, then remove the latter.
+            sc_js = f"""
+  {{
+    const st={st}, en={en}, mid={mid};
+    const element=document.getElementById("{sid}");
+    element.style.display="block";
+    element.style.zIndex={20+i};
+    tl.set(element, {{autoAlpha:1}}, st);
+    {raw_gsap}
+    element.style.display="none";
+    tl.set(element, {{display:"block"}},st);
+  }}"""
+            if i:
+                prev = windows[i-1]["id"]
+                sc_js += f"""
+  tl.fromTo("#{sid}", {{clipPath:"circle(0% at 50% 46%)"}},
+      {{clipPath:"circle(85% at 50% 46%)",duration:.14,ease:"power2.out"}},{st});
+  tl.set("#{prev}",{{display:"none",autoAlpha:0}},{st}+.14);"""
         scenes_html.append(sc_html)
         scenes_js.append(sc_js)
 
         if is_first:
             scenes_js.append(f'  tl.set("#{{sid}}", {{ display: "flex", autoAlpha: 1, zIndex: 20 }}, 0.0);'.replace("{sid}", sid))
 
-        if not is_last:
+        if not is_last and not context_mode:
             next_sid = windows[i + 1]["id"]
             trans_type = sc.get("transition_type", "whip_slide")
             scenes_js.append(f'  HFMotion.addSceneTransition(tl, "#{sid}", "#{next_sid}", {cut_en:.2f}, "{trans_type}");')
 
     shell_template = (ROOT_DIR / "engine" / "stage_shell.html").read_text(encoding="utf-8")
+    if context_mode:
+        # A paused GSAP timeline can skip zero-time sets when first seeking to zero.
+        windows[0]["inspect_times"][0] = 0.0
+        shell_template = shell_template.replace("tl.seek(0);", "tl.render(0, false, true);")
+        shell_template = shell_template.replace("</head>", """<style>
+          #progress-fill {background:#ff603b!important}
+          .top-progress-bar {left:5%!important;width:90%!important;top:60px!important;height:6px!important}
+        </style></head>""")
     # Production embeds the pinned runtime, avoiding a CDN load per validation browser.
     gsap_path = os.getenv("GSAP_RUNTIME_PATH")
     if gsap_path:

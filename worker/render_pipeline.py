@@ -365,7 +365,8 @@ def compile_qa_and_render(
     cap_dir = hf_dir / "assets" / "captures"
     first_logo = next(iter(sorted(logo_dir.glob("*"))), None) if logo_dir.exists() else None
     cap_list = sorted(cap_dir.glob("*.jpg"))[:3] if cap_dir.exists() else []
-    cover_meta = generate_shorts_cover_with_meta(
+    cover_meta = ({"ok": False, "cover_archetype": "context_mode", "cover_model": "rendered_frame"}
+                  if sb_dict.get("visual_world") == "context_mode" else generate_shorts_cover_with_meta(
         out_jpg=poster_jpg,
         hook_title=sb_dict.get("title") or (scenes_list_pre[0].get("headline") if scenes_list_pre else "TECH BREAKDOWN"),
         badge_text=(scenes_list_pre[0].get("eyebrow") if scenes_list_pre else "AI TOOL PLAYBOOK") or "AI TOOL PLAYBOOK",
@@ -375,7 +376,7 @@ def compile_qa_and_render(
         github_stars=str(first_item.get("github_stars") or ""),
         visual_world=str(sb_dict.get("visual_world") or ""),
         script_text=" ".join(str(s.get("spoken_text", "")) for s in scenes_list_pre),
-    )
+    ))
     has_poster = bool(cover_meta.get("ok")) and poster_jpg.exists()
     cover_src_rel: Optional[str] = None
     if has_poster:
