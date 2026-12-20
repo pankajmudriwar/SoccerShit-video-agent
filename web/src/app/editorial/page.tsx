@@ -31,7 +31,7 @@ export default function Editorial(){
    }catch{setMessage("Refresh to verify the decision status.")}finally{setBusy(false)}
  }
  const g=item?.guide,e=item?.evidence;
- return <main className="mx-auto max-w-6xl p-4 space-y-5 pb-32">
+ return <section className="mx-auto max-w-6xl py-4 space-y-5 pb-32">
  <h1 className="text-2xl font-bold">FetchUp editorial review</h1>
  <nav className="flex flex-wrap gap-2">{Object.entries({...posts,reports:"Monitoring"}).map(([key,label])=><a key={key} href={"/editorial?id="+key} aria-current={id===key?"page":undefined} className={"rounded-xl px-3 py-2 text-sm "+(id===key?"bg-blue-700 text-white":"bg-slate-100 text-slate-900")}>{label}</a>)}</nav>
  {message&&<p role="alert">{message}</p>}
@@ -49,7 +49,7 @@ export default function Editorial(){
  <strong>{original?"Original text · "+e.modified+" UTC":"Proposed revision"}</strong>
  <h3 className="font-bold">{original?e.title:g.title}</h3>
  <p className="text-sm">{original?e.description:g.description}</p>
- <iframe className="mx-auto block w-full rounded-lg bg-white" style={{height:"68vh",maxWidth:mode==="Mobile"?390:undefined}} title={original?"Original article":"Proposed article"} sandbox="" srcDoc={`<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>body{font:17px/1.6 system-ui;max-width:680px;padding:12px;margin:auto;overflow-wrap:anywhere}img{width:100%;height:auto}pre{overflow:auto;background:#0b1120;color:white;padding:14px;font-size:14px}h2{line-height:1.2}a{color:#184ac0}blockquote{margin:1em;padding-left:1em;border-left:3px solid #2365dd}@media(prefers-color-scheme:dark){body{background:#0b1120;color:#f6faff}a{color:#6ccfff}pre{background:#1e293b}}</style>${original?"":'<img src="'+g.image+'" alt="'+g.alt+'">'}${original?e.original:g.html}</html>`}/>
+ <iframe className="mx-auto block w-full rounded-lg bg-white border" style={{height:"68vh",maxWidth:mode==="Mobile"?390:undefined}} title={original?"Original article":"Proposed article"} sandbox="" srcDoc={`<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>body{font:17px/1.6 system-ui;max-width:680px;padding:12px;margin:auto;overflow-wrap:anywhere}img{width:100%;height:auto}pre{overflow:auto;background:#0b1120;color:white;padding:14px;font-size:14px}h2{line-height:1.2}a{color:#184ac0}blockquote{margin:1em;padding-left:1em;border-left:3px solid #2365dd}@media(prefers-color-scheme:dark){body{background:#0b1120;color:#f6faff}a{color:#6ccfff}pre{background:#1e293b}}</style>${original?"":'<img src="'+g.image+'" alt="'+g.alt+'">'}${original?e.original:g.html}</html>`}/>
  </section>)}</div>
  <details open><summary>Checked primary sources</summary>{e.sources.map(url=><a key={url} className="block break-all py-1 text-sm underline" href={url} target="_blank" rel="noopener noreferrer">{url}</a>)}</details>
  <details><summary>Article links and primary sources</summary>{g.links.map(url=><a key={url} className="block break-all text-sm underline py-1" href={url} target="_blank" rel="noopener noreferrer">{url}</a>)}</details>
@@ -59,5 +59,5 @@ export default function Editorial(){
  <button disabled={busy} className="border rounded-xl px-4 py-3" onClick={()=>decide("reject")}>Reject revision</button></div>:
  <p role="status">{item.state==="approve"?"Approved · eligible for publication":"Rejected · revision required"}</p>}
  <p className="text-sm">Each decision applies only to this revision. Publication is a separate step. Original text omits embeds, scripts and styling.</p></>}
- </main>;
+ </section>;
 }

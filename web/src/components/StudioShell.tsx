@@ -153,7 +153,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   ];
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-xl flex-col pb-24">
+    <div className={`mx-auto flex min-h-dvh flex-col pb-24 ${pathname === "/editorial" ? "max-w-7xl" : "max-w-xl"}`}>
       <header className="sticky top-0 z-30 border-b border-black/8 bg-[#EFEFEF]/90 px-4 py-3 backdrop-blur-md dark:border-[#1F2937] dark:bg-[#0B0F19]/90">
         <div className="flex items-center justify-between gap-2">
           <Link href="/" className="flex items-center gap-2.5">
