@@ -59,6 +59,19 @@ def sitemap(url, expected):
 
 
 def daily(report):
+    if os.getenv("GH_TOKEN"):
+        check = requests.get("https://api.github.com/repos/"+os.environ["GITHUB_REPOSITORY"]+
+                             "/actions/workflows/render-job.yml/runs?branch=main&per_page=100",
+                             headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"]},
+                             timeout=20, allow_redirects=False)
+        if check.status_code == 200:
+            report["failedPipelineRuns"] = [x["id"] for x in check.json()["workflow_runs"]
+                if x["conclusion"] in ("failure","timed_out") and
+                datetime.fromisoformat(x["updated_at"].replace("Z","+00:00")) > NOW-timedelta(days=1)]
+            if report["failedPipelineRuns"]:
+                report["alerts"].append("Check failed render or publishing runs")
+        else:
+            report["alerts"].append("Pipeline history unavailable")
     maps = sitemap(ROOT+"sitemap_index.xml", "sitemapindex")
     entries = [url for m in maps for url in sitemap(m, "urlset")]
     required = {ROOT, ROOT+"contact/", ROOT+"about/", *TARGETS["articles"].values()}
@@ -80,6 +93,10 @@ def daily(report):
             link = urldefrag(urljoin(url, el["href"]))[0]
             if link.startswith(ROOT) and not urlsplit(link).query:
                 internal.add(link)
+    for held in TARGETS["held"]:
+        status, _ = fetch(held)
+        if held in pages or held in internal or status not in (404,410):
+            report["alerts"].append("Unpublished article exposed or linked")
     extra = many(sorted(internal-set(pages)))
     report["criticalLinks"] = len(internal)
     report["alerts"].extend(u for u,(status,_) in extra.items() if status!=200)
@@ -95,9 +112,15 @@ def browser():
         page.add_init_script("""window.m={lcp:0,cls:0};new PerformanceObserver(l=>m.lcp=l.getEntries().at(-1).startTime).observe({type:'largest-contentful-paint',buffered:true});new PerformanceObserver(l=>l.getEntries().forEach(e=>{if(!e.hadRecentInput)m.cls+=e.value})).observe({type:'layout-shift',buffered:true})""")
         result = {}
         for url in [ROOT,TARGETS["articles"]["2680"]]:
+            client = page.context.new_cdp_session(page)
+            client.send("Performance.enable")
             page.goto(url, wait_until="domcontentloaded",timeout=55000)
             page.wait_for_timeout(4500)
             result[url] = page.evaluate("({...m,overflow:document.documentElement.scrollWidth-innerWidth,ttfb:performance.getEntriesByType('navigation')[0].responseStart})")
+            metrics = client.send("Performance.getMetrics")["metrics"]
+            result[url]["scriptMs"] = round(1000*next(x["value"] for x in metrics if x["name"]=="ScriptDuration"))
+            result[url]["adHostsBeforeChoice"] = page.evaluate("""[...new Set(performance.getEntriesByType('resource').map(x=>new URL(x.name).hostname).filter(h=>/googlesyndication|doubleclick|n6wxm|bauval|nap5k|rtmark|jhnwr/.test(h)))]""")
+            client.detach()
         b.close()
         return result
 

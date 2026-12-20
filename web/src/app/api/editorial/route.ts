@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 const name = "fetchup-editorial";
-const ids = new Set(["2680","2684","2683","2678","2667","2639"]);
+const ids = new Set(["2680","2684","2683","2678","2667","2639","2644","2661"]);
 const reply = (body:unknown,status=200) => NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 async function store(){
   const storage = getSupabaseAdmin().storage;
@@ -21,9 +21,18 @@ async function read(id:string) {
   const guide=JSON.parse(raw);
   if(guide.post!==Number(id)) return null;
   const revision=createHash("sha256").update(raw).digest("hex");
-  const path=prefix+"/approved-"+revision+".json";
-  const approval=await bucket.download(path);
-  return {guide,revision,path,approved:!!approval.data};
+  const path=prefix+"/decision-"+revision+".json";
+  const [legacy,decision,context]=await Promise.all([
+    bucket.download(prefix+"/approved-"+revision+".json"),
+    bucket.download(path),
+    bucket.download(prefix+"/context-"+revision+".json")
+  ]);
+  if(!context.data) return null;
+  const evidence=JSON.parse(await context.data.text());
+  if(evidence.revision!==revision || evidence.post!==guide.post) return null;
+  const record=decision.data?JSON.parse(await decision.data.text()):null;
+  const state=record?.action??(legacy.data?"prior review":"pending");
+  return {guide,revision,path,state,evidence};
 }
 
 export async function GET(request:NextRequest){
@@ -44,13 +53,14 @@ export async function GET(request:NextRequest){
 export async function POST(request:NextRequest){
   if(request.headers.get("origin")!==request.nextUrl.origin) return reply({error:"Invalid origin"},403);
   const body=await request.json().catch(()=>null);
-  if(body?.approve!==true) return reply({error:"Explicit approval required."},400);
+  if(!["approve","reject"].includes(body?.action))return reply({error:"Explicit decision required."},400);
   const item=await read(String(body.id));
-  if(!item || item.revision!==body.revision) return reply({error:"Revision changed. Reload before approving."},409);
-  if(!item.approved){
-    const receipt={post:item.guide.post,revision:item.revision,approvedAt:new Date().toISOString(),action:"review-only"};
-    const {error}=await (await store()).upload(item.path,JSON.stringify(receipt),{contentType:"application/json",upsert:false});
-    if(error) return reply({error:"Approval could not be saved. Refresh to check status."},409);
-  }
-  return reply({approved:true});
+  if(!item || item.revision!==body.revision || item.evidence.originalHash!==body.originalHash)
+    return reply({error:"Revision changed. Reload before deciding."},409);
+  if(!["pending","prior review"].includes(item.state))return reply({error:"Already decided. Refresh to check."},409);
+  const receipt={post:item.guide.post,revision:item.revision,originalHash:item.evidence.originalHash,
+    recordedAt:new Date().toISOString(),action:body.action};
+  const {error}=await (await store()).upload(item.path,JSON.stringify(receipt),{contentType:"application/json",upsert:false});
+  if(error)return reply({error:"Decision could not be saved. Refresh to check status."},409);
+  return reply({state:receipt.action});
 }

@@ -12,6 +12,7 @@ on:
         default: daily
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: fetchup-observe
   cancel-in-progress: false
@@ -31,6 +32,7 @@ jobs:
       - run: pip install requests beautifulsoup4 playwright
       - run: python publication/monitor.py
         env:
+          GH_TOKEN: ${{ github.token }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

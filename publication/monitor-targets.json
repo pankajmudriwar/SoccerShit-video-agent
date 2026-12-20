@@ -7,7 +7,6 @@
     "2667": "https://www.fetchup.xyz/build-a-local-ai-telegram-bot-no-api-fees-private-setup-guide-features-use-cases/",
     "2661": "https://www.fetchup.xyz/meta-code-proof-the-end-of-software-bugs-setup-guide-features-use-cases/",
     "2644": "https://www.fetchup.xyz/vigilo-setup-guide-features-use-cases/",
-    "2641": "https://www.fetchup.xyz/gpt-6-3-astra-video-editing-revolution-guide/",
     "2639": "https://www.fetchup.xyz/build-ai-swarm-agentjam-guide/"
   },
   "retired": [
@@ -67,5 +66,8 @@
     "Meta Code Proof": "https://github.com/facebookresearch/code-proof",
     "Vigilo": "https://github.com/certeu/vigilo",
     "Astro package": "https://registry.npmjs.org/astro/latest"
-  }
+  },
+  "held": [
+    "https://www.fetchup.xyz/gpt-6-3-astra-video-editing-revolution-guide/"
+  ]
 }

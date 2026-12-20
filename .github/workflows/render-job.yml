@@ -18,6 +18,10 @@ on:
           - render
           - upload-only
           - publish-wp
+      wp_revision:
+        description: "Approved existing-post SHA-256 (wp-ID jobs stage for release only)"
+        required: false
+        type: string
       wp_status:
         description: "Private preview only. Authorize publication in Studio."
         required: false
@@ -268,7 +272,7 @@ jobs:
       WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
       WP_TLS_INSECURE: ${{ vars.WP_TLS_INSECURE || 'false' }}
       WP_PUBLISH_STATUS: ${{ github.event.client_payload.wp_status || 'preview' }}
-      WP_REVISION: ${{ github.event.client_payload.wp_revision || '' }}
+      WP_REVISION: ${{ github.event.client_payload.wp_revision || github.event.inputs.wp_revision || '' }}
       GUIDE_JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
 
     steps:
@@ -288,7 +292,12 @@ jobs:
           pip install --upgrade pip
           pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic
 
+      - name: Validate approved existing article for release
+        if: startsWith(env.GUIDE_JOB_ID, 'wp-')
+        run: python -m worker.prepare_existing
+
       - name: Execute WordPress Guide Publisher
+        if: "!startsWith(env.GUIDE_JOB_ID, 'wp-')"
         run: |
           python -u -m worker.main \
             --job-id "$GUIDE_JOB_ID" \
