@@ -33,7 +33,7 @@ export async function middleware(request: NextRequest) {
     }
     const loginUrl = new URL("/login", request.url);
     if (pathname !== "/") {
-      loginUrl.searchParams.set("next", pathname);
+      loginUrl.searchParams.set("next", pathname === "/editorial" ? pathname + request.nextUrl.search : pathname);
     }
     return NextResponse.redirect(loginUrl);
   }

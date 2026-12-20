@@ -31,7 +31,8 @@ export default function LoginPage() {
         inputRef.current?.focus();
         return;
       }
-      router.replace("/");
+      const next = new URLSearchParams(window.location.search).get("next") || "";
+      router.replace(/^\/editorial(?:\?id=(?:[0-9]+|reports))?$/.test(next) ? next : "/");
       router.refresh();
     } catch {
       setError("Network error while verifying passcode.");

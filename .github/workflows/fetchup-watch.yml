@@ -1,0 +1,37 @@
+name: FetchUp read-only monitoring
+on:
+  schedule:
+    - cron: '17 2 * * *'
+    - cron: '37 3 * * 1'
+    - cron: '47 4 1 * *'
+  workflow_dispatch:
+    inputs:
+      level:
+        type: choice
+        options: [daily, weekly, monthly, all]
+        default: daily
+permissions:
+  contents: read
+concurrency:
+  group: fetchup-observe
+  cancel-in-progress: false
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LEVEL: ${{ inputs.level || (github.event.schedule == '37 3 * * 1' && 'weekly') || (github.event.schedule == '47 4 1 * *' && 'monthly') || 'daily' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests beautifulsoup4 playwright
+      - run: python publication/monitor.py
+        env:
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
