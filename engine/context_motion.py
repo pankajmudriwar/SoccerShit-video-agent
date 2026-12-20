@@ -151,9 +151,9 @@ def render(beat, shot, i, count, brand):
     command = re.search(r'\bkubectl logs [\w.-]+ -c [\w-]+(?: --previous)?', beat['text'])
     cmd = command[0].removesuffix(' --previous') if command else ''
     visual = art(shot.kind, a, b, bg, fg, accent, cmd)
-    brand = brand.strip().lstrip('@') or 'OpenStack Daily'
-    if brand.lower() == 'soccershit':
-        brand = 'OpenStack Daily'
+    brand = brand.strip().lstrip('@') or 'FetchUp'
+    if brand.lower().replace(' ', '') in ('soccershit', 'openstackdaily'):
+        brand = 'FetchUp'
     content = (dot(22, 33, 17, accent) + label(58, 45, brand.upper(), fg, 32, 528, True)
                + label(924, 45, shot.chapter.upper(), fg, 31, 318, True, 'end')
                + path('M10 77H930M10 1400H930', fg, 3)

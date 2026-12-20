@@ -15,7 +15,7 @@ import requests
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 
-UA = "FetchUp-Autonomous-Agent/1.0 (+https://fetchup.xyz)"
+UA = "FetchUp-Editorial/1.0 (+https://fetchup.xyz)"
 MAX_EXCERPT_CHARS = 12000
 
 _INSTALL_CMD_RE = re.compile(

@@ -8,8 +8,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
     const body = (await request.json().catch(() => ({}))) as {
+      approved?: boolean;
       wpStatus?: "draft" | "publish";
     };
+    if (body.approved !== true || !["draft", "publish"].includes(body.wpStatus ?? "")) {
+      return NextResponse.json({ error: "Explicit FetchUp approval required." }, { status: 400 });
+    }
     const wpStatus = body.wpStatus === "publish" ? "publish" : "draft";
 
     const sb = getSupabaseAdmin();

@@ -1,0 +1,13 @@
+# FetchUp technology edition
+
+Keep the WordPress canonical host www.fetchup.xyz, article permalinks, Astra, existing plugins, analytics and advertising. No setup script runs on build or deploy. All further site writes require explicit owner approval.
+
+## Source and deployment
+
+* The production edition runs through the existing Code Snippets plugin on Astra. The fetchup directory is also a standalone Astra child theme. Never enable both. Leave the prior styling and obsolete profile snippets disabled while using this edition.
+* Generate the front-end snippet offline with PHP 8.1+ and tokenizer using `php compile.php > edition-export.php`. Replace the single __ASSETS__ placeholder with a PHP array of the approved media URLs. Reuse the map from the existing snippet for unchanged images. Each story SVG key maps to the matching full-resolution JPEG, icon.svg maps to logo.png and each PNG and JPEG key maps to its own file. Lint the finished PHP and omit its opening PHP tag when importing via the plugin. Review the changes in a private test copy first. The export embeds the two local font files, CSS, theme controls and profile configuration.
+* The optional site-update.php is for an alternative WP-CLI child theme installation only. Do not run it against production using Code Snippets. It requires its own private snapshot.
+* Edit fetchup/social.json only after the owner supplies verified profile URLs. Use platform labels including YouTube as keys and HTTPS URLs as values. Empty configuration hides profiles. Rebuild and review the front end after changes. The guide worker reads the same file. Individual video links are independent.
+* Keep Technology as the only visible category until another technology section has published coverage. Check article links and schema after edits. Existing story IDs select curated illustrations. Future stories use the featured image and excerpt.
+* Only the authenticated manual WordPress action or an owner-initiated GitHub publishing dispatch should create a guide. Choose draft for editorial review. Ordinary video rendering and upload do not write to WordPress. Require supporting sources and review screenshots for accuracy, permission and personal data.
+* Roll back the presentation by deactivating the new edition and restoring the previously active styling and profile snippets from the preflight list. Restore page bodies by ID via revisions and the saved site identity settings. Check for newer edits first. Verify public pages, feeds, canonicals and sitemaps after clearing caches. Keep encrypted backups and private keys out of the repository.

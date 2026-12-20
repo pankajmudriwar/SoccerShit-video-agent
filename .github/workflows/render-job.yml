@@ -55,13 +55,6 @@ jobs:
       LOGO_CACHE_DIR: ~/.cache/reelshort-logos
       PRODUCER_LOW_MEMORY_MODE: "false"
       JOB_RENDER_STYLE: ${{ github.event.client_payload.render_style || '' }}
-      WP_URL: ${{ vars.WP_URL || 'https://fetchup.xyz' }}
-      WP_USERNAME: ${{ secrets.WP_USERNAME }}
-      WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
-      WP_TLS_INSECURE: ${{ vars.WP_TLS_INSECURE || 'true' }}
-      WP_PUBLISH_STATUS: ${{ github.event.client_payload.wp_status || github.event.inputs.wp_status || vars.WP_PUBLISH_STATUS || 'draft' }}
-      WP_AUTO_PUBLISH_GUIDE: ${{ vars.WP_AUTO_PUBLISH_GUIDE || 'false' }}
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -274,7 +267,7 @@ jobs:
       WP_URL: ${{ vars.WP_URL || 'https://fetchup.xyz' }}
       WP_USERNAME: ${{ secrets.WP_USERNAME }}
       WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
-      WP_TLS_INSECURE: ${{ vars.WP_TLS_INSECURE || 'true' }}
+      WP_TLS_INSECURE: ${{ vars.WP_TLS_INSECURE || 'false' }}
       WP_PUBLISH_STATUS: ${{ github.event.client_payload.wp_status || github.event.inputs.wp_status || vars.WP_PUBLISH_STATUS || 'draft' }}
 
     steps:

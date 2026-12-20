@@ -54,6 +54,8 @@ def get_fast_model() -> str:
 def sanitize_watermark(raw: Optional[str]) -> str:
     """Ignore legacy 'SoccerShit' default watermarks unless ALLOW_SOCCERSHIT_BRAND=true."""
     val = (raw or "").strip()
+    if val.lower().lstrip("@").replace(" ", "") == "openstackdaily":
+        val = "FetchUp"
     if val.lower() == "soccershit" and os.getenv("ALLOW_SOCCERSHIT_BRAND", "").strip().lower() != "true":
         return ""
     return val

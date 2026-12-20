@@ -262,20 +262,6 @@ def process_render_job(job_id: str) -> None:
                     local_mp4_path=render_out["local_mp4"],
                     local_cover_path=render_out.get("local_cover"),
                 )
-                if (
-                    (os.getenv("WP_AUTO_PUBLISH_GUIDE") or "").strip().lower() == "true"
-                    and (os.getenv("WP_USERNAME") or "").strip()
-                    and (os.getenv("WP_APP_PASSWORD") or "").strip()
-                ):
-                    try:
-                        try:
-                            from worker.wp_blog_publisher import publish_short_resource_to_fetchup
-                        except ImportError:
-                            from wp_blog_publisher import publish_short_resource_to_fetchup
-                        post_yt_row = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data or refreshed
-                        publish_short_resource_to_fetchup(sb, post_yt_row)
-                    except Exception as wp_exc:
-                        print(f"[Worker:{job_id[:8]}] Non-fatal post-YouTube FetchUp guide warning: {wp_exc}")
 
     except Exception as exc:
         err_trace = traceback.format_exc()
@@ -366,7 +352,7 @@ def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None
         elapsed = round(time.monotonic() - t0, 2)
         print(
             f"[Worker:{job_id[:8]}] Phase timings: {{'wp_publish': {elapsed}}} | "
-            f"Published FetchUp guide ({article_meta['wp_post_status']}): {article_meta['wp_post_url']}"
+            f"Saved FetchUp guide ({article_meta['wp_post_status']}): {article_meta['wp_post_url']}"
         )
     except Exception as exc:
         print(traceback.format_exc())

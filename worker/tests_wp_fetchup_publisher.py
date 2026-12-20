@@ -17,9 +17,9 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "worker") not in sys.path:
     sys.path.insert(0, str(ROOT / "worker"))
 
-from worker.resource_deep_reader import fetch_github_dossier, fetch_website_dossier
+from worker.resource_deep_reader import ResourceDossier, fetch_github_dossier, fetch_website_dossier
 from worker.wp_blog_publisher import (
-    ArticleExpansionResult,
+    require_technology,
     TechArticleDraft,
     count_visible_body_words,
     generate_fetchup_tech_guide,
@@ -30,6 +30,24 @@ from worker.wp_blog_publisher import (
     upload_featured_image_to_wp,
 )
 from worker.youtube_uploader import post_cta_comment
+
+
+class FetchUpBrandTests(unittest.TestCase):
+    def test_retired_watermark(self):
+        from worker.config import sanitize_watermark
+        self.assertEqual(sanitize_watermark("@OpenStackDaily"), "FetchUp")
+        self.assertEqual(sanitize_watermark("OpenStack"), "OpenStack")
+
+    def test_no_unapproved_profile(self):
+        from worker.wp_blog_publisher import _build_youtube_callout_html
+        self.assertEqual(_build_youtube_callout_html("", ""), "")
+
+    def test_exclude_lifestyle_even_with_tech_words(self):
+        from worker.wp_blog_publisher import require_technology
+        for subject in ("AI home decor", "Skincare AI guide", "Lifestyle apps"):
+            with self.assertRaises(ValueError):
+                require_technology(subject)
+        require_technology("OpenStack cloud networking")
 
 
 class MockResp:
@@ -126,7 +144,7 @@ docker run -d ghcr.io/acme/cooltool:latest
             m_post.assert_called_once()
             self.assertEqual(m_post.call_args.kwargs["json"], {"name": "Technology", "slug": "technology"})
 
-    def test_visible_word_counter_and_expansion(self):
+    def test_sourced_concise_guide_needs_no_padding(self):
         short_html = (
             "<style>.toc{color:red}</style>"
             "<nav class='toc'><a href='#s1'>One two three four five six seven</a></nav>"
@@ -134,9 +152,8 @@ docker run -d ghcr.io/acme/cooltool:latest
         )
         self.assertEqual(count_visible_body_words(short_html), 150)
 
-        dossier = MagicMock()
-        dossier.model_dump.return_value = {"tool_name": "DemoTool"}
-        dossier.tool_name = "DemoTool"
+        dossier = ResourceDossier(tool_name="DemoTool", official_url="https://example.org/docs",
+                                  raw_excerpt="The CLI prints a summary.", topics=["CLI"])
 
         initial = TechArticleDraft(
             wp_title="DemoTool Guide",
@@ -145,16 +162,21 @@ docker run -d ghcr.io/acme/cooltool:latest
             primary_keyword="DemoTool",
             tags=["DemoTool"],
             featured_image_alt="DemoTool screenshot",
-            wp_content="<div class='fetchup-article-container'><p>" + ("alpha " * 300) + "</p></div>",
+            wp_content="<div class='fetchup-article-container'><h2>CLI</h2><p><a href='https://example.org/docs'>Docs</a></p></div>",
         )
-        expansion_1 = ArticleExpansionResult(
-            additional_sections_html="<div class='section-block'><p>" + ("beta " * 950) + "</p></div>"
-        )
+        with patch("worker.wp_blog_publisher.call_with_fallback", return_value=initial) as m_llm:
+            out = generate_fetchup_tech_guide({"topic": "DemoTool CLI"}, dossier)
+            self.assertEqual(m_llm.call_count, 1)
+            self.assertEqual(out, initial)
+            initial.wp_content = initial.wp_content.replace("example.org", "invented.invalid")
+            with self.assertRaises(ValueError):
+                generate_fetchup_tech_guide({"topic": "DemoTool CLI"}, dossier)
 
-        with patch("worker.wp_blog_publisher.call_with_fallback", side_effect=[initial, expansion_1]) as m_llm:
-            out = generate_fetchup_tech_guide({"id": "j1", "topic": "DemoTool"}, dossier)
-            self.assertEqual(m_llm.call_count, 2)
-            self.assertGreaterEqual(count_visible_body_words(out.wp_content), 1200)
+    def test_off_topic_rejected(self):
+        for title in ["AI skincare", "Fashion software", "Home decor", "Grooming", "Travel outfits"]:
+            with self.assertRaises(ValueError):
+                require_technology(title)
+        require_technology("Debug a Kubernetes restart")
 
     def test_sanitize_wp_content(self):
         raw = (
@@ -213,6 +235,15 @@ docker run -d ghcr.io/acme/cooltool:latest
         sent_text = yt.commentThreads().insert.call_args.kwargs["body"]["snippet"]["topLevelComment"]["snippet"]["textOriginal"]
         self.assertIn("https://fetchup.xyz/cool-tool-guide/", sent_text)
         self.assertNotIn("/r/job-1", sent_text)
+
+    def test_refuse_unrelated_redirect(self):
+        from worker.wp_blog_publisher import _wp_post
+        with patch("worker.wp_blog_publisher.requests.post") as post:
+            post.return_value.status_code = 301
+            post.return_value.headers = {"Location": "https://unrelated.invalid/"}
+            with self.assertRaises(RuntimeError):
+                _wp_post("https://www.fetchup.xyz/wp-json/", {"Authorization": "mock"})
+            self.assertEqual(post.call_count, 1)
 
     def test_301_redirect_resolves_canonical_host_and_preserves_post_auth(self):
         from unittest.mock import MagicMock, patch
@@ -340,7 +371,7 @@ docker run -d ghcr.io/acme/cooltool:latest
             title="AgentJam: Complete Setup Guide",
             description="Setup guide for AgentJam.",
         )
-        self.assertIn("https://www.youtube.com/@openstackdaily", out)
+        self.assertNotIn("@openstackdaily", out)
         self.assertIn("https://www.youtube.com/shorts/abc123XYZ00", out)
         self.assertIn('"VideoObject"', out)
         self.assertIn('"FAQPage"', out)

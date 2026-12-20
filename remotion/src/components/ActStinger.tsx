@@ -126,7 +126,7 @@ export const ActStinger: React.FC<{
             letterSpacing: "0.02em",
           }}
         >
-          @openstackdaily • FetchUp
+          FetchUp • Technology
         </div>
       )}
     </div>

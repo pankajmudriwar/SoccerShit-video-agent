@@ -1,0 +1,166 @@
+<?php
+defined('ABSPATH') || exit;
+// Astra remains the parent. Keep plugin hooks for consent, analytics, ads and SEO.
+add_filter('template_include', static function($path) {
+    return (is_front_page() || is_home() || is_archive() || is_search() || is_404() || is_singular(['post','page']))
+        ? __DIR__.'/edition.php' : $path;
+}, 99);
+function od_asset($name){return get_stylesheet_directory_uri().'/assets/'.$name;}
+function od_social(){
+    $profiles=json_decode(file_get_contents(__DIR__.'/social.json'),true);
+    return array_filter((array)$profiles,static fn($url)=>is_string($url)&&wp_http_validate_url($url)&&str_starts_with($url,'https://'));
+}
+function od_profiles(){
+    if(!od_social())return;
+    echo '<div class="od-profiles">';
+    foreach(od_social() as $name=>$url)echo '<a rel="me" href="'.esc_url($url).'">'.esc_html($name).'</a>';
+    echo '</div>';
+}
+function od_archive(){ $c=get_category_by_slug('technology');return $c ? get_category_link($c) : home_url('/blog/'); }
+function od_catalog(){
+    return [
+        2684=>['Cloud','Find missing Kubernetes logs after a crash','Compare the current container with its previous run to recover the clue that vanished after a restart.','pods'],
+        2683=>['AI agents','How an AI agent can refund $50 twice','Follow one payment through a retry and see where an idempotency key belongs.','refund'],
+        2680=>['Debugging','How Context Mode narrows a 1,000-line log','A failed checkout returns a single match. The line above it gives you a better question.','trace'],
+        2678=>['Development','How Astro loads less JavaScript','Explore how islands of interactivity work inside a mostly static page.','web'],
+        2667=>['Local AI','Building a Telegram bot with a local AI model','Trace a Telegram request through a bot that runs inference with Ollama.','bot'],
+        2661=>['Development','What Meta Code Proof can tell us about software bugs','An introduction to AI-assisted code verification.','proof'],
+        2644=>['Security','A closer look at Vigilo','How the open-source scanner fits into infrastructure monitoring.','shield'],
+        2641=>['Software',null,null,'web'],
+        2639=>['AI agents','Building an AI swarm with AgentJam','How multiple agents can work on a shared task.','bot']
+    ];
+}
+function od_info($p){
+    $item=od_catalog()[$p->ID]??['Technology',null,null,null];
+    $item[1]??=get_the_title($p);
+    $item[2]??=wp_trim_words(wp_strip_all_tags(get_the_excerpt($p)),26);
+    return $item;
+}
+function od_label(){
+    $names=['about'=>'About','contact'=>'Contact','privacy-policy-2'=>'Privacy policy','disclaimer'=>'Disclaimer','terms-and-conditions'=>'Terms and conditions'];
+    if(is_404())return 'Page not found';
+    if(is_search())return 'Search results for “'.get_search_query(false).'”';
+    if(is_category('technology')||is_home())return 'Technology';
+    if(is_archive())return wp_strip_all_tags(get_the_archive_title());
+    return $names[get_post_field('post_name',get_queried_object_id())]??get_the_title(get_queried_object_id());
+}
+function od_title(){return is_front_page()?'FetchUp | Technology News, AI & Innovation':od_label().' | FetchUp';}
+function od_description(){
+    if(is_single())return wp_strip_all_tags(od_info(get_queried_object())[2]);
+    $descriptions=['contact'=>'Send corrections, technical questions, news tips and business inquiries to FetchUp.',
+    'about'=>'How FetchUp covers software, AI and cloud computing, and how to request a correction.',
+    'privacy-policy-2'=>'How FetchUp uses cookies, advertising services, analytics and information you share.',
+    'terms-and-conditions'=>'Terms for reading, sharing and using material from FetchUp.',
+    'disclaimer'=>'Important limits on technology guidance, product coverage and commercial links at FetchUp.'];
+    return (is_page()?$descriptions[get_post_field('post_name',get_queried_object_id())]??null:null)??'Explore the latest technology news, artificial intelligence, software, gadgets, emerging innovations and practical technology guides on FetchUp.';
+}
+function od_share(){
+    $id=get_queried_object_id();
+    $art=is_single()?(od_catalog()[$id][3]??null):null;
+    if(is_single()&&!$art&&has_post_thumbnail($id))return get_the_post_thumbnail_url($id,'large');
+    return od_asset(($art?:'share').'.jpg');
+}
+add_filter('surerank_final_title','od_title',99);
+add_filter('pre_get_document_title','od_title',999);
+add_filter('surerank_set_meta',static function($m){
+    foreach(['page','facebook','twitter'] as $key){
+        $m[$key.'_title']=od_title();
+        $m[$key.'_description']=od_description();
+        if($key!=='page')$m[$key.'_image_url']=od_share();
+    }
+    $m['facebook_image_width']=1200;$m['facebook_image_height']=630;
+    return $m;
+},99);
+add_filter('get_site_icon_url',static fn($url,$size)=>od_asset($size>64?'logo.png':'favicon.png'),20,2);
+add_action('wp_head',static function(){
+    echo '<link rel="icon" type="image/svg+xml" href="'.esc_url(od_asset('icon.svg')).'">';
+    if(!defined('SURERANK_VERSION')){
+        echo '<meta name="description" content="'.esc_attr(od_description()).'">';
+        foreach(['title'=>od_title(),'description'=>od_description(),'image'=>od_share()] as $key=>$value)
+            echo '<meta property="og:'.$key.'" content="'.esc_attr($value).'"><meta name="twitter:'.$key.'" content="'.esc_attr($value).'">';
+        echo '<meta name="twitter:card" content="summary_large_image">';
+    }
+});
+// Supply the publication graph for editorial templates. Preserve SureRank for
+// titles, canonicals, social cards, robots, sitemaps and other post types.
+add_action('wp',static function(){
+    if(!(is_front_page()||is_home()||is_archive()||is_search()||is_404()||is_singular(['post','page'])))return;
+    if(class_exists('SureRank\Inc\Schema\Schemas')){
+        remove_action('surerank_print_meta',[SureRank\Inc\Schema\Schemas::get_instance(),'print_schema_data'],10);
+    }
+    if(!is_search()&&!is_404())add_action('wp_head','od_graph',95);
+},20);
+function od_graph(){
+    $root=home_url('/');$org=['@id'=>$root.'#publisher'];$site=['@id'=>$root.'#website'];
+    $url=is_singular()?get_permalink(get_queried_object_id()):get_pagenum_link(max(1,get_query_var('paged')),false);
+    $graph=[
+        $org+['@type'=>'Organization','name'=>'FetchUp','url'=>$root,'logo'=>['@type'=>'ImageObject','url'=>od_asset('logo.png')]],
+        $site+['@type'=>'WebSite','name'=>'FetchUp','url'=>$root,'publisher'=>$org],
+        ['@id'=>$url.'#webpage','@type'=>is_archive()?'CollectionPage':'WebPage','name'=>od_title(),'url'=>$url,'description'=>od_description(),'isPartOf'=>$site]
+    ];
+    if(is_single()){
+        $p=get_queried_object();$by=get_the_author_meta('display_name',$p->post_author);
+        $author=in_array($by,['FetchUp',''],true)?$org:['@type'=>'Person','name'=>$by];
+        $graph[]=['@type'=>'Article','headline'=>wp_strip_all_tags(get_the_title($p)),'datePublished'=>get_the_date('c',$p),'dateModified'=>get_the_modified_date('c',$p),'publisher'=>$org,'author'=>$author,'image'=>od_share(),'mainEntityOfPage'=>['@id'=>$url.'#webpage']];
+        $graph[]=['@type'=>'BreadcrumbList','itemListElement'=>[
+            ['@type'=>'ListItem','position'=>1,'name'=>'Home','item'=>$root],
+            ['@type'=>'ListItem','position'=>2,'name'=>'Technology','item'=>od_archive()],
+            ['@type'=>'ListItem','position'=>3,'name'=>od_label(),'item'=>$url]]];
+    }
+    if(od_social())$graph[0]['sameAs']=array_values(od_social());
+    echo '<script type="application/ld+json">'.wp_json_encode(['@context'=>'https://schema.org','@graph'=>$graph],JSON_HEX_TAG|JSON_UNESCAPED_SLASHES).'</script>';
+}
+add_action('pre_get_posts',static function($q){
+    if(is_admin()||!$q->is_main_query())return;
+    if($q->is_search()||$q->is_home()||$q->is_tag()||$q->is_author()||$q->is_date()){
+        $q->set('post_type','post');$q->set('category_name','technology');
+    }
+});
+add_action('wp_enqueue_scripts',static function(){
+    wp_enqueue_style('od',get_stylesheet_uri(),[],filemtime(__DIR__.'/style.css'));
+    wp_enqueue_script('od',get_stylesheet_directory_uri().'/theme.js',[],filemtime(__DIR__.'/theme.js'),true);
+},100);
+function od_article_styles($html){
+    // Legacy channel promotions have their own anchors. Keep individual video links.
+    if(isset(od_catalog()[get_the_ID()])){
+        $html=strtr($html,[
+            'Watch the 40-Second Short Breakdown on YouTube'=>'Watch the walkthrough on YouTube',
+            'https://www.youtube.com/shorts/LPiW8tW2vN8'=>'https://www.youtube.com/watch?v=LPiW8tW2vN8',
+            'FetchUp Editorial Team'=>'Publication commentary (original edition)',
+        ]);
+    }
+    if(!str_contains($html,'fetchup-article-container'))return $html;
+    $html=preg_replace('~<style\b[^>]*>.*?</style>~is','',$html);
+    if(isset(od_catalog()[get_the_ID()])){
+        // Replace misleading stock imagery and retire stale embedded scripts in
+        // these imported templates only. The database copy remains untouched.
+        $html=preg_replace('~<img\\b[^>]*images\\.unsplash\\.com/[^>]*>~i','',$html);
+        $html=preg_replace('~<script\\b[^>]*>.*?</script>~is','',$html);
+        $html=preg_replace('~<h1\\b[^>]*>.*?</h1>~is','',$html,1);
+    }
+    if(get_the_ID()===2678){
+        $html=preg_replace('~<section class="hero">\s*(?:</?div[^>]*>\s*)+</section>~i','',$html);
+    }
+    $parser=new WP_HTML_Tag_Processor($html);
+    while($parser->next_tag()){
+        if(in_array($parser->get_tag(),['PRE','TABLE'],true))$parser->set_attribute('tabindex','0');
+        if(in_array($parser->get_tag(),['DIV','P','SPAN','A','SECTION','ASIDE','HEADER','H1','H2','H3','H4','PRE','CODE','TABLE','TH','TD','NAV','UL','LI','STRONG'],true))$parser->remove_attribute('style');
+    }
+    return $parser->get_updated_html();
+}
+
+// Retire empty legacy archives without deleting terms or disturbing the default.
+add_action('template_redirect',static function(){
+    if(!is_category())return;
+    $term=get_queried_object();
+    if($term && !$term->count && in_array($term->slug,['education','fashion-grooming','health-lifestyle','home-decor-lifestyle','how-to-guides','skincare-wellness','tech-productivity','uncategorized'],true)){
+        global $wp_query;
+        $wp_query->set_404();status_header(404);nocache_headers();
+    }
+},8);
+
+function od_hide_former_profile($html){
+    return preg_replace('~<a\b[^>]*href=["\x27]https?://(?:www\.)?youtube\.com/@openstackdaily/?["\x27][^>]*>.*?</a>~is','',$html);
+}
+add_filter('the_content','od_hide_former_profile',98);
+add_filter('the_excerpt_rss','od_hide_former_profile',98);

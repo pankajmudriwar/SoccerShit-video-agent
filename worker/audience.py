@@ -1,4 +1,4 @@
-"""Rank practical OpenStack Daily stories using measured, in-domain channel history."""
+"""Rank practical FetchUp stories using measured, in-domain channel history."""
 import re
 from collections import defaultdict
 from urllib.parse import urlsplit
@@ -9,7 +9,7 @@ TOPICS = {
     "AI workflows": r"ai agents?|coding agents?|agentic|llms?|local ai|ai tools?|ai models?|ai subscriptions?|inference|mcp|rag|ollama|n8n|automat\w*|workflows?|chatgpt|claude|copilot",
     "Security": r"cybersecurity|security|ssh|passkeys?|passwords?|vulnerabilit\w*|cve|patch\w*|encryption|privacy|auth|authentication|authorization|oauth|backups?",
 }
-EXCLUDE = re.compile(r"\b(rbi|sensex|nifty|stock market|personal finance|mortgages?|loans?|wealth|crypto trading|medical|ct scans?|diagnosis|celebrity|elections?|football|recipes?|food|wildlife|real estate|travel agents?|trading bots?|video games?|gaming|cyberpunk|gameplay|sports betting)\b", re.I)
+EXCLUDE = re.compile(r"\b(home decor|home décor|interior design|skin ?care|lifestyle|grooming|makeup|wellness|fashion tips|rbi|sensex|nifty|stock market|personal finance|mortgages?|loans?|wealth|crypto trading|medical|ct scans?|diagnosis|celebrity|elections?|football|recipes?|food|wildlife|real estate|travel agents?|trading bots?|video games?|gaming|cyberpunk|gameplay|sports betting)\b", re.I)
 ACTION = re.compile(r"\b(debug|fix|build|find|test|compare|deploy|trace|reduce|replace|save|run|detect|protect|avoid|restore|inspect|monitor|migrate|install|measure|automate|troubleshoot|verify)\w*\b", re.I)
 
 

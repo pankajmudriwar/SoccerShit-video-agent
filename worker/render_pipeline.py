@@ -575,30 +575,6 @@ def compile_qa_and_render(
         sb_dict["meta"]["poster_url"] = poster_public_url
     update_job_status(sb, job_id, extra={"storyboard_json": sb_dict})
 
-    # 6. Optional Auto-Publish FetchUp.xyz Technology Guide (non-fatal)
-    # Note: for auto-upload modes, main.py runs this AFTER upload_job_to_youtube() so the Short URL is embedded first.
-    if (
-        (os.getenv("WP_AUTO_PUBLISH_GUIDE") or "").strip().lower() == "true"
-        and (os.getenv("WP_USERNAME") or "").strip()
-        and (os.getenv("WP_APP_PASSWORD") or "").strip()
-        and str(active_job.get("publish_mode") or "review_before_upload") == "review_before_upload"
-    ):
-        try:
-            from wp_blog_publisher import publish_short_resource_to_fetchup
-
-            wp_job_row = (
-                (sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data or {})
-                if sb is not None
-                else dict(active_job)
-            )
-            wp_job_row["storyboard_json"] = sb_dict
-            if thumb_public_url:
-                wp_job_row["thumbnail_public_url"] = thumb_public_url
-            article_meta = publish_short_resource_to_fetchup(sb, wp_job_row)
-            sb_dict["meta"]["fetchup_article"] = article_meta
-        except Exception as wp_exc:
-            print(f"[RenderPipeline] Non-fatal FetchUp WordPress guide warning: {wp_exc}")
-
     return {
         "local_mp4": out_mp4,
         "local_thumb": thumb_png if thumb_png.exists() else None,

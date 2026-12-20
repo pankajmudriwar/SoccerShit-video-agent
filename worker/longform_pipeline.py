@@ -179,7 +179,7 @@ def prepare_longform_job(
     validate_micro_beats(props)
     if storyboard.get("visual_world") == "context_mode":
         props["illustrations"] = illustrated_shots(storyboard)
-        props["brand"] = job.get("watermark_text") or "OpenStack Daily"
+        props["brand"] = "FetchUp"
 
     thumb_path = out_dir / "thumbnail.jpg"
     generate_longform_thumbnail(thumb_path, storyboard)

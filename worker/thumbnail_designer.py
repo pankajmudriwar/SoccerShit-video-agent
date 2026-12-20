@@ -272,7 +272,7 @@ def _build_archetype_html(
     {" ".join(sub_parts)}
   </div>
   <div id="cover-pill-bottom" style="position:absolute;top:1150px;left:50%;transform:translateX(-50%);padding:10px 26px;border-radius:999px;background:rgba(15,23,42,0.08);color:#0F172A;font-size:22px;font-weight:800;letter-spacing:0.08em;white-space:nowrap;">
-    #{html.escape(tool_tag)} &bull; @OPENSTACKDAILY
+    #{html.escape(tool_tag)} &bull; FetchUp
   </div>
 </body>
 </html>"""

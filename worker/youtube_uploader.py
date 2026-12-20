@@ -375,19 +375,6 @@ def upload_job_to_youtube(
         if not posted and scheduled_at:
             print(f"[YouTube] Comment deferred on scheduled private video {video_id} until publish time.")
 
-    # Bidirectional sync if FetchUp article was already created before upload
-    if article_meta.get("wp_post_id"):
-        try:
-            try:
-                from worker.wp_blog_publisher import sync_short_link_into_wp_post
-            except ImportError:
-                from wp_blog_publisher import sync_short_link_into_wp_post
-
-            sync_short_link_into_wp_post(int(article_meta["wp_post_id"]), f"https://www.youtube.com/shorts/{video_id}")
-            article_meta["short_url"] = f"https://www.youtube.com/shorts/{video_id}"
-        except Exception as sync_exc:
-            print(f"[YouTube] Non-fatal WP Short-link sync warning: {sync_exc}")
-
     if (
         fetchup_url
         and article_meta.get("wp_post_status") == "publish"

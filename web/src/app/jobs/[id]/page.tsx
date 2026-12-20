@@ -244,6 +244,7 @@ export default function JobDetailPage({
   };
 
   const handlePublishWpGuide = async () => {
+    if (!window.confirm(wpStatus === "publish" ? "Generate and immediately publish this guide on FetchUp?" : "Generate and save a private WordPress draft for FetchUp?")) return;
     if (!job || actionLoading) return;
     setErrorMsg(null);
     setFeedback(null);
@@ -252,7 +253,7 @@ export default function JobDetailPage({
       const res = await fetch(`/api/jobs/${job.id}/publish-wp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wpStatus }),
+        body: JSON.stringify({ wpStatus, approved: true }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
       if (!res.ok) {
@@ -884,7 +885,7 @@ export default function JobDetailPage({
           </div>
         </div>
 
-        {/* FetchUp.xyz WordPress Technology Guide */}
+        {/* FetchUp WordPress Technology Guide */}
         {(() => {
           const sbMeta = ((job.storyboard_json as Record<string, unknown> | null)?.meta || {}) as Record<string, unknown>;
           const fetchupArt = (sbMeta.fetchup_article || null) as {
@@ -896,7 +897,7 @@ export default function JobDetailPage({
             <div className="rounded-2xl border border-black/10 bg-[#FAFAFA] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-extrabold text-[#111111]">
-                  FetchUp.xyz Technology Guide
+                  FetchUp Technology Guide
                 </p>
                 {fetchupArt?.wp_post_url && (
                   <a
@@ -928,7 +929,7 @@ export default function JobDetailPage({
                 >
                   {actionLoading === "publish_wp_guide"
                     ? "Dispatching..."
-                    : "Publish Tech Guide to FetchUp.xyz"}
+                    : wpStatus === "publish" ? "Approve and publish to FetchUp" : "Approve FetchUp draft"}
                 </button>
               </div>
             </div>

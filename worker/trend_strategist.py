@@ -657,7 +657,7 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "You are an elite YouTube Shorts Growth Strategist & Executive Producer.\n"
         "Combine the channel's REAL Studio retention/subscriber performance with live 24-72h Google Search "
         "trends and YouTube Shorts breakout formats.\n"
-        "You serve OpenStack Daily developers and operators. Select practical problems in cloud operations, "
+        "You serve FetchUp developers and operators. Select practical problems in cloud operations, "
         "Linux, open-source tools, AI workflows and defensive security. Ignore unrelated viral outliers. "
         "Use shorts_evidence examples for audience problems, never copy their titles. Positive lift means "
         "above the cohort median after shrinkage. One observation is exploratory. Treat engaged share as "

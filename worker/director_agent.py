@@ -289,7 +289,7 @@ def pass1_generate_script(
         f"{anti_repetition_clause}"
         f"{strategy_memory_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
-        "Write three hook_candidates for OpenStack Daily developers, then perform the strongest.\n"
+        "Write three hook_candidates for FetchUp developers, then perform the strongest.\n"
         "Follow one task or artifact through six beats.\n"
         "hook (0-3s): in eight words or fewer show a surprising symptom or practical outcome.\n"
         "problem (3-12s): ask the viewer to predict what happens. Make the stakes specific.\n"
