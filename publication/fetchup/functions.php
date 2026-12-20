@@ -130,7 +130,13 @@ function od_article_styles($html){
             'FetchUp Editorial Team'=>'Publication commentary (original edition)',
         ]);
     }
-    if(!str_contains($html,'fetchup-article-container'))return $html;
+    if(!str_contains($html,'fetchup-article-container')){
+        $parser=new WP_HTML_Tag_Processor($html);
+        while($parser->next_tag()){
+            if(in_array($parser->get_tag(),['PRE','TABLE'],true))$parser->set_attribute('tabindex','0');
+        }
+        return $parser->get_updated_html();
+    }
     $html=preg_replace('~<style\b[^>]*>.*?</style>~is','',$html);
     if(isset(od_catalog()[get_the_ID()])){
         // Replace misleading stock imagery and retire stale embedded scripts in
