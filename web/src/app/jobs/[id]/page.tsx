@@ -46,7 +46,12 @@ export default function JobDetailPage({
   const [saving, setSaving] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [customScheduleLocal, setCustomScheduleLocal] = useState("");
-  const [wpStatus, setWpStatus] = useState<"draft" | "publish">("draft");
+  const [review, setReview] = useState<{revision:string; guide:{draft:{wp_title:string;wp_slug:string;seo_description:string;tags:string[]};html:string; evidence:string;image:string;links:{url:string;final:string}[]}} | null>(null);
+  const refreshReview = async () => {
+    const res = await fetch(`/api/jobs/${id}/publish-wp`,{cache:"no-store"});
+    if(res.ok) setReview(await res.json());
+  };
+  useEffect(() => { setReview(null); }, [id]);
   const [bgmPreset, setBgmPreset] = useState(DEFAULT_BGM_PRESET);
   const [voicePreset, setVoicePreset] = useState(DEFAULT_VOICE_PRESET);
   const [bgmOptions, setBgmOptions] = useState<AudioPresetOption[]>(DEFAULT_BGM_OPTIONS);
@@ -243,8 +248,9 @@ export default function JobDetailPage({
     }
   };
 
-  const handlePublishWpGuide = async () => {
-    if (!window.confirm(wpStatus === "publish" ? "Generate and immediately publish this guide on FetchUp?" : "Generate and save a private WordPress draft for FetchUp?")) return;
+  const handlePublishWpGuide = async (wpStatus:"preview"|"publish") => {
+    if (wpStatus==="publish" && (!review || !window.confirm("I reviewed this exact draft, sources, rights and examples. Publish it on FetchUp now?"))) return;
+    if (wpStatus==="preview") setReview(null);
     if (!job || actionLoading) return;
     setErrorMsg(null);
     setFeedback(null);
@@ -253,7 +259,7 @@ export default function JobDetailPage({
       const res = await fetch(`/api/jobs/${job.id}/publish-wp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wpStatus, approved: true }),
+        body: JSON.stringify({ wpStatus, approved: wpStatus==="publish", revision:review?.revision }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
       if (!res.ok) {
@@ -911,27 +917,21 @@ export default function JobDetailPage({
                   </a>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="FetchUp publish status"
-                  value={wpStatus}
-                  onChange={(e) => setWpStatus(e.target.value === "publish" ? "publish" : "draft")}
-                  className="studio-input min-h-[40px] w-auto px-3 text-xs font-bold"
-                >
-                  <option value="draft">Draft</option>
-                  <option value="publish">Publish Live</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={Boolean(actionLoading)}
-                  onClick={handlePublishWpGuide}
-                  className="min-h-[40px] flex-1 rounded-full bg-[#0F172A] px-4 py-1.5 text-xs font-extrabold text-white hover:bg-black disabled:opacity-45"
-                >
-                  {actionLoading === "publish_wp_guide"
-                    ? "Dispatching..."
-                    : wpStatus === "publish" ? "Approve and publish to FetchUp" : "Approve FetchUp draft"}
-                </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={!!actionLoading} onClick={()=>handlePublishWpGuide("preview")} className="rounded-xl px-4 py-3 bg-slate-900 text-white text-sm">Generate private preview</button>
+                <button type="button" onClick={refreshReview} className="rounded-xl px-4 py-3 bg-slate-200 text-slate-900 text-sm">Load latest draft</button>
               </div>
+              {review && <div className="space-y-3 text-sm text-slate-900">
+                <h3 className="font-bold">{review.guide.draft.wp_title}</h3>
+                <p>/{review.guide.draft.wp_slug}/ · {review.guide.draft.tags.join(", ")}</p>
+                <p>{review.guide.draft.seo_description}</p>
+                <iframe title="Private article preview" sandbox="" className="w-full h-96 bg-white" srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>body{font:16px/1.6 system-ui;overflow-wrap:anywhere}pre{white-space:pre-wrap}</style>${review.guide.html}`} />
+                <p>Review the evidence and confirm version, commands and image rights. Examples have not been executed by the agent.</p>
+                {review.guide.links.map(l=><p className="break-all" key={l.url}>{l.url} → {l.final}</p>)}
+                {review.guide.image && <p className="break-all">Proposed image · {review.guide.image}</p>}
+                <details><summary>Source excerpt</summary><pre className="whitespace-pre-wrap">{review.guide.evidence}</pre></details>
+                <button type="button" disabled={!!actionLoading} onClick={()=>handlePublishWpGuide("publish")} className="rounded-xl bg-emerald-800 text-white px-4 py-3">Approve and publish revision {review.revision.slice(0,10)}</button>
+              </div>}
             </div>
           );
         })()}

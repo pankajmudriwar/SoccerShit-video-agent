@@ -153,7 +153,7 @@ docker run -d ghcr.io/acme/cooltool:latest
         self.assertEqual(count_visible_body_words(short_html), 150)
 
         dossier = ResourceDossier(tool_name="DemoTool", official_url="https://example.org/docs",
-                                  raw_excerpt="The CLI prints a summary.", topics=["CLI"])
+                                  raw_excerpt="The CLI prints a summary.", evidence_url="https://example.org/docs", topics=["CLI"])
 
         initial = TechArticleDraft(
             wp_title="DemoTool Guide",
@@ -209,18 +209,10 @@ docker run -d ghcr.io/acme/cooltool:latest
                 ok=True,
                 json_data={"id": 500, "link": "https://fetchup.xyz/cool-tool-1234/", "slug": "cool-tool-1234", "status": "draft"},
             )
-            res = publish_to_fetchup_wordpress(
-                title="Cool Tool",
-                content="<div class='fetchup-article-container'><p>Body</p></div>",
-                excerpt="Desc",
-                slug="cool-tool",
-                status="draft",
-                tags=["Python"],
-                featured_media_id=None,
-            )
-            self.assertTrue(res["wp_slug"].startswith("cool-tool-"))
-            self.assertFalse(m_post.call_args.kwargs["verify"])
-            self.assertNotIn("featured_media", m_post.call_args.kwargs["json"])
+            with self.assertRaisesRegex(ValueError, "Slug already exists"):
+                publish_to_fetchup_wordpress(title="Cool Tool", content="<p>Body</p>",
+                    excerpt="Desc", slug="cool-tool", status="draft", tags=["Python"])
+            m_post.assert_not_called()
 
     def test_youtube_cta_prefers_fetchup_url(self):
         yt = MagicMock()
@@ -419,8 +411,9 @@ docker run -d ghcr.io/acme/cooltool:latest
                 }
             },
         }
-        with patch("worker.wp_blog_publisher.build_resource_dossier", return_value=mock_dossier), \
-             patch("worker.wp_blog_publisher.generate_fetchup_tech_guide", return_value=mock_draft), \
+        reviewed = dict(draft=mock_draft.model_dump(), html=mock_draft.wp_content,
+                        video="vid_abc123", image="", tool=mock_dossier.tool_name)
+        with patch("worker.wp_blog_publisher.approved_preview", return_value=reviewed), \
              patch("worker.wp_blog_publisher.upload_featured_image_to_wp", return_value=None), \
              patch("worker.wp_blog_publisher.publish_to_fetchup_wordpress", return_value={
                  "wp_post_id": 10,
@@ -430,7 +423,7 @@ docker run -d ghcr.io/acme/cooltool:latest
                  "word_count": 1300,
              }), \
              patch("worker.youtube_uploader.post_blog_link_comment_on_short") as mock_post_cmt:
-            meta = publish_short_resource_to_fetchup(mock_sb, job_already_commented)
+            meta = publish_short_resource_to_fetchup(mock_sb, job_already_commented, status_override="publish")
         mock_post_cmt.assert_not_called()
         self.assertEqual(meta["blog_comment_id"], "cmt_existing")
 

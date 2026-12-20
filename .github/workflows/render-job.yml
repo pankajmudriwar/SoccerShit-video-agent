@@ -19,13 +19,12 @@ on:
           - upload-only
           - publish-wp
       wp_status:
-        description: "WordPress post status when action is publish-wp (draft or publish)"
+        description: "Private preview only. Authorize publication in Studio."
         required: false
         default: "draft"
         type: choice
         options:
           - draft
-          - publish
 
 concurrency:
   group: viral-reelshort-${{ github.event.action || github.event_name }}-${{ github.event.client_payload.job_id || github.event.inputs.job_id || github.run_id }}
@@ -268,22 +267,15 @@ jobs:
       WP_USERNAME: ${{ secrets.WP_USERNAME }}
       WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
       WP_TLS_INSECURE: ${{ vars.WP_TLS_INSECURE || 'false' }}
-      WP_PUBLISH_STATUS: ${{ github.event.client_payload.wp_status || github.event.inputs.wp_status || vars.WP_PUBLISH_STATUS || 'draft' }}
+      WP_PUBLISH_STATUS: ${{ github.event.client_payload.wp_status || 'preview' }}
+      WP_REVISION: ${{ github.event.client_payload.wp_revision || '' }}
+      GUIDE_JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Determine WordPress job parameters
-        id: wp_params
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            JOB_ID="${{ github.event.client_payload.job_id }}"
-          else
-            JOB_ID="${{ github.event.inputs.job_id }}"
-          fi
-          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.11 (with pip cache)
         uses: actions/setup-python@v5
@@ -298,6 +290,6 @@ jobs:
 
       - name: Execute WordPress Guide Publisher
         run: |
-          python -u worker/main.py \
-            --job-id "${{ steps.wp_params.outputs.job_id }}" \
+          python -u -m worker.main \
+            --job-id "$GUIDE_JOB_ID" \
             --action "publish-wp"

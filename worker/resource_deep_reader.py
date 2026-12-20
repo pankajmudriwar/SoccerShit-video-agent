@@ -42,6 +42,7 @@ class ResourceDossier(BaseModel):
     use_cases: List[str] = Field(default_factory=list)
     pros_cons: Dict[str, List[str]] = Field(default_factory=lambda: {"pros": [], "cons": []})
     raw_excerpt: str = ""
+    evidence_url: str = ""
 
 
 def parse_github_owner_repo(url: str) -> Optional[tuple[str, str]]:
@@ -188,6 +189,7 @@ def fetch_github_dossier(github_url: str, fallback_name: str = "") -> ResourceDo
                 continue
 
     if readme_text:
+        dossier.evidence_url = dossier.github_url
         dossier.install_commands = _extract_install_commands(readme_text)
         dossier.usage_steps = _extract_sections_by_heading(
             readme_text, ("usage", "quick start", "quickstart", "getting started", "example", "how to")
@@ -259,6 +261,8 @@ def fetch_website_dossier(official_url: str, fallback_name: str = "", harvested_
             continue
 
     merged = "\n\n".join(combined_texts).strip()
+    if merged:
+        dossier.evidence_url = official_url
     if not merged and harvested_summary:
         merged = harvested_summary.strip()
 

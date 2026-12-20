@@ -1,59 +1,50 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { dispatchGitHubWorkflow } from "@/lib/github";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 type RouteContext = { params: Promise<{ id: string }> };
+const bucket = "fetchup-editorial";
+const valid = (id:string) => /^[a-f0-9-]{36}$/i.test(id);
+const error = (message:string, status = 400) => NextResponse.json({error:message},{status});
+
+async function preview(id:string) {
+  const storage = getSupabaseAdmin().storage;
+  const info = await storage.getBucket(bucket);
+  if (info.data?.public !== false) return null;
+  const {data} = await storage.from(bucket).download(`${id}/preview.json`);
+  if (!data) return null;
+  const raw = await data.text();
+  return { revision: createHash("sha256").update(raw).digest("hex"), guide: JSON.parse(raw) };
+}
+
+export async function GET(_request:NextRequest, context:RouteContext) {
+  const {id} = await context.params;
+  if (!valid(id)) return error("Invalid job");
+  return NextResponse.json(await preview(id),{headers:{"Cache-Control":"private, no-store"}});
+}
 
 export async function POST(request: NextRequest, context: RouteContext) {
-  try {
-    const { id } = await context.params;
-    const body = (await request.json().catch(() => ({}))) as {
-      approved?: boolean;
-      wpStatus?: "draft" | "publish";
-    };
-    if (body.approved !== true || !["draft", "publish"].includes(body.wpStatus ?? "")) {
-      return NextResponse.json({ error: "Explicit FetchUp approval required." }, { status: 400 });
-    }
-    const wpStatus = body.wpStatus === "publish" ? "publish" : "draft";
-
-    const sb = getSupabaseAdmin();
-    const { data: job, error: fetchErr } = await sb
-      .from("video_jobs")
-      .select("id, render_style")
-      .eq("id", id)
-      .single();
-
-    if (fetchErr || !job) {
-      return NextResponse.json({ error: "Job not found." }, { status: 404 });
-    }
-
-    await sb
-      .from("video_jobs")
-      .update({
-        current_step_log: `Dispatched FetchUp WordPress guide (${wpStatus})...`,
-      })
-      .eq("id", id);
-
-    const dispatch = await dispatchGitHubWorkflow(
-      "publish_wp_guide",
-      id,
-      job.render_style || "auto",
-      { wp_status: wpStatus }
-    );
-
-    if (!dispatch.ok) {
-      return NextResponse.json({ error: dispatch.message }, { status: dispatch.status || 500 });
-    }
-
-    return NextResponse.json({
-      ok: true,
-      wpStatus,
-      message: `FetchUp guide dispatch started (${wpStatus}).`,
-    });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to dispatch WordPress publish." },
-      { status: 500 }
-    );
+  const {id} = await context.params;
+  if (!valid(id)) return error("Invalid job");
+  const body = await request.json().catch(()=>null);
+  if (!body || !["preview","publish"].includes(body.wpStatus)) return error("Select preview or publication");
+  const sb = getSupabaseAdmin();
+  const {data:job} = await sb.from("video_jobs").select("id, render_style").eq("id", id).single();
+  if (!job) return error("Job not found",404);
+  let revision = "";
+  if (body.wpStatus === "publish") {
+    const current = await preview(id);
+    if (body.approved !== true || !current || current.revision !== body.revision)
+      return error("Review the current revision before publication.",409);
+    revision = current.revision;
+    const receipt = JSON.stringify({job:id, revision, approvedAt:new Date().toISOString()});
+    const saved = await sb.storage.from(bucket).upload(`${id}/approved-${revision}.json`,receipt,
+      {contentType:"application/json",upsert:true});
+    if (saved.error) return error("Could not record approval",503);
   }
+  const dispatch = await dispatchGitHubWorkflow("publish_wp_guide",id,job.render_style || "auto",
+    {wp_status:body.wpStatus,wp_revision:revision});
+  if (!dispatch.ok) return error(dispatch.message,dispatch.status || 500);
+  return NextResponse.json({message:revision ? "Approved revision queued for publication." : "Preparing a private preview. Refresh the draft when generation finishes."});
 }

@@ -348,7 +348,7 @@ def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None
         except ImportError:
             from wp_blog_publisher import publish_short_resource_to_fetchup
 
-        article_meta = publish_short_resource_to_fetchup(sb, job, status_override=wp_status)
+        article_meta = publish_short_resource_to_fetchup(sb, job, status_override=wp_status or os.getenv("WP_PUBLISH_STATUS", "preview"))
         elapsed = round(time.monotonic() - t0, 2)
         print(
             f"[Worker:{job_id[:8]}] Phase timings: {{'wp_publish': {elapsed}}} | "
