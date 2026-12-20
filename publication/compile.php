@@ -17,9 +17,15 @@ add_action('template_redirect',static function(){
 },99);
 function od_asset($name){$assets=__ASSETS__;return $assets[$name]??'';}
 SRC;
+// Only the fixed, reviewed illustration set is eligible for inline embedding.
+$art=[];
+foreach(['icon','bot','pods','proof','refund','shield','trace','web'] as $key){
+    $art[$key.'.svg']='data:image/svg+xml;base64,'.base64_encode(file_get_contents($base.'assets/'.$key.'.svg'));
+}
+$source.="\nfunction od_visual(\$name){\$art=".var_export($art,true).";return esc_attr(\$art[\$name]??'');}\n";
 $source.=substr($src,strpos($src,'function od_social'));
 $source=str_replace("file_get_contents(__DIR__.'/social.json')",var_export(trim(file_get_contents($base.'social.json')),true),$source);
-$source=str_replace('image/svg+xml','image/png',$source);
+$source=str_replace('type="image/svg+xml"','type="image/png"',$source);
 $source=substr($source,0,strpos($source,"add_action('wp_enqueue_scripts'"))."add_action('wp_head',static function(){echo ".var_export('<style id="fetchup-edition">'.$css.'</style>',true).";},101);\nadd_action('wp_footer',static function(){echo ".var_export('<script id="fetchup-controls">'.$js.'</script>',true).";},100);\n".substr($source,strpos($source,'function od_article_styles'));
 $source.="\nfunction od_render(){global \$wp_query,\$post,\$wp;\n";
 foreach(token_get_all(file_get_contents($base.'edition.php')) as $t){

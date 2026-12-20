@@ -6,6 +6,7 @@ add_filter('template_include', static function($path) {
         ? __DIR__.'/edition.php' : $path;
 }, 99);
 function od_asset($name){return get_stylesheet_directory_uri().'/assets/'.$name;}
+function od_visual($name){return esc_url(od_asset($name));}
 function od_social(){
     $profiles=json_decode(file_get_contents(__DIR__.'/social.json'),true);
     return array_filter((array)$profiles,static fn($url)=>is_string($url)&&wp_http_validate_url($url)&&str_starts_with($url,'https://'));
@@ -150,14 +151,14 @@ function od_article_styles($html){
 }
 
 // Retire empty legacy archives without deleting terms or disturbing the default.
-add_action('template_redirect',static function(){
+add_action('wp',static function(){
     if(!is_category())return;
     $term=get_queried_object();
     if($term && !$term->count && in_array($term->slug,['education','fashion-grooming','health-lifestyle','home-decor-lifestyle','how-to-guides','skincare-wellness','tech-productivity','uncategorized'],true)){
         global $wp_query;
         $wp_query->set_404();status_header(404);nocache_headers();
     }
-},8);
+},1);
 
 function od_hide_former_profile($html){
     return preg_replace('~<a\b[^>]*href=["\x27]https?://(?:www\.)?youtube\.com/@openstackdaily/?["\x27][^>]*>.*?</a>~is','',$html);

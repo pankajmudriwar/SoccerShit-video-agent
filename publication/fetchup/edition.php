@@ -1,14 +1,14 @@
 <?php
 defined('ABSPATH') || exit;
 function od_logo(){ ?>
-<a class="od-logo" href="<?=esc_url(home_url('/'))?>"><img src="<?=esc_url(od_asset('icon.svg'))?>" alt="" width="36" height="36"><span>Fetch<b>Up</b></span></a>
+<a class="od-logo" href="<?=esc_url(home_url('/'))?>"><img src="<?=od_visual('icon.svg')?>" alt="" width="36" height="36"><span>Fetch<b>Up</b></span></a>
 <?php }
 function od_art($p,$lead=false){
     $art=od_info($p)[3];
     if(!$art&&has_post_thumbnail($p)){
         echo get_the_post_thumbnail($p,'large',['loading'=>$lead?'eager':'lazy','fetchpriority'=>$lead?'high':'auto']);return;
     }
-    if($art)echo '<img width="800" height="480" alt="" src="'.esc_url(od_asset($art.'.svg')).'" '.($lead?'fetchpriority="high" loading="eager"':'loading="lazy"').'>';
+    if($art)echo '<img width="800" height="480" alt="" src="'.od_visual($art.'.svg').'" '.($lead?'fetchpriority="high" loading="eager"':'loading="lazy"').'>';
 }
 function od_story($p,$shape='row'){
     [$tag,$headline,$copy]=od_info($p);$h=$shape==='lead'?'h1':'h3'; ?>
