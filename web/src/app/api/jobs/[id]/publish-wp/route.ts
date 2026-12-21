@@ -26,7 +26,16 @@ async function preview(id:string) {
 export async function GET(_request:NextRequest, context:RouteContext) {
   const {id} = await context.params;
   if (!valid(id)) return error("Invalid job");
-  if(_request.nextUrl.searchParams.has("state"))return NextResponse.json(await lifecycle(id),{headers:{"Cache-Control":"private, no-store"}});
+  if(_request.nextUrl.searchParams.has("state")){
+    const life=await lifecycle(id);
+    if(life&&!life.revision&&life.validation==="hold"){
+      const {data}=await getSupabaseAdmin().storage.from(bucket).download(id+"/candidate.json");
+      if(data){const held=JSON.parse(await data.text());if(held.at>=life.startedAt||!life.startedAt)life.held=held.draft;}
+    }
+    return NextResponse.json(life,{headers:{"Cache-Control":"private, no-store"}});
+  }
+  const state=await lifecycle(id);
+  if(state&&!state.revision)return NextResponse.json(null,{headers:{"Cache-Control":"private,no-store"}});
   return NextResponse.json(await preview(id),{headers:{"Cache-Control":"private, no-store"}});
 }
 

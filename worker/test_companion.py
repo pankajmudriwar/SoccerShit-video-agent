@@ -81,12 +81,23 @@ class Pipeline(unittest.TestCase):
         self.assertFalse(self.pages)
     def test_auto_gate(self):
         p=self.prepare('smart_auto')
+        self.job['created_at']='2026-12-20T00:00:00+00:00'
+        self.bucket.data['policy/smart.json']=b'{"enabled":true,"validatedAt":"2026-12-19T00:00:00+00:00"}'
         item=p.get('preview.json')
         self.assertFalse(c.allow_auto(item))
         with patch.dict(os.environ,FETCHUP_SMART_AUTHORIZED='owner-enabled'),self.http,self.send,patch.object(c,'verify_link',side_effect=lambda u:u):
             self.assertFalse(c.allow_auto(dict(item,warnings=['hold'])))
             p.publish(p.state['revision'],auto=True)
             self.assertEqual(p.state['url'],self.url)
+    def test_disabled_and_legacy_auto(self):
+        p=self.prepare('smart_auto')
+        self.job['created_at']='2026-12-19T00:00:00+00:00'
+        with patch.dict(os.environ,FETCHUP_SMART_AUTHORIZED='owner-enabled'):
+            for flag,stamp in [(False,18),(True,20)]:
+                self.bucket.data['policy/smart.json']=json.dumps(dict(enabled=flag,validatedAt=f'2026-12-{stamp}T00:00:00+00:00')).encode()
+                with self.assertRaises(c.Hold):p.require_auto()
+        self.assertFalse(self.pages)
+
     def test_critical(self):
         self.script='Gain 99% speed.'
         p=self.prepare()

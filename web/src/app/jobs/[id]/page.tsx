@@ -46,7 +46,7 @@ export default function JobDetailPage({
   const [saving, setSaving] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [customScheduleLocal, setCustomScheduleLocal] = useState("");
-  type ArticleState={mode:string;article?:string;validation?:string;wordpress?:string;error?:string;warnings?:string[];revision?:string;qa?:boolean;social?:string;url?:string};
+  type ArticleState={held?:{wp_title:string;wp_content:string};mode:string;article?:string;validation?:string;wordpress?:string;error?:string;warnings?:string[];revision?:string;qa?:boolean;social?:string;url?:string};
   const [life,setLife]=useState<ArticleState|null>(null);
   useEffect(()=>{
     let live=true;
@@ -908,6 +908,7 @@ export default function JobDetailPage({
         {/* FetchUp WordPress Technology Guide */}
         {(() => {
           const sbMeta = ((job.storyboard_json as Record<string, unknown> | null)?.meta || {}) as Record<string, unknown>;
+          const plan=(job.storyboard_json as unknown as {motion_plan?:{primary:string;support:string;similarity:number;diversity?:number;window:number;reuse:string;shots:{purpose:string;component:string}[]}}|null)?.motion_plan;
           const fetchupArt = (sbMeta.fetchup_article || null) as {
             wp_post_url?: string;
             wp_post_status?: string;
@@ -936,6 +937,13 @@ export default function JobDetailPage({
                 <button type="button" onClick={refreshReview} className="rounded-xl px-4 py-3 bg-slate-200 text-slate-900 text-sm">Load latest draft</button>
               </div>
               <div className="space-y-1 rounded-xl bg-white p-3 text-sm text-slate-900" aria-live="polite">
+                {plan&&<>
+                  <p>Direction · {plan.primary} + {plan.support}</p>
+                  <p>Diversity · {plan.diversity!=null?plan.diversity+" / 100":plan.window?Math.round(100*(1-plan.similarity))+" / 100 (plan only)":"No comparable history"}</p>
+                  <p>{plan.reuse}</p>
+                  <details><summary>Scene sequence</summary>{plan.shots.map((s,i)=><p key={i}>{i+1}. {s.purpose} · {s.component}</p>)}</details>
+                </>}
+                {life?.held&&<details><summary>Held draft · {life.held.wp_title}</summary><pre className="whitespace-pre-wrap break-words text-xs">{life.held.wp_content}</pre></details>}
                 <p>Video · {job.status} / Guide · {life?.article||"No recorded preview"}</p>
                 <p>Mode · {life?.mode||String(sbMeta.article_mode||"manual")} / Validation · {life?.validation||"Pending"}</p>
                 <p>WordPress · {life?.wordpress||fetchupArt?.wp_post_status||"Not published"}</p>
