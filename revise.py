@@ -11,7 +11,7 @@ job=sb.table('video_jobs').select('*').eq('id',id).single().execute().data
 c=Companion(sb,job)
 assert not row.get('feedback') and not c.state.get('revision') and c.state['mode']=='manual' and not c.get('publication.json')
 script=job['generated_script'] or ' '.join(w['w'] for w in job['storyboard_json']['words'])
-title,slug,desc,key,body=row['candidate']
+title,slug,desc,key,body,script=row['candidate']
 d=ResourceDossier(**c.get('research.json'))
 url=d.evidence_url
 assert verify_link(url)==url
@@ -28,7 +28,11 @@ if id.startswith('643aa3cb'):
     d.raw_excerpt=proof+'\n'+'\n'.join(text)
     c.put('git-validation-evidence.json',d.model_dump())
 c.dossier=d
-c.put('initial-hold.json',dict(state=c.state,candidate=c.get('candidate.json')),new=True)
+c.state.update(qa=False,revision=None,error='',validation='pending')
+c.record('script_generated',article='validating corrected copy')
+c.put('corrected-script.json',dict(script=script))
+
+c.put('second-hold.json',dict(state=c.state,candidate=c.get('candidate.json')),new=True)
 content='<div class="fetchup-article-container">'+body+'<p>Source · <a href="'+url+'">'+key+' documentation</a></p></div>'
 draft=TechArticleDraft(wp_title=title,wp_slug=slug,seo_description=desc,primary_keyword=key,tags=[key,'Software development','Technology'],featured_image_alt='',wp_content=content)
 with contextlib.redirect_stdout(io.StringIO()):

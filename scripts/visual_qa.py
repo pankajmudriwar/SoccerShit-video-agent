@@ -475,7 +475,7 @@ DOM_AUDIT_JS = """
         }
       }
     }
-    const headlineEl = scene.querySelector(".headline-main, h1, h2, [class*='-head'], [class*='headline']");
+    const headlineEl = scene.querySelector("svg .motion-headline") || scene.querySelector(".headline-main, h1, h2, [class*='-head'], [class*='headline']");
     if (headlineEl) {
       if (isOpeningHeadCp) {
         let minAncOp = 1.0;
@@ -1284,9 +1284,13 @@ def self_healing_qa_loop(
                 if sc.get("scene_id") not in failing_sids:continue
                 shot=plan["shots"][idx]
                 family,prev=shot["component"].split("/")
+                if shot.get("asset"):continue
                 options=[k for k in LIB[family].split() if k!=prev and (family!="data" or k in ("bars","columns"))]
-                shot["component"]=family+"/"+options[attempt%len(options)]
-                shot["camera"]="push"
+                if family=="dev":
+                    options=[k for k in options if (not shot.get("code") or k in ("editor","terminal")) and (k!="request" or re.search(r"\b(api|request|http|endpoint)\b",sc.get("spoken_text",""),re.I))]
+                if not options:continue
+                shot["component"]=family+"/"+min(options,key=lambda k:(plan["layout"].count(family+"/"+k),seed((idx,k,attempt))))
+                sc["visual_grammar"]="fetchup_"+shot["component"].replace("/","_")
                 plan["layout"][idx]=shot["component"]
             plan["opening"]=plan["layout"][0]
             plan["signature"]=seed((plan["layout"],plan["transitions"]))
