@@ -41,6 +41,9 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      FETCHUP_SMART_AUTHORIZED: ${{ vars.FETCHUP_SMART_AUTHORIZED }}
+      WP_USERNAME: ${{ vars.FETCHUP_SMART_AUTHORIZED == 'owner-enabled' && secrets.WP_USERNAME || '' }}
+      WP_APP_PASSWORD: ${{ vars.FETCHUP_SMART_AUTHORIZED == 'owner-enabled' && secrets.WP_APP_PASSWORD || '' }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
       GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
@@ -199,6 +202,9 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      FETCHUP_SMART_AUTHORIZED: ${{ vars.FETCHUP_SMART_AUTHORIZED }}
+      WP_USERNAME: ${{ vars.FETCHUP_SMART_AUTHORIZED == 'owner-enabled' && secrets.WP_USERNAME || '' }}
+      WP_APP_PASSWORD: ${{ vars.FETCHUP_SMART_AUTHORIZED == 'owner-enabled' && secrets.WP_APP_PASSWORD || '' }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_QA_MODEL: ${{ vars.GEMINI_QA_MODEL || 'gemini-3-flash-preview' }}
       LONGFORM_MAX_UPLOAD_MB: ${{ vars.LONGFORM_MAX_UPLOAD_MB || '45.0' }}

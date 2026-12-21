@@ -144,6 +144,9 @@ def prepare_longform_job(
     update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...")
     source_text = ingest_job_source(sb, job, work_dir)
     genai_client = get_genai_client()
+    from worker.companion import Companion
+    companion=Companion(sb,job)
+    source_text=companion.begin(source_text)
     storyboard = direct_longform_storyboard(
         genai_client,
         source_text=source_text,
@@ -152,6 +155,9 @@ def prepare_longform_job(
         target_duration_min=target_duration_min,
         voice_preset=voice_preset,
     )
+    script=' '.join(b['spoken_text'] for ch in storyboard['chapters'] for b in ch['beats'])
+    update_job_status(sb,job_id,extra={'generated_script':script})
+    companion.prepare(script)
     if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
         raise ValueError("Repeated narration after chapter repair. Review the script before synthesis.")
     if is_job_cancelled(sb, job_id):
@@ -177,6 +183,9 @@ def prepare_longform_job(
 
     props = compile_micro_beats(storyboard, words=audio_out.get("words"))
     validate_micro_beats(props)
+    from worker.fetchup_motion import direct
+    storyboard['motion_plan'],_=direct(sb,job,storyboard.get("title",""),props['scenes'])
+    props['motion']=storyboard['motion_plan']['shots']
     if storyboard.get("visual_world") == "context_mode":
         props["illustrations"] = illustrated_shots(storyboard)
         props["brand"] = "FetchUp"
@@ -287,8 +296,13 @@ def stitch_qa_and_upload_longform_job(
                          if t-3 <= w["start"] < t+3) for t in sheet["sample_times"]]
     vision_res = run_gemini_vision_qa(qa_sheet, passages=passages)
 
+    from worker.fetchup_motion import history,inspect_frames
+    diverse=not storyboard.get("motion_plan") or inspect_frames(final_mp4,storyboard,history(sb,job_id))
     all_issues: List[str] = list(motion_res.get("issues") or []) + list(audio_res.get("issues") or []) + list(vision_res.get("issues") or [])
     qa_passed = bool(motion_res.get("pass")) and bool(audio_res.get("pass")) and bool(vision_res.get("pass"))
+    if not diverse:
+        qa_passed=False
+        all_issues.append("Repeated composition. Replan before release.")
     qa_report = {
         "pass": qa_passed,
         "sha256": verify_export(final_mp4),
@@ -353,7 +367,8 @@ def stitch_qa_and_upload_longform_job(
     storyboard["meta"] = meta
 
     chapters_block = storyboard.get("chapter_timestamps_text") or ""
-    yt_desc = str(storyboard.get("yt_description") or "").strip()
+    from worker.companion import description
+    yt_desc = description(storyboard.get("yt_description") or "")
     if chapters_block and chapters_block not in yt_desc:
         yt_desc = f"{yt_desc}\n\nChapters:\n{chapters_block}".strip()
 
@@ -373,6 +388,9 @@ def stitch_qa_and_upload_longform_job(
             "yt_tags": storyboard.get("yt_tags") or ["AI", "Tech Strategy", "Documentary"],
         },
     )
+    from worker.companion import Companion
+    job=sb.table('video_jobs').select('*').eq('id',job_id).single().execute().data
+    Companion(sb,job).rendered(qa_passed)
     return {
         "ok": True,
         "video_public_url": video_public_url,

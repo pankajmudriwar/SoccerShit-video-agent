@@ -157,3 +157,53 @@ def inspect_frames(file,board,past):
     p['frameSimilarity']=max((round(1-sum((b^int(a,16)).bit_count() for a,b in zip(old['frames'],bits))/(256*len(bits)),3)
         for old in past if len(old['frames'])==len(bits)),default=0)
     return p['frameSimilarity']<.96
+
+
+def direct(sb,job,title,scenes,attempt=0):
+    from worker.companion import Companion
+    audience=str(job.get("instructions") or "Technology readers")
+    past=history(sb,job['id'])
+    hints=suggest(title,scenes,audience)
+    dossier=Companion(sb,job).get('research.json') or {}
+    facts=dict(commands=dossier.get('install_commands',[]),excerpt=dossier.get('raw_excerpt',''),
+               source=dossier.get('evidence_url',''))
+    # Only reviewed, same-unit observations from a known source are chartable.
+    source=job.get('id')
+    measured=Companion(sb,job).get('verified-measurements.json') if source else None
+    if measured and measured['source']==facts['source']:
+        facts['metrics']=measured['metrics']
+    p=plan(job['id'],title,scenes,past,hints,audience,facts,attempt)
+    p['usedAI']=bool(hints)
+    return p,past
+
+
+def stage(board):
+    # Replace untrusted scene HTML and JS before any QA browser opens.
+    for i,(sc,shot) in enumerate(zip(board['scenes'],board['motion_plan']['shots'])):
+        sc.update(html_content='',gsap_script='',visual_grammar='fetchup_'+shot['component'].replace('/','_'),
+                  scene_id='scene'+str(i+1),transition_type=shot['transition'])
+    board['visual_world']='fetchup_motion'
+
+
+def layer(shot,i,words,st,end):
+    import html
+    uid='fu'+str(i)
+    wrapper=f'<div id="{uid}" style="position:absolute;inset:0;background:#0b1120"></div>'
+    data=json.dumps(shot,ensure_ascii=True).replace('<',r'\u003c').replace('>',r'\u003e')
+    # A property setter also fires when a seek suppresses callback events.
+    script=f"""
+      const spec={data}, stage=document.querySelector('#{uid}');
+      const playhead={{set progress(value){{stage.innerHTML=paint(spec,value)}},get progress(){{return 0}}}};
+      playhead.progress=0.02;
+      tl.fromTo(playhead,{{progress:0.02}},{{progress:1,duration:{max(end-st,.15)},ease:"none",immediateRender:false}},st);
+    """
+    tokens=[w for w in words if st<=float(w['start'])<end]
+    for pos in range(0,len(tokens),4):
+        chunk=tokens[pos:pos+4]
+        caption=' '.join(str(w['word']) for w in chunk)
+        size=max(22,min(52,int(1120/max(len(caption),1))))
+        cid=f'{uid}cap{pos}'
+        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;top:1308px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{html.escape(caption)}</div>'
+        until=tokens[pos+4]['start'] if pos+4<len(tokens) else end
+        script+=f'tl.set("#{cid}",{{autoAlpha:1}},{float(chunk[0]["start"])});tl.set("#{cid}",{{autoAlpha:0}},{float(until)});'
+    return wrapper,script

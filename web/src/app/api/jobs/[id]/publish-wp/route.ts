@@ -8,6 +8,11 @@ const bucket = "fetchup-editorial";
 const valid = (id:string) => /^[a-f0-9-]{36}$/i.test(id);
 const error = (message:string, status = 400) => NextResponse.json({error:message},{status});
 
+async function lifecycle(id:string){
+  const {data,error}=await getSupabaseAdmin().storage.from(bucket).download(id+"/lifecycle.json");
+  if(error || !data)return null;
+  return JSON.parse(await data.text());
+}
 async function preview(id:string) {
   const storage = getSupabaseAdmin().storage;
   const info = await storage.getBucket(bucket);
@@ -21,17 +26,22 @@ async function preview(id:string) {
 export async function GET(_request:NextRequest, context:RouteContext) {
   const {id} = await context.params;
   if (!valid(id)) return error("Invalid job");
+  if(_request.nextUrl.searchParams.has("state"))return NextResponse.json(await lifecycle(id),{headers:{"Cache-Control":"private, no-store"}});
   return NextResponse.json(await preview(id),{headers:{"Cache-Control":"private, no-store"}});
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
   const {id} = await context.params;
   if (!valid(id)) return error("Invalid job");
+  if(request.headers.get("origin")!==request.nextUrl.origin)return error("Origin mismatch",403);
   const body = await request.json().catch(()=>null);
   if (!body || !["preview","publish"].includes(body.wpStatus)) return error("Select preview or publication");
   const sb = getSupabaseAdmin();
   const {data:job} = await sb.from("video_jobs").select("id, render_style").eq("id", id).single();
   if (!job) return error("Job not found",404);
+  const state=await lifecycle(id);
+  if(state?.url)return error("Already published",409);
+  if(body.wpStatus==="publish"&&(!state?.qa||state.mode==="draft_only"||state.revision!==body.revision))return error("Approval requires current validated preview, video QA and publication mode",409);
   let revision = "";
   if (body.wpStatus === "publish") {
     const current = await preview(id);

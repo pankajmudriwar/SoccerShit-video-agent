@@ -46,6 +46,20 @@ export default function JobDetailPage({
   const [saving, setSaving] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [customScheduleLocal, setCustomScheduleLocal] = useState("");
+  type ArticleState={mode:string;article?:string;validation?:string;wordpress?:string;error?:string;warnings?:string[];revision?:string;qa?:boolean;social?:string;url?:string};
+  const [life,setLife]=useState<ArticleState|null>(null);
+  useEffect(()=>{
+    let live=true;
+    async function refresh(){
+      try{
+        const res=await fetch('/api/jobs/'+id+'/publish-wp?state=1',{cache:'no-store'});
+        if(res.ok){const value=await res.json();if(live)setLife(value)}
+      }catch{if(live)setLife(null)}
+    }
+    refresh();
+    const timer=setInterval(refresh,15000);
+    return ()=>{live=false;clearInterval(timer)};
+  },[id]);
   const [review, setReview] = useState<{revision:string; guide:{draft:{wp_title:string;wp_slug:string;seo_description:string;tags:string[]};html:string; evidence:string;image:string;links:{url:string;final:string}[]}} | null>(null);
   const refreshReview = async () => {
     const res = await fetch(`/api/jobs/${id}/publish-wp`,{cache:"no-store"});
@@ -918,8 +932,17 @@ export default function JobDetailPage({
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={!!actionLoading} onClick={()=>handlePublishWpGuide("preview")} className="rounded-xl px-4 py-3 bg-slate-900 text-white text-sm">Generate private preview</button>
+                <button type="button" disabled={!!actionLoading} onClick={()=>handlePublishWpGuide("preview")} className="rounded-xl px-4 py-3 bg-slate-900 text-white text-sm">{life?.error?"Retry guide preparation":"Generate private preview"}</button>
                 <button type="button" onClick={refreshReview} className="rounded-xl px-4 py-3 bg-slate-200 text-slate-900 text-sm">Load latest draft</button>
+              </div>
+              <div className="space-y-1 rounded-xl bg-white p-3 text-sm text-slate-900" aria-live="polite">
+                <p>Video · {job.status} / Guide · {life?.article||"No recorded preview"}</p>
+                <p>Mode · {life?.mode||String(sbMeta.article_mode||"manual")} / Validation · {life?.validation||"Pending"}</p>
+                <p>WordPress · {life?.wordpress||fetchupArt?.wp_post_status||"Not published"}</p>
+                <p>Social · {job.yt_url?"Published":life?.social||"Not ready"}</p>
+                {life?.error&&<p role="alert" className="text-red-800">{life.error}</p>}
+                {life?.warnings?.map((w,i)=><p key={i} className="text-amber-800">{w}</p>)}
+                {life?.url&&<a className="block break-all underline" href={life.url} target="_blank" rel="noreferrer">{life.url}</a>}
               </div>
               {review && <div className="space-y-3 text-sm text-slate-900">
                 <h3 className="font-bold">{review.guide.draft.wp_title}</h3>
@@ -930,7 +953,7 @@ export default function JobDetailPage({
                 {review.guide.links.map(l=><p className="break-all" key={l.url}>{l.url} → {l.final}</p>)}
                 {review.guide.image && <p className="break-all">Proposed image · {review.guide.image}</p>}
                 <details><summary>Source excerpt</summary><pre className="whitespace-pre-wrap">{review.guide.evidence}</pre></details>
-                <button type="button" disabled={!!actionLoading} onClick={()=>handlePublishWpGuide("publish")} className="rounded-xl bg-emerald-800 text-white px-4 py-3">Approve and publish revision {review.revision.slice(0,10)}</button>
+                <button type="button" disabled={!!actionLoading||!life?.qa||life.mode==="draft_only"||life.revision!==review.revision||!!life.url} onClick={()=>handlePublishWpGuide("publish")} className="rounded-xl bg-emerald-800 text-white px-4 py-3">Approve and publish revision {review.revision.slice(0,10)}</button>
               </div>}
             </div>
           );

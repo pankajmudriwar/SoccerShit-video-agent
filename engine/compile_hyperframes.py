@@ -307,7 +307,11 @@ def compile_composition(
         theme_id = detect_theme_for_topic(sb_raw.get("title", ""), json.dumps(sb_raw))
     theme = get_theme(theme_id)
     is_swiss = (theme.id == "swiss_studio" or sb_raw.get("render_style") == "swiss_studio")
-    context_mode = sb_raw.get("visual_world") == "context_mode"
+    planned = sb_raw.get("visual_world") == "fetchup_motion"
+    context_mode = planned or sb_raw.get("visual_world") == "context_mode"
+    if planned:
+        is_swiss=True
+        theme=get_theme("swiss_studio")
     if is_swiss and theme.id != "swiss_studio":
         theme = get_theme("swiss_studio")
 
@@ -379,6 +383,10 @@ def compile_composition(
         is_first = (i == 0)
         is_last = (i == len(scenes_data) - 1)
 
+        if planned:
+            from worker.fetchup_motion import layer
+            spec=sb_raw['motion_plan']['shots'][i]
+            sc['html_content'],sc['gsap_script']=layer(spec,i,words,st,cut_en)
         if "html_content" not in sc or "gsap_script" not in sc:
             raise ValueError(f"Scene {sid} is missing required bespoke `html_content` or `gsap_script`.")
 
@@ -455,7 +463,10 @@ def compile_composition(
     element.style.display="none";
     tl.set(element, {{display:"block"}},st);
   }}"""
-            if i:
+            if i and planned:
+                prev=windows[i-1]["id"]
+                sc_js+=f'tl.set("#{prev}",{{display:"none",autoAlpha:0}},{st});'
+            elif i:
                 prev = windows[i-1]["id"]
                 sc_js += f"""
   tl.fromTo("#{sid}", {{clipPath:"circle(0% at 50% 46%)"}},
@@ -490,6 +501,8 @@ def compile_composition(
             f"<script>{runtime}\n</script>",
         )
     motion_lib_js = (ROOT_DIR / "engine" / "motion_lib.js").read_text(encoding="utf-8")
+    if planned:
+        motion_lib_js += "\n"+(ROOT_DIR/'remotion/src/fetchup.js').read_text(encoding='utf-8').replace('export function paint','function paint')
     if_prim_path = ROOT_DIR / "engine" / "insiderforce_primitives.js"
     if if_prim_path.exists():
         motion_lib_js = motion_lib_js + "\n\n" + if_prim_path.read_text(encoding="utf-8")

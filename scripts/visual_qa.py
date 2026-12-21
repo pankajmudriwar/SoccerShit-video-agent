@@ -1277,6 +1277,21 @@ def self_healing_qa_loop(
         if not genai_client and theme.id != "swiss_studio":
             return False, qa_report
 
+        if sb_data.get("motion_plan"):
+            from worker.fetchup_motion import LIB,seed
+            plan=sb_data["motion_plan"]
+            for idx,sc in enumerate(sb_data["scenes"]):
+                if sc.get("scene_id") not in failing_sids:continue
+                shot=plan["shots"][idx]
+                family,prev=shot["component"].split("/")
+                options=[k for k in LIB[family].split() if k!=prev and (family!="data" or k in ("bars","columns"))]
+                shot["component"]=family+"/"+options[attempt%len(options)]
+                shot["camera"]="push"
+                plan["layout"][idx]=shot["component"]
+            plan["opening"]=plan["layout"][0]
+            plan["signature"]=seed((plan["layout"],plan["transitions"]))
+            storyboard_path.write_text(json.dumps(sb_data),encoding="utf-8")
+            continue
         if sb_data.get("visual_world") == "context_mode":
             from worker.context_director import repair_illustrations
             ts = json.loads(timestamps_path.read_text(encoding="utf-8"))
