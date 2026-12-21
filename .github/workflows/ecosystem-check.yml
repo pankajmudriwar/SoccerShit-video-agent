@@ -30,11 +30,14 @@ jobs:
           persist-credentials: false
       - run: |
           pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic pillow playwright
+          npm install --no-save gsap@3.15.0
+          PYTHONPATH=. python tests/eco_stage.py
           python -m compileall -q worker engine scripts
           python -m unittest -v worker.test_companion worker.tests_editorial_review worker.tests_wp_fetchup_publisher worker.test_existing_release
   types:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         area: [web,remotion]
     steps:
@@ -44,5 +47,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci && npm run typecheck
+      - run: if test -f package-lock.json; then npm ci; else npm install; fi; npm run typecheck
         working-directory: ${{ matrix.area }}
