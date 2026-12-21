@@ -179,7 +179,7 @@ class Companion:
     def begin(self,source):
         if self.state.get('url') or self.state.get('wordpress') in ('publishing','verification pending'):
             raise Hold('Existing article requires reconciliation.')
-        self.record('topic_discovered',article='researching',validation='pending',error='',revision=None,rendered=False,qa=False,warnings=[])
+        self.record('topic_discovered',startedAt=now(),article='researching',validation='pending',error='',revision=None,rendered=False,qa=False,warnings=[])
         try:
             self.dossier=research(self.job,source)
             self.put('research.json',self.dossier.model_dump())
@@ -190,7 +190,7 @@ class Companion:
             self.problem(e)
             return source
 
-    def prepare(self,script):
+    def prepare(self,script,submitted=None):
         if not self.dossier:
             self.record('script_generated',article='held',validation='hold')
             return
@@ -201,7 +201,15 @@ class Companion:
             d=self.dossier
             job={**self.job,'generated_script':script,
                  '_private_candidate':lambda candidate:self.put('candidate.json',dict(draft=candidate.model_dump(),source=d.evidence_url,script_hash=digest(script.encode()),at=now()))}
-            draft=generate_fetchup_tech_guide(job,d,sb=self.sb)
+            if submitted is None:
+                draft=generate_fetchup_tech_guide(job,d,sb=self.sb)
+            else:
+                from worker.wp_blog_publisher import validate_guide
+                if self.state['mode']!='manual' or self.get('publication.json') or self.state.get('url'):
+                    raise Hold('Edited candidates require an unreleased Manual job.')
+                draft=submitted
+                job['_private_candidate'](draft)
+                validate_guide(draft,d,[])
             self.record('article_generated',article='checking')
             links=[{'url':u,'final':verify_link(u)} for u in check_copy(draft,d.raw_excerpt)]
             if not any(x['url']==d.evidence_url for x in links):raise Hold('Missing inspected source')
@@ -247,6 +255,18 @@ class Companion:
         elif self.state.get('revision') and self.state['mode']=='smart_auto' and os.getenv('FETCHUP_SMART_AUTHORIZED')=='owner-enabled':
             self.publish(self.state['revision'],auto=True)
 
+    def require_auto(self):
+        if os.getenv('FETCHUP_SMART_AUTHORIZED')!='owner-enabled':raise Hold('Smart Auto is disabled.')
+        try:
+            policy=json.loads(self.bucket.download('policy/smart.json'))
+            created=datetime.fromisoformat(self.job['created_at'])
+            enabled=datetime.fromisoformat(policy['validatedAt'])
+            if policy.get('enabled') is True and created>enabled and self.state.get('mode')=='smart_auto' and not self.get('recovery.json'):
+                return
+        except Exception:
+            pass
+        raise Hold('Smart Auto disabled or job predates activation. Review manually.')
+
     def publish(self,revision,auto=False):
         try:
             if self.state.get('url'):return
@@ -259,6 +279,7 @@ class Companion:
             if not revision or revision!=self.state.get('revision') or digest(raw)!=revision or not review.get('validated'):
                 raise Hold('Revision mismatch. Refresh the private preview.')
             if auto:
+                self.require_auto()
                 if not allow_auto(review):raise Hold('Manual review required.')
             else:
                 receipt=self.get('approved-'+revision+'.json') or {}
@@ -271,6 +292,7 @@ class Companion:
             for link in review['links']:
                 if verify_link(link['url'])!=link['final']:raise Hold('Source changed. Refresh review.')
             self.record('article_publishing',wordpress='publishing',error='')
+            self.automatic=auto
             post=release(self,review,revision)
             self.record('article_published',wordpress='published',post=post['id'],verified=post['link'])
             fresh=self.sb.table('video_jobs').select('storyboard_json,yt_description').eq('id',self.id).single().execute().data
@@ -309,6 +331,21 @@ def release(c,review,revision):
         item=records[0]
     else:
         if lock:raise Hold('Uncertain create. Inspect WordPress drafts before unlocking.')
+        if getattr(c,'automatic',False):
+            c.require_auto()
+            from difflib import SequenceMatcher
+            def tokens(value):
+                return re.findall(r'\w+',BeautifulSoup(value,'html.parser').get_text(' ',strip=True).casefold())
+            current=tokens(review['html'])
+            for page in range(1,11):
+                batch=get('posts?context=edit&status=any&per_page=100&page='+str(page)+'&_fields=title,content')
+                for prior in batch:
+                    title=tokens(prior['title']['raw'])
+                    body=tokens(prior['content']['raw'])
+                    if SequenceMatcher(None,title,tokens(draft['wp_title'])).ratio()>=.84 or SequenceMatcher(None,current,body,autojunk=False).ratio()>=.78:
+                        raise Hold('Potential duplicate article. Manual comparison required.')
+                if len(batch)<100:break
+            else:raise Hold('Incomplete duplicate check.')
         # A rejected or lost create never gets blindly replayed.
         reservation=dict(job=c.id,revision=revision)
         key='slugs/'+digest(slug.encode())+'.json'
@@ -326,7 +363,9 @@ def release(c,review,revision):
     if (saved['slug']!=slug or saved['content']['raw']!=content or saved['title']['raw']!=draft['wp_title']
             or saved['excerpt']['raw']!=draft['seo_description'] or saved['status'] not in ('draft','publish')):
         raise Hold('WordPress draft or slug differs. Reconcile before publishing.')
-    if saved['status']=='draft':post(path,{'status':'publish'})
+    if saved['status']=='draft':
+        if getattr(c,'automatic',False):c.require_auto()
+        post(path,{'status':'publish'})
     public=read(API+path).json()
     if public['status']!='publish' or public['link']!=url or public['id']!=saved['id']:
         raise Hold('Live WordPress URL/status mismatch.')

@@ -7,7 +7,7 @@ try:
     subprocess.run(['curl','--retry','20','--retry-connrefused','--retry-delay','1','-s','-o','/dev/null','http://127.0.0.1:3000/'],check=True)
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox'])
-        p=b.new_page(base_url='http://127.0.0.1:3000')
+        p=b.new_page(service_workers='block',base_url='http://127.0.0.1:3000')
         assert p.request.post('/api/auth/login',data={'pin':pin}).ok
         p.set_default_timeout(60000)
         id='00000000-0000-0000-0000-000000000001'

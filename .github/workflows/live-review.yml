@@ -6,19 +6,24 @@ permissions:
   contents: read
 jobs:
   review:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        id: ["643aa3cb-081c-44dc-9971-078e226774ef","d7b6552f-3054-4822-8b3b-9b9577eeec09","e34dbe45-8423-4b23-9654-e97f20ce692a","2b2dd680-2d95-40a8-be14-72047447ad68","651aec25-f738-41f2-80a5-aa51e68b8c3e"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
       - run: pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic pillow
       - env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          RECOVER: "no"
-        run: python -u recover_private.py
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TARGET: ${{ matrix.id }}
+        run: python -u revise.py
   dashboard:
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -35,28 +40,3 @@ jobs:
           name: dashboard-fixtures
           path: "*.png"
           retention-days: 14
-  example:
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          set -eu
-          git init -q scratch
-          cd scratch
-          echo base > tracked
-          echo 'local.secret' > .gitignore
-          git add tracked .gitignore
-          git -c user.name=Example -c user.email=local@example.invalid commit -qm base
-          echo edit >> tracked
-          touch local.secret config
-          git stash push
-          test -f config
-          git stash pop
-          git stash push -u
-          test ! -f config
-          test -f local.secret
-          git stash show -u --name-only | grep '^config$'
-          git stash apply
-          test -f config
-          test "$(git stash list | wc -l)" -eq 1
-          git --version
-          echo CHECK verified tracked untracked ignored apply
