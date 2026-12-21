@@ -1,0 +1,31 @@
+name: FetchUp single manual validation
+on:
+  push:
+    branches: [validation/fetchup-live]
+permissions:
+  contents: read
+jobs:
+  render:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Validate one manual Git short'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run render-job.yml -R "$GITHUB_REPOSITORY" --ref main -f action=render -f job_id=643aa3cb-081c-44dc-9971-078e226774ef
+  sources:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python -m pip install requests beautifulsoup4
+          python - <<'PY'
+          import requests,bs4
+          for u in ['https://git-scm.com/docs/git-stash','https://docs.pytest.org/en/stable/how-to/parametrize.html','https://cloud.google.com/spanner/docs/graph/overview','https://code.claude.com/docs/en/costs','https://code.claude.com/docs/en/best-practices']:
+              r=requests.get(u,timeout=20)
+              print('CHECK',r.status_code,r.url.split('?')[0],bs4.BeautifulSoup(r.content,'html.parser').title.get_text()[:100])
+          r=requests.get('https://www.fetchup.xyz/wp-json/wp/v2/posts',params={'per_page':100,'_fields':'id,slug'},timeout=25)
+          print('CHECK inventory',r.status_code,r.headers.get('X-WP-Total'))
+          for p in r.json():print('CHECK',p['id'],p['slug'])
+          PY
