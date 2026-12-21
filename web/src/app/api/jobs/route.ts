@@ -38,7 +38,10 @@ export async function POST(request: NextRequest) {
     let watermarkText = "";
     let renderStyle: RenderStyle = "auto";
     let articleMode="manual";
-    const mode=(v:unknown)=>v==="draft_only"||v==="smart_auto"?v:"manual";
+    const {data:policyFile}=await sb.storage.from("fetchup-editorial").download("policy/smart.json");
+    const policy=policyFile?JSON.parse(await policyFile.text()):null;
+    const mode=(v:unknown)=>v==="draft_only"||v==="smart_auto"||v==="manual"?v:
+      policy?.enabled===true&&policy?.validatedAt?"smart_auto":"manual";
     let publishMode: PublishMode = "review_before_upload";
     let bgmPreset = "auto";
     let videoCanvas: "light_studio" | "dark_studio" = "light_studio";

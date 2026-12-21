@@ -190,7 +190,7 @@ class Companion:
             self.problem(e)
             return source
 
-    def prepare(self,script):
+    def prepare(self,script,submitted=None):
         if not self.dossier:
             self.record('script_generated',article='held',validation='hold')
             return
@@ -201,7 +201,15 @@ class Companion:
             d=self.dossier
             job={**self.job,'generated_script':script,
                  '_private_candidate':lambda candidate:self.put('candidate.json',dict(draft=candidate.model_dump(),source=d.evidence_url,script_hash=digest(script.encode()),at=now()))}
-            draft=generate_fetchup_tech_guide(job,d,sb=self.sb)
+            if submitted is None:
+                draft=generate_fetchup_tech_guide(job,d,sb=self.sb)
+            else:
+                from worker.wp_blog_publisher import validate_guide
+                if self.state['mode']!='manual' or self.get('publication.json') or self.state.get('url'):
+                    raise Hold('Edited candidates require an unreleased Manual job.')
+                draft=submitted
+                job['_private_candidate'](draft)
+                validate_guide(draft,d,[])
             self.record('article_generated',article='checking')
             links=[{'url':u,'final':verify_link(u)} for u in check_copy(draft,d.raw_excerpt)]
             if not any(x['url']==d.evidence_url for x in links):raise Hold('Missing inspected source')

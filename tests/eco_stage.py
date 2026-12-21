@@ -27,9 +27,12 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
     for i in [0,2,1,0]:
         print('CHECK seeking',i)
         page.evaluate('t=>{window.__timelines.main.seek(t,false)}',2*i+.7)
-        assert page.locator('#fu'+str(i)+' svg').is_visible()
+        assert page.locator('#fu'+str(i)+' svg .motion-headline').is_visible()
         assert page.locator('#fu'+str(i)+'cap0').is_visible()
-    print('CHECK seek and aligned captions')
+    git=plan('git','Git CLI',[dict(headline='Save',spoken_text='run git stash push dash u')],facts=dict(source='https://git-scm.com/docs/git-stash',excerpt='git stash push -u'))
+    assert git['shots'][0]['code']=='git stash push -u'
+    assert git['shots'][0]['component'] in ('dev/terminal','dev/editor')
+    print('CHECK seek, visible SVG headlines, Git flags and aligned captions')
     runtime=Path('remotion/src/fetchup.js').read_text().replace('export function','function')
     page.set_content('<body style="margin:0"><script>'+runtime+'</script></body>')
     spec=board['motion_plan']['shots'][0]

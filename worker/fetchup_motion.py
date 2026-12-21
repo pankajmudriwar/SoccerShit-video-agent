@@ -129,6 +129,16 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         if family=='data' and not any(x['display'] in line or x['label'] in line for x in metrics):
             family=max((k for k in local if k!='data'),key=local.get)
         if valid and local.get('data',0) and any(x['display'] in line for x in metrics):family='data'
+        command=next((cmd for cmd in facts.get('commands',[]) if cmd in line and cmd in facts.get('excerpt','') and len(cmd)<=26),'')
+        if facts.get('source')=='https://git-scm.com/docs/git-stash':
+            spoken=re.sub(r'\bdash\s+u\b','-u',line.lower())
+            for cmd in ('git stash push -u','git stash apply','git stash pop','git stash list','git stash show'):
+                if cmd in spoken and cmd.split()[2] in facts.get('excerpt','') and ('-u' not in cmd or '-u' in facts['excerpt']):
+                    command=cmd
+                    break
+        if command:
+            family='dev'
+            headline=command
         terms=list(dict.fromkeys(w for w in words(headline+' '+line) if len(w)>2 and w.lower() not in 'the with from and that this are your for you how what when then can our here into'.split()))
         labels=[x for x in (h.labels if h else []) if 0<len(x)<=14 and x.lower() in (line+' '+headline).lower()]
         labels=list(dict.fromkeys(labels+terms+words(headline)+[headline]))[:3]
@@ -146,6 +156,7 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         if family=='data':
             if len(metrics)!=2:options=['bars','columns','rank']
             if len(set(x['value'] for x in metrics))!=len(metrics):options.remove('rank')
+        if command:options=['editor','terminal']
         if i==0 and past:options=[k for k in options if family+'/'+k!=past[0]['opening']] or options
         if family=='dev' and not re.search('api|response|request|http',line+' '+headline,re.I):
             options=[x for x in options if x!='request']
@@ -165,7 +176,7 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
             tone=h.tone[:35] if h else 'explanatory',metrics=metrics if family=='data' else [],
             source=facts.get('source','') if family=='data' else '',
             assetRequirement='approved image or abstract illustration' if family in ('product','documentary') else 'vector',
-            code=next((cmd for cmd in facts.get('commands',[]) if cmd in line and cmd in facts.get('excerpt','') and len(cmd)<=26),''),
+            code=command,
             palette={'data':'blue','dev':'lime','product':'indigo','hud':'cyan','iso':'teal','type':'orange','documentary':'rust'}[family]))
     candidate=dict(layout=layout,opening=layout[0],primary=primary,transitions=cuts,shots=shots)
     sim=max((structure(candidate,h) for h in past),default=0)
@@ -274,9 +285,9 @@ def layer(shot,i,words,st,end):
             wid=f'{uid}w{pos+idx}'
             spans.append(f'<span id="{wid}">{html.escape(str(w["word"]))}</span>')
             script+=f'tl.set("#{wid}",{{color:"#6ce4ff"}},{float(w["start"])});tl.set("#{wid}",{{color:"#fff"}},{float(w["end"])});'
-        size=max(22,min(52,int(1120/max(len(caption),1))))
+        size=max(22,min(52,int(1050/max(len(caption),1))))
         cid=f'{uid}cap{pos}'
-        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;top:1308px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{" ".join(spans)}</div>'
+        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;word-spacing:10px;top:1308px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{"&nbsp;".join(spans)}</div>'
         until=tokens[pos+4]['start'] if pos+4<len(tokens) else end
         script+=f'tl.set("#{cid}",{{autoAlpha:1}},{float(chunk[0]["start"])});tl.set("#{cid}",{{autoAlpha:0}},{float(until)});'
     return wrapper,script

@@ -359,6 +359,8 @@ def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None
                 raise Hold("Existing article. Review in Editorial.")
             if companion.get('publication.json'):
                 raise Hold("Release started. Use retry verification instead.")
+            if companion.get("recovery.json"):
+                raise Hold("Review the preserved recovery evidence before requesting a new draft.")
             if not job.get("video_storage_path") or not job.get("generated_script"):
                 raise Hold("A finished render is required.")
             companion.begin(job.get("raw_text") or "")

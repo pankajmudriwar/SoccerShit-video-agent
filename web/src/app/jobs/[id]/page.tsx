@@ -46,7 +46,7 @@ export default function JobDetailPage({
   const [saving, setSaving] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [customScheduleLocal, setCustomScheduleLocal] = useState("");
-  type ArticleState={held?:{wp_title:string;wp_content:string};mode:string;article?:string;validation?:string;wordpress?:string;error?:string;warnings?:string[];revision?:string;qa?:boolean;social?:string;url?:string};
+  type ArticleState={recovered?:boolean;held?:{wp_title:string;wp_content:string};mode:string;article?:string;validation?:string;wordpress?:string;error?:string;warnings?:string[];revision?:string;qa?:boolean;social?:string;url?:string};
   const [life,setLife]=useState<ArticleState|null>(null);
   useEffect(()=>{
     let live=true;
@@ -933,7 +933,7 @@ export default function JobDetailPage({
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={!!actionLoading||!!life?.url||life?.wordpress==="verification pending"} onClick={()=>handlePublishWpGuide("preview")} className="rounded-xl px-4 py-3 bg-slate-900 text-white text-sm">{life?.error?"Retry guide preparation":"Generate private preview"}</button>
+                <button type="button" disabled={!!actionLoading||!!life?.recovered||!!life?.url||life?.wordpress==="verification pending"} onClick={()=>handlePublishWpGuide("preview")} className="rounded-xl px-4 py-3 bg-slate-900 text-white text-sm">{life?.recovered?"Recovered · editor review":life?.error?"Retry guide preparation":"Generate private preview"}</button>
                 <button type="button" onClick={refreshReview} className="rounded-xl px-4 py-3 bg-slate-200 text-slate-900 text-sm">Load latest draft</button>
               </div>
               <div className="space-y-1 rounded-xl bg-white p-3 text-sm text-slate-900" aria-live="polite">
@@ -943,7 +943,7 @@ export default function JobDetailPage({
                   <p>{plan.reuse}</p>
                   <details><summary>Scene sequence</summary>{plan.shots.map((s,i)=><p key={i}>{i+1}. {s.purpose} · {s.component}</p>)}</details>
                 </>}
-                {life?.held&&<details><summary>Held draft · {life.held.wp_title}</summary><pre className="whitespace-pre-wrap break-words text-xs">{life.held.wp_content}</pre></details>}
+                {life?.held&&<details><summary>Held draft · {life.held.wp_title}</summary><iframe title="Read-only held candidate" sandbox="" className="w-full h-96 bg-white" srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>body{font:16px/1.6 system-ui;overflow-wrap:anywhere}pre{white-space:pre-wrap}a{pointer-events:none}</style>${life.held.wp_content}`} /></details>}
                 <p>Video · {job.status} / Guide · {life?.article||"No recorded preview"}</p>
                 <p>Mode · {life?.mode||String(sbMeta.article_mode||"manual")} / Validation · {life?.validation||"Pending"}</p>
                 <p>WordPress · {life?.wordpress||fetchupArt?.wp_post_status||"Not published"}</p>
