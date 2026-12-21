@@ -307,7 +307,15 @@ def release(c,review,revision):
     else:
         if lock:raise Hold('Uncertain create. Inspect WordPress drafts before unlocking.')
         # A rejected or lost create never gets blindly replayed.
-        c.put('publication.json',dict(job=c.id,revision=revision),new=True)
+        reservation=dict(job=c.id,revision=revision)
+        key='slugs/'+digest(slug.encode())+'.json'
+        try:
+            c.bucket.upload(key,json.dumps(reservation).encode(),file_options={
+                'content-type':'application/json','cache-control':'0','upsert':'false'})
+        except Exception:
+            if json.loads(c.bucket.download(key))!=reservation:
+                raise Hold('Slug reserved by another job or revision. Reconcile before publishing.') from None
+        c.put('publication.json',reservation,new=True)
         item=post('posts',dict(status='draft',slug=slug,title=draft['wp_title'],content=content,
                   excerpt=draft['seo_description'],categories=[categories[0]['id']]))
     path='posts/'+str(int(item['id']))

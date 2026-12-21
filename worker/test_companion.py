@@ -111,6 +111,14 @@ class Pipeline(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.publish(p)
         self.assertNotIn('url',p.state)
 
+    def test_concurrent_slug_reservation(self):
+        p=self.prepare()
+        key='slugs/'+c.digest(b'test-guide')+'.json'
+        self.bucket.data[key]=b'{"job":"other"}'
+        with self.assertRaises(RuntimeError):self.publish(p)
+        self.assertFalse(self.pages)
+        self.assertIsNone(p.get('publication.json'))
+
     def test_ambiguous_create(self):
         p=self.prepare()
         p.put('publication.json',dict(revision=p.state['revision']),new=True)

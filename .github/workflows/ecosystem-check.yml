@@ -3,12 +3,75 @@ on:
   push:
     branches: [feature/fetchup-ecosystem]
 permissions:
-  actions: write
+  contents: read
 jobs:
-  cancel-stalled-test:
+  motion:
+    if: "!contains(github.event.head_commit.message, '[compiler only]')"
     runs-on: ubuntu-latest
-    timeout-minutes: 2
     steps:
-      - run: gh run cancel 50804979999 --repo "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install playwright pillow pydantic imageio-ffmpeg
+      - run: PYTHONPATH=. python tests/eco_gallery.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: motion-samples
+          path: |
+            samples/*.mp4
+            samples/*.jpg
+            samples/*.json
+          retention-days: 30
+  integration:
+    if: "!contains(github.event.head_commit.message, '[compiler only]')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic pillow playwright
+          python -m compileall -q worker engine scripts
+          python -m unittest -v worker.test_companion worker.tests_editorial_review worker.tests_wp_fetchup_publisher worker.test_existing_release
+  compiler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install playwright pydantic
+      - run: npm install --prefix /tmp/animation --no-audit --no-fund gsap@3.15.0
+      - run: PYTHONPATH=. timeout 70 python -u tests/eco_stage.py
+  types:
+    if: "!contains(github.event.head_commit.message, '[compiler only]')"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        area: [web,remotion]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: if test -f package-lock.json; then npm ci; else npm install; fi; npm run typecheck
+        working-directory: ${{ matrix.area }}
+      - name: Render a 1080p captioned long-form sequence
+        if: matrix.area == 'remotion'
         env:
-          GH_TOKEN: ${{ github.token }}
+          CHROME_EXECUTABLE_PATH: /usr/bin/google-chrome
+        run: |
+          pip install pydantic
+          PYTHONPATH=. python tests/eco_wide.py
+          mkdir -p remotion/public
+          node remotion/scripts/render-chunk.mjs --props wide.json --out demo-wide.mp4
+      - uses: actions/upload-artifact@v4
+        if: matrix.area == 'remotion'
+        with:
+          name: remotion-demo
+          path: demo-wide.mp4
+          retention-days: 30
