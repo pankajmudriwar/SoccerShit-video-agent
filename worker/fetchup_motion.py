@@ -96,11 +96,14 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         if h and h.family in local:local[h.family]+=1.35
         if i and i%4==3:local['type']+=1
         family=max(local,key=local.get)
+        if family=='data' and not any(x['display'] in line or x['label'] in line for x in metrics):
+            family=max((k for k in local if k!='data'),key=local.get)
         if valid and local.get('data',0) and any(x['display'] in line for x in metrics):family='data'
         terms=list(dict.fromkeys(w for w in words(headline+' '+line) if len(w)>2 and w.lower() not in 'the with from and that this are your for you how what when then can our here into'.split()))
         labels=[x for x in (h.labels if h else []) if 0<len(x)<=14 and x.lower() in (line+' '+headline).lower()]
         labels=list(dict.fromkeys(labels+terms+words(headline)+[headline]))[:3]
         labels=[x[:14] for x in (labels*3)[:3]]
+        if len(labels)!=3:raise ValueError("Scene requires a meaningful label")
         key=seed((job_id,i,attempt))
         purpose=h.purpose if h else ('hook' if not i else 'conclusion' if i==len(scenes)-1 else {'iso':'process','dev':'code','product':'product','data':'comparison','hud':'evidence'}.get(family,'result'))
         def preference(k):
@@ -114,6 +117,8 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
             if len(metrics)!=2:options=['bars','columns','rank']
             if len(set(x['value'] for x in metrics))!=len(metrics):options.remove('rank')
         if i==0 and past:options=[k for k in options if family+'/'+k!=past[0]['opening']] or options
+        if family=='dev' and not re.search('api|response|request|http',line+' '+headline,re.I):
+            options=[x for x in options if x!='request']
         component=family+'/'+max(options,key=preference)
         cut=min(TRANS,key=lambda k:transitions[k]*.2+bool(cuts and cuts[-1]==k)*4+seed((key,k))%100/100)
         layout.append(component);cuts.append(cut);recent[component]+=2;transitions[cut]+=1
@@ -173,6 +178,7 @@ def direct(sb,job,title,scenes,attempt=0):
     if measured and measured['source']==facts['source']:
         facts['metrics']=measured['metrics']
     p=plan(job['id'],title,scenes,past,hints,audience,facts,attempt)
+    provide_assets(p,Companion(sb,job))
     p['usedAI']=bool(hints)
     return p,past
 
@@ -180,7 +186,8 @@ def direct(sb,job,title,scenes,attempt=0):
 def stage(board):
     # Replace untrusted scene HTML and JS before any QA browser opens.
     for i,(sc,shot) in enumerate(zip(board['scenes'],board['motion_plan']['shots'])):
-        sc.update(html_content='',gsap_script='',visual_grammar='fetchup_'+shot['component'].replace('/','_'),
+        import html
+        sc.update(html_content='<span>'+html.escape(' '.join([shot['headline'],*shot['labels']]))+'</span>',gsap_script='',needs_flux_image=False,web_url='',visual_grammar='fetchup_'+shot['component'].replace('/','_'),
                   scene_id='scene'+str(i+1),transition_type=shot['transition'])
     board['visual_world']='fetchup_motion'
 
@@ -201,9 +208,42 @@ def layer(shot,i,words,st,end):
     for pos in range(0,len(tokens),4):
         chunk=tokens[pos:pos+4]
         caption=' '.join(str(w['word']) for w in chunk)
+        spans=[]
+        for idx,w in enumerate(chunk):
+            wid=f'{uid}w{pos+idx}'
+            spans.append(f'<span id="{wid}">{html.escape(str(w["word"]))}</span>')
+            script+=f'tl.set("#{wid}",{{color:"#6ce4ff"}},{float(w["start"])});tl.set("#{wid}",{{color:"#fff"}},{float(w["end"])});'
         size=max(22,min(52,int(1120/max(len(caption),1))))
         cid=f'{uid}cap{pos}'
-        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;top:1308px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{html.escape(caption)}</div>'
+        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;top:1308px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{" ".join(spans)}</div>'
         until=tokens[pos+4]['start'] if pos+4<len(tokens) else end
         script+=f'tl.set("#{cid}",{{autoAlpha:1}},{float(chunk[0]["start"])});tl.set("#{cid}",{{autoAlpha:0}},{float(until)});'
     return wrapper,script
+
+
+def provide_assets(plan,companion):
+    """Owner-curated job-local files only. Never load an arbitrary model URL."""
+    import base64
+    import io
+    from PIL import Image
+    manifest=companion.get('approved-assets.json') or {}
+    for index,shot in enumerate(plan['shots']):
+        entry=manifest.get(str(index))
+        if not entry or not entry.get('rights') or entry.get('approved') is not True:continue
+        family=shot['component'].split('/')[0]
+        if family not in ('product','documentary') or entry.get('family')!=family:continue
+        raw=companion.bucket.download(companion.prefix+'asset-'+str(index)+'.jpg')
+        if hashlib.sha256(raw).hexdigest()!=entry.get('sha256'):raise ValueError('Changed asset')
+        with Image.open(io.BytesIO(raw)) as img:
+            img.thumbnail((800,800))
+            buffer=io.BytesIO()
+            img.convert('RGB').save(buffer,format='JPEG',quality=86)
+        shot['asset']='data:image/jpeg;base64,'+base64.b64encode(buffer.getvalue()).decode()
+        shot['credit']=entry.get('credit','')[:90]
+        if family=='product' and shot['component'] not in ('product/orbit','product/detail'):
+            shot['component']='product/detail'
+        if family=='documentary' and shot['component'] not in ('documentary/pan','documentary/archive','documentary/split'):
+            shot['component']='documentary/pan'
+        plan['layout'][index]=shot['component']
+    plan['opening']=plan['layout'][0]
+    plan['signature']=seed((plan['layout'],plan['transitions']))

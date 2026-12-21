@@ -15,13 +15,13 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
     root=Path(d)
     for k,v in [('board',board),('timestamps',data)]:
         (root/k).write_text(json.dumps(v))
-    os.environ['GSAP_RUNTIME_PATH']=str(Path('node_modules/gsap/dist/gsap.min.js').absolute())
+    os.environ['GSAP_RUNTIME_PATH']=str(Path('/tmp/animation/node_modules/gsap/dist/gsap.min.js').absolute())
     compile_composition(root/'board',root/'timestamps',out_html_path=root/'index.html')
     b=pw.chromium.launch(executable_path='/usr/bin/google-chrome')
     page=b.new_page(viewport={'width':1080,'height':1920})
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
-    page.goto((root/'index.html').as_uri())
+    page.goto((root/'index.html').as_uri(),wait_until='domcontentloaded',timeout=12000)
     print('CHECK JS',errors)
     assert not errors and not page.evaluate('window.unsafe')
     for i in [0,2,1,0]:

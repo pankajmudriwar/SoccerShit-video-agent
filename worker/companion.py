@@ -20,7 +20,14 @@ MODES=('manual','draft_only','smart_auto')
 class Hold(ValueError):
     pass
 
+class Datum(BaseModel):
+    label:str
+    display:str
+    unit:str
+    evidence_line:str
+
 class Verdict(BaseModel):
+    observations:list[Datum]=[]
     unsupported_article_claims:list[str]
     unsupported_script_claims:list[str]
     warnings:list[str]
@@ -88,6 +95,7 @@ Compare every claim in script and guide to the excerpt. List unsupported or misl
 including inferred savings, outdated versions and product ownership. Check if source is first party,
 whether every command is documented and safe, and identify specific extra utility beyond narration.
 Return empty extra_utility for a retelling. List unresolved ambiguity or licensing risks in warnings.
+Only if the source contains two or three comparable numeric observations in identical units also spoken in the narration, return those observations. Copy each label, displayed value including units, and the containing evidence line verbatim. Otherwise return no observations.
 Do not assume code was run. commands_verified is true when no commands exist.""",
         user_input=json.dumps([dossier.evidence_url,dossier.raw_excerpt,script,draft.model_dump()]))
     if not result.primary_source or result.unsupported_article_claims or result.unsupported_script_claims:
@@ -160,7 +168,7 @@ class Companion:
                        else {'validation':'hold' if hold else 'failed'}))
 
     def begin(self,source):
-        if self.state.get('url') or self.state.get('wordpress')=='publishing':
+        if self.state.get('url') or self.state.get('wordpress') in ('publishing','verification pending'):
             raise Hold('Existing article requires reconciliation.')
         self.record('topic_discovered',article='researching',validation='pending',error='',revision=None)
         try:
@@ -186,6 +194,17 @@ class Companion:
             if not any(x['url']==d.evidence_url for x in links):raise Hold('Missing inspected source')
             commands=technical(draft,script,d)
             verdict=assess(draft,script,d)
+            observations=[]
+            for x in getattr(verdict,'observations',[]):
+                if (not x.label or not x.unit or x.evidence_line not in d.raw_excerpt or
+                    x.label not in x.evidence_line or x.display not in x.evidence_line or
+                    x.display not in script or len(x.display)>12 or len(x.label)>18):
+                    continue
+                number=re.fullmatch(r'(\d+(?:\.\d+)?)\s*'+re.escape(x.unit),x.display)
+                if number:observations.append(dict(label=x.label,display=x.display,value=float(number[1]),unit=x.unit))
+            if len(observations) not in (2,3) or len({r['unit'] for r in observations})!=1:
+                observations=[]
+            self.put('verified-measurements.json',dict(source=d.evidence_url,metrics=observations))
             html=sanitize_wp_content(draft.wp_content)
             if not re.fullmatch('[a-z0-9]+(?:-[a-z0-9]+)*',draft.wp_slug):raise Hold('Review article slug.')
             review=dict(draft=draft.model_dump(),html=html,image='',video='',tool=d.tool_name,
@@ -238,7 +257,9 @@ class Companion:
             board.setdefault('meta',{})['fetchup_article']={'wp_post_status':'publish','wp_post_url':post['link'],
                 'wp_post_id':post['id'],'wp_slug':post['slug'],'verified':True,'tool_name':review['tool']}
             self.sb.table('video_jobs').update(dict(storyboard_json=board,yt_description=description(fresh.get('yt_description'),post['link']))).eq('id',self.id).execute()
-            self.record('social_publishing_ready',url=post['link'],social='ready',error='')
+            self.record('social_publishing_ready',url=post['link'],social='ready',error='',validation='passed')
+            if self.job.get('yt_video_id'):
+                self.record('completed',social='already published; local package updated')
         except Exception as e:
             self.problem(e)
             if not auto:raise RuntimeError(self.state['error']) from None

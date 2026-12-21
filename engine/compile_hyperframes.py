@@ -531,7 +531,7 @@ def compile_composition(
         .replace("{{ AUDIO_SRC }}", html.escape(audio_src))
         .replace("{{ SCENES_HTML }}", "\n".join(scenes_html))
         .replace("{{ CAPTIONS_HTML }}", captions_html)
-        .replace("{{ WINDOWS_JSON }}", json.dumps(windows, indent=2))
+        .replace("{{ WINDOWS_JSON }}", json.dumps(windows, indent=2).replace("<", "\\u003c"))
         .replace("{{ MOTION_LIB_JS }}", motion_lib_js)
         .replace("{{ SCENES_JS }}", "\n".join(scenes_js))
         .replace("{{ CAPTIONS_JS }}", captions_js)

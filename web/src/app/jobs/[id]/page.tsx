@@ -932,7 +932,7 @@ export default function JobDetailPage({
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={!!actionLoading} onClick={()=>handlePublishWpGuide("preview")} className="rounded-xl px-4 py-3 bg-slate-900 text-white text-sm">{life?.error?"Retry guide preparation":"Generate private preview"}</button>
+                <button type="button" disabled={!!actionLoading||!!life?.url||life?.wordpress==="verification pending"} onClick={()=>handlePublishWpGuide("preview")} className="rounded-xl px-4 py-3 bg-slate-900 text-white text-sm">{life?.error?"Retry guide preparation":"Generate private preview"}</button>
                 <button type="button" onClick={refreshReview} className="rounded-xl px-4 py-3 bg-slate-200 text-slate-900 text-sm">Load latest draft</button>
               </div>
               <div className="space-y-1 rounded-xl bg-white p-3 text-sm text-slate-900" aria-live="polite">
@@ -953,7 +953,7 @@ export default function JobDetailPage({
                 {review.guide.links.map(l=><p className="break-all" key={l.url}>{l.url} → {l.final}</p>)}
                 {review.guide.image && <p className="break-all">Proposed image · {review.guide.image}</p>}
                 <details><summary>Source excerpt</summary><pre className="whitespace-pre-wrap">{review.guide.evidence}</pre></details>
-                <button type="button" disabled={!!actionLoading||!life?.qa||life.mode==="draft_only"||life.revision!==review.revision||!!life.url} onClick={()=>handlePublishWpGuide("publish")} className="rounded-xl bg-emerald-800 text-white px-4 py-3">Approve and publish revision {review.revision.slice(0,10)}</button>
+                <button type="button" disabled={!!actionLoading||!life?.qa||life.mode==="draft_only"||life.revision!==review.revision||!!life.url} onClick={()=>handlePublishWpGuide("publish")} className="rounded-xl bg-emerald-800 text-white px-4 py-3">{life?.wordpress==="verification pending"?"Retry verified release":"Approve and publish revision"} {review.revision.slice(0,10)}</button>
               </div>}
             </div>
           );
