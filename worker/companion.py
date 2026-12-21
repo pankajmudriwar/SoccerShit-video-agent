@@ -106,7 +106,7 @@ Only if the source contains two or three comparable numeric observations in iden
 Do not assume code was run. commands_verified is true when no commands exist.""",
         user_input=json.dumps([dossier.evidence_url,dossier.raw_excerpt,script,draft.model_dump()]))
     if not result.primary_source or result.unsupported_article_claims or result.unsupported_script_claims:
-        raise Hold('Source attribution or claims unresolved. Supply primary evidence and regenerate.')
+        raise Hold('Evidence missing for '+('; '.join(result.unsupported_article_claims+result.unsupported_script_claims) or 'primary source attribution'))
     if not result.commands_verified or not result.extra_utility.strip():
         raise Hold('Missing independent utility or uncertain instructions.')
     return result
@@ -168,7 +168,7 @@ class Companion:
 
     def problem(self,exc):
         hold=isinstance(exc,ValueError)
-        reason=(str(exc)[:180] if isinstance(exc,Hold) else
+        reason=(str(exc)[:600] if isinstance(exc,Hold) or type(exc) is ValueError and str(exc).startswith(('Missing source','Unexpected active','Installation ','Label examples','Repeated ','No identifiable','Use a problem','Article must','Source returned','Missing article','Review unsupported','Remove internal')) else
                 'Editorial validation failed. Check the technical source, claims and examples.' if hold else
                 type(exc).__name__+' during '+self.state['events'][-1]['state']+'. Retry or inspect the private job.')
         self.record('editorial_hold' if hold else 'failed',error=reason,
@@ -199,7 +199,8 @@ class Companion:
         try:
             self.record('script_generated')
             d=self.dossier
-            job={**self.job,'generated_script':script}
+            job={**self.job,'generated_script':script,
+                 '_private_candidate':lambda candidate:self.put('candidate.json',dict(draft=candidate.model_dump(),source=d.evidence_url,script_hash=digest(script.encode()),at=now()))}
             draft=generate_fetchup_tech_guide(job,d,sb=self.sb)
             self.record('article_generated',article='checking')
             links=[{'url':u,'final':verify_link(u)} for u in check_copy(draft,d.raw_excerpt)]
@@ -263,7 +264,9 @@ class Companion:
                 receipt=self.get('approved-'+revision+'.json') or {}
                 if receipt.get('job')!=self.id or receipt.get('revision')!=revision:raise Hold('Approval required.')
             script=self.job.get('generated_script')
-            if script and digest(script.encode())!=review['script_hash']:raise Hold('Narration changed. Regenerate the guide.')
+            if not script:
+                script=' '.join(w['w'] for w in (self.job.get('storyboard_json') or {}).get('words',[]))
+            if not script or digest(script.encode())!=review['script_hash']:raise Hold('Narration changed. Regenerate the guide.')
             if review['mode']!=self.state['mode']:raise Hold('Mode changed.')
             for link in review['links']:
                 if verify_link(link['url'])!=link['final']:raise Hold('Source changed. Refresh review.')
