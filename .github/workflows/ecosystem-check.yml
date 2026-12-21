@@ -5,13 +5,20 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  motion:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python -m compileall -q worker
-      - run: |
-          git ls-files '*compile_hyperframes*' '*swiss*py' '*motion*py' | sed 's/^/CHECK /'
-          node -v
+      - run: pip install playwright pillow pydantic imageio-ffmpeg
+      - run: PYTHONPATH=. python tests/eco_gallery.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: motion-samples
+          path: |
+            samples/*.mp4
+            samples/*.jpg
+            samples/*.json
+          retention-days: 30
