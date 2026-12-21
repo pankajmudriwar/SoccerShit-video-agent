@@ -12,10 +12,51 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
       - run: pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic pillow
       - env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          RECOVER: "yes"
+          RECOVER: "no"
         run: python -u recover_private.py
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          pip install playwright
+          cd web && npm install --no-audit --no-fund && cd ..
+          python screen.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-fixtures
+          path: "*.png"
+          retention-days: 14
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          set -eu
+          git init -q scratch
+          cd scratch
+          echo base > tracked
+          echo 'local.secret' > .gitignore
+          git add tracked .gitignore
+          git -c user.name=Example -c user.email=local@example.invalid commit -qm base
+          echo edit >> tracked
+          touch local.secret config
+          git stash push
+          test -f config
+          git stash pop
+          git stash push -u
+          test ! -f config
+          test -f local.secret
+          git stash show -u --name-only | grep '^config$'
+          git stash apply
+          test -f config
+          test "$(git stash list | wc -l)" -eq 1
+          git --version
+          echo CHECK verified tracked untracked ignored apply

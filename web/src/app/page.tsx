@@ -29,6 +29,15 @@ export default function CreatePage() {
   const [videoCanvas, setVideoCanvas] = useState<VideoCanvasOption>(DEFAULT_VIDEO_CANVAS);
   const [formatMode, setFormatMode] = useState<FormatMode>("short_9x16");
   const [articleMode,setArticleMode]=useState("manual");
+  const [smart,setSmart]=useState(false);
+  useEffect(()=>{fetch("/api/article-policy",{cache:"no-store"}).then(r=>r.json()).then(p=>{
+    if(p.enabled){setSmart(true);setArticleMode("smart_auto");}
+  }).catch(()=>{});},[]);
+  async function disableSmart(){
+    const r=await fetch("/api/article-policy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:false})}).catch(()=>null);
+    if(!r?.ok){window.alert("Disable failed. Retry before starting a job.");return;}
+    setSmart(false);setArticleMode("manual");
+  }
   const [publishMode, setPublishMode] = useState<PublishMode>("review_before_upload");
 
   useEffect(() => {
@@ -433,10 +442,11 @@ export default function CreatePage() {
           <label className="block space-y-2 text-sm font-semibold">FetchUp companion article
             <select value={articleMode} onChange={e=>setArticleMode(e.target.value)} className="block w-full rounded-xl border bg-white p-3 text-slate-900">
               <option value="manual">Manual · approve exact revision</option>
-              <option value="smart_auto">Smart Auto · requires owner activation</option>
+              <option value="smart_auto">Smart Auto · {smart?"active":"locked for validation"}</option>
               <option value="draft_only">Draft only · never publish</option>
             </select>
-            <span className="block text-xs font-normal">Include a primary documentation or GitHub URL with the topic. Smart Auto holds for review until authorized.</span>
+            <span className="block text-xs font-normal">Include a primary documentation or GitHub URL with the topic. {smart?"Smart Auto enabled.":"Manual approval required."}</span>
+            {smart&&<button type="button" onClick={disableSmart} className="rounded-xl bg-red-800 text-white px-4 py-3">Disable Smart Auto immediately</button>}
           </label>
           {/* Publish Mode Radio Group (2-5 visible options per forms guide) */}
           <fieldset>
