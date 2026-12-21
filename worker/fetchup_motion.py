@@ -106,14 +106,14 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         def preference(k):
             component=family+'/'+k
             return (2.0*bool(re.search(MATCH.get(k,r'(?!)'),line+' '+headline,re.I))
-                    -recent[component]*.19 - 5*bool(layout and component==layout[-1])
+                    -recent[component]*.55 - 3*bool(component in layout[-3:]) - 4*bool(i==0 and any(x['opening']==component for x in past[:10])) - 5*bool(layout and component==layout[-1])
                     -4*bool(i==0 and any(x['opening']==component for x in past[:3]))
-                    + (seed((key,k))%1000)/1000)
+                    + (1+attempt*.85)*(seed((key,k))%1000)/1000)
         options=LIB[family].split()
         if family=='data':
             if len(metrics)!=2:options=['bars','columns','rank']
             if len(set(x['value'] for x in metrics))!=len(metrics):options.remove('rank')
-        if i==0 and past:options=[k for k in options if family+'/'+k!=past[0]['opening']]
+        if i==0 and past:options=[k for k in options if family+'/'+k!=past[0]['opening']] or options
         component=family+'/'+max(options,key=preference)
         cut=min(TRANS,key=lambda k:transitions[k]*.2+bool(cuts and cuts[-1]==k)*4+seed((key,k))%100/100)
         layout.append(component);cuts.append(cut);recent[component]+=2;transitions[cut]+=1

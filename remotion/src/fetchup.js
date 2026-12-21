@@ -37,10 +37,10 @@ export function paint(s, t, wide=false) {
   const model=portrait()||plate(297,512,45)+circle(0,0,104,'none',a,10)+ring(86,32)+circle(0,0,34,a)+line(-50,223,50,223,b,7);
   put(circle(0,0,345,'url(#halo)','none'));
   const tilt=(x,y,r,z,m)=>group(x,y,'<g transform="scale('+(.72+.26*cos(q))+ ' 1) skewY('+(16*pulse)+')">'+m+'</g>',r,z);
-  if(k==='orbit')put(group(0,0,'<ellipse rx="380" ry="110" fill="none" stroke="'+b+'" stroke-width="2"/>'+dot(380*cos(q),110*sin(q)),-22)+tilt(45*pulse,10*cos(q),dir*13,1.07,model));
+  if(k==='orbit')put(group(0,0,'<ellipse rx="380" ry="110" fill="none" stroke="'+b+'" stroke-width="2"/>'+dot(380*cos(q),110*sin(q)),-22)+tilt(45*pulse,10*cos(q),dir*10,portrait()?.85:1.07,model));
   if(k==='explode')put(rep(4,i=>group(0,(i-1.5)*(16+112*beat),'<g transform="scale(1 .36) rotate(36)">'+plate(310,490,42)+'</g>',0,.94)));
   if(k==='lens')put(group(-65,0,rep(6,i=>circle(i*15,0,231-i*32,i%2?bg:'url(#metal)',b))+ring(252,70)+rep(8,i=>group(0,0,path('M0 -145L72 -48L-'+(20+45*beat)+' -91Z',bg,2,a),45*i+q*9)))+label(180,265,B));
-  if(k==='detail')put(group(-128,20,model,-15,.78)+flow(-60,-95,150,-172,beat)+group(182,-154,circle(0,0,144,bg)+ring(123,42)+txt(0,14,B,39,ink,'middle',205),0,.55+.45*beat));
+  if(k==='detail')put(group(-128,20,model,-10,portrait()?.57:.78)+flow(-60,-95,150,-172,beat)+group(182,-154,circle(0,0,144,bg)+ring(123,42)+txt(0,14,B,39,ink,'middle',205),0,.55+.45*beat));
   if(k==='profile')put(group(0,0,rep(9,i=>rect(i*9-180,-32+i*2,340,49,'url(#metal)',23,'none'))+line(-180,110,230,110)+txt(25,175,A,42),-48+12*pulse,1.22));
   put(txt(0,372,portrait()&&['orbit','detail'].includes(k)?'PRODUCT VIEW':'CONCEPT ILLUSTRATION',26,b));
  }
@@ -76,10 +76,10 @@ export function paint(s, t, wide=false) {
  if(f==='dev'){
   const editor=(x,y,w,h,name)=>group(x,y,card(0,0,w,h)+rep(3,i=>circle(34+i*32,38,8,[a,b,ink][i]))+line(0,75,w,75,muted)+txt(w-29,50,name,26,b,'end',w-154,true));
   const code=s.code||A;
-  if(k==='terminal')put(editor(-370,-215,740,430,'INPUT')+txt(-326,-8,'› '+code.slice(0,Math.round(26*enter)),40,a,'start',576,true)+rect(288,-41,21,42,beat>.85?b:a)+txt(-323,96,'Preview only',33,b,'start',540,true));
+  if(k==='terminal')put(editor(-370,-215,740,430,code===A?'CONCEPT':'INPUT')+txt(-326,-8,'› '+code.slice(0,Math.round(26*enter)),40,a,'start',576,true)+rect(288,-41,21,42,beat>.85?b:a)+txt(-323,96,'Preview only',33,b,'start',540,true));
   if(k==='tree')put(editor(-360,-310,720,620,'NAVIGATOR')+line(-275,-145,-275,188)+rep(3,i=>group(-273,i*145-116,line(0,0,75,0)+rect(76,-38,380,76,i===Math.floor(t*2.99)?a:muted,11)+txt(100,12,s.labels[i],36,i===Math.floor(t*2.99)?bg:ink,'start',335,true),0,ease(5*t-i*.55))));
   if(k==='request')put(editor(-340,-287,680,192,'REQUEST')+txt(0,-145,A,44,a)+flow(-130,-90,-130,100,beat)+flow(130,100,130,-90,t)+editor(-340,100,680,192,'RESPONSE')+txt(0,243,C,44));
-  if(k==='diff')put(rep(2,i=>group(0,i*308-160,editor(-340,-112,680,224,i?'AFTER':'BEFORE')+txt(-297,49,(i?'+ ':'− ')+s.labels[i*2],47,i?a:'#fc9a93','start',585,true),0,i?.94+.06*beat:1)));
+  if(k==='diff')put(rep(2,i=>group(0,i*308-160,editor(-340,-112,680,224,i?'FOCUS':'CONTEXT')+txt(-297,49,(i?'+ ':'− ')+s.labels[i*2],47,i?a:'#fc9a93','start',585,true),0,i?.94+.06*beat:1)));
   if(k==='editor')put(editor(-385,-294,770,588,'SOURCE')+rep(5,i=>group(-320,-146+i*86,txt(0,0,String(i+1),28,b)+rect(45,-26,55+i*9,28,i%2?a:'#ad9bff',5)+rect(134+i*8,-26,210-i*17,28,muted,5)+rect(389,-26,70+30*i,28,b,5),0,1,ease(6*t-i*.45)))+label(0,245,B,510));
  }
  if(f==='documentary'){

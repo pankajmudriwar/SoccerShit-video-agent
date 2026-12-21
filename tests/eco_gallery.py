@@ -57,4 +57,9 @@ with sync_playwright() as pw:
         sheet.save(out/'grid.jpg',quality=92)
         (out/'directions.json').write_text(json.dumps(past,indent=2))
     b.close()
+import base64,io
+buf=io.BytesIO()
+sheet.resize((738,1312)).save(buf,format='JPEG',quality=78)
+encoded=base64.b64encode(buf.getvalue()).decode()
+for j in range(0,len(encoded),5000):print('GRIDJPEG',encoded[j:j+5000])
 print('CHECK seconds',round(time.monotonic()-start,1))
