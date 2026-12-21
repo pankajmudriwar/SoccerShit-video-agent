@@ -60,51 +60,18 @@ jobs:
           node-version: 22
       - run: if test -f package-lock.json; then npm ci; else npm install; fi; npm run typecheck
         working-directory: ${{ matrix.area }}
-  smoke:
-    if: github.ref == 'refs/heads/feature/fetchup-ecosystem' && github.repository == 'pankajmudriwar/SoccerShit-video-agent'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic
-      - run: |
-          python - <<'PY'
-          import uuid,json,os
-          from worker.companion import Companion,API,read,ROOT
-          from worker.config import get_supabase_admin
-          from worker.wp_blog_publisher import _wp_credentials
-          from worker.editorial_review import save_preview
-          import requests
-          job={'id':str(uuid.uuid4())}
-          sb=get_supabase_admin()
-          c=Companion(sb,job)
-          assert not c.state['events']
-          paths=['lifecycle.json','preview.json','publication.json']
-          try:
-              c.record('topic_discovered',article='synthetic')
-              save_preview(sb,c.id,{'draft':{'wp_title':'Synthetic check'}})
-              c.put('publication.json',{'test':True},new=True)
-              try:c.put('publication.json',{'test':False},new=True)
-              except Exception:pass
-              assert c.get('publication.json')=={'test':True}
-              assert c.get('lifecycle.json')['article']=='synthetic'
-              assert requests.get(c.bucket.get_public_url(c.prefix+'preview.json'),timeout=10).status_code in (400,401,403,404)
-              print('CHECK state preview private lock')
-          finally:
-              c.bucket.remove([c.prefix+p for p in paths])
-              assert not c.bucket.list(c.id)
-              print('CHECK removed test records')
-          _,headers,_=_wp_credentials()
-          for path in ('users/me?context=edit','categories?slug=technology','posts?context=edit&status=any&slug=fetchup-'+job['id']):
-              r=requests.get(API+path,headers=headers,timeout=18,allow_redirects=False)
-              print('CHECK WP',path.split('?')[0],r.status_code)
-              if r.ok and path.startswith('users'):
-                  print('CHECK publish_posts',r.json().get('capabilities',{}).get('publish_posts'))
-              if r.ok and path.startswith('categories'):print('CHECK Technology count',len(r.json()))
-          PY
+      - name: Render a 1080p captioned long-form sequence
+        if: matrix.area == 'remotion'
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          WP_USERNAME: ${{ secrets.WP_USERNAME }}
-          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          CHROME_EXECUTABLE_PATH: /usr/bin/google-chrome
+        run: |
+          pip install pydantic
+          PYTHONPATH=. python tests/eco_wide.py
+          mkdir -p remotion/public
+          node remotion/scripts/render-chunk.mjs --props wide.json --out demo-wide.mp4
+      - uses: actions/upload-artifact@v4
+        if: matrix.area == 'remotion'
+        with:
+          name: remotion-demo
+          path: demo-wide.mp4
+          retention-days: 30

@@ -18,10 +18,10 @@ topics=[
  ('Stop the double refund','Stop wrong refund twice','One approval','Two retries','type'),
  ('Cloud agent pipeline','Agent API queue pipeline','Agent calls API','Route the request','iso'),
  ('Mobile benchmark','Median benchmark data 136 ms and 23 ms','Script time','Filter the tags','data'),
- ('GitHub repo navigation','GitHub repository files code','Find the file','Read the source','dev'),
+ ('GitHub repo navigation','GitHub repository files code','Find the README','Read the source','dev'),
  ('Industry timeline','Industry news company history','A policy shift','Market reaction','documentary'),
  ('Cloud agent queue','Agent queue API pipeline','Branch the flow','Return a result','iso'),
- ('GitHub repository','GitHub repo file code','Inspect the code','Open a file','dev')]
+ ('Python counter','Python code file function','Define the function','Check the boundary','dev')]
 def scenes(t):
     title,body,a,b,_=t
     return [dict(headline=x,spoken_text=body,start_sec=i*2,end_sec=i*2+2) for i,x in enumerate([title,a,b])]
@@ -39,6 +39,19 @@ with sync_playwright() as pw:
         assert sample['primary']==topic[-1],sample
         assert sample==plan(str(n),title,scenes(topic),past,facts=facts if n==4 else None)
         assert not any(old['layout']==sample['layout'] for old in past)
+        demoLabels=[
+          [['Gate','Access','Token'],['Token','Check','Scope'],['Input','Signal','Drift']],
+          [['Lens','Focus','Sensor'],['Light','Optics','Frame'],['Lens','Detail','Edge']],
+          [['One approval','One key','One refund'],['Same','Approval','ID'],['Retry safely','Check','First']],
+          [['Agent','API','Queue'],['Router','Tool A','Tool B'],['Tool A','Tool B','Result']],
+          [['Before','After','Latency']]*3,
+          [['Repo','README','License'],['Repo','Docs','README'],['Usage','Example','Setup']],
+          [['Proposal','Review','Decision'],['Draft','Release','Policy'],['Old rule','New rule','Scope']],
+          [['Agent','Queue','Worker'],['Queue','Worker A','Worker B'],['Worker','Retry','Queue']],
+          [['Input','Limit','Output'],['n','min','99'],['98','99','100']]]
+        for k,shot in enumerate(sample['shots']):
+            shot['labels']=demoLabels[n][k]
+            if n==8:shot['code']='return min(n + 1, 99)'
         fn=out/f'{n+1}-{topic[-1]}.mp4'
         ff=subprocess.Popen(['ffmpeg','-v','error','-y','-f','image2pipe','-framerate','24','-i','-','-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p',str(fn)],stdin=subprocess.PIPE)
         for i,shot in enumerate(sample['shots']):

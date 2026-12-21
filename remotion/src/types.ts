@@ -183,7 +183,7 @@ export const PropsSchema = z.object({
     transition:z.enum(['iris','shutter','slide','zoom','wipe']),cue:z.number().min(0).max(1),
     start:z.number(),duration:z.number().positive(),code:z.string(),source:z.string(),
     metrics:z.array(z.object({label:z.string(),display:z.string(),value:z.number()})),
-    asset:z.string().optional()
+    credit:z.string().optional(),purpose:z.string().optional(),asset:z.string().optional()
   })).optional(),
   brand: z.string().optional(),
   illustrations: z.array(z.object({

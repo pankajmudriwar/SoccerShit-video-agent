@@ -61,7 +61,17 @@ def suggest(title, scenes, audience):
 
 def history(sb, job_id):
     rows=sb.table('video_jobs').select('id,storyboard_json').neq('id',job_id).order('created_at',desc=True).limit(18).execute().data
-    return [r['storyboard_json']['motion_plan'] for r in rows if (r.get('storyboard_json') or {}).get('motion_plan',{}).get('frames')][:15]
+    result=[]
+    for r in rows:
+        board=r.get('storyboard_json') or {}
+        motion=board.get('motion_plan') or {}
+        if motion.get('frames'):
+            result.append({k:motion[k] for k in ('frames','layout','transitions','primary','opening')})
+        elif board.get('scenes'):
+            layout=[sc.get('visual_grammar','legacy') for sc in board['scenes']]
+            result.append(dict(primary=board.get('visual_world','legacy'),opening=layout[0],layout=layout,
+                         frames=[],transitions=[sc.get('transition_type','legacy') for sc in board['scenes']]))
+    return result[:15]
 
 def words(text):
     return re.findall(r"[\w+#.-]+",text or '')
@@ -91,9 +101,14 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         line=str(sc.get('spoken_text') or sc.get('sublabel') or '')
         headline=' '.join(str(sc.get('headline') or line or title).split()[:6])[:43]
         local=score(line+' '+headline)
+        if not words(line+headline):raise ValueError("No scene narrative")
         local[primary]+=1.4 if i==0 else .65
         local[support]+=.5 if i%3==1 else 0
         if h and h.family in local:local[h.family]+=1.35
+        # Keep the opening anchored to the selected topic. Let the story change worlds.
+        if not i:local[primary]+=2
+        if i and len(words(line))>25 and local.get("iso"):local["iso"]+=.75
+        if h and "urgent" in h.tone.lower():local["type"]+=.6
         if i and i%4==3:local['type']+=1
         family=max(local,key=local.get)
         if family=='data' and not any(x['display'] in line or x['label'] in line for x in metrics):
@@ -179,6 +194,8 @@ def direct(sb,job,title,scenes,attempt=0):
         facts['metrics']=measured['metrics']
     p=plan(job['id'],title,scenes,past,hints,audience,facts,attempt)
     provide_assets(p,Companion(sb,job))
+    if past and p['opening']==past[0]['opening']:
+        raise ValueError('Approved asset would repeat the last opening. Select another composition.')
     p['usedAI']=bool(hints)
     return p,past
 
@@ -194,6 +211,10 @@ def stage(board):
 
 def layer(shot,i,words,st,end):
     import html
+    for word in words:
+        if st<=float(word['start'])<end and str(word['word']).strip('?!,.').casefold()==shot.get('emphasis','').casefold():
+            shot['cue']=max(.08,min(.9,(float(word['start'])-st)/max(.1,end-st)))
+            break
     uid='fu'+str(i)
     wrapper=f'<div id="{uid}" style="position:absolute;inset:0;background:#0b1120"></div>'
     data=json.dumps(shot,ensure_ascii=True).replace('<',r'\u003c').replace('>',r'\u003e')

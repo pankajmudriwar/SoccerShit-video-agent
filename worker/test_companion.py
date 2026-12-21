@@ -99,3 +99,24 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(request.call_count,3)
     def test_unverified_links(self):
         self.assertNotIn('fetchup.xyz',c.description('Follow https://www.fetchup.xyz/guessed/'))
+
+    def test_changed_revision(self):
+        p=self.prepare()
+        self.bucket.data[p.prefix+'preview.json']+=b' '
+        with self.assertRaises(RuntimeError):self.publish(p)
+        self.assertEqual(self.pages,[])
+
+    def test_mismatched_url(self):
+        p=self.prepare();self.url=c.ROOT+'another-page/'
+        with self.assertRaises(RuntimeError):self.publish(p)
+        self.assertNotIn('url',p.state)
+
+    def test_ambiguous_create(self):
+        p=self.prepare()
+        p.put('publication.json',dict(revision=p.state['revision']),new=True)
+        with self.assertRaises(RuntimeError):self.publish(p)
+        self.assertFalse(self.pages)
+
+    def test_unverified_install_or_unsupported_version(self):
+        self.draft.wp_content='<pre>pip install imaginary-package</pre>'
+        with self.assertRaises(c.Hold):c.technical(self.draft,'',c.ResourceDossier(raw_excerpt='use Python'))

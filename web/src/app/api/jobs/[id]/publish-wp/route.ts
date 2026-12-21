@@ -40,6 +40,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const {data:job} = await sb.from("video_jobs").select("id, render_style").eq("id", id).single();
   if (!job) return error("Job not found",404);
   const state=await lifecycle(id);
+  if(body.wpStatus==="preview"&&["publishing","verification pending"].includes(state?.wordpress))
+    return error("A release is in progress. Retry verification of the same revision.",409);
   if(state?.url)return error("Already published",409);
   if(body.wpStatus==="publish"&&(!state?.qa||state.mode==="draft_only"||state.revision!==body.revision))return error("Approval requires current validated preview, video QA and publication mode",409);
   let revision = "";
