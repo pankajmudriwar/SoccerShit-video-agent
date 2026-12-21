@@ -1,6 +1,7 @@
 import { IllustratedStory } from "./IllustratedStory";
 import React from "react";
-import { AbsoluteFill } from "remotion";
+import { paint } from "./fetchup.js";
+import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { TransitionSeries, springTiming } from "@remotion/transitions";
 import { slide } from "@remotion/transitions/slide";
 import { wipe } from "@remotion/transitions/wipe";
@@ -38,7 +39,17 @@ const SceneRouter: React.FC<{ scene: SceneProps }> = ({ scene }) => {
   }
 };
 
+const FetchUpStage:React.FC<LongformProps>=({motion=[],fps,caption_groups})=>{
+  const time=useCurrentFrame()/fps;
+  const shot=motion.reduce((current,row)=>row.start<=time?row:current,motion[0]);
+  return <AbsoluteFill>
+    <AbsoluteFill dangerouslySetInnerHTML={{__html:paint(shot,(time-shot.start)/shot.duration,true)}}/>
+    <KaraokeCaptions captionGroups={caption_groups??[]}/>
+  </AbsoluteFill>;
+};
+
 export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
+  if (props.motion?.length)return <FetchUpStage {...props}/>;
   if (props.illustrations?.length) return <IllustratedStory {...props} />;
   const scenes = props.scenes ?? [];
   const slideFromRight = slide({ direction: "from-right" });

@@ -194,6 +194,14 @@ def build_youtube_upload_body(
         if chapters_txt and chapters_txt not in description:
             description = f"{description}\n\nChapters:\n{chapters_txt}".strip()
     fetchup_url = str(((meta.get("fetchup_article") or {}) if isinstance(meta, dict) else {}).get("wp_post_url") or "").strip()
+    from worker.companion import description as package_description
+    if not ((meta or {}).get('fetchup_article') or {}).get('verified'):
+        fetchup_url=''
+    elif fetchup_url:
+        from worker.editorial_review import verify_link
+        if verify_link(fetchup_url)!=fetchup_url:
+            raise ValueError('Companion destination changed')
+    description=package_description(description,fetchup_url)
     if fetchup_url and fetchup_url not in description:
         description = f"{description}\n\nFull guide & links: {fetchup_url}"
     if not is_longform and "#shorts" not in description.lower():
@@ -361,7 +369,7 @@ def upload_job_to_youtube(
     pinned_comment = (job.get("yt_pinned_comment") or "").strip()
     res_bundle = sb_meta.get("resource_bundle")
     article_meta = dict(sb_meta.get("fetchup_article") or {}) if isinstance(sb_meta.get("fetchup_article"), dict) else {}
-    fetchup_url = str(article_meta.get("wp_post_url") or "").strip()
+    fetchup_url = str(article_meta.get("wp_post_url") or "").strip() if article_meta.get("verified") else ""
     posted = False
     if pinned_comment and (privacy_status in ("public", "unlisted") or scheduled_at):
         posted = post_cta_comment(
@@ -420,4 +428,13 @@ def upload_job_to_youtube(
         step_log=final_msg,
         extra=extra_payload,
     )
+    try:
+        from worker.companion import Companion
+        lifecycle=Companion(sb,job)
+        if lifecycle.state.get("url") or lifecycle.state.get("mode")=="draft_only":
+            lifecycle.record("completed",social="published")
+        else:
+            lifecycle.record("social_published",social="published before article")
+    except Exception as exc:
+        print('[Lifecycle] Social receipt unavailable:',type(exc).__name__)
     return {"yt_video_id": video_id, "yt_url": yt_url}

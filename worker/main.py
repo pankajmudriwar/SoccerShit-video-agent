@@ -120,6 +120,9 @@ def process_render_job(job_id: str) -> None:
         stage = "ingest_script"
         update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Ingesting source & writing high-retention script...")
         source_text = ingest_job_source(sb, job, work_dir)
+        from worker.companion import Companion
+        companion = Companion(sb,job)
+        source_text = companion.begin(source_text)
         script = pass1_generate_script(genai_client, source_text, instructions, watermark)
         stage_timings["script_sec"] = round(_time.monotonic() - t_s0, 2)
 
@@ -135,6 +138,7 @@ def process_render_job(job_id: str) -> None:
             extra={"generated_script": script.spoken_narration},
         )
 
+        companion.prepare(script.spoken_narration)
         # 2. Voiceover + Clean Audio
         stage = "audio_tts"
         t_t0 = _time.monotonic()
@@ -202,6 +206,10 @@ def process_render_job(job_id: str) -> None:
             print(f"[Worker:{job_id[:8]}] Job cancelled before YouTube strategy/upload; halting cleanly.")
             return
 
+        from worker.companion import description
+        current = sb.table("video_jobs").select("storyboard_json").eq("id",job_id).single().execute().data
+        verdict = ((current.get('storyboard_json') or {}).get('meta') or {}).get('qa_report') or {}
+        companion.rendered(verdict.get('passed') is True)
         # 6. YouTube Growth Strategist
         stage = "youtube_strategy"
         update_job_status(
@@ -219,14 +227,14 @@ def process_render_job(job_id: str) -> None:
 
         meta_updates = {
             "yt_title": yt_meta.title,
-            "yt_description": yt_meta.description,
+            "yt_description": description(yt_meta.description,companion.state.get("url")),
             "yt_tags": yt_meta.tags,
             "yt_pinned_comment": yt_meta.pinned_comment,
             "yt_category_id": yt_meta.category_id,
         }
 
         publish_mode = job.get("publish_mode", "review_before_upload")
-        if publish_mode not in ("auto_public", "auto_unlisted"):
+        if publish_mode not in ("auto_public", "auto_unlisted") or companion.state.get("social")=="waiting for review":
             update_job_status(
                 sb, job_id,
                 status="awaiting_review",
@@ -342,25 +350,24 @@ def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None
         job = res.data
         if not job:
             raise RuntimeError(f"Job {job_id} not found.")
-        save_github_run_id(sb, job_id)
-        try:
-            from worker.wp_blog_publisher import publish_short_resource_to_fetchup
-        except ImportError:
-            from wp_blog_publisher import publish_short_resource_to_fetchup
-
-        article_meta = publish_short_resource_to_fetchup(sb, job, status_override=wp_status or os.getenv("WP_PUBLISH_STATUS", "preview"))
-        elapsed = round(time.monotonic() - t0, 2)
-        print(
-            f"[Worker:{job_id[:8]}] Phase timings: {{'wp_publish': {elapsed}}} | "
-            f"Saved FetchUp guide ({article_meta['wp_post_status']}): {article_meta['wp_post_url']}"
-        )
+        from worker.companion import Companion, Hold
+        companion = Companion(sb,job)
+        if (wp_status or os.getenv("WP_PUBLISH_STATUS"))=="publish":
+            companion.publish(os.getenv("WP_REVISION",""))
+        else:
+            if ((job.get("storyboard_json") or {}).get("meta") or {}).get("fetchup_article"):
+                raise Hold("Existing article. Review in Editorial.")
+            if companion.get('publication.json'):
+                raise Hold("Release started. Use retry verification instead.")
+            if not job.get("video_storage_path") or not job.get("generated_script"):
+                raise Hold("A finished render is required.")
+            companion.begin(job.get("raw_text") or "")
+            companion.prepare(job["generated_script"])
+            qa=((job.get('storyboard_json') or {}).get('meta') or {}).get('qa_report') or {}
+            companion.rendered(qa.get('passed',qa.get('pass')) is True)
     except Exception as exc:
-        print(traceback.format_exc())
-        run_url = _github_run_url()
-        url_tag = f" | Run: {run_url}" if run_url else ""
-        msg = f"{type(exc).__name__} [wp_publish]: {str(exc)[:600]}{url_tag}"[:780]
-        update_job_status(sb, job_id, step_log=msg[:240], error_message=msg)
-        raise
+        print("[FetchUp] Review publication state:",type(exc).__name__)
+        raise RuntimeError("Companion workflow stopped. Inspect Studio.") from None
 
 
 def process_longform_render_job(job_id: str) -> None:

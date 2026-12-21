@@ -37,6 +37,8 @@ export async function POST(request: NextRequest) {
     let instructions: string | null = null;
     let watermarkText = "";
     let renderStyle: RenderStyle = "auto";
+    let articleMode="manual";
+    const mode=(v:unknown)=>v==="draft_only"||v==="smart_auto"?v:"manual";
     let publishMode: PublishMode = "review_before_upload";
     let bgmPreset = "auto";
     let videoCanvas: "light_studio" | "dark_studio" = "light_studio";
@@ -72,6 +74,7 @@ export async function POST(request: NextRequest) {
         renderStyle = styleRaw;
       }
 
+      articleMode=mode(formData.get("article_mode"));
       const pubRaw = String(formData.get("publish_mode") || "review_before_upload");
       if (pubRaw === "auto_unlisted" || pubRaw === "auto_public") {
         publishMode = pubRaw;
@@ -117,6 +120,7 @@ export async function POST(request: NextRequest) {
         instructions?: string;
         watermark_text?: string;
         render_style?: RenderStyle;
+        article_mode?:string;
         publish_mode?: PublishMode;
         bgm_preset?: string;
         video_canvas?: string;
@@ -143,6 +147,7 @@ export async function POST(request: NextRequest) {
       if (body.render_style && VALID_RENDER_STYLES.has(body.render_style)) {
         renderStyle = body.render_style;
       }
+      articleMode=mode(body.article_mode);
       if (body.publish_mode === "auto_unlisted" || body.publish_mode === "auto_public") {
         publishMode = body.publish_mode;
       }
@@ -171,6 +176,7 @@ export async function POST(request: NextRequest) {
       current_step_log: "Queued cleanly. Waiting for Cloud Worker trigger...",
       storyboard_json: {
         meta: {
+          article_mode:articleMode,
           bgm_preset: bgmPreset,
           video_canvas: videoCanvas,
           voice_preset: voicePreset,

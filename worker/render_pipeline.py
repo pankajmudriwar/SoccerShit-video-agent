@@ -290,6 +290,10 @@ def compile_qa_and_render(
     for mk in ("bgm_preset", "voice_preset", "video_canvas"):
         if active_job_meta.get(mk) and not sb_meta.get(mk):
             sb_meta[mk] = active_job_meta[mk]
+    from worker.fetchup_motion import direct,stage,inspect_frames
+    previous_plan=sb_dict.get("motion_plan") or {}
+    sb_dict["motion_plan"],past=direct(sb,active_job,sb_dict.get("title",""),sb_dict["scenes"],int(previous_plan.get("attempt", -1))+1)
+    stage(sb_dict)
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
 
     # 0a. Generate bespoke 9:16 editorial artwork (or Swiss web captures / slider art)
@@ -466,6 +470,13 @@ def compile_qa_and_render(
     # Enforce < 42 MB Supabase Free-tier upload safety net
     file_size_mb = enforce_mp4_size_limit(out_mp4, max_mb=MAX_UPLOAD_MB)
 
+    if not inspect_frames(out_mp4,sb_dict,past):
+        if sb_dict.get("visual_retry"):
+            raise ValueError("Repeated visual frames after replanning. Change the topic brief.")
+        sb_dict["visual_retry"]=True
+        out_mp4.unlink(missing_ok=True)
+        raw_hf_mp4.unlink(missing_ok=True)
+        return compile_qa_and_render(sb,genai_client,job_id,sb_dict,timestamps_path,audio_path,watermark,work_dir,timings,active_job)
     # 3b. Automated Pre-Publish QA Gate (duration, LUFS, outro BGM, frame sanity)
     from worker.qa_gate import run_pre_publish_qa
 

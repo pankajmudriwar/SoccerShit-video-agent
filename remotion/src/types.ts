@@ -176,6 +176,15 @@ export const CaptionGroupSchema = z.object({
 });
 
 export const PropsSchema = z.object({
+  motion: z.array(z.object({
+    component:z.string().regex(/^(hud|product|iso|type|dev|data|documentary)\/[a-z]+$/),
+    labels:z.array(z.string().max(14)).length(3),headline:z.string().max(43),
+    chapter:z.string(),seed:z.number().int(),camera:z.enum(['orbit','push','drift','snap','crane']),
+    transition:z.enum(['iris','shutter','slide','zoom','wipe']),cue:z.number().min(0).max(1),
+    start:z.number(),duration:z.number().positive(),code:z.string(),source:z.string(),
+    metrics:z.array(z.object({label:z.string(),display:z.string(),value:z.number()})),
+    credit:z.string().optional(),purpose:z.string().optional(),asset:z.string().optional()
+  })).optional(),
   brand: z.string().optional(),
   illustrations: z.array(z.object({
     start:z.number(), end:z.number(), reveal:z.number(), kind:z.string(), chapter:z.string(),
