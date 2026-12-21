@@ -12,3 +12,6 @@ jobs:
         with:
           persist-credentials: false
       - run: python -m compileall -q worker
+      - run: |
+          git ls-files '*compile_hyperframes*' '*swiss*py' '*motion*py' | sed 's/^/CHECK /'
+          node -v
