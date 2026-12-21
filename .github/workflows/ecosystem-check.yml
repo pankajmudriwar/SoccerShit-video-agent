@@ -1,0 +1,14 @@
+name: FetchUp isolated checks
+on:
+  push:
+    branches: [feature/fetchup-ecosystem]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m compileall -q worker
