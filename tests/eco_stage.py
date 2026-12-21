@@ -25,7 +25,8 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
     print('CHECK JS',errors)
     assert not errors and not page.evaluate('window.unsafe')
     for i in [0,2,1,0]:
-        page.evaluate('t=>window.__timelines.main.seek(t,false)',2*i+.7)
+        print('CHECK seeking',i)
+        page.evaluate('t=>{window.__timelines.main.seek(t,false)}',2*i+.7)
         assert page.locator('#fu'+str(i)+' svg').is_visible()
         assert page.locator('#fu'+str(i)+'cap0').is_visible()
     print('CHECK seek and aligned captions')
@@ -33,7 +34,9 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
     page.set_content('<body style="margin:0"><script>'+runtime+'</script></body>')
     spec=board['motion_plan']['shots'][0]
     spec.update(metrics=[dict(label='All',display='136 ms',value=136),dict(label='Filtered',display='23 ms',value=23)],source='FetchUp lab')
+    print('CHECK library')
     for family,variants in LIB.items():
+        print('CHECK family',family)
         for variant in variants.split():
             spec.update(component=family+'/'+variant)
             assert page.evaluate("""s=>[true,false].every(w=>[.1,.51,.92].every(t=>{

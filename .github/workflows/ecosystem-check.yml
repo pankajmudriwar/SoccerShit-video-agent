@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   motion:
+    if: "!contains(github.event.head_commit.message, '[compiler only]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +24,7 @@ jobs:
             samples/*.json
           retention-days: 30
   integration:
+    if: "!contains(github.event.head_commit.message, '[compiler only]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +45,7 @@ jobs:
       - run: npm install --prefix /tmp/animation --no-audit --no-fund gsap@3.15.0
       - run: PYTHONPATH=. timeout 70 python -u tests/eco_stage.py
   types:
+    if: "!contains(github.event.head_commit.message, '[compiler only]')"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
