@@ -311,7 +311,7 @@ def layer(shot,i,words,st,end):
         spans=[]
         for idx,w in enumerate(chunk):
             wid=f'{uid}w{pos+idx}'
-            spans.append(f'<span id="{wid}">{html.escape(str(w["word"]))}</span>')
+            spans.append(f'<span id="{wid}" style="color:#e2e8f0">{html.escape(str(w["word"]))}</span>')
             script+=f'tl.set("#{wid}",{{color:"#6ce4ff"}},{float(w["start"])});tl.set("#{wid}",{{color:"#fff"}},{float(w["end"])});'
         size=max(22,min(52,int(1050/max(len(caption),1))))
         cid=f'{uid}cap{pos}'
