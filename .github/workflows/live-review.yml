@@ -1,21 +1,42 @@
-name: Measure repaired export
+name: Read-only inventory and independent source examples
 on:
   push:
     branches: [validation/fetchup-live]
+    paths: [verify-recovery.py]
 permissions:
   contents: read
 jobs:
-  measure:
-    timeout-minutes: 14
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: pip install requests beautifulsoup4 pytest
+      - run: python verify-recovery.py
+        env:
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
       - run: |
-          pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic pillow
-          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
-      - env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python -u measure.py
+          python - <<'PY'
+          import requests
+          from bs4 import BeautifulSoup
+          for url,terms in [('https://code.claude.com/docs/en/commands',['/clear']),('https://code.claude.com/docs/en/costs',['caching','/cost']),('https://docs.pytest.org/en/stable/how-to/parametrize.html',['pytest.mark.parametrize']),('https://docs.cloud.google.com/spanner/docs/graph/overview',['nodes','edges'])]:
+              r=requests.get(url,timeout=18)
+              body=BeautifulSoup(r.content,'html.parser').get_text(' ',strip=True).lower()
+              print('CHECK source',url,r.status_code,[t for t in terms if t in body])
+          PY
+          cat >test_boundary.py <<'PY'
+          import pytest
+          def allowed(quantity):
+              return quantity > 0
+          @pytest.mark.parametrize("quantity,expected", [(-1, False), (0, False), (1, True)])
+          def test_quantity(quantity, expected):
+              assert allowed(quantity) is expected
+          PY
+          python -m pytest -q test_boundary.py
+          sed -i 's/quantity > 0/quantity >= 0/' test_boundary.py
+          if python -m pytest -q test_boundary.py >boundary.log; then exit 1; fi
+          grep '1 failed, 2 passed' boundary.log
+          echo CHECK mutation caught
