@@ -1,0 +1,33 @@
+name: Activate the first verified release
+on:
+  push:
+    branches: [validation/enable-after-2704]
+    paths: [activate.py,studio.py]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic playwright
+      - name: Activate new jobs only
+        run: python -u activate.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - run: cd web && npm ci --no-audit --no-fund
+      - name: Check the Studio build with the production record
+        run: python -u studio.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Studio-publication
+          path: "*.png"
+          retention-days: 30
