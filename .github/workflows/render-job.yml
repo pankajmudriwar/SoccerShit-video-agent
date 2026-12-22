@@ -45,9 +45,6 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      FETCHUP_SMART_AUTHORIZED: ${{ vars.FETCHUP_SMART_AUTHORIZED }}
-      WP_USERNAME: ${{ vars.FETCHUP_SMART_AUTHORIZED == 'owner-enabled' && secrets.WP_USERNAME || '' }}
-      WP_APP_PASSWORD: ${{ vars.FETCHUP_SMART_AUTHORIZED == 'owner-enabled' && secrets.WP_APP_PASSWORD || '' }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
       GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
@@ -128,7 +125,18 @@ jobs:
           echo "GSAP_RUNTIME_PATH=$RUNNER_TEMP/motion/node_modules/gsap/dist/gsap.min.js" >> "$GITHUB_ENV"
           npx --yes hyperframes@0.9.75 --version
 
+      - name: Check private publication permission
+        id: release_policy
+        if: github.ref == 'refs/heads/main' && steps.params.outputs.action == 'render'
+        env:
+          TARGET_JOB: ${{ steps.params.outputs.job_id }}
+        run: python -m worker.release_policy
+
       - name: Execute Autonomous Worker
+        env:
+          FETCHUP_SMART_AUTHORIZED: ${{ steps.release_policy.outputs.approved }}
+          WP_USERNAME: ${{ steps.release_policy.outputs.approved == 'owner-enabled' && secrets.WP_USERNAME || '' }}
+          WP_APP_PASSWORD: ${{ steps.release_policy.outputs.approved == 'owner-enabled' && secrets.WP_APP_PASSWORD || '' }}
         run: |
           python -u worker/main.py \
             --job-id "${{ steps.params.outputs.job_id }}" \
@@ -266,7 +274,6 @@ jobs:
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      FETCHUP_SMART_AUTHORIZED: ${{ vars.FETCHUP_SMART_AUTHORIZED }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
       GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}

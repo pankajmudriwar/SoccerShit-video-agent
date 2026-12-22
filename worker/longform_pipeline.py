@@ -204,6 +204,9 @@ def prepare_longform_job(
     )
     props["audio_meta"] = audio_meta
 
+    import time
+    from worker.llm_router import get_model_telemetry
+    storyboard.setdefault('meta',{}).update(model_telemetry=get_model_telemetry(),render_started_at=time.time())
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
     (out_dir / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
@@ -277,6 +280,10 @@ def stitch_qa_and_upload_longform_job(
         timeout=600,
     )
 
+    import time
+    timing_meta=storyboard.get('meta') or {}
+    if timing_meta.get('render_started_at'):
+        timing_meta['timings']=dict(render_sec=round(time.time()-timing_meta['render_started_at'],2),render_scope="chunk dispatch through stitch including queue")
     update_job_status(sb, job_id, status="rendering", progress_percent=84, step_log="Running fail-closed visual motion & Vision QA gate...")
 
     from worker.delivery import verify_export

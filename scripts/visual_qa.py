@@ -475,6 +475,21 @@ DOM_AUDIT_JS = """
         }
       }
     }
+    for (const strip of scene.querySelectorAll('.if-caption-line')) {
+      if (getComputedStyle(strip).visibility !== 'visible' || +getComputedStyle(strip).opacity < .8) continue;
+      const luma = css => {
+        const c = css.match(/[0-9.]+/g).slice(0,3).map(n=>Number(n)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+        return .2126*c[0]+.7152*c[1]+.0722*c[2];
+      };
+      const bg = luma(getComputedStyle(strip).backgroundColor);
+      for (const word of strip.querySelectorAll('span')) {
+        const fg = luma(getComputedStyle(word).color);
+        if ((Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05) < 4.5) {
+          failures.push({code:"caption_contrast",sceneId:scene.id,message:"Subtitle contrast below 4.5 to 1"});
+          break;
+        }
+      }
+    }
     const headlineEl = scene.querySelector("svg .motion-headline") || scene.querySelector(".headline-main, h1, h2, [class*='-head'], [class*='headline']");
     if (headlineEl) {
       if (isOpeningHeadCp) {
