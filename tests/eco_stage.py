@@ -29,6 +29,9 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
         page.evaluate('t=>{window.__timelines.main.seek(t,false)}',2*i+.7)
         assert page.locator('#fu'+str(i)+' svg .motion-headline').is_visible()
         assert page.locator('#fu'+str(i)+'cap0').is_visible()
+    from worker.fetchup_motion import compact_heading
+    assert compact_heading("A plain git stash saved the","A plain git stash saved the edit but left config behind.")=="A plain git stash saved the edit"
+    assert compact_heading("Check git status and verify","Check git status and verify the files before you drop anything.")=="Check git status"
     git=plan('git','Git CLI',[dict(headline='Save',spoken_text='run git stash push dash u')],facts=dict(source='https://git-scm.com/docs/git-stash',excerpt='git stash push -u'))
     assert git['shots'][0]['code']=='git stash push -u'
     assert git['shots'][0]['component'] in ('dev/terminal','dev/editor')
