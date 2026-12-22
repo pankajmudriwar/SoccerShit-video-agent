@@ -1,0 +1,23 @@
+name: Release approved Git article
+on:
+  push:
+    branches: [validation/release-git-stash]
+    paths: [approved_release.py]
+permissions:
+  contents: read
+concurrency: fetchup-643aa3cb-release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic
+      - run: python -u approved_release.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
