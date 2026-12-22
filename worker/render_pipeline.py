@@ -263,6 +263,7 @@ def compile_qa_and_render(
     work_dir: Path,
     stage_timings: Optional[Dict[str, float]] = None,
     job_row: Optional[Dict[str, Any]] = None,
+    *, resume_visuals: bool = False,
 ) -> Dict[str, Any]:
     import time as _time
     t_pipeline_start = _time.monotonic()
@@ -294,7 +295,14 @@ def compile_qa_and_render(
     previous_plan=sb_dict.get("motion_plan") or {}
     import time as motion_clock
     planned_at=motion_clock.monotonic()
-    sb_dict["motion_plan"],past=direct(sb,active_job,sb_dict.get("title",""),sb_dict["scenes"],int(previous_plan.get("attempt", -1))+1)
+    if resume_visuals:
+        from worker.fetchup_motion import history,repair_headings
+        past=history(sb,job_id)
+        if not previous_plan or previous_plan['video']!=job_id:
+            raise ValueError("Mismatched visual checkpoint")
+        repair_headings(sb_dict)
+    else:
+        sb_dict["motion_plan"],past=direct(sb,active_job,sb_dict.get("title",""),sb_dict["scenes"],int(previous_plan.get("attempt", -1))+1)
     timings["creative_plan_sec"]=round(motion_clock.monotonic()-planned_at,2)
     stage(sb_dict)
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
@@ -345,7 +353,7 @@ def compile_qa_and_render(
         or "fenrir_investigative"
     ).strip()
     print(f"[RenderPipeline] Resolved audio presets: voice_preset={resolved_voice}, bgm_preset={bgm_preset}")
-    master_audio_path = mix_studio_audio(
+    master_audio_path = audio_path if resume_visuals else mix_studio_audio(
         voiceover_mp3=audio_path,
         cut_times=cut_times,
         pop_times=pop_times,
@@ -474,6 +482,7 @@ def compile_qa_and_render(
     file_size_mb = enforce_mp4_size_limit(out_mp4, max_mb=MAX_UPLOAD_MB)
 
     if not inspect_frames(out_mp4,sb_dict,past):
+        if resume_visuals:raise ValueError("Resume failed similarity review. Replan before delivery.")
         if sb_dict.get("visual_retry"):
             raise ValueError("Repeated visual frames after replanning. Change the topic brief.")
         sb_dict["visual_retry"]=True

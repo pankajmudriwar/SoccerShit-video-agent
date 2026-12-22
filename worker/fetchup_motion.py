@@ -91,6 +91,28 @@ def structure(current, old):
             base.append((weight,ratio(list(map(extract,current['shots'])),list(map(extract,old['shots'])))))
     return round(sum(w*x for w,x in base)/sum(w for w,_ in base),3)
 
+def compact_heading(headline, line):
+    # Prefer a complete short clause over a fixed six-word truncation.
+    title=' '.join(headline.split())
+    phrase=re.split(r'[.!?](?:\s|$)|\s+(?:but|and|unless|while)\s+',line,1,flags=re.I)[0].strip(' ,:')
+    if len(title)>43 or (line.lower().startswith(title.lower()) and len(line)>len(title)):
+        if phrase and len(phrase)<=43:
+            title=phrase
+    words=title.split()
+    while len(words)>1 and (len(' '.join(words))>43 or words[-1].lower().strip('.,:') in
+            'a an the and but or for so yet from to of in on at by with into over if when while because until than'.split()):
+        words.pop()
+    return ' '.join(words)[:43].rstrip(' ,:—')
+
+def repair_headings(board):
+    plan=board['motion_plan']
+    for sc,shot in zip(board['scenes'],plan['shots'],strict=True):
+        line=sc.get('spoken_text','')
+        heading=compact_heading(shot['headline'],line)
+        if shot.get('code'):
+            heading=shot['code']
+        shot['headline']=sc['headline']=heading
+
 def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',facts=None,attempt=0):
     facts=facts or {}
     metrics=facts.get('metrics',[])
@@ -114,7 +136,7 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
     for i,sc in enumerate(scenes):
         h=hints[i] if hints else None
         line=str(sc.get('spoken_text') or sc.get('sublabel') or '')
-        headline=' '.join(str(sc.get('headline') or line or title).split()[:6])[:43]
+        headline=compact_heading(str(sc.get('headline') or line or title),line)
         local=score(line+' '+headline)
         if not words(line+headline):raise ValueError("No scene narrative")
         local[primary]+=1.4 if i==0 else .65

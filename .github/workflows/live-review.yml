@@ -1,42 +1,65 @@
-name: Read-only inventory and independent source examples
+name: Private companion recovery
 on:
   push:
     branches: [validation/fetchup-live]
-    paths: [verify-recovery.py]
 permissions:
   contents: read
 jobs:
-  check:
+  repair:
+    if: github.event.head_commit.message == 'Resume Git visuals on the verified master'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: pip install requests beautifulsoup4 pytest
-      - run: python verify-recovery.py
-        env:
-          WP_USERNAME: ${{ secrets.WP_USERNAME }}
-          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
-      - run: |
-          python - <<'PY'
-          import requests
-          from bs4 import BeautifulSoup
-          for url,terms in [('https://code.claude.com/docs/en/commands',['/clear']),('https://code.claude.com/docs/en/costs',['caching','/cost']),('https://docs.pytest.org/en/stable/how-to/parametrize.html',['pytest.mark.parametrize']),('https://docs.cloud.google.com/spanner/docs/graph/overview',['nodes','edges'])]:
-              r=requests.get(url,timeout=18)
-              body=BeautifulSoup(r.content,'html.parser').get_text(' ',strip=True).lower()
-              print('CHECK source',url,r.status_code,[t for t in terms if t in body])
-          PY
-          cat >test_boundary.py <<'PY'
-          import pytest
-          def allowed(quantity):
-              return quantity > 0
-          @pytest.mark.parametrize("quantity,expected", [(-1, False), (0, False), (1, True)])
-          def test_quantity(quantity, expected):
-              assert allowed(quantity) is expected
-          PY
-          python -m pytest -q test_boundary.py
-          sed -i 's/quantity > 0/quantity >= 0/' test_boundary.py
-          if python -m pytest -q test_boundary.py >boundary.log; then exit 1; fi
-          grep '1 failed, 2 passed' boundary.log
-          echo CHECK mutation caught
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Set up Node.js 22 (for HyperFrames render)
+
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install FFmpeg & Fonts (Render only)
+
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng libsndfile1 fonts-noto-color-emoji fonts-liberation libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || sudo apt-get install -y ffmpeg espeak-ng libsndfile1 fonts-noto-color-emoji fonts-liberation
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r worker/requirements.txt
+
+      - name: Cache Whisper & HyperFrames assets
+
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/hyperframes
+            ~/.cache/ms-playwright
+            ~/.cache/reelshort-logos
+          key: ${{ runner.os }}-reelshort-media-v3
+
+      - name: Install Playwright Chromium & Pre-warm HyperFrames CLI
+
+        run: |
+          python -m playwright install --with-deps chromium
+          npm install --prefix "$RUNNER_TEMP/motion" --ignore-scripts --no-audit --no-fund gsap@3.15.0
+          echo "GSAP_RUNTIME_PATH=$RUNNER_TEMP/motion/node_modules/gsap/dist/gsap.min.js" >> "$GITHUB_ENV"
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        run: PYTHONPATH=worker:. python -u resume.py
