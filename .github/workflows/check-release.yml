@@ -1,0 +1,29 @@
+name: Read back approved Git article
+on:
+  push:
+    branches: [validation/release-git-stash]
+    paths: [live_check.py]
+permissions:
+  contents: read
+concurrency: fetchup-643aa3cb-release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic playwright
+      - run: python -u live_check.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-checks
+          path: "*.png"
+          retention-days: 14
