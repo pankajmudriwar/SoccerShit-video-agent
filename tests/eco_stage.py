@@ -29,7 +29,9 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
         page.evaluate('t=>{window.__timelines.main.seek(t,false)}',2*i+.7)
         assert page.locator('#fu'+str(i)+' svg .motion-headline').is_visible()
         assert page.locator('#fu'+str(i)+'cap0').is_visible()
-        assert page.locator('#fu'+str(i)+'cap0 span').last.evaluate("el=>getComputedStyle(el).color")== 'rgb(226, 232, 240)'
+        colors=page.locator('#fu'+str(i)+'cap0 span').evaluate_all("nodes=>nodes.map(el=>getComputedStyle(el).color)")
+        assert colors[0]=='rgb(255, 255, 255)' and colors[1]=='rgb(108, 228, 255)',colors
+        if len(colors)>2:assert colors[2]=='rgb(226, 232, 240)',colors
     from worker.fetchup_motion import compact_heading
     assert compact_heading("A plain git stash saved the","A plain git stash saved the edit but left config behind.")=="A plain git stash saved the edit"
     assert compact_heading("Check git status and verify","Check git status and verify the files before you drop anything.")=="Check git status"
