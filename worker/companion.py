@@ -146,7 +146,18 @@ class Companion:
         self.bucket=storage(sb)
         self.prefix=self.id+'/'
         meta=(job.get('storyboard_json') or {}).get('meta') or {}
-        self.state=self.get('lifecycle.json') or {'mode':meta.get('article_mode','manual'),'events':[]}
+        self.state=self.get('lifecycle.json')
+        if not self.state:
+            mode=meta.get('article_mode')
+            if mode is None and job.get('created_at'):
+                from worker.release_policy import eligible
+                try:
+                    policy=json.loads(self.bucket.download('policy/smart.json'))
+                    if eligible(policy,job['created_at'],'smart_auto'):
+                        mode='smart_auto'
+                except Exception:
+                    mode='manual'
+            self.state={'mode':mode or 'manual','events':[]}
         if self.state['mode'] not in MODES:self.state['mode']='manual'
         self.dossier=None
 
@@ -163,7 +174,12 @@ class Companion:
 
     def record(self,state,**fields):
         self.state.update(fields)
-        self.state['events']=(self.state['events']+[{'at':now(),'state':state}])[-48:]
+        event={'at':now(),'state':state}
+        if fields.get('error'):event['reason']=fields['error']
+        if fields.get('revision'):event['revision']=fields['revision']
+        if state in ('article_publishing','topic_discovered'):
+            self.state[state+'_attempts']=self.state.get(state+'_attempts',0)+1
+        self.state['events']=(self.state['events']+[event])[-48:]
         self.put('lifecycle.json',self.state)
 
     def problem(self,exc):
@@ -243,7 +259,8 @@ class Companion:
             self.record('validation_passed',article='private preview',validation='passed',revision=revision,
                 warnings=review['warnings'],wordpress='not published',error='')
             if verdict.warnings or (self.state['mode']=='smart_auto' and not allow_auto(review)):
-                self.record('editorial_hold',validation='manual review',error='Review warnings, technical steps or Smart Auto authorization.')
+                reason='; '.join(verdict.warnings) or ('Technical examples require verified execution.' if review['manual_required'] else 'Smart Auto disabled or authorization unavailable.')
+                self.record('editorial_hold',validation='manual review',error=reason)
         except Exception as e:self.problem(e)
 
     def rendered(self,passed):
@@ -252,16 +269,15 @@ class Companion:
             self.record('editorial_hold',error=self.state.get('error') or 'Video QA requires review.')
         elif self.state['mode']=='draft_only':
             self.record('social_publishing_ready',social='ready without article link')
-        elif self.state.get('revision') and self.state['mode']=='smart_auto' and os.getenv('FETCHUP_SMART_AUTHORIZED')=='owner-enabled':
+        elif self.state.get('revision') and self.state['mode']=='smart_auto' and self.state.get('validation')=='passed' and os.getenv('FETCHUP_SMART_AUTHORIZED')=='owner-enabled':
             self.publish(self.state['revision'],auto=True)
 
     def require_auto(self):
         if os.getenv('FETCHUP_SMART_AUTHORIZED')!='owner-enabled':raise Hold('Smart Auto is disabled.')
         try:
             policy=json.loads(self.bucket.download('policy/smart.json'))
-            created=datetime.fromisoformat(self.job['created_at'])
-            enabled=datetime.fromisoformat(policy['validatedAt'])
-            if policy.get('enabled') is True and created>enabled and self.state.get('mode')=='smart_auto' and not self.get('recovery.json'):
+            from worker.release_policy import eligible
+            if eligible(policy,self.job['created_at'],self.state.get('mode')) and not self.get('recovery.json'):
                 return
         except Exception:
             pass

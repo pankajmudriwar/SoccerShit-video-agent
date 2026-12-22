@@ -2,6 +2,7 @@ import unittest,json,os
 from unittest.mock import patch,MagicMock
 from types import SimpleNamespace
 from worker import companion as c
+from worker.release_policy import APPROVED,eligible
 from worker import wp_blog_publisher as wp
 
 class Bucket:
@@ -82,7 +83,7 @@ class Pipeline(unittest.TestCase):
     def test_auto_gate(self):
         p=self.prepare('smart_auto')
         self.job['created_at']='2026-12-20T00:00:00+00:00'
-        self.bucket.data['policy/smart.json']=b'{"enabled":true,"validatedAt":"2026-12-19T00:00:00+00:00"}'
+        self.bucket.data['policy/smart.json']=json.dumps(dict(enabled=True,post=2704,revision=APPROVED,validatedAt='2026-12-19T00:00:00+00:00')).encode()
         item=p.get('preview.json')
         self.assertFalse(c.allow_auto(item))
         with patch.dict(os.environ,FETCHUP_SMART_AUTHORIZED='owner-enabled'),self.http,self.send,patch.object(c,'verify_link',side_effect=lambda u:u):
@@ -94,7 +95,7 @@ class Pipeline(unittest.TestCase):
         self.job['created_at']='2026-12-19T00:00:00+00:00'
         with patch.dict(os.environ,FETCHUP_SMART_AUTHORIZED='owner-enabled'):
             for flag,stamp in [(False,18),(True,20)]:
-                self.bucket.data['policy/smart.json']=json.dumps(dict(enabled=flag,validatedAt=f'2026-12-{stamp}T00:00:00+00:00')).encode()
+                self.bucket.data['policy/smart.json']=json.dumps(dict(enabled=flag,post=2704,revision=APPROVED,validatedAt=f'2026-12-{stamp}T00:00:00+00:00')).encode()
                 with self.assertRaises(c.Hold):p.require_auto()
         self.assertFalse(self.pages)
 
@@ -139,3 +140,23 @@ class Pipeline(unittest.TestCase):
     def test_unverified_install_or_unsupported_version(self):
         self.draft.wp_content='<pre>pip install imaginary-package</pre>'
         with self.assertRaises(c.Hold):c.technical(self.draft,'',c.ResourceDossier(raw_excerpt='use Python'))
+
+    def test_validated_release_only(self):
+        policy=dict(enabled=True,post=2704,revision=APPROVED,validatedAt='2026-12-22T04:00:00Z')
+        after='2026-12-22T04:00:01Z'
+        self.assertTrue(eligible(policy,after,'smart_auto'))
+        for mode in ('manual','draft_only'):
+            self.assertFalse(eligible(policy,after,mode))
+        for field in policy:
+            self.assertFalse(eligible({**policy,field:None},after,'smart_auto'))
+        self.assertFalse(eligible(policy,policy['validatedAt'],'smart_auto'))
+
+    def test_observation(self):
+        from publication.production_window import summarize
+        job=dict(id="video",created_at="2026-12-22T05:00:00Z",status="awaiting_review")
+        state=dict(startedAt=job["created_at"],events=[dict(state="video_rendered",at="2026-12-22T05:02:00Z")],article_publishing_attempts=2)
+        row=summarize(job,state,dict(engaged_views=100,views=200))
+        self.assertEqual(row['generation_seconds'],120)
+        self.assertEqual(row['publication_retries'],1)
+        self.assertIsNone(row['analytics']['viewed_vs_swiped'])
+        self.assertIsNone(row['cost_usd'])

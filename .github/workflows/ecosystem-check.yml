@@ -1,7 +1,7 @@
 name: FetchUp isolated checks
 on:
   push:
-    branches: [feature/fetchup-ecosystem, feature/verified-delivery, feature/complete-headlines]
+    branches: [feature/fetchup-ecosystem, feature/verified-delivery, feature/complete-headlines, feature/production-observation]
 permissions:
   contents: read
 jobs:
