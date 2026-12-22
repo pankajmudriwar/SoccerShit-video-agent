@@ -1278,12 +1278,14 @@ def self_healing_qa_loop(
             return False, qa_report
 
         if sb_data.get("motion_plan"):
-            from worker.fetchup_motion import LIB,seed
+            from worker.fetchup_motion import LIB,seed,repair_headings
+            repair_headings(sb_data)
             plan=sb_data["motion_plan"]
             for idx,sc in enumerate(sb_data["scenes"]):
                 if sc.get("scene_id") not in failing_sids:continue
                 shot=plan["shots"][idx]
                 family,prev=shot["component"].split("/")
+                if all("appears truncated" in msg for msg in failures_by_sid[sc["scene_id"]]):continue
                 if shot.get("asset"):continue
                 options=[k for k in LIB[family].split() if k!=prev and (family!="data" or k in ("bars","columns"))]
                 if family=="dev":
