@@ -1,65 +1,22 @@
-name: Private companion recovery
+name: Measure repaired export
 on:
   push:
     branches: [validation/fetchup-live]
 permissions:
   contents: read
 jobs:
-  repair:
-    if: github.event.head_commit.message == 'Resume Git visuals on the verified master'
+  measure:
+    if: github.event.head_commit.message == 'Measure the final Git composition'
+    timeout-minutes: 14
     runs-on: ubuntu-latest
-    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
-          cache-dependency-path: "worker/requirements.txt"
-
-      - name: Set up Node.js 22 (for HyperFrames render)
-
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Install FFmpeg & Fonts (Render only)
-
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg espeak-ng libsndfile1 fonts-noto-color-emoji fonts-liberation libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || sudo apt-get install -y ffmpeg espeak-ng libsndfile1 fonts-noto-color-emoji fonts-liberation
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r worker/requirements.txt
-
-      - name: Cache Whisper & HyperFrames assets
-
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/huggingface
-            ~/.cache/hyperframes
-            ~/.cache/ms-playwright
-            ~/.cache/reelshort-logos
-          key: ${{ runner.os }}-reelshort-media-v3
-
-      - name: Install Playwright Chromium & Pre-warm HyperFrames CLI
-
-        run: |
-          python -m playwright install --with-deps chromium
-          npm install --prefix "$RUNNER_TEMP/motion" --ignore-scripts --no-audit --no-fund gsap@3.15.0
-          echo "GSAP_RUNTIME_PATH=$RUNNER_TEMP/motion/node_modules/gsap/dist/gsap.min.js" >> "$GITHUB_ENV"
+      - run: |
+          pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic pillow
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
       - env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-        run: PYTHONPATH=worker:. python -u resume.py
+        run: python -u measure.py

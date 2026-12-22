@@ -7,7 +7,7 @@ import time,hashlib
 jobid='643aa3cb-081c-44dc-9971-078e226774ef'
 for _ in range(120):
     current=sb.table('video_jobs').select('status,storyboard_json,generated_script').eq('id',jobid).single().execute().data
-    if current['status']=='awaiting_review' and current['generated_script'].startswith("You ran git stash. Why"):break
+    if current['status']=='awaiting_review' and current['storyboard_json']['meta']['qa_report'].get('sha256')!='a19ab5efc8ebf823ce74a0a925819157df146e225755dcf0d80429a235db19ba':break
     time.sleep(5)
 else:raise RuntimeError("Repair not ready")
 past=[]
