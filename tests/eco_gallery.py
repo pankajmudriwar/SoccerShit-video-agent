@@ -65,10 +65,28 @@ with sync_playwright() as pw:
         ff.stdin.close()
         assert ff.wait()==0
         assert inspect_frames(fn,{'motion_plan':sample},past)
+        print('CHECK similarity',n,sample.get('closestMatch'))
         past.insert(0,sample)
         print('CHECK clip',n,sample['layout'],sample['frameSimilarity'],fn.stat().st_size,flush=True)
         sheet.save(out/'grid.jpg',quality=92)
         (out/'directions.json').write_text(json.dumps(past,indent=2))
+    # Negative control: same renderer and choreography, different content and colors.
+    from copy import deepcopy
+    clone=deepcopy(past[0])
+    for s in clone['shots']:
+        s.update(headline='Other technology',labels=['Foo','Bar','Baz'])
+    fn=out/'control.mp4'
+    ff=subprocess.Popen(['ffmpeg','-v','error','-y','-f','image2pipe','-framerate','24','-i','-','-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p',str(fn)],stdin=subprocess.PIPE)
+    p.evaluate("document.body.style.filter='hue-rotate(120deg)'")
+    for s in clone['shots']:
+        for j in range(48):
+            p.evaluate('([s,t])=>document.body.innerHTML=paint(s,t)',[s,j/48])
+            ff.stdin.write(p.screenshot(type='jpeg',quality=91))
+    ff.stdin.close()
+    assert ff.wait()==0
+    assert not inspect_frames(fn,{'motion_plan':clone},past)
+    print('CHECK control',clone['closestMatch'])
+    fn.unlink()
     b.close()
 import base64,io
 buf=io.BytesIO()

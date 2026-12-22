@@ -292,7 +292,10 @@ def compile_qa_and_render(
             sb_meta[mk] = active_job_meta[mk]
     from worker.fetchup_motion import direct,stage,inspect_frames
     previous_plan=sb_dict.get("motion_plan") or {}
+    import time as motion_clock
+    planned_at=motion_clock.monotonic()
     sb_dict["motion_plan"],past=direct(sb,active_job,sb_dict.get("title",""),sb_dict["scenes"],int(previous_plan.get("attempt", -1))+1)
+    timings["creative_plan_sec"]=round(motion_clock.monotonic()-planned_at,2)
     stage(sb_dict)
     sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
 

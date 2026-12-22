@@ -741,6 +741,9 @@ Generate the complete TechArticleDraft JSON now."""
         timeout_sec=75.0,
     )
 
+    capture = job.get('_private_candidate')
+    if callable(capture):
+        capture(draft)
     validate_guide(draft, dossier, related_articles)
     return draft
 

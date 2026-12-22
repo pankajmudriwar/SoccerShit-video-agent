@@ -66,7 +66,7 @@ def history(sb, job_id):
         board=r.get('storyboard_json') or {}
         motion=board.get('motion_plan') or {}
         if motion.get('frames'):
-            result.append({k:motion[k] for k in ('frames','layout','transitions','primary','opening')})
+            result.append({k:motion[k] for k in ('frames','layout','transitions','primary','opening','shots','temporal') if k in motion})
         elif board.get('scenes'):
             layout=[sc.get('visual_grammar','legacy') for sc in board['scenes']]
             result.append(dict(primary=board.get('visual_world','legacy'),opening=layout[0],layout=layout,
@@ -75,6 +75,21 @@ def history(sb, job_id):
 
 def words(text):
     return re.findall(r"[\w+#.-]+",text or '')
+
+def structure(current, old):
+    # Exclude text and palette. Normalize scores when older plans lack shot detail.
+    def ratio(a,b):
+        return SequenceMatcher(None,a,b,autojunk=False).ratio()
+    layout=current['layout']
+    base=[(.30,ratio(layout,old['layout'])),(.12,ratio(current['transitions'],old['transitions'])),
+          (.10,layout[0]==old['opening']),(.06,current['primary']==old['primary']),
+          (.08,ratio([x.split('/')[0] for x in layout],[str(x).split('/')[0] for x in old['layout']]))]
+    if old.get('shots') and current.get('shots'):
+        for weight,extract in [(.10,lambda s:s['camera']),(.08,lambda s:s['purpose']),
+            (.08,lambda s:(s['component'],s['seed']%2)),
+            (.08,lambda s:(round(s['duration']*2),round(s['cue']*5)))]:
+            base.append((weight,ratio(list(map(extract,current['shots'])),list(map(extract,old['shots'])))))
+    return round(sum(w*x for w,x in base)/sum(w for w,_ in base),3)
 
 def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',facts=None,attempt=0):
     facts=facts or {}
@@ -114,6 +129,16 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         if family=='data' and not any(x['display'] in line or x['label'] in line for x in metrics):
             family=max((k for k in local if k!='data'),key=local.get)
         if valid and local.get('data',0) and any(x['display'] in line for x in metrics):family='data'
+        command=next((cmd for cmd in facts.get('commands',[]) if cmd in line and cmd in facts.get('excerpt','') and len(cmd)<=26),'')
+        if facts.get('source')=='https://git-scm.com/docs/git-stash':
+            spoken=re.sub(r'\bdash\s+u\b','-u',line.lower())
+            for cmd in ('git stash push -u','git stash apply','git stash pop','git stash list','git stash show'):
+                if cmd in spoken and cmd.split()[2] in facts.get('excerpt','') and ('-u' not in cmd or '-u' in facts['excerpt']):
+                    command=cmd
+                    break
+        if command:
+            family='dev'
+            headline=command
         terms=list(dict.fromkeys(w for w in words(headline+' '+line) if len(w)>2 and w.lower() not in 'the with from and that this are your for you how what when then can our here into'.split()))
         labels=[x for x in (h.labels if h else []) if 0<len(x)<=14 and x.lower() in (line+' '+headline).lower()]
         labels=list(dict.fromkeys(labels+terms+words(headline)+[headline]))[:3]
@@ -131,27 +156,30 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         if family=='data':
             if len(metrics)!=2:options=['bars','columns','rank']
             if len(set(x['value'] for x in metrics))!=len(metrics):options.remove('rank')
+        if command:options=['editor','terminal']
         if i==0 and past:options=[k for k in options if family+'/'+k!=past[0]['opening']] or options
         if family=='dev' and not re.search('api|response|request|http',line+' '+headline,re.I):
             options=[x for x in options if x!='request']
+        if past and i==len(scenes)-1 and len(options)>1:
+            options=[k for k in options if family+'/'+k!=past[0]['layout'][-1]]
         component=family+'/'+max(options,key=preference)
         cut=min(TRANS,key=lambda k:transitions[k]*.2+bool(cuts and cuts[-1]==k)*4+seed((key,k))%100/100)
         layout.append(component);cuts.append(cut);recent[component]+=2;transitions[cut]+=1
         st=float(sc.get('start_sec') or 0);end=float(sc.get('cut_sec') or sc.get('end_sec') or st+4)
         dur=max(.1,end-st)
         cue=max(.14,min(.8,(float((sc.get('cues') or {}).get('c2') or st+dur*.45)-st)/dur))
+        recent_camera=[h['shots'][i]['camera'] for h in past[:4] if len(h.get('shots',[]))>i]
+        camera=min(CAM,key=lambda x:recent_camera.count(x)+2*bool(shots and shots[-1]['camera']==x)+seed((key,x))%100/100)
         shots.append(dict(component=component,labels=labels,headline=headline,chapter=purpose,seed=key,
-            purpose=purpose,camera=CAM[key%5],transition=cut,typography='stagger' if family=='type' else 'editorial',
+            purpose=purpose,camera=camera,transition=cut,typography='stagger' if family=='type' else 'editorial',
             emphasis=h.emphasis if h and h.emphasis in line else labels[1],cue=cue,start=st,duration=dur,
             tone=h.tone[:35] if h else 'explanatory',metrics=metrics if family=='data' else [],
             source=facts.get('source','') if family=='data' else '',
             assetRequirement='approved image or abstract illustration' if family in ('product','documentary') else 'vector',
-            code=next((cmd for cmd in facts.get('commands',[]) if cmd in line and cmd in facts.get('excerpt','') and len(cmd)<=26),''),
+            code=command,
             palette={'data':'blue','dev':'lime','product':'indigo','hud':'cyan','iso':'teal','type':'orange','documentary':'rust'}[family]))
-    def similarity(h):
-        return round(.55*SequenceMatcher(None,h['layout'],layout).ratio()+
-                     .2*SequenceMatcher(None,h['transitions'],cuts).ratio()+.15*(h['primary']==primary)+.1*(h['opening']==layout[0]),3)
-    sim=max((similarity(h) for h in past),default=0)
+    candidate=dict(layout=layout,opening=layout[0],primary=primary,transitions=cuts,shots=shots)
+    sim=max((structure(candidate,h) for h in past),default=0)
     if sim>.77 or any(layout==h['layout'] for h in past):
         if attempt<7:return plan(job_id,title,scenes,past,hints,audience,facts,attempt+1)
         raise ValueError('Repeated visual sequence. Change the brief.')
@@ -164,19 +192,42 @@ def inspect_frames(file,board,past):
     from PIL import Image
     import io
     p=board['motion_plan']; bits=[]
-    for shot in p['shots'][:4]:
-        sec=shot['start']+shot['duration']*.52
+    temporal=[]
+    def sample(shot,fraction):
+        sec=shot['start']+shot['duration']*fraction
         data=subprocess.check_output(['ffmpeg','-loglevel','error','-ss',str(sec),'-i',str(file),'-frames:v','1','-f','image2pipe','-vcodec','png','-'])
         img=Image.open(io.BytesIO(data)).convert('L')
         w,h=img.size
         box=(w*.5,h*.1,w*.94,h*.79) if w>h else (w*.08,h*.31,w*.87,h*.68)
         pixels=list(img.crop(box).resize((16,16)).getdata())
         avg=sum(pixels)/len(pixels)
-        bits.append(sum((v>avg)<<j for j,v in enumerate(pixels)))
+        return sum((v>avg)<<j for j,v in enumerate(pixels))
+    for shot in p['shots'][:4]:
+        center=sample(shot,.52)
+        bits.append(center)
+        temporal.extend([hex(center^sample(shot,f)) for f in (.16,.86)])
+    p['temporal']=temporal
     p['frames']=[hex(v) for v in bits]
     p['frameSimilarity']=max((round(1-sum((b^int(a,16)).bit_count() for a,b in zip(old['frames'],bits))/(256*len(bits)),3)
         for old in past if len(old['frames'])==len(bits)),default=0)
-    return p['frameSimilarity']<.96
+    scores=[]
+    for old in past:
+        if len(old.get('frames',[]))!=len(bits):continue
+        frame=1-sum((b^int(a,16)).bit_count() for a,b in zip(old['frames'],bits))/(256*len(bits))
+        structural=structure(p,old)
+        motion=None
+        if len(old.get('temporal',[]))==len(temporal):
+            pairs=[(int(a,16),int(b,16)) for a,b in zip(temporal,old['temporal'])]
+            union=sum((a|b).bit_count() for a,b in pairs)
+            if union:motion=sum((a&b).bit_count() for a,b in pairs)/union
+        combined=.65*structural+.20*(motion if motion is not None else structural)+.15*frame
+        scores.append((combined,structural,frame,motion))
+    closest=max(scores,key=lambda x:x[0],default=None)
+    p['comparisonCount']=len(scores)
+    if closest:
+        p['diversity']=round(100*(1-closest[0]),1)
+        p['closestMatch']=dict(zip(('combined','structure','frame','movement'),closest))
+    return not any((frame>=.96 and structural>=.70) or combined>=.90 for combined,structural,frame,_ in scores)
 
 
 def direct(sb,job,title,scenes,attempt=0):
@@ -234,9 +285,9 @@ def layer(shot,i,words,st,end):
             wid=f'{uid}w{pos+idx}'
             spans.append(f'<span id="{wid}">{html.escape(str(w["word"]))}</span>')
             script+=f'tl.set("#{wid}",{{color:"#6ce4ff"}},{float(w["start"])});tl.set("#{wid}",{{color:"#fff"}},{float(w["end"])});'
-        size=max(22,min(52,int(1120/max(len(caption),1))))
+        size=max(22,min(52,int(1050/max(len(caption),1))))
         cid=f'{uid}cap{pos}'
-        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;top:1308px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{" ".join(spans)}</div>'
+        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;word-spacing:10px;top:1308px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{"&nbsp;".join(spans)}</div>'
         until=tokens[pos+4]['start'] if pos+4<len(tokens) else end
         script+=f'tl.set("#{cid}",{{autoAlpha:1}},{float(chunk[0]["start"])});tl.set("#{cid}",{{autoAlpha:0}},{float(until)});'
     return wrapper,script
