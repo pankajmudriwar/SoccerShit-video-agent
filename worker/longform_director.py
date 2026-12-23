@@ -29,6 +29,7 @@ except ImportError:
 
 
 ArchetypeV5 = Literal[
+    "waffle_grid", "icon_array_analogy", "parallel_track", "isometric_stack",
     "editorial_headline_hook",
     "story_metaphor_stage",
     "mechanism_flow",
@@ -229,7 +230,23 @@ class FocusBoxSchema(BaseModel):
     h_pct: int = Field(default=60, ge=5, le=100)
 
 
+class DurationTrack(BaseModel):
+    label: str = Field(min_length=1,max_length=24)
+    segments: List[float] = Field(min_length=1,max_length=8)
+
+
 class LongformBeatV5Schema(BaseModel):
+    geometry_evidence: str = ""
+    reading_hold: bool = False
+    totalCount: Optional[int] = None
+    before: Optional[int] = None
+    after: Optional[int] = None
+    idleCount: Optional[int] = None
+    icon: Optional[Literal["chef","user","server","chip","node"]] = None
+    tracks: Optional[List[DurationTrack]] = None
+    items: Optional[List[str]] = None
+    variant: Optional[Literal["layers","radar_rings"]] = None
+
     illustration: Literal["auto","expired","access","receipt","crash","logs","scan","store","chip","file","node","flow","compare","steps"] = "auto"
     subject_label: str = ""
     result_label: str = ""
@@ -302,7 +319,7 @@ class LongformBlueprintSchema(BaseModel):
     yt_title: str
     yt_description: str
     yt_tags: List[str] = Field(default_factory=list)
-    acts: List[LongformBlueprintAct] = Field(min_length=6, max_length=6)
+    acts: List[LongformBlueprintAct] = Field(min_length=3, max_length=6)
 
 
 class LongformActBeatsV5Schema(BaseModel):
@@ -612,7 +629,7 @@ def _enforce_v5_editorial_rules(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
         cand = flat_beats[pos]
         prev_a = flat_beats[pos - 1].get("archetype") if pos > 0 else None
         next_a = flat_beats[pos + 1].get("archetype") if pos + 1 < len(flat_beats) else None
-        if pos > 0 and m_arch not in (prev_a, next_a):
+        if pos > 0 and cand.get("archetype") in pool and m_arch not in (prev_a, next_a):
             _convert_to_editorial_archetype(cand, m_arch)
             used_archs.add(m_arch)
 
@@ -906,11 +923,11 @@ def direct_longform_storyboard(
         "Write yt_title around a concrete technology and an actual viewer decision. Make the first "
         "act demonstrate the stakes. Use thumbnail text that adds a second clue without repeating the "
         "title. Never invent numbers or promise outcomes that the final act cannot demonstrate. "
-        "Output strict JSON matching the 6-Act blueprint schema. ZERO coding tutorials."
+        "Output strict JSON matching the 3 to 6 act blueprint schema. ZERO coding tutorials."
     )
     bp_user = (
         f"Plan a {target_mins}-minute 16:9 investigative documentary grounded strictly in the user's source brief.\n"
-        "6-ACT NARRATIVE ARC:\n"
+        "Choose 3 to 6 acts. Combine adjacent ideas when useful. Suggested arc:\n"
         "- Act 1: Begin with one concrete dilemma the audience can solve. Leave its answer open.\n"
         "- Act 2: Show the failure or the user need step by step.\n"
         "- Act 3: The Hidden Mechanism (how it actually works via clear visual metaphors — ZERO git clone / pip install / CLI tutorials!)\n"
@@ -924,9 +941,16 @@ def direct_longform_storyboard(
     bp: LongformBlueprintSchema = _call_llm_with_retry(bp_sys, bp_user, LongformBlueprintSchema, attempts=2)
 
     act_sys = (
-        "You write InsiderForce-style investigative documentary narration paired with 7 editorial motion archetypes: "
+        "You write InsiderForce-style investigative documentary narration paired with editorial motion archetypes: "
         "editorial_headline_hook, story_metaphor_stage (with safe inline SVG viewBox='0 0 880 420' containing 3-4 data-cue='0..3' groups), "
         "mechanism_flow, evidence_press_card (press_quote or web_capture), economics_chart, clash_scorecard, timeline_escalation. "
+        "Choose waffle_grid for sourced counts (totalCount 1–100, distinct before and after), "
+        "icon_array_analogy for sourced idleCount within totalCount 2–30 with icon, "
+        "parallel_track only for 3–4 timelines with supplied positive segments and common unit, "
+        "isometric_stack for 3–4 named layers or radar_rings items in the source. "
+        "For numeric geometry provide geometry_evidence, one verbatim passage from the source brief containing all values. "
+        "Use reading_hold only for a short evidence or scorecard reading pause. "
+        "Do not invent quantities or speedups. Use the simplest fitting scene. "
         "Use natural contractions (don't, it's, here's, you're), punchy 4-12 word rhythm, rich 6-10 word delivery_style acting cues, "
         "and ZERO fake coding commands (git clone, pip install, nano .env) or 'Example'/'Illustrative' spoken aloud."
     )
@@ -939,7 +963,7 @@ def direct_longform_storyboard(
         "A fictional example must be introduced as hypothetical. Do not promise a guide or link unless supplied."
     )
     chapters_out: List[Dict[str, Any]] = []
-    words_per_act = max(140, min(185, round(target_words / 6)))
+    words_per_act = max(140, min(185, round(target_words / len(bp.acts))))
 
     for idx, act_bp in enumerate(bp.acts):
         hook_note = "Beat 1 MUST be 'editorial_headline_hook' with a concise concrete hook. Leave numbers blank unless present in the source. " if idx == 0 else ""
@@ -953,10 +977,10 @@ def direct_longform_storyboard(
         act_user = (
             f"Continue after this narration without recapping it: {continuity}\n"
             f"Earlier scenes: {[b['headline'] for b in prior]}\n"
-            f"Only cover this act. Save the final verdict and audience question for act six.\n"
+            f"Only cover this act. Save the final verdict and audience question for the final act.\n"
             f"Creative constraints: {instructions[:1000]}\n"
             f"Documentary Title: {bp.title}\n"
-            f"Act {idx + 1} of 6: {act_bp.act_title}\n"
+            f"Act {idx + 1} of {len(bp.acts)}: {act_bp.act_title}\n"
             f"Story Focus: {act_bp.story_focus}\n"
             f"Takeaway: {act_bp.takeaway_rule}\n"
             f"{hook_note}{url_note}\n"
@@ -1038,6 +1062,10 @@ def direct_longform_storyboard(
         "yt_tags": bp.yt_tags,
         "chapters": chapters_out,
     }
+    from worker.longform_progression import validate_geometry
+    for chapter in sb_dict["chapters"]:
+        for beat in chapter["beats"]:
+            validate_geometry(beat, source_text)
     return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
 
 

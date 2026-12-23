@@ -106,6 +106,7 @@ export const RemotionRoot: React.FC = () => {
       height={DEFAULT_PROPS.height}
       durationInFrames={DEFAULT_PROPS.durationInFrames}
       calculateMetadata={({ props }) => {
+        PropsSchema.parse(props);
         return {
           fps: props.fps || 24,
           width: props.width || 1920,

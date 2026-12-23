@@ -78,7 +78,6 @@ export const ActStinger: React.FC<{
             border: `2px solid ${PALETTE.border}`,
             borderRadius: 999,
             padding: "10px 22px 10px 12px",
-            boxShadow: "0 8px 18px rgba(15, 23, 42, 0.09)",
             opacity: fadeOut,
             transform: `translate3d(${interpolate(slideProg, [0, 1], [-36, 0]).toFixed(1)}px, 0, 0)`,
           }}
@@ -122,7 +121,6 @@ export const ActStinger: React.FC<{
             fontWeight: 800,
             padding: "10px 22px",
             borderRadius: 999,
-            boxShadow: "0 8px 20px rgba(15, 23, 42, 0.16)",
             letterSpacing: "0.02em",
           }}
         >

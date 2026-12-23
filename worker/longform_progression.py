@@ -1,0 +1,216 @@
+"""Frame-locked long-form direction. No shared motion-library mutations."""
+
+import math
+import re
+from worker.longform_toolkit import PRO
+
+GEOMETRY = {"waffle_grid", "icon_array_analogy", "parallel_track", "isometric_stack"}
+PURPOSE = dict(
+    editorial_headline_hook="hook",
+    mechanism_flow="trace",
+    clash_scorecard="compare",
+    economics_chart="quantify",
+    timeline_escalation="sequence",
+    evidence_press_card="read",
+    story_metaphor_stage="explain",
+    waffle_grid="count",
+    icon_array_analogy="activity",
+    parallel_track="compare durations",
+    isometric_stack="build",
+    **PRO,
+)
+
+
+def direct_scene(s, fps, words, attempt=0):
+    start = s["startFrame"]
+    span = s["durationInFrames"] - s["transitionOutFrames"]
+    arch = s["archetype"]
+    s["purpose"] = PURPOSE[arch]
+    if "surface" not in s and "contrastInvert" not in s:
+        s["autoSurface"]=True
+        s["surface"] = (
+        "obsidian" if s.get("act_index") in (3, 4) else "cream"
+    )
+    s["transition"] = s.get("transition") or (
+        "circle_reveal" if arch in GEOMETRY else "diagonal_wipe"
+    )
+    hold = s.get("readingHoldFrames", 0)
+    if not 0 <= hold <= min(fps, span // 4) or (
+        hold and arch not in ("evidence_press_card", "clash_scorecard")
+    ):
+        raise ValueError("Reading hold must be short and attached to evidence")
+    # Three conceptual states. An extra checkpoint continues the last reveal on long scenes.
+    n = max(math.ceil(span / (2 * fps)), min(3, max(1, span // round(0.76 * fps))))
+    if arch in GEOMETRY or arch in PRO:
+        n = max(n, 3)
+    local = [
+        (round(w["start"] * fps) - start, w["w"])
+        for w in words
+        if start <= round(w["start"] * fps) < start + span
+    ]
+    times = [0]
+    for i in range(1, n):
+        goal = round((i / n) ** (1.12 if attempt == 2 else 1) * (span - hold))
+        lo = max(times[-1] + 2, span - (n - i) * fps * 2)
+        hi = min(times[-1] + fps * 2, span - hold - 2 * (n - i))
+        choices = [t for t, _ in local if lo <= t <= hi and abs(t - goal) <= fps * 0.15]
+        times.append(
+            min(choices, key=lambda t: abs(t - goal))
+            if choices and not attempt
+            else max(lo, min(hi, goal))
+        )
+    old = s["micro_beats"]
+    beats, labels = [], []
+    for i, t in enumerate(times):
+        end = times[i + 1] if i + 1 < n else span - hold
+        tokens = [w.strip(".,;:?!") for f, w in local if t <= f < end]
+        focus = max((w for w in tokens if w and w not in labels), key=len, default="")
+        candidates = [
+            cue["phrase"]
+            for cue in s.get("cue_phrases", [])
+            if cue.get("phrase")
+            and cue["phrase"].lower() in " ".join(tokens).lower()
+            and len(cue["phrase"]) <= 28
+        ]
+        labels.append(max(candidates, key=len, default=focus))
+        beats.append(
+            dict(
+                frame=start + t,
+                t_sec=round((start + t) / fps, 4),
+                target_index=i,
+                primitive="reveal_element" if i == 0 else "highlight_sweep",
+                intensity="breathe" if i % 2 and i < n - 1 else "punch",
+                camera=dict(x=0, y=0, scale=1),
+                sfx=old[i].get("sfx") if i < len(old) else None,
+            )
+        )
+    # At the end of a long four-target diagram the last checkpoint completes
+    # the same conceptual reveal instead of adding a nonexistent fifth object.
+    s.update(
+        micro_beats=beats,
+        focusWords=labels,
+        repair=attempt,
+        progression=["establish", "change", "result", "complete result"][:n],
+    )
+
+
+def validate_scene(s, fps):
+    start = s["startFrame"]
+    end = start + s["durationInFrames"] - s["transitionOutFrames"]
+    beats = s["micro_beats"]
+    if (
+        s["archetype"] not in PURPOSE
+        or s.get("surface") not in (None,"cream", "obsidian")
+        or s.get("transition") not in ("diagonal_wipe", "circle_reveal")
+    ):
+        raise ValueError("Invalid direction")
+    if not 1 <= len(beats) <= 4 or (s["archetype"] in GEOMETRY | PRO.keys() and len(beats) < 3):
+        raise ValueError("Invalid target count")
+    for i, b in enumerate(beats):
+        frame = b["frame"]
+        following = beats[i + 1]["frame"] if i + 1 < len(beats) else end
+        if (
+            type(frame) != int
+            or type(b["target_index"]) != int
+            or b["target_index"] != i
+            or not start <= frame < end
+            or (i == 0 and frame != start)
+            or not 0 < following - frame <= 2 * fps
+            or round(b["t_sec"] * fps) != frame
+            or b["intensity"] not in ("punch", "breathe")
+        ):
+            raise ValueError(f"Invalid local beat {i} in scene {s['scene_index']}")
+
+
+def repair_plan(props, result, count, attempt):
+    """Re-time the failing scenes only. Re-render every chunk they touch, including overlaps."""
+    from worker.compile_micro_beats import plan_transition_safe_chunks
+
+    if (
+        not count
+        or attempt not in (1, 2)
+        or any(
+            "truncated" in i or "flash" in i or "blank" in i for i in result["issues"]
+        )
+    ):
+        return []
+    spans = [
+        (w["from_sec"], w["to_sec"])
+        for w in result["deltas"]
+        if w["status"] in ("REPAIR REQUIRED", "CRITICAL FAILURE")
+    ]
+    ids = {
+        r["scene"] for r in result["samples"] if any(a < r["t"] <= b for a, b in spans)
+    }
+    ids.update(
+        b["scene"] for b in result["beats"] if not b["active"] and b["samples"] >= 2
+    )
+    words = [w for g in props["caption_groups"] for w in g["words"]]
+    ranges = plan_transition_safe_chunks(
+        props["durationInFrames"], count, props["transition_windows"]
+    )
+    chunks = set()
+    for j in ids:
+        s = props["scenes"][j]
+        direct_scene(s, props["fps"], words, attempt)
+        chunks.update(
+            k
+            for k, (a, b) in enumerate(ranges)
+            if s["startFrame"] <= b and s["startFrame"] + s["durationInFrames"] > a
+        )
+    return sorted(chunks)
+
+
+def validate_geometry(s, source=None):
+    """Illustrative tracks never claim a speedup. Check director figures against source text."""
+    arch = s["archetype"]
+    if arch not in GEOMETRY:
+        return
+
+    def require(test):
+        if not test:
+            raise ValueError(f"Invalid or unsupported {arch} input")
+
+    def label(x):
+        return isinstance(x, str) and 0 < len(x.strip()) <= 24
+
+    def number(x, maximum, minimum=1):
+        require(type(x) is int and minimum <= x <= maximum)
+        values.append(x)
+
+    values = []
+    require(0 < len(s["headline"].strip()) <= 60)
+    if arch in ("waffle_grid", "icon_array_analogy"):
+        total = s.get("totalCount")
+        if arch == "waffle_grid":
+            number(total, 100)
+            number(s.get("before"), total, 0)
+            number(s.get("after"), total, 0)
+            require(s["before"] != s["after"])
+        else:
+            number(total, 30, 2)
+            number(s.get("idleCount"), total)
+            require(s.get("icon") in ("chef", "chip", "node", "user", "server"))
+    if arch == "parallel_track":
+        tracks = s.get("tracks") or []
+        require(3 <= len(tracks) <= 4 and label(s.get("unit")) and not s.get("speedup"))
+        for track in tracks:
+            require(label(track["label"]) and 1 <= len(track["segments"]) <= 8)
+            for v in track["segments"]:
+                require(type(v) in (float, int) and math.isfinite(v) and v > 0)
+                values.append(v)
+    if arch == "isometric_stack":
+        items = s.get("items") or []
+        require(
+            s.get("variant") in ("layers", "radar_rings")
+            and 3 <= len(items) <= 4
+            and all(map(label, items))
+        )
+        require(len(set(items)) == len(items))
+        if source is not None:
+            require(all(item.casefold() in source.casefold() for item in items))
+    if source is not None and values:
+        excerpt = s.get("geometry_evidence", "").strip()
+        require(len(excerpt) >= 10 and excerpt in source)
+        recorded = {float(x) for x in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", excerpt)}
+        require(all(x in recorded for x in values))

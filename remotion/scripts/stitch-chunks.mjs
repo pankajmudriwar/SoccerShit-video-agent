@@ -145,7 +145,7 @@ async function main() {
         "-c:v", "copy",
         "-c:a", "aac",
         "-b:a", "128k",
-        "-shortest",
+        "-af", "apad", "-t", String(props.durationInFrames / props.fps),
         "-movflags", "+faststart",
         outPath,
       ],

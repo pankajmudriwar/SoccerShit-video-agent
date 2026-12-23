@@ -136,7 +136,12 @@ class TestInsiderForceLongform(unittest.TestCase):
         for wf in wf_files:
             parsed = yaml.safe_load(Path(wf).read_text(encoding="utf-8"))
             on_block = parsed.get("on") or parsed.get(True) or {}
-            self.assertNotIn("schedule", on_block, f"schedule found in {wf}")
+            if Path(wf).name == "fetchup-watch.yml":
+                # Existing owner-approved read-only monitoring. No new schedules.
+                self.assertEqual(on_block["schedule"], [
+                    {"cron": "17 2 * * *"}, {"cron": "37 3 * * 1"}, {"cron": "47 4 1 * *"}])
+            else:
+                self.assertNotIn("schedule", on_block, f"schedule found in {wf}")
 
     def test_trend_scout_never_emits_zero_to_prod_build_tutorial(self):
         from worker.longform_trend_scout import _fallback_pitches
@@ -264,7 +269,7 @@ class TestInsiderForceLongform(unittest.TestCase):
             try:
                 page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
                 page.on("pageerror", lambda err: errors.append(str(err)))
-                page.goto(stage_html.resolve().as_uri(), wait_until="domcontentloaded")
+                page.set_content(stage_html.read_text(encoding="utf-8"), wait_until="domcontentloaded")
 
                 for idx, b in enumerate(samples):
                     beat = dict(b, start_sec=0.0, end_sec=4.0, chapter_index=min(6, idx + 1), chapter_title=f"Act {idx + 1}")

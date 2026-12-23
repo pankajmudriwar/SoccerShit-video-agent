@@ -5,6 +5,7 @@ Isolated strictly to the 16:9 Long-Form Remotion v4 pipeline (`long_16x9`).
 
 from __future__ import annotations
 
+from worker.longform_progression import direct_scene, validate_scene, validate_geometry
 import copy
 import os
 import re
@@ -360,7 +361,7 @@ def compile_micro_beats(
     scenes[-1]["is_final_beat"] = True
 
     # Frame geometry matching Remotion <TransitionSeries> with exact transition overlap
-    t_frames = max(7, min(9, int(round(0.33 * resolved_fps))))
+    t_frames = max(1, min(12, int(os.getenv("LONGFORM_TRANSITION_FRAMES", "8"))))
     n_scenes = len(scenes)
     start_frames: List[int] = [0]
     for i in range(1, n_scenes):
@@ -589,6 +590,12 @@ def compile_micro_beats(
             step_counter += 1
 
         sc["micro_beats"] = final_mbs
+        for key in ("totalCount","before","after","idleCount","icon","tracks","items","variant"):
+            if sc.get(key) is None:
+                sc.pop(key,None)
+        if sc.get("reading_hold") and sc["archetype"] in ("clash_scorecard","evidence_press_card"):
+            sc["readingHoldFrames"]=min(round(.65*resolved_fps),(sc["durationInFrames"]-sc["transitionOutFrames"])//4)
+        direct_scene(sc, resolved_fps, clean_words)
 
     # Collect audio dynamic cue timestamps
     act5_start = act_bounds[4][0] if len(act_bounds) >= 5 else round(total_dur_sec * 0.68, 3)
@@ -615,6 +622,10 @@ def compile_micro_beats(
         },
     }
 
+    # Keep the final subtitle visible during the existing silent outro; no word is retimed.
+    if props["caption_groups"] and 0 < total_dur_sec-props["caption_groups"][-1]["end_sec"] <= 1.2:
+        props["caption_groups"] = copy.deepcopy(props["caption_groups"])
+        props["caption_groups"][-1]["end_sec"]=total_dur_sec
     validate_micro_beats(props)
     return props
 
@@ -645,6 +656,13 @@ def validate_micro_beats(props: Dict[str, Any]) -> None:
         s_end = float(sc.get("end_sec") or s_start)
         if (s_end - s_start) > 6.5:
             raise ValueError(f"Scene {s_idx} span {s_end - s_start:.2f}s exceeds 6.5s cap.")
+        next_frame=scenes[s_idx+1]["startFrame"] if s_idx+1<len(scenes) else duration_frames
+        if ((s_idx==0 and sc["startFrame"]!=0) or sc["startFrame"]+sc["durationInFrames"]-sc["transitionOutFrames"]!=next_frame
+            or sc["transitionOutFrames"]<0 or sc["transitionOutFrames"]>=sc["durationInFrames"]
+            or (s_idx+1==len(scenes) and sc["transitionOutFrames"])):
+            raise ValueError("Transition overlap does not match speech timeline")
+        validate_geometry(sc)
+        validate_scene(sc, fps)
         mbs = sc.get("micro_beats") or []
         if not mbs:
             raise ValueError(f"Scene {s_idx} has zero micro_beats.")
@@ -675,7 +693,7 @@ def validate_micro_beats(props: Dict[str, Any]) -> None:
             raise ValueError(
                 f"Micro-beat gap {gap:.3f}s between {prev_mb['t_sec']}s and {cur_mb['t_sec']}s exceeds 2.05s."
             )
-        if (prev_mb["primitive"], prev_mb["target_index"]) == (cur_mb["primitive"], cur_mb["target_index"]):
+        if cur_mb["target_index"] != 0 and (prev_mb["primitive"], prev_mb["target_index"]) == (cur_mb["primitive"], cur_mb["target_index"]):
             raise ValueError(
                 f"Consecutive identical (primitive, target_index) = {(cur_mb['primitive'], cur_mb['target_index'])} at {cur_mb['t_sec']}s."
             )

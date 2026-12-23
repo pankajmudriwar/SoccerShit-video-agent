@@ -2,7 +2,11 @@ import React from "react";
 import { AbsoluteFill } from "remotion";
 import { PALETTE } from "../types";
 
-export const PaperCanvas: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
+export const PaperCanvas: React.FC<{
+  children?: React.ReactNode;
+  surface?: string; background?:string;
+}> = ({ children, surface,background }) => {
+  const dark = surface === "obsidian";
   return (
     <AbsoluteFill
       style={{
@@ -24,9 +28,21 @@ export const PaperCanvas: React.FC<{ children?: React.ReactNode }> = ({ children
         }}
       >
         <defs>
-          <linearGradient id="paperWash" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor={PALETTE.paper} />
-            <stop offset="100%" stopColor={PALETTE.paperAlt} />
+          <linearGradient
+            id={dark ? "inkWash" : "paperWash"}
+            x1="0"
+            y1="0"
+            x2="1"
+            y2="1"
+          >
+            <stop
+              offset="0%"
+              stopColor={surface === "obsidian" ? "#0B1120" : PALETTE.paper}
+            />
+            <stop
+              offset="100%"
+              stopColor={surface === "obsidian" ? "#15243A" : PALETTE.paperAlt}
+            />
           </linearGradient>
           <pattern
             id="editorialDotGrid"
@@ -37,7 +53,11 @@ export const PaperCanvas: React.FC<{ children?: React.ReactNode }> = ({ children
             <circle cx="12" cy="12" r="1.4" fill="rgba(15, 23, 42, 0.11)" />
           </pattern>
         </defs>
-        <rect width="1920" height="1080" fill="url(#paperWash)" />
+        <rect
+          width="1920"
+          height="1080"
+          fill={background??(dark ? "url(#inkWash)" : "url(#paperWash)")}
+        />
         <rect width="1920" height="1080" fill="url(#editorialDotGrid)" />
       </svg>
       {children}

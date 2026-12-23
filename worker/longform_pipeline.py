@@ -184,8 +184,13 @@ def prepare_longform_job(
     props = compile_micro_beats(storyboard, words=audio_out.get("words"))
     validate_micro_beats(props)
     from worker.fetchup_motion import direct
-    storyboard['motion_plan'],_=direct(sb,job,storyboard.get("title",""),props['scenes'])
+    storyboard['motion_plan'],past=direct(sb,job,storyboard.get("title",""),props['scenes'])
     props['motion']=storyboard['motion_plan']['shots']
+    from worker.longform_toolkit import direct_toolkit
+    from worker.companion import Companion
+    evidence=Companion(sb,job).get("research.json") or {}
+    storyboard["motion_plan"]["toolkit"]=direct_toolkit(props,storyboard.get("title",""),str(job.get("instructions")),past,evidence.get("raw_excerpt") or "")
+    validate_micro_beats(props)
     if storyboard.get("visual_world") == "context_mode":
         props["illustrations"] = illustrated_shots(storyboard)
         props["brand"] = "FetchUp"
@@ -249,7 +254,7 @@ def stitch_qa_and_upload_longform_job(
     """
     Job 3 (`stitch_and_upload`) fail-closed pipeline:
       Step A: Stitch chunks + seam check + mux master.wav -> final_16x9.mp4
-      Step B: Pixel-Motion Gate (every 2.0s, bottom 18% masked, delta >= 1.5) + audio true-peak <= -1.0 dBFS
+      Step B: Pixel-Motion Gate (4 Hz, bottom 18% masked, beat-aware) + audio true-peak <= -1.0 dBFS
       Step C: 8-Frame 1920x540 Contact Sheet + Strict Fail-Closed Gemini Flash Vision QA
       Step D: Pass -> enforce_supabase_size_limit(<= 45 MB), upload MP4 + thumbnail, mark Ready to Review.
               Fail -> save final_16x9.mp4 + qa_contact_sheet.jpg artifacts, log exact issues[], exit non-zero.
@@ -265,21 +270,12 @@ def stitch_qa_and_upload_longform_job(
 
     final_mp4 = prep_dir / "final_16x9.mp4"
     stitch_script = ROOT_DIR / "remotion" / "scripts" / "stitch-chunks.mjs"
-    subprocess.run(
-        [
-            "node",
-            str(stitch_script),
-            "--props", str(props_path),
-            "--chunks-dir", str(chunks_dir),
-            "--audio", str(master_wav),
-            "--out", str(final_mp4),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
+    def stitch():
+        subprocess.run(["node",str(stitch_script),"--props",str(props_path),
+                        "--chunks-dir",str(chunks_dir),"--audio",str(master_wav),
+                        "--out",str(final_mp4)],check=True,capture_output=True,text=True,timeout=600)
 
+    stitch()
     import time
     timing_meta=storyboard.get('meta') or {}
     if timing_meta.get('render_started_at'):
@@ -288,8 +284,31 @@ def stitch_qa_and_upload_longform_job(
 
     from worker.delivery import verify_export
     max_upload_mb = float(os.getenv("LONGFORM_MAX_UPLOAD_MB", "45.0") or "45.0")
-    final_mb = enforce_supabase_size_limit(final_mp4, duration_sec=total_dur, max_mb=max_upload_mb)
-    motion_res = run_pixel_motion_gate(final_mp4, interval_sec=2.0, min_mean_delta=1.5, caption_mask_ratio=0.18)
+    from worker.longform_progression import repair_plan
+    attempts=[]
+    limit=min(2,max(0,int(os.getenv("LONGFORM_MOTION_REPAIRS","2"))))
+    for attempt in range(limit+1):
+        final_mb=enforce_supabase_size_limit(final_mp4,duration_sec=total_dur,max_mb=max_upload_mb)
+        motion_res=run_pixel_motion_gate(final_mp4,props=props)
+        if motion_res["pass"] or attempt==limit:
+            break
+        count=len(list(chunks_dir.glob("chunk_*.mp4")))
+        targets=repair_plan(props,motion_res,count,attempt+1)
+        if not targets:
+            break
+        validate_micro_beats(props)
+        attempts.append({"chunks":targets,"issues":motion_res["issues"]})
+        props_path.write_text(json.dumps(props),encoding="utf-8")
+        if (prep_dir/"evidence").is_dir():
+            shutil.copytree(prep_dir/"evidence",ROOT_DIR/"remotion/public/evidence",dirs_exist_ok=True)
+        for index in targets:
+            temp=chunks_dir/f"replacement-{index}.mp4"
+            subprocess.run(["node",str(stitch_script.with_name("render-chunk.mjs")),
+                            "--props",str(props_path),"--chunk-index",str(index),
+                            "--total-chunks",str(count),"--out",str(temp)],check=True,timeout=2400)
+            temp.replace(chunks_dir/f"chunk_{index}.mp4")
+        stitch()
+    motion_res["repairs"]=attempts
     audio_res = verify_audio_true_peak(final_mp4, max_true_peak_dbfs=-1.0)
 
     qa_sheet = prep_dir / "qa_contact_sheet.jpg"
@@ -298,6 +317,7 @@ def stitch_qa_and_upload_longform_job(
         duration_sec=total_dur,
         act_bounds=props.get("act_bounds") or [],
         out_jpg_path=qa_sheet,
+        transition_windows=props["transition_windows"],fps=props["fps"],
     )
     passages = [" ".join(w["w"] for w in storyboard.get("words", [])
                          if t-3 <= w["start"] < t+3) for t in sheet["sample_times"]]
@@ -323,6 +343,7 @@ def stitch_qa_and_upload_longform_job(
     if not qa_passed:
         if artifacts_dir is not None:
             artifacts_dir.mkdir(parents=True, exist_ok=True)
+            (artifacts_dir/"qa_report.json").write_text(json.dumps(qa_report), encoding="utf-8")
             if final_mp4.exists():
                 shutil.copy2(final_mp4, artifacts_dir / "final_16x9.mp4")
             if qa_sheet.exists():

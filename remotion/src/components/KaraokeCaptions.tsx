@@ -1,3 +1,4 @@
+import {resolveTheme} from "../theme";
 import React from "react";
 import { useCurrentFrame, useVideoConfig } from "remotion";
 import { PALETTE, type CaptionGroupSchema } from "../types";
@@ -51,12 +52,11 @@ export const KaraokeCaptions: React.FC<{
           alignItems: "center",
           justifyContent: "center",
           gap: 10,
-          backgroundColor: PALETTE.ink,
+          backgroundColor: resolveTheme().captionBg,
           color: "#F8FAFC",
           padding: "14px 26px",
           borderRadius: 18,
           border: "2px solid rgba(255, 255, 255, 0.14)",
-          boxShadow: "0 10px 24px rgba(15, 23, 42, 0.22)",
           maxWidth: 1440,
         }}
       >
@@ -71,8 +71,8 @@ export const KaraokeCaptions: React.FC<{
                 lineHeight: 1.18,
                 padding: "4px 12px",
                 borderRadius: 10,
-                backgroundColor: isActive ? PALETTE.indigo : "transparent",
-                color: "#FFFFFF",
+                backgroundColor: isActive ? resolveTheme().highlight : "transparent",
+                color: resolveTheme().caption,
                 letterSpacing: "-0.01em",
               }}
             >

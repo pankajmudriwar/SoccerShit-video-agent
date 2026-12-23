@@ -1,3 +1,4 @@
+import {presets} from "./theme";
 import { z } from "zod";
 
 export const PALETTE = {
@@ -45,121 +46,213 @@ export const MicroBeatSchema = z.object({
 
 export type MicroBeat = z.infer<typeof MicroBeatSchema>;
 
-export const SceneSchema = z.object({
-  scene_index: z.number().int().optional(),
-  act_index: z.number().int().optional(),
-  act_title: z.string().optional(),
-  archetype: z.string(),
-  headline: z.string(),
-  sublabel: z.string().optional(),
-  spoken_text: z.string().optional(),
-  startFrame: z.number().int(),
-  durationInFrames: z.number().int(),
-  transitionOutFrames: z.number().int().default(0),
-  start_sec: z.number(),
-  end_sec: z.number(),
-  is_final_beat: z.boolean().optional(),
-  stinger: z
+const count = z.number().int().nonnegative();
+const name = z.string().trim().min(1).max(24);
+const geometry = {
+  waffle_grid: z
+    .object({ totalCount: count.min(1).max(100), before: count, after: count })
+    .refine(
+      (x) =>
+        x.before !== x.after && Math.max(x.before, x.after) <= x.totalCount,
+    ),
+  icon_array_analogy: z
     .object({
-      badge: z.string(),
-      title: z.string(),
-      duration_sec: z.number().optional(),
+      totalCount: count.min(2).max(30),
+      idleCount: count.min(1),
+      icon: z.enum(["chef", "user", "node", "server", "chip"]),
     })
-    .nullable()
-    .optional(),
-  micro_beats: z.array(MicroBeatSchema),
+    .refine((x) => x.idleCount <= x.totalCount),
+  parallel_track: z.object({
+    tracks: z
+      .array(
+        z.object({
+          label: name,
+          segments: z.array(z.number().finite().positive()).min(1).max(8),
+        }),
+      )
+      .min(3)
+      .max(4),
+    unit: name,
+  }),
+  isometric_stack: z.object({
+    variant: z.enum(["layers", "radar_rings"]),
+    items: z.array(name).min(3).max(4),
+  }),
+};
+export const SceneSchema = z
+  .object({
+    contrastInvert:z.boolean().optional(),
+    cta:z.enum(['review','try']).optional(),
+    entries:z.array(z.object({label:z.string().trim().min(1).max(38),value:z.number().finite().positive().optional(),year:z.number().int().min(1000).max(9999).optional(),forecast:z.boolean().optional()})).optional(),
+    surface: z.enum(["cream", "obsidian"]).optional(),
+    transition: z.enum(["diagonal_wipe", "circle_reveal"]).optional(),
+    repair: count.max(2).optional(),
+    readingHoldFrames: count.optional(),
+    focusWords: z.array(z.string()).optional(),
+    purpose: z.string().optional(),
+    progression: z.array(z.string()).optional(),
+    totalCount: count.optional(),
+    idleCount: count.optional(),
+    before: count.optional(),
+    after: count.optional(),
+    tracks: z
+      .array(
+        z.object({
+          label: name,
+          segments: z.array(z.number().finite().positive()).min(1).max(8),
+        }),
+      )
+      .optional(),
+    variant: z.enum(["layers", "radar_rings"]).optional(),
+    items: z.array(name).optional(),
+    icon: z.enum(["chef", "user", "node", "server", "chip"]).optional(),
 
-  // EditorialHookScene
-  start_num: z.string().optional(),
-  end_num: z.string().optional(),
-  unit: z.string().optional(),
-  emphasis_text: z.string().optional(),
-  badge_text: z.string().optional(),
-
-  // StoryMetaphorScene
-  svg_markup: z.string().optional(),
-  metaphor_caption: z.string().optional(),
-
-  // MechanismFlowScene
-  flow_mode: z.enum(["flow", "bypass"]).optional(),
-  nodes: z
-    .array(
-      z.object({
-        label: z.string(),
-        sub: z.string().optional(),
-        tone: z.enum(["neutral", "danger", "accent", "success"]).optional(),
-      })
-    )
-    .optional(),
-  metric_before: z.string().optional(),
-  metric_after: z.string().optional(),
-
-  // PressEvidenceScene
-  evidence_mode: z.enum(["press_quote", "web_capture"]).optional(),
-  publication_name: z.string().optional(),
-  quote_text: z.string().optional(),
-  highlight_phrase: z.string().optional(),
-  source_url: z.string().optional(),
-  callout_label: z.string().optional(),
-  captured_image_path: z.string().optional(),
-  captured_image_uri: z.string().optional(),
-  focus_box: z
-    .object({
-      x_pct: z.number(),
-      y_pct: z.number(),
-      w_pct: z.number(),
-      h_pct: z.number(),
-    })
-    .nullable()
-    .optional(),
-
-  // EconomicsChartScene
-  y_unit: z.string().optional(),
-  y_max: z.number().optional(),
-  x_labels: z.array(z.string()).optional(),
-  series: z
-    .array(
-      z.object({
-        label: z.string(),
-        color: z.string().optional(),
-        points: z.array(z.number()),
-        raw_points: z.array(z.number()).optional(),
-      })
-    )
-    .optional(),
-  peak_label: z.string().optional(),
-  peak_value: z.string().optional(),
-  alert_callout: z.string().optional(),
-
-  // ClashScorecardScene
-  left_title: z.string().optional(),
-  right_title: z.string().optional(),
-  rows: z
-    .array(
-      z.object({
-        label: z.string(),
-        left_val: z.string(),
-        right_val: z.string(),
-        winner: z.enum(["left", "right", "tie"]).optional(),
-        bar_left_pct: z.number().optional(),
-        bar_right_pct: z.number().optional(),
-      })
-    )
-    .optional(),
-  verdict_text: z.string().optional(),
-
-  // TimelineEscalationScene
-  milestones: z
-    .array(
-      z.object({
-        stage_label: z.string(),
+    scene_index: z.number().int().optional(),
+    act_index: z.number().int().optional(),
+    act_title: z.string().optional(),
+    archetype: z.string(),
+    headline: z.string(),
+    sublabel: z.string().optional(),
+    spoken_text: z.string().optional(),
+    startFrame: z.number().int(),
+    durationInFrames: z.number().int(),
+    transitionOutFrames: z.number().int().default(0),
+    start_sec: z.number(),
+    end_sec: z.number(),
+    is_final_beat: z.boolean().optional(),
+    stinger: z
+      .object({
+        badge: z.string(),
         title: z.string(),
-        detail: z.string().optional(),
-        is_inflection: z.boolean().optional(),
+        duration_sec: z.number().optional(),
       })
+      .nullable()
+      .optional(),
+    micro_beats: z.array(MicroBeatSchema),
+
+    // EditorialHookScene
+    start_num: z.string().optional(),
+    end_num: z.string().optional(),
+    unit: z.string().optional(),
+    emphasis_text: z.string().optional(),
+    badge_text: z.string().optional(),
+
+    // StoryMetaphorScene
+    svg_markup: z.string().optional(),
+    metaphor_caption: z.string().optional(),
+
+    // MechanismFlowScene
+    flow_mode: z.enum(["flow", "bypass"]).optional(),
+    nodes: z
+      .array(
+        z.object({
+          label: z.string(),
+          sub: z.string().optional(),
+          tone: z.enum(["neutral", "danger", "accent", "success"]).optional(),
+        }),
+      )
+      .optional(),
+    metric_before: z.string().optional(),
+    metric_after: z.string().optional(),
+
+    // PressEvidenceScene
+    evidence_mode: z.enum(["press_quote", "web_capture"]).optional(),
+    publication_name: z.string().optional(),
+    quote_text: z.string().optional(),
+    highlight_phrase: z.string().optional(),
+    source_url: z.string().optional(),
+    callout_label: z.string().optional(),
+    captured_image_path: z.string().optional(),
+    captured_image_uri: z.string().optional(),
+    focus_box: z
+      .object({
+        x_pct: z.number(),
+        y_pct: z.number(),
+        w_pct: z.number(),
+        h_pct: z.number(),
+      })
+      .nullable()
+      .optional(),
+
+    // EconomicsChartScene
+    y_unit: z.string().optional(),
+    y_max: z.number().optional(),
+    x_labels: z.array(z.string()).optional(),
+    series: z
+      .array(
+        z.object({
+          label: z.string(),
+          color: z.string().optional(),
+          points: z.array(z.number()),
+          raw_points: z.array(z.number()).optional(),
+        }),
+      )
+      .optional(),
+    peak_label: z.string().optional(),
+    peak_value: z.string().optional(),
+    alert_callout: z.string().optional(),
+
+    // ClashScorecardScene
+    left_title: z.string().optional(),
+    right_title: z.string().optional(),
+    rows: z
+      .array(
+        z.object({
+          label: z.string(),
+          left_val: z.string(),
+          right_val: z.string(),
+          winner: z.enum(["left", "right", "tie"]).optional(),
+          bar_left_pct: z.number().optional(),
+          bar_right_pct: z.number().optional(),
+        }),
+      )
+      .optional(),
+    verdict_text: z.string().optional(),
+
+    // TimelineEscalationScene
+    milestones: z
+      .array(
+        z.object({
+          stage_label: z.string(),
+          title: z.string(),
+          detail: z.string().optional(),
+          is_inflection: z.boolean().optional(),
+        }),
+      )
+      .optional(),
+  })
+  .superRefine((s, c) => {
+ const k=s.archetype,a=s.entries??[];
+ if(['radial_map','ranked_pillars','live_code_tdd','scrubbing_timeline_ruler','animated_cta_card'].includes(k)){
+ const invalid=s.micro_beats.length<3||s.micro_beats.length>4||s.micro_beats.some((b,i)=>b.target_index!==i||b.frame<s.startFrame||b.frame>=s.startFrame+s.durationInFrames-s.transitionOutFrames||(i>0&&b.frame<=s.micro_beats[i-1].frame))||
+ (k!=='animated_cta_card'&&(a.length<3||a.length>(k==='radial_map'?11:4)))||
+ (k==='radial_map'&&a.some(e=>e.label.length>12))||
+ (k==='ranked_pillars'&&a.some((e,i)=>!e.value||e.label.length>12||i>0&&e.value>a[i-1].value!))||
+ (k==='scrubbing_timeline_ruler'&&a.some((e,i)=>!e.year||e.label.length>32||i>0&&(e.year<a[i-1].year!||a[i-1].forecast&&!e.forecast)));
+ if(invalid)c.addIssue({code:'custom',message:'Invalid toolkit data or beat sequence'});
+ }
+
+    if (Object.hasOwn(geometry, s.archetype)) {
+      const check = geometry[s.archetype as keyof typeof geometry].safeParse(s);
+      if (!check.success || s.micro_beats.length < 3)
+        c.addIssue({
+          code: "custom",
+          message: "Invalid geometry or missing targets",
+        });
+    }
+    if (
+      s.progression &&
+      s.micro_beats.some(
+        (b, i) =>
+          b.target_index !== i ||
+          b.frame < s.startFrame ||
+          b.frame >=
+            s.startFrame + s.durationInFrames - s.transitionOutFrames ||
+          (i > 0 && b.frame <= s.micro_beats[i - 1].frame),
+      )
     )
-    .optional(),
-});
+      c.addIssue({ code: "custom", message: "Invalid beat order" });
+  });
 
 export type SceneProps = z.infer<typeof SceneSchema>;
 
@@ -171,25 +264,60 @@ export const CaptionGroupSchema = z.object({
       w: z.string(),
       start: z.number(),
       end: z.number(),
-    })
+    }),
   ),
 });
 
 export const PropsSchema = z.object({
-  motion: z.array(z.object({
-    component:z.string().regex(/^(hud|product|iso|type|dev|data|documentary)\/[a-z]+$/),
-    labels:z.array(z.string().max(14)).length(3),headline:z.string().max(43),
-    chapter:z.string(),seed:z.number().int(),camera:z.enum(['orbit','push','drift','snap','crane']),
-    transition:z.enum(['iris','shutter','slide','zoom','wipe']),cue:z.number().min(0).max(1),
-    start:z.number(),duration:z.number().positive(),code:z.string(),source:z.string(),
-    metrics:z.array(z.object({label:z.string(),display:z.string(),value:z.number()})),
-    credit:z.string().optional(),purpose:z.string().optional(),asset:z.string().optional()
-  })).optional(),
+ themePreset:z.enum(presets).optional(),
+  motion: z
+    .array(
+      z.object({
+        component: z
+          .string()
+          .regex(/^(hud|product|iso|type|dev|data|documentary)\/[a-z]+$/),
+        labels: z.array(z.string().max(14)).length(3),
+        headline: z.string().max(43),
+        chapter: z.string(),
+        seed: z.number().int(),
+        camera: z.enum(["orbit", "push", "drift", "snap", "crane"]),
+        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe"]),
+        cue: z.number().min(0).max(1),
+        start: z.number(),
+        duration: z.number().positive(),
+        code: z.string(),
+        source: z.string(),
+        metrics: z.array(
+          z.object({
+            label: z.string(),
+            display: z.string(),
+            value: z.number(),
+          }),
+        ),
+        credit: z.string().optional(),
+        purpose: z.string().optional(),
+        asset: z.string().optional(),
+      }),
+    )
+    .optional(),
   brand: z.string().optional(),
-  illustrations: z.array(z.object({
-    start:z.number(), end:z.number(), reveal:z.number(), kind:z.string(), chapter:z.string(),
-    top:z.string(), bottom:z.string(), bg:z.string(), fg:z.string(), accent:z.string(), svg:z.string(),
-  })).optional(),
+  illustrations: z
+    .array(
+      z.object({
+        start: z.number(),
+        end: z.number(),
+        reveal: z.number(),
+        kind: z.string(),
+        chapter: z.string(),
+        top: z.string(),
+        bottom: z.string(),
+        bg: z.string(),
+        fg: z.string(),
+        accent: z.string(),
+        svg: z.string(),
+      }),
+    )
+    .optional(),
   fps: z.number().int().default(24),
   width: z.number().int().default(1920),
   height: z.number().int().default(1080),
@@ -209,7 +337,7 @@ export const PropsSchema = z.object({
         short_stinger_title: z.string().optional(),
         start_sec: z.number(),
         end_sec: z.number(),
-      })
+      }),
     )
     .optional(),
   transition_windows: z.array(z.array(z.number().int())).optional(),
@@ -218,16 +346,26 @@ export const PropsSchema = z.object({
 
 export type LongformProps = z.infer<typeof PropsSchema>;
 
-export function sanitizeChartColor(color: string | undefined, idx: number): string {
+export function sanitizeChartColor(
+  color: string | undefined,
+  idx: number,
+): string {
   const up = (color || "").trim().toUpperCase();
   if (up === "#00FFCC" || !up) {
-    return HIGH_CONTRAST_SERIES_COLORS[idx % HIGH_CONTRAST_SERIES_COLORS.length];
+    return HIGH_CONTRAST_SERIES_COLORS[
+      idx % HIGH_CONTRAST_SERIES_COLORS.length
+    ];
   }
   const allowed = new Set<string>(HIGH_CONTRAST_SERIES_COLORS);
-  return allowed.has(up) ? up : HIGH_CONTRAST_SERIES_COLORS[idx % HIGH_CONTRAST_SERIES_COLORS.length];
+  return allowed.has(up)
+    ? up
+    : HIGH_CONTRAST_SERIES_COLORS[idx % HIGH_CONTRAST_SERIES_COLORS.length];
 }
 
-export function getActiveMicroBeatIndex(microBeats: MicroBeat[], globalFrame: number): number {
+export function getActiveMicroBeatIndex(
+  microBeats: MicroBeat[],
+  globalFrame: number,
+): number {
   let active = 0;
   for (let i = 0; i < microBeats.length; i++) {
     if (globalFrame >= microBeats[i].frame) {
@@ -239,10 +377,17 @@ export function getActiveMicroBeatIndex(microBeats: MicroBeat[], globalFrame: nu
   return active;
 }
 
-export function isTargetRevealed(microBeats: MicroBeat[], targetIndex: number, globalFrame: number): boolean {
+export function isTargetRevealed(
+  microBeats: MicroBeat[],
+  targetIndex: number,
+  globalFrame: number,
+): boolean {
   if (targetIndex === 0) return true;
   for (let i = 0; i < microBeats.length; i++) {
-    if (microBeats[i].target_index >= targetIndex && globalFrame >= microBeats[i].frame) {
+    if (
+      microBeats[i].target_index >= targetIndex &&
+      globalFrame >= microBeats[i].frame
+    ) {
       return true;
     }
   }

@@ -221,14 +221,21 @@ def mix_longform_master_audio(
             mix_labels.append(lbl)
             input_idx += 1
 
+    from worker.longform_toolkit import PRO, ui_stems
+    if any(sc.get("archetype") in PRO for sc in props["scenes"]):
+        sfx_pack.update(ui_stems(work_dir))
     # Micro-SFX events (peak <= -18 dBFS, >= 0.28s spacing)
     sfx_events: List[tuple[float, str]] = []
     last_ev_t = -99.0
     for sc in props.get("scenes") or []:
-        for mb in sc.get("micro_beats") or []:
+        for idx,mb in enumerate(sc.get("micro_beats") or []):
             sfx_name = str(mb.get("sfx") or "").strip()
+            if sc.get("archetype") in PRO:
+                if idx!=1: continue
+                sfx_name="ui_commit" if sc["archetype"]=="live_code_tdd" else "ui_select"
+            elif props.get("themePreset") and idx!=0: continue
             t_ev = float(mb.get("t_sec") or 0.0)
-            if sfx_name in sfx_pack and 0.0 <= t_ev < total_dur - 0.15 and (t_ev - last_ev_t) >= 0.28:
+            if sfx_name in sfx_pack and 0.0 <= t_ev < total_dur - 0.15 and (t_ev - last_ev_t) >= (1.25 if props.get("themePreset") else .28):
                 sfx_events.append((t_ev, sfx_name))
                 last_ev_t = t_ev
 

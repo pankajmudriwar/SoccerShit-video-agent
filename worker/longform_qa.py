@@ -2,7 +2,7 @@
 Fail-Closed Visual & Audio QA Gate for 16:9 Remotion Long-Form Renders (`worker/longform_qa.py`).
 Completely isolated from 9:16 Shorts (`qa_gate.py`).
 Implements:
-  - Pixel-Motion Gate (sampling every 2.0s, masking bottom 18% caption zone, asserting delta >= 1.5, non-blank frame 0)
+  - Pixel-Motion Gate (4 Hz sample stream with transition and beat validation)
   - Final audio true-peak assertion (<= -1.0 dBFS)
   - 8-Frame Full-Arc 1920x540 (4x2) JPEG contact sheet extraction
   - Strict Fail-Closed Gemini Flash Vision QA (4 technical layout checks only, 30s timeout, max 2 retries on 429/503)
@@ -21,13 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import requests
-from PIL import Image, ImageChops, ImageStat
-
-try:
-    from worker.longform_audio import measure_audio_levels
-except ImportError:
-    from longform_audio import measure_audio_levels
-
+from PIL import Image
 
 VISION_QA_PROMPT = (
     "Inspect this 4x2 contact sheet (8 frames from a 16:9 animated explainer). "
@@ -63,96 +57,48 @@ def _extract_frame_image(mp4_path: Path, t_sec: float, out_png: Path, width: int
         return im.convert("RGB")
 
 
-def _probe_video_duration(mp4_path: Path) -> float:
-    res = subprocess.run(
-        [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            str(mp4_path),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    if res.returncode == 0 and res.stdout.strip():
-        return max(0.5, float(res.stdout.strip()))
-    return 6.0
-
-
 def run_pixel_motion_gate(
     mp4_path: Path,
     sample_times: Optional[Sequence[float]] = None,
     interval_sec: float = 2.0,
     min_mean_delta: float = 1.5,
     caption_mask_ratio: float = 0.18,
+    props: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """
-    Sample frames across `mp4_path`, mask out bottom `caption_mask_ratio` (18%) caption zone,
-    verify Frame 0 is non-blank full contrast, and assert mean absolute pixel delta >= 1.5
-    across every consecutive pair.
-    """
-    dur = _probe_video_duration(mp4_path)
-    if sample_times:
-        times = [max(0.0, min(dur - 0.05, float(t))) for t in sample_times]
-    else:
-        times = []
-        t = 0.0
-        while t < dur - 0.25:
-            times.append(round(t, 3))
-            t += interval_sec
-        if len(times) < 2:
-            times = [0.0, max(0.2, dur - 0.2)]
-
-    issues: List[str] = []
-    deltas: List[Dict[str, Any]] = []
-    frame0_stddev = 0.0
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-        f0_img = _extract_frame_image(mp4_path, 0.0, tmp_dir / "f0.png", width=640, height=360)
-        f0_stat = ImageStat.Stat(f0_img)
-        frame0_stddev = round(sum(f0_stat.stddev) / 3.0, 2)
-        frame0_mean = round(sum(f0_stat.mean) / 3.0, 2)
-        if frame0_stddev < 5.0 or frame0_mean < 10.0:
-            issues.append(f"Frame 0 blank/low-contrast (stddev={frame0_stddev}, mean={frame0_mean}).")
-
-        masked_frames: List[Image.Image] = []
-        for idx, t_val in enumerate(times):
-            im = _extract_frame_image(mp4_path, t_val, tmp_dir / f"s_{idx:03d}.png", width=640, height=360)
-            crop_h = max(1, int(round(im.height * (1.0 - caption_mask_ratio))))
-            masked_frames.append(im.crop((0, 0, im.width, crop_h)))
-
-        for i in range(1, len(masked_frames)):
-            diff = ImageChops.difference(masked_frames[i - 1], masked_frames[i])
-            mean_delta = round(sum(ImageStat.Stat(diff).mean) / 3.0, 3)
-            pair = {
-                "from_sec": times[i - 1],
-                "to_sec": times[i],
-                "mean_delta": mean_delta,
-            }
-            deltas.append(pair)
-            if mean_delta < min_mean_delta:
-                issues.append(
-                    f"Low pixel motion between {times[i - 1]:.2f}s and {times[i]:.2f}s: "
-                    f"mean_delta={mean_delta:.3f} < {min_mean_delta}"
-                )
-
-    min_delta = min((d["mean_delta"] for d in deltas), default=0.0)
-    return {
-        "pass": len(issues) == 0,
-        "sample_times": times,
-        "deltas": deltas,
-        "min_delta": min_delta,
-        "frame0_stddev": frame0_stddev,
-        "issues": issues,
-    }
+    """Inspect all frames sampled on the quarter-second grid, including the tail."""
+    from worker.longform_motion import analyse, samples
+    if sample_times and any(t<0 for t in sample_times):
+        raise ValueError("Negative sampling time")
+    report=analyse(samples(mp4_path,caption_mask_ratio,.25),props,
+                   interval=interval_sec,nominal=min_mean_delta)
+    # Preserve explicit diagnostic pairs without letting them replace the full scan.
+    if sample_times and len(sample_times)>1:
+        from worker.longform_motion import diff
+        with tempfile.TemporaryDirectory() as tmp:
+            frames=[]
+            for t in sample_times:
+                image=_extract_frame_image(mp4_path,t,Path(tmp)/"probe.png",640,360)
+                frames.append(image.crop((0,0,640,round(360*(1-caption_mask_ratio)))))
+        report["requested_deltas"]=[diff(a,b) for a,b in zip(frames,frames[1:])]
+        report["scan_min_delta"]=report["min_delta"]
+        report["min_delta"]=min(report["requested_deltas"])
+    return report
 
 
 def verify_audio_true_peak(audio_or_mp4_path: Path, max_true_peak_dbfs: float = -1.0) -> Dict[str, Any]:
     """Assert final audio true-peak <= -1.0 dBFS."""
-    levels = measure_audio_levels(audio_or_mp4_path)
-    tp = float(levels["true_peak_dbfs"])
+    # FFmpeg otherwise decodes the entire 1080p video for an audio-only meter.
+    result = subprocess.run(
+        ["ffmpeg","-hide_banner","-nostats","-i",str(audio_or_mp4_path),
+         "-map","0:a:0","-vn","-af","ebur128=peak=true","-f","null","-"],
+        capture_output=True, text=True, check=True, timeout=120,
+    )
+    peaks = re.findall(r"Peak:\s+(-?[0-9.]+) dBFS",result.stderr)
+    loudness = re.findall(r"I:\s+(-?[0-9.]+) LUFS",result.stderr)
+    if not peaks or not loudness:
+        return {"pass":False,"issues":["No valid EBU R128 summary"]}
+    tp = float(peaks[-1])
+    levels = {"integrated_lufs":float(loudness[-1])}
     passed = tp <= max_true_peak_dbfs
     issues = [] if passed else [f"Audio true-peak {tp:.2f} dBFS exceeds {max_true_peak_dbfs:.1f} dBFS limit."]
     return {
@@ -193,9 +139,19 @@ def build_full_arc_contact_sheet(
     duration_sec: float,
     act_bounds: Optional[Sequence[Sequence[float]]],
     out_jpg_path: Path,
+    transition_windows: Sequence[Sequence[int]] = (),
+    fps: int = 24,
 ) -> Dict[str, Any]:
     """Extract 8 full-arc frames into one 1920x540 (4x2) JPEG contact sheet."""
     times = compute_eight_arc_sample_times(duration_sec, act_bounds)
+    # The wipe intentionally hides parts of both headlines. Judge typography on
+    # the first settled frame of the same incoming shot. Motion QA still sees the wipe.
+    original_times = times.copy()
+    for idx, t in enumerate(times):
+        for start, end in transition_windows:
+            if start <= round(t * fps) <= end:
+                times[idx] = round(min(duration_sec - 1/fps, (end + 2)/fps), 4)
+                break
     sheet = Image.new("RGB", (1920, 540), (247, 245, 240))
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -208,7 +164,7 @@ def build_full_arc_contact_sheet(
 
     out_jpg_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_jpg_path, format="JPEG", quality=88)
-    return {"contact_sheet_path": str(out_jpg_path), "sample_times": times, "width": 1920, "height": 540}
+    return {"contact_sheet_path": str(out_jpg_path), "sample_times": times, "original_times": original_times, "width": 1920, "height": 540}
 
 
 def parse_vision_qa_response(raw_text: str) -> Dict[str, Any]:
