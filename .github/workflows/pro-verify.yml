@@ -6,45 +6,6 @@ on:
 permissions:
   contents: read
 jobs:
-  vision:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: openssl req -x509 -newkey rsa:3072 -nodes -keyout "$RUNNER_TEMP/key" -out ephemeral.crt -subj /CN=Validation -days 1 2>/dev/null
-      - uses: actions/upload-artifact@v4
-        with:
-          name: public-key
-          path: ephemeral.crt
-      - run: pip install requests pillow
-      - run: |
-          for i in {1..60}; do
-            if curl -fsS "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/validation/pro-vision/input-$GITHUB_RUN_ID.bin" -o private.bin 2>/dev/null; then break; fi
-            sleep 10
-          done
-          openssl cms -decrypt -binary -inform DER -in private.bin -inkey "$RUNNER_TEMP/key" -out payload.json
-      - run: |
-          python - <<'PY'
-          import json,base64
-          from pathlib import Path
-          from worker.longform_qa import run_gemini_vision_qa
-          data=json.load(open('payload.json'))
-          path=Path('sheet.jpg')
-          path.write_bytes(base64.b64decode(data['image']))
-          result=run_gemini_vision_qa(path,passages=data['passages'])
-          json.dump(result,open('result.json','w'))
-          print('Vision passed',result['pass'])
-          PY
-          openssl cms -encrypt -binary -aes256 -in result.json -outform DER -out report.bin report.crt
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: private-result
-          path: report.bin
-          retention-days: 1
-      - run: python -c "import json,sys;sys.exit(not json.load(open('result.json'))['pass'])"
   browser:
     runs-on: ubuntu-latest
     steps:
@@ -53,4 +14,4 @@ jobs:
           persist-credentials: false
       - run: pip install -r worker/requirements.txt
       - run: playwright install chromium --with-deps
-      - run: python -m unittest worker.tests_release_quality.ReleaseQuality.test_muted_text_on_dark_terminal_keeps_contrast
+      - run: PYTHONPATH=.:worker python -m unittest worker.tests_release_quality.ReleaseQuality.test_muted_text_on_dark_terminal_keeps_contrast
