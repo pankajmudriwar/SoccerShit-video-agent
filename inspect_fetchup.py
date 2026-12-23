@@ -5,17 +5,15 @@ token=os.environ['SUPABASE_SERVICE_ROLE_KEY']
 def get(path):
  r=requests.get(base+path,headers={'apikey':token,'Authorization':'Bearer '+token},timeout=20)
  return r.json() if r.ok else {}
-report={'jobs':[],'posts':[]}
-for j in get('/rest/v1/video_jobs?select=id,status&created_at=gt.2026-12-22T04:18:00Z&order=created_at.desc&limit=15'):
- if j['status']=='cancelled':continue
- d=get('/storage/v1/object/authenticated/fetchup-editorial/'+j['id']+'/lifecycle.json')
- report['jobs'].append([j['id'][:8],{k:d.get(k) for k in ['mode','validation','article','wordpress','error','qa','url']}])
-try:
- report['connected']='fetchup.xyz' in str(google('site').get('site',''))
- report['routes']=[k for k in (read_json(ROOT+'wp-json/') or {}).get('routes',{}) if 'surerank' in k and 'index' in k]
- links=[l for m in sitemap(ROOT+'sitemap_index.xml','sitemapindex') for l in sitemap(m,'urlset')]
- for item in articles():
-  d=google('url-inspection?post_id='+str(item['id'])) if report['connected'] else {}
-  report['posts'].append([item['id'],item['link'],item['link'] in links,d.get('coverageState'),d.get('lastCrawlTime')])
-except Exception as e:report['problem']=type(e).__name__
+report={'history':[]}
+rows=get('/rest/v1/video_jobs?select=id,storyboard_json->motion_plan&id=neq.26d15691-678b-4f95-bb21-a4d27dcb441b&order=created_at.desc&limit=18')
+for row in rows:
+ p=row.get('motion_plan') or {}
+ if not p.get('frames'): continue
+ out={k:p[k] for k in ('frames','layout','transitions','primary','opening','temporal') if k in p}
+ out['shots']=[{k:s.get(k) for k in ('camera','purpose','component','seed','duration','cue')} for s in p.get('shots',[])]
+ report['history'].append(out)
+report['count']=len(rows)
+routes=read_json(ROOT+'wp-json/').get('routes',{})
+report['routes']={k:v.get('methods') for k,v in routes.items() if 'surerank' in k and any(x in k for x in ['google-search-console','sitemap','index'])}
 open('output.json','w').write(json.dumps(report))
