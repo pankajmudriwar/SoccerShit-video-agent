@@ -142,24 +142,12 @@ def prepare_longform_job(
         target_duration_min = 6
 
     update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...")
-    source_text = ingest_job_source(sb, job, work_dir)
-    genai_client = get_genai_client()
-    from worker.companion import Companion
-    companion=Companion(sb,job)
-    source_text=companion.begin(source_text)
-    storyboard = direct_longform_storyboard(
-        genai_client,
-        source_text=source_text,
-        instructions=(job.get("instructions") or "").strip(),
-        pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
-        target_duration_min=target_duration_min,
-        voice_preset=voice_preset,
-    )
+    from worker.replay_edits import restored
     from worker.longform_semantic import review_story
-    review_story(storyboard, (companion.get("research.json") or {}).get("raw_excerpt") or "")
-    script=' '.join(b['spoken_text'] for ch in storyboard['chapters'] for b in ch['beats'])
-    update_job_status(sb,job_id,extra={'generated_script':script})
-    companion.prepare(script)
+    assert job_id == "cec72bfc-462b-45e6-9ba9-a419cfdcb5aa"
+    storyboard=restored()
+    source_text=Path("original/evidence.md").read_text()
+    review_story(storyboard,source_text)
     if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
         raise ValueError("Repeated narration after chapter repair. Review the script before synthesis.")
     if is_job_cancelled(sb, job_id):
@@ -190,7 +178,7 @@ def prepare_longform_job(
     props['motion']=storyboard['motion_plan']['shots']
     from worker.longform_toolkit import direct_toolkit
     from worker.companion import Companion
-    evidence=Companion(sb,job).get("research.json") or {}
+    evidence={"raw_excerpt":source_text}
     storyboard["motion_plan"]["toolkit"]=direct_toolkit(props,storyboard.get("title",""),str(job.get("instructions")),past,evidence.get("raw_excerpt") or "")
     validate_micro_beats(props)
     if storyboard.get("visual_world") == "context_mode":
@@ -375,69 +363,13 @@ def stitch_qa_and_upload_longform_job(
         )
         raise RuntimeError(f"QA Gate Failed (fail-closed): {issues_summary}")
 
-    video_storage_path = f"{job_id}/video_16x9.mp4"
-    thumb_storage_path = f"{job_id}/thumb_16x9.jpg"
-    with open(final_mp4, "rb") as vf:
-        sb.storage.from_("job-exports").upload(
-            path=video_storage_path,
-            file=vf.read(),
-            file_options={"content-type": "video/mp4", "upsert": "true"},
-        )
-    video_public_url = sb.storage.from_("job-exports").get_public_url(video_storage_path)
-
-    thumb_public_url = None
-    if thumb_path.exists():
-        with open(thumb_path, "rb") as tf:
-            sb.storage.from_("job-exports").upload(
-                path=thumb_storage_path,
-                file=tf.read(),
-                file_options={"content-type": "image/jpeg", "upsert": "true"},
-            )
-        thumb_public_url = sb.storage.from_("job-exports").get_public_url(thumb_storage_path)
-
-    meta = dict(storyboard.get("meta") or {})
-    meta.update({
-        "format_mode": "long_16x9",
-        "engine_version": "remotion_v4_insiderforce",
-        "duration_sec": total_dur,
-        "upload_size_mb": round(final_mb, 2),
-        "qa_report": qa_report,
-        "chapter_timestamps_text": storyboard.get("chapter_timestamps_text", ""),
-    })
-    storyboard["meta"] = meta
-
-    chapters_block = storyboard.get("chapter_timestamps_text") or ""
-    from worker.companion import description
-    yt_desc = description(storyboard.get("yt_description") or "")
-    if chapters_block and chapters_block not in yt_desc:
-        yt_desc = f"{yt_desc}\n\nChapters:\n{chapters_block}".strip()
-
-    update_job_status(
-        sb,
-        job_id,
-        status="awaiting_review",
-        progress_percent=95,
-        step_log="Long-Form Remotion v4 ready for review (QA Passed).",
-        extra={
-            "storyboard_json": storyboard,
-            "video_storage_path": video_storage_path,
-            "video_public_url": video_public_url,
-            "thumbnail_public_url": thumb_public_url,
-            "yt_title": str(storyboard.get("yt_title") or storyboard.get("title") or "")[:100],
-            "yt_description": yt_desc,
-            "yt_tags": storyboard.get("yt_tags") or ["AI", "Tech Strategy", "Documentary"],
-        },
-    )
     from worker.companion import Companion
-    job=sb.table('video_jobs').select('*').eq('id',job_id).single().execute().data
-    Companion(sb,job).rendered(qa_passed)
-    return {
-        "ok": True,
-        "video_public_url": video_public_url,
-        "thumbnail_public_url": thumb_public_url,
-        "upload_size_mb": round(final_mb, 2),
-        "qa_report": qa_report,
-    }
+    store = Companion(sb, {"id":job_id}).bucket
+    if sb.storage.get_bucket("fetchup-editorial").public:
+        raise RuntimeError("Private bucket required")
+    store.upload(job_id+"/private-replay-"+os.environ["GITHUB_RUN_ID"]+".mp4",final_mp4.read_bytes(),
+                 file_options={"content-type":"video/mp4"})
+    return qa_report
 
 
 def run_longform_end_to_end(sb: Any, job_id: str, work_dir: Path) -> Dict[str, Any]:
