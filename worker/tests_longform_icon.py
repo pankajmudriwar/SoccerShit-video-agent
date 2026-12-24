@@ -91,3 +91,10 @@ class IconContract(unittest.TestCase):
             schema.model_validate(dict(beats=[ICON]*5))
         _, allowed = _act_contract("12 servers, 0 idle. Reduced from 7 to 3 of 12 total. Time 2 ms, 3 ms, 4 ms.")
         self.assertEqual(set(allowed),set(get_args(ArchetypeV5)))
+
+    def test_mixed_units_are_not_parallel_tracks(self):
+        from worker.longform_director import _act_contract
+        for line in ("1.27 ms warm (1.33 ms cold, 4.1 MiB peak RSS), idle 15.1 MiB",
+                     "1.27 ms warm, 1.33 ms cold, 4 seconds overall"):
+            self.assertNotIn("parallel_track", _act_contract(line)[1])
+        self.assertIn("parallel_track", _act_contract("1.27 ms warm, 1.33 ms cold, 4.10 ms overall")[1])

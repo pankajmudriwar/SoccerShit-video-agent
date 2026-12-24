@@ -397,8 +397,12 @@ def _act_contract(source):
         if len(set(numbers)) >= 2 and max(numbers) <= 100 and re.search(
                 r"\b(out of|total|of the|from|remaining|reduced|increased|decreased)\b", passage, re.I):
             numeric.discard("waffle_grid")
-        if len(re.findall(r"\b\d+(?:\.\d+)?",passage)) >= 3 and re.search(
-                r"\d\s*(?:ms|s|seconds?|minutes?|hours?|milliseconds?)\b",passage,re.I):
+        # Memory, versions and unrelated counts must not qualify as timing tracks.
+        timings = re.findall(
+            r"(?<![\w.])([0-9]+(?:\.[0-9]+)?)\s*(ms|s|seconds?|minutes?|hours?|milliseconds?)\b",
+            passage, re.I)
+        units = [unit.lower() for value,unit in timings if float(value) > 0]
+        if any(units.count(unit) >= 3 for unit in set(units)):
             numeric.discard("parallel_track")
     choices = tuple(k for k in allowed if k not in numeric)
     beat = create_model("SourceBeat", __base__=LongformBeatV5Schema, archetype=(Literal[choices], ...))
