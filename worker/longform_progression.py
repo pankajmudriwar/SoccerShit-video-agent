@@ -167,50 +167,65 @@ def validate_geometry(s, source=None):
     if arch not in GEOMETRY:
         return
 
-    def require(test):
+    def require(test, field, expected):
         if not test:
-            raise ValueError(f"Invalid or unsupported {arch} input")
+            value = s.get(field)
+            raise ValueError(f"{arch}.{field}={str(value)[:120]!r} expected {expected}")
 
     def label(x):
         return isinstance(x, str) and 0 < len(x.strip()) <= 24
 
-    def number(x, maximum, minimum=1):
-        require(type(x) is int and minimum <= x <= maximum)
+    def number(field, maximum, minimum=1):
+        x = s.get(field)
+        require(type(x) is int and minimum <= x <= maximum, field, f"integer {minimum}–{maximum}")
         values.append(x)
 
     values = []
-    require(0 < len(s["headline"].strip()) <= 60)
+    require(isinstance(s.get("headline"), str) and 0 < len(s["headline"].strip()) <= 60, "headline", "1–60 characters")
     if arch in ("waffle_grid", "icon_array_analogy"):
         total = s.get("totalCount")
         if arch == "waffle_grid":
-            number(total, 100)
-            number(s.get("before"), total, 0)
-            number(s.get("after"), total, 0)
-            require(s["before"] != s["after"])
+            number("totalCount", 100)
+            number("before", total, 0)
+            number("after", total, 0)
+            require(s["before"] != s["after"], "after", "different from before")
         else:
-            number(total, 30, 2)
-            number(s.get("idleCount"), total)
-            require(s.get("icon") in ("chef", "chip", "node", "user", "server"))
+            # Previously compiled boards used icon and allowed small grids.
+            legacy = source is None and s.get("iconType") is None and s.get("icon") is not None
+            low = 2 if legacy else 12
+            require(type(total) is int and low <= total <= 40, "totalCount", f"integer {low}–40")
+            idle = s.get("idleCount")
+            require(type(idle) is int and 0 <= idle <= total, "idleCount", f"integer 0–{total}")
+            values.extend([total, idle])
+            icon = s.get("iconType") if s.get("iconType") is not None else s.get("icon")
+            require(icon in ("chef","chip","node","user","server"), "iconType" if not legacy else "icon", "chef, chip, node, user or server")
+            require(s.get("icon") in (None, icon), "icon", "same value as iconType")
+            for field in ("kicker","beforeLabel","afterLabel"):
+                require(s.get(field) is None or label(s[field]), field, "1–24 characters")
+            require(s.get("surface") in (None,"cream","obsidian"), "surface", "cream or obsidian")
+            require(s.get("contrastInvert") is None or type(s["contrastInvert"]) is bool, "contrastInvert", "boolean")
     if arch == "parallel_track":
         tracks = s.get("tracks") or []
-        require(3 <= len(tracks) <= 4 and label(s.get("unit")) and not s.get("speedup"))
-        for track in tracks:
-            require(label(track["label"]) and 1 <= len(track["segments"]) <= 8)
-            for v in track["segments"]:
-                require(type(v) in (float, int) and math.isfinite(v) and v > 0)
+        require(3 <= len(tracks) <= 4, "tracks", "3–4 tracks")
+        require(label(s.get("unit")), "unit", "1–24 characters")
+        require(not s.get("speedup"), "speedup", "no unverified speedup")
+        for i, track in enumerate(tracks):
+            segments = track.get("segments") or []
+            require(label(track.get("label")), "tracks", f"track {i} label of 1–24 characters")
+            require(1 <= len(segments) <= 8, "tracks", f"track {i} with 1–8 segments")
+            for j, v in enumerate(segments):
+                require(type(v) in (float, int) and math.isfinite(v) and v > 0,
+                        "tracks", f"track {i} segment {j} ({v!r}) must be positive and finite")
                 values.append(v)
     if arch == "isometric_stack":
         items = s.get("items") or []
-        require(
-            s.get("variant") in ("layers", "radar_rings")
-            and 3 <= len(items) <= 4
-            and all(map(label, items))
-        )
-        require(len(set(items)) == len(items))
+        require(s.get("variant") in ("layers", "radar_rings"), "variant", "layers or radar_rings")
+        require(3 <= len(items) <= 4 and all(map(label, items)) and len(set(items)) == len(items),
+                "items", "3–4 distinct labels of 1–24 characters")
         if source is not None:
-            require(all(item.casefold() in source.casefold() for item in items))
+            require(all(item.casefold() in source.casefold() for item in items), "items", "names in source")
     if source is not None and values:
         excerpt = s.get("geometry_evidence", "").strip()
-        require(len(excerpt) >= 10 and excerpt in source)
+        require(len(excerpt) >= 10 and excerpt in source, "geometry_evidence", "verbatim source passage of at least 10 characters")
         recorded = {float(x) for x in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", excerpt)}
-        require(all(x in recorded for x in values))
+        require(all(x in recorded for x in values), "geometry_evidence", f"source containing all values {values}")

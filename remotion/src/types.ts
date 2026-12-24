@@ -48,6 +48,7 @@ export type MicroBeat = z.infer<typeof MicroBeatSchema>;
 
 const count = z.number().int().nonnegative();
 const name = z.string().trim().min(1).max(24);
+const iconKind = z.enum(["chef", "user", "node", "server", "chip"]);
 const geometry = {
   waffle_grid: z
     .object({ totalCount: count.min(1).max(100), before: count, after: count })
@@ -57,11 +58,17 @@ const geometry = {
     ),
   icon_array_analogy: z
     .object({
-      totalCount: count.min(2).max(30),
-      idleCount: count.min(1),
-      icon: z.enum(["chef", "user", "node", "server", "chip"]),
+      totalCount: count.max(40),
+      idleCount: count,
+      iconType: iconKind.optional(),
+      icon: iconKind.optional(),
+      headline: z.string().trim().min(1).max(60),
     })
-    .refine((x) => x.idleCount <= x.totalCount),
+    .refine(x => !!(x.iconType ?? x.icon) && (!x.iconType || !x.icon || x.icon === x.iconType),
+      {path:["iconType"],message:"Expected one consistent icon type"})
+    .refine(x => x.totalCount >= (x.iconType ? 12 : 2),
+      {path:["totalCount"],message:"Expected 12–40 icons (legacy minimum 2)"})
+    .refine(x => x.idleCount <= x.totalCount, {path:["idleCount"],message:"Exceeds totalCount"}),
   parallel_track: z.object({
     tracks: z
       .array(
@@ -105,7 +112,11 @@ export const SceneSchema = z
       .optional(),
     variant: z.enum(["layers", "radar_rings"]).optional(),
     items: z.array(name).optional(),
-    icon: z.enum(["chef", "user", "node", "server", "chip"]).optional(),
+    icon: iconKind.optional(),
+    iconType: iconKind.optional(),
+    kicker: name.optional(),
+    beforeLabel: name.optional(),
+    afterLabel: name.optional(),
 
     scene_index: z.number().int().optional(),
     act_index: z.number().int().optional(),
@@ -234,7 +245,11 @@ export const SceneSchema = z
 
     if (Object.hasOwn(geometry, s.archetype)) {
       const check = geometry[s.archetype as keyof typeof geometry].safeParse(s);
-      if (!check.success || s.micro_beats.length < 3)
+      if (!check.success) {
+        for (const issue of check.error.issues)
+          c.addIssue({code:"custom",path:issue.path,message:s.archetype+": "+issue.message});
+      }
+      if (s.micro_beats.length < 3)
         c.addIssue({
           code: "custom",
           message: "Invalid geometry or missing targets",

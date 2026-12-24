@@ -590,7 +590,7 @@ def compile_micro_beats(
             step_counter += 1
 
         sc["micro_beats"] = final_mbs
-        for key in ("totalCount","before","after","idleCount","icon","tracks","items","variant"):
+        for key in ("totalCount","before","after","idleCount","icon","iconType","surface","contrastInvert","kicker","beforeLabel","afterLabel","tracks","items","variant"):
             if sc.get(key) is None:
                 sc.pop(key,None)
         if sc.get("reading_hold") and sc["archetype"] in ("clash_scorecard","evidence_press_card"):

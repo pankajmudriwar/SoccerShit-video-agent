@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt, StrictBool, model_validator
 
 try:
     from worker.llm_router import call_with_fallback
@@ -238,10 +238,32 @@ class DurationTrack(BaseModel):
 class LongformBeatV5Schema(BaseModel):
     geometry_evidence: str = ""
     reading_hold: bool = False
-    totalCount: Optional[int] = None
+    totalCount: Optional[StrictInt] = None
+    iconType: Optional[Literal["chef","user","server","chip","node"]] = None
+    beforeLabel: Optional[str] = None
+    afterLabel: Optional[str] = None
+    kicker: Optional[str] = None
+    surface: Optional[Literal["cream","obsidian"]] = None
+    contrastInvert: Optional[StrictBool] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_geometry(cls, data):
+        if not isinstance(data, dict) or data.get("archetype") != "icon_array_analogy":
+            return data
+        data = dict(data)
+        for key in ("totalCount","idleCount","iconType","beforeLabel","afterLabel","contrastInvert"):
+            alias = re.sub(r"([A-Z])", r"_\1", key).lower()
+            for old in ([alias,"icon"] if key=="iconType" else [alias]):
+                if old in data and data[old] is not None:
+                    if data.get(key) is not None and data[key] != data[old]:
+                        raise ValueError(f"icon_array_analogy.{old}={data[old]!r} conflicts with {key}={data[key]!r}")
+                    data[key] = data.pop(old)
+        return data
+
     before: Optional[int] = None
     after: Optional[int] = None
-    idleCount: Optional[int] = None
+    idleCount: Optional[StrictInt] = None
     icon: Optional[Literal["chef","user","server","chip","node"]] = None
     tracks: Optional[List[DurationTrack]] = None
     items: Optional[List[str]] = None
@@ -945,7 +967,8 @@ def direct_longform_storyboard(
         "editorial_headline_hook, story_metaphor_stage (with safe inline SVG viewBox='0 0 880 420' containing 3-4 data-cue='0..3' groups), "
         "mechanism_flow, evidence_press_card (press_quote or web_capture), economics_chart, clash_scorecard, timeline_escalation. "
         "Choose waffle_grid for sourced counts (totalCount 1–100, distinct before and after), "
-        "icon_array_analogy for sourced idleCount within totalCount 2–30 with icon, "
+        "icon_array_analogy ONLY when a verbatim source states both integer totalCount (12–40) and idleCount (0 through totalCount). "
+        "Supply iconType (chef, chip, user, server or node), headline (1–60 chars), optional kicker, beforeLabel and afterLabel (1–24 chars each). Omit legacy icon. "
         "parallel_track only for 3–4 timelines with supplied positive segments and common unit, "
         "isometric_stack for 3–4 named layers or radar_rings items in the source. "
         "For numeric geometry provide geometry_evidence, one verbatim passage from the source brief containing all values. "
@@ -1063,9 +1086,30 @@ def direct_longform_storyboard(
         "chapters": chapters_out,
     }
     from worker.longform_progression import validate_geometry
-    for chapter in sb_dict["chapters"]:
-        for beat in chapter["beats"]:
-            validate_geometry(beat, source_text)
+    repairs = 0
+    for ch, chapter in enumerate(sb_dict["chapters"], 1):
+        for i, beat in enumerate(chapter["beats"]):
+            try:
+                validate_geometry(beat, source_text)
+            except ValueError as error:
+                location = f"Act {ch} beat {i+1}"
+                if repairs >= 2:
+                    raise ValueError(f"{location}: {error}") from error
+                repairs += 1
+                try:
+                    fixed = _call_llm_with_retry(
+                        act_sys, f"Correct only the invalid geometry for this one beat. Keep the same archetype, narration and cues. "
+                        f"Never guess missing data. Error: {error}\nBeat: {json.dumps(beat)}\nSource: {source_text[:8000]}",
+                        LongformBeatV5Schema, attempts=1).model_dump()
+                    if fixed["archetype"] != beat["archetype"] or fixed["spoken_text"] != beat["spoken_text"]:
+                        raise ValueError("expected unchanged scene type and speech")
+                    fields = ("totalCount","idleCount","iconType","icon","geometry_evidence","before","after",
+                              "tracks","unit","items","variant","headline","kicker","beforeLabel","afterLabel")
+                    corrected = {**beat, **{k:fixed[k] for k in fields}}
+                    validate_geometry(corrected, source_text)
+                    chapter["beats"][i] = corrected
+                except Exception as exc:
+                    raise ValueError(f"{location}: {error}. Correction failed: {str(exc)[:240]}") from exc
     return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
 
 

@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { buildSync } from "esbuild";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 const dir = mkdtempSync(resolve(".schema-"));
 try {
   const file = resolve(dir, "check.cjs");
@@ -18,7 +18,18 @@ try {
     bundle: true,
     outfile: file,
   });
-  const { SceneSchema, phase } = createRequire(import.meta.url)(file);
+  const { PropsSchema, SceneSchema, phase } = createRequire(import.meta.url)(file);
+  if (process.argv.includes("--compiled")) {
+    const input = JSON.parse(readFileSync(0, "utf8"));
+    const parsed = PropsSchema.parse(input);
+    assert.equal(parsed.scenes.length, 16);
+    const icon = parsed.scenes.find(s=>s.archetype==="icon_array_analogy");
+    assert.equal(icon.iconType,"server");
+    assert.equal(icon.idleCount,0);
+    assert.equal(icon.afterLabel,"All active");
+    for (const bad of [{totalCount:11},{totalCount:41},{idleCount:41},{icon:"node"},{iconType:undefined}])
+      assert(!SceneSchema.safeParse({...icon,...bad}).success);
+  }
   const base = {
     startFrame: 120,
     durationInFrames: 104,

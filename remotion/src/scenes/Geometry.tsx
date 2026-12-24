@@ -72,7 +72,9 @@ export const WaffleGridScene = ({ s, p, a, ink, dim }: Drawing) => {
 };
 export const IconArrayAnalogyScene = ({ s, p, a, ink, dim }: Drawing) => {
   const n = s.totalCount!,
-    active = n - s.idleCount!;
+    active = n - s.idleCount!,
+    cols = n > 30 ? 8 : 6,
+    label = p < 1.5 ? s.beforeLabel : s.afterLabel;
   return (
     <>
       {Array.from({ length: n }, (_, i) => {
@@ -80,15 +82,16 @@ export const IconArrayAnalogyScene = ({ s, p, a, ink, dim }: Drawing) => {
           move = clamp(p * 1.4 - 0.6 - i / n);
         return (
           <path
-            d={glyphs[s.icon!]}
+            d={glyphs[(s.iconType ?? s.icon)!]}
             key={i}
-            transform={`translate(${940 + (i % 6) * 138},${205 + Math.floor(i / 6) * 121 + (idle ? 42 : -20) * move}) scale(${1.55 + 0.3 * clamp(p - i / n)})`}
+            transform={`translate(${940 + (i % cols) * (cols === 8 ? 108 : 138)},${205 + Math.floor(i / cols) * 121 + (idle ? 42 : -20) * move}) scale(${1.55 + 0.3 * clamp(p - i / n)})`}
             fill="none"
             stroke={idle && move > 0.5 ? dim : a}
             strokeWidth="3"
           />
         );
       })}
+      {label && <text x="940" y="104" fill={ink} fontSize="36">{label}</text>}
       <text x="950" y="837" fill={ink} fontSize="55" opacity={clamp(p - 2)}>
         {active} active · {s.idleCount} idle
       </text>
@@ -204,7 +207,7 @@ export const Geometry = ({ scene: s,theme }: { scene: SceneProps;theme?:Theme })
       }}
     >
       <text x="110" y="147" fontSize="40" fill={a}>
-        FetchUp
+        {s.kicker ?? "FetchUp"}
       </text>
       <foreignObject x="110" y="310" width="650" height="530">
         <div
