@@ -98,3 +98,15 @@ class IconContract(unittest.TestCase):
                      "1.27 ms warm, 1.33 ms cold, 4 seconds overall"):
             self.assertNotIn("parallel_track", _act_contract(line)[1])
         self.assertIn("parallel_track", _act_contract("1.27 ms warm, 1.33 ms cold, 4.10 ms overall")[1])
+
+    def test_source_stack_correction(self):
+        from worker.longform_director import _validate_directed_geometry, _stack_patch
+        s = dict(archetype="isometric_stack", headline="Server components",
+                 spoken_text="Check the components",variant="layers",
+                 items=["CLI","Ratatui TUI","Tauri v2 Desktop","Daemon Engine"])
+        source = "CLI, Ratatui, Tauri and daemon"
+        schema = _stack_patch(s,source)
+        with self.assertRaises(ValueError):
+            schema(variant="layers",items=["CLI","Ratatui","Unknown"])
+        _validate_directed_geometry([{"beats":[s]}],source)
+        self.assertEqual(s["items"],["CLI","Ratatui","Tauri","daemon"])

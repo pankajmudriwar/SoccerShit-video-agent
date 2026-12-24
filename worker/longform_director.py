@@ -1158,6 +1158,30 @@ def direct_longform_storyboard(
     return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
 
 
+def _stack_terms(source, beat):
+    """Rank exact technical terms, preferring those already named in this beat."""
+    context = " ".join([beat["headline"], beat["spoken_text"], *(beat.get("items") or [])])
+    words = set(re.findall(r"[\w+-]+", context.casefold()))
+    candidates = {}
+    for token in re.findall(r"(?<![\w-])[A-Za-z][\w+-]{2,23}(?![\w-])", source):
+        key = token.casefold()
+        if key in candidates or key in {"the","and","for","that","this","with","from","are","you",
+                "how","why","what","can","has","have","into","not","but","its","was","will","act",
+                "use","your","our","out","their","now","then","when","than","which","they","using"}:
+            continue
+        if key in words or token.isupper() or any(c.isupper() for c in token[1:]):
+            candidates[key] = token
+    return sorted(candidates.values(), key=lambda t: t.casefold() not in words)[:64]
+
+
+def _stack_patch(beat, source):
+    terms = _stack_terms(source, beat)
+    if len(terms) < 3:
+        return StackFields
+    return create_model("SourceStack", __base__=StackFields,
+                        items=(List[Literal[tuple(terms)]], Field(min_length=3, max_length=4)))
+
+
 def _validate_directed_geometry(chapters, source_text):
     """Correct only selected scene data. Never ask the model to reauthor speech or choose another scene."""
     from worker.longform_progression import validate_geometry
@@ -1175,6 +1199,20 @@ def _validate_directed_geometry(chapters, source_text):
             except ValueError as exc:
                 reason = str(exc)
             schema = GEOMETRY_PATCH[arch]
+            if arch == "isometric_stack":
+                # Retain the same number and order of objects. Shorten a compound label
+                # only when it has a unique source-backed name, then revalidate.
+                terms = _stack_terms(source_text, beat)
+                labels = []
+                for item in beat.get("items") or []:
+                    matches = [t for t in terms if t.casefold() in item.casefold().split()]
+                    labels.append(matches[0] if len(matches)==1 and item.casefold() not in source_text.casefold() else item)
+                try:
+                    validate_geometry({**beat, "items": labels}, source_text)
+                    beat["items"] = labels
+                    continue
+                except ValueError:
+                    schema = _stack_patch(beat, source_text)
             for attempt in range(2):
                 try:
                     patch = _call_llm_with_retry(
