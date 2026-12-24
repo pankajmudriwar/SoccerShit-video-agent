@@ -81,3 +81,13 @@ class IconContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Act 1 beat 1: isometric_stack.items"):
                 _validate_directed_geometry(chapters,SOURCE)
             self.assertEqual(call.call_count,2)
+
+    def test_source_selection(self):
+        from worker.longform_director import _act_contract
+        schema, choices = _act_contract("Act 4: Rust agents. Format: 6 min. Build v1.27")
+        self.assertFalse({"icon_array_analogy","waffle_grid","parallel_track"} & set(choices))
+        self.assertIn("isometric_stack",choices)
+        with self.assertRaises(ValueError):
+            schema.model_validate(dict(beats=[ICON]*5))
+        _, allowed = _act_contract("12 servers, 0 idle. Reduced from 7 to 3 of 12 total. Time 2 ms, 3 ms, 4 ms.")
+        self.assertEqual(set(allowed),set(get_args(ArchetypeV5)))

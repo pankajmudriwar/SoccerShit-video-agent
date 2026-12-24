@@ -54,7 +54,7 @@ def _mock_insiderforce_llm(role, system_instruction, user_input, schema_cls=None
             ],
         )
 
-    if schema_cls is LongformActBeatsV5Schema:
+    if issubclass(schema_cls, LongformActBeatsV5Schema):
         act_m = re.search(r"Act (\d+) of", user_input)
         act_num = int(act_m.group(1)) if act_m else 1
         archs = [
@@ -112,7 +112,7 @@ def _mock_insiderforce_llm(role, system_instruction, user_input, schema_cls=None
                     ],
                 )
             )
-        return LongformActBeatsV5Schema(beats=beats)
+        return schema_cls(beats=[beat.model_dump() for beat in beats])
     raise AssertionError(f"Unexpected schema_cls: {schema_cls}")
 
 

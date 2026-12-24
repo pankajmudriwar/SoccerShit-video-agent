@@ -16,9 +16,9 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import get_args, Any, Dict, List, Literal, Optional, Tuple
 
-from pydantic import BaseModel, Field, StrictInt, StrictBool, model_validator
+from pydantic import create_model, BaseModel, Field, StrictInt, StrictBool, model_validator
 
 try:
     from worker.llm_router import call_with_fallback
@@ -379,6 +379,32 @@ class LongformBlueprintSchema(BaseModel):
 
 class LongformActBeatsV5Schema(BaseModel):
     beats: List[LongformBeatV5Schema] = Field(min_length=5, max_length=8)
+
+
+def _act_contract(source):
+    """Offer numerical diagrams only when the supplied evidence can support them."""
+    allowed = list(get_args(ArchetypeV5))
+    numeric = {"waffle_grid", "icon_array_analogy", "parallel_track"}
+    # Outline positions, version numbers, URLs and video timing aren't measurements.
+    clean = re.sub(r"https?://\S+|(?im:^Format:.*$)|(?i:\bAct +\d+:|\d+-Act)", "", source)
+    for passage in re.split(r"[\n!?]|\.\s+", clean):
+        numbers = [int(n) for n in re.findall(r"(?<![\w.])([0-9]{1,3})(?![\w.])", passage)]
+        if len(passage) < 10:
+            continue
+        if any(12 <= n <= 40 for n in numbers) and len(numbers) >= 2 and re.search(
+                r"\b(idle|inactive|active|unused|waiting|busy|available)\b", passage, re.I):
+            numeric.discard("icon_array_analogy")
+        if len(set(numbers)) >= 2 and max(numbers) <= 100 and re.search(
+                r"\b(out of|total|of the|from|remaining|reduced|increased|decreased)\b", passage, re.I):
+            numeric.discard("waffle_grid")
+        if len(re.findall(r"\b\d+(?:\.\d+)?",passage)) >= 3 and re.search(
+                r"\d\s*(?:ms|s|seconds?|minutes?|hours?|milliseconds?)\b",passage,re.I):
+            numeric.discard("parallel_track")
+    choices = tuple(k for k in allowed if k not in numeric)
+    beat = create_model("SourceBeat", __base__=LongformBeatV5Schema, archetype=(Literal[choices], ...))
+    act = create_model("SourceAct", __base__=LongformActBeatsV5Schema,
+                       beats=(List[beat], Field(min_length=5, max_length=8)))
+    return act, choices
 
 
 def extract_clean_urls(text: str) -> List[str]:
@@ -995,14 +1021,17 @@ def direct_longform_storyboard(
     )
     bp: LongformBlueprintSchema = _call_llm_with_retry(bp_sys, bp_user, LongformBlueprintSchema, attempts=2)
 
+    act_schema, choices = _act_contract(source_text[:3800])
+    numeric_rules = {
+        "waffle_grid": "waffle_grid needs a sourced totalCount 1–100 and distinct before and after within that total.",
+        "icon_array_analogy": "icon_array_analogy requires totalCount 12–40, idleCount 0 through totalCount, iconType (chef, chip, user, server or node), optional kicker, beforeLabel and afterLabel (1–24 characters each).",
+        "parallel_track": "parallel_track requires 3–4 durations with positive segments and common unit.",
+    }
     act_sys = (
         "You write InsiderForce-style investigative documentary narration paired with editorial motion archetypes: "
         "editorial_headline_hook, story_metaphor_stage (with safe inline SVG viewBox='0 0 880 420' containing 3-4 data-cue='0..3' groups), "
         "mechanism_flow, evidence_press_card (press_quote or web_capture), economics_chart, clash_scorecard, timeline_escalation. "
-        "Choose waffle_grid for sourced counts (totalCount 1–100, distinct before and after), "
-        "icon_array_analogy ONLY when a verbatim source states both integer totalCount (12–40) and idleCount (0 through totalCount). "
-        "Supply iconType (chef, chip, user, server or node), headline (1–60 chars), optional kicker, beforeLabel and afterLabel (1–24 chars each). Omit legacy icon. "
-        "parallel_track only for 3–4 timelines with supplied positive segments and common unit, "
+        "Only select archetypes from the supplied enum. Geometry headlines must be 1–60 characters. "
         "isometric_stack REQUIRES variant='layers' or 'radar_rings' AND items, a list of 3–4 distinct "
         "verbatim names from the source (maximum 24 characters each). Never select a geometric scene "
         "unless you can fill every required field from the source. "
@@ -1012,6 +1041,7 @@ def direct_longform_storyboard(
         "Use natural contractions (don't, it's, here's, you're), punchy 4-12 word rhythm, rich 6-10 word delivery_style acting cues, "
         "and ZERO fake coding commands (git clone, pip install, nano .env) or 'Example'/'Illustrative' spoken aloud."
     )
+    act_sys += " " + " ".join(rule for key, rule in numeric_rules.items() if key in choices)
     from worker.longform_illustrations import repeated_lines
     act_sys += (
         " Every beat needs an illustration from the schema plus subject_label and result_label, "
@@ -1047,7 +1077,7 @@ def direct_longform_storyboard(
             "NEVER use consecutive identical archetypes. NEVER include raw http:// or https:// in spoken_text.\n\n"
             f"Source brief:\n{source_text[:3800]}"
         )
-        act_beats: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, act_user, LongformActBeatsV5Schema, attempts=2)
+        act_beats: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, act_user, act_schema, attempts=2)
         beats_dicts = [b.model_dump() for b in act_beats.beats]
 
         issues = lint_conversational_chapter(beats_dicts)
@@ -1061,7 +1091,7 @@ def direct_longform_storyboard(
                     f"keeping all facts and ~{words_per_act} total words.\n"
                     f"Continue after {continuity}. Ground all claims in {source_text[:3800]}\nBeats:\n{json.dumps(beats_dicts, ensure_ascii=False)}"
                 )
-                rw: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, rw_user, LongformActBeatsV5Schema, attempts=1)
+                rw: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, rw_user, act_schema, attempts=1)
                 beats_dicts = [b.model_dump() for b in rw.beats]
             except Exception as rw_exc:
                 print(f"[LongformDirector] Non-fatal Act {idx + 1} rewrite warning: {rw_exc}")
@@ -1093,7 +1123,7 @@ def direct_longform_storyboard(
                 f"Source brief:\n{source_text[:3500]}"
             )
             try:
-                expanded: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, exp_user, LongformActBeatsV5Schema, attempts=1)
+                expanded: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, exp_user, act_schema, attempts=1)
                 candidate = [b.model_dump() for b in expanded.beats]
                 others = [b for chapter in chapters_out if chapter is not ch_cur for b in chapter['beats']]
                 if repeated_lines(candidate, others):
