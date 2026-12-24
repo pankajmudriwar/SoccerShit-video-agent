@@ -62,3 +62,22 @@ class IconContract(unittest.TestCase):
         self.assertEqual(LongformBeatV5Schema(**old).iconType,"server")
         with self.assertRaises(ValueError):
             LongformBeatV5Schema(**dict(old,iconType="chef"))
+
+    def test_bounded_repair(self):
+        from unittest.mock import patch
+        from worker.longform_director import _validate_directed_geometry, StackFields, IconFields
+        stack = dict(archetype="isometric_stack", variant=None, headline="Test",
+                     items=["Input", "Queue", "Output"], spoken_text="Test")
+        icon = dict(ICON, totalCount=None)
+        chapters = [{"beats": [stack, icon]}]
+        with patch("worker.longform_director._call_llm_with_retry", return_value=IconFields(**ICON)) as call:
+            _validate_directed_geometry(chapters,SOURCE)
+            self.assertEqual(stack["variant"],"layers")
+            self.assertEqual(call.call_count,1)
+            self.assertEqual(icon, ICON)
+        stack["items"] = None
+        with patch("worker.longform_director._call_llm_with_retry",
+                   return_value=StackFields(variant="layers",items=["not supplied","Queue","Output"])) as call:
+            with self.assertRaisesRegex(ValueError,"Act 1 beat 1: isometric_stack.items"):
+                _validate_directed_geometry(chapters,SOURCE)
+            self.assertEqual(call.call_count,2)
