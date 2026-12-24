@@ -88,6 +88,13 @@ const geometry = {
 };
 export const SceneSchema = z
   .object({
+    visual:z.object({
+      kind:z.enum(["architecture","process","metric","comparison","code","terminal","history","evidence","takeaway","cta"]),
+      concept:z.string().min(3).max(46), objective:z.string().min(8),
+      layout:z.enum(["full","split","native"]), basis:z.enum(["source","illustration","hypothesis"]),
+      narration:z.string().min(1),component:z.string(),quote:z.string(),
+      rows:z.array(z.object({label:z.string().min(1).max(24),detail:z.string().min(1).max(42)})).min(2).max(4)
+    }).optional(),
     contrastInvert:z.boolean().optional(),
     cta:z.enum(['review','try']).optional(),
     entries:z.array(z.object({label:z.string().trim().min(1).max(38),value:z.number().finite().positive().optional(),year:z.number().int().min(1000).max(9999).optional(),forecast:z.boolean().optional()})).optional(),

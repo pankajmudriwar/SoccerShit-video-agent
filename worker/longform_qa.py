@@ -30,6 +30,7 @@ VISION_QA_PROMPT = (
     "2. clipped captions (bottom dark caption bar cut off at edges)\n"
     "3. blank/broken panels (all-white, all-black, broken image icons, or empty frames)\n"
     "4. unreadable contrast (light text on light background or dark text on dark background)\n\n"
+    "Reject nonsensical labels, unsupported relationships, fabricated evidence or duplicate rows. Check the objective and timestamps. "
     "5. Compare each panel to its spoken passage when supplied. Flag clear contradictions, "
     "unrelated metrics, or generic placeholder labels. Ignore changes in background color, "
     "word highlights, and legitimate repeated objects as their state changes.\n"
@@ -276,3 +277,35 @@ def run_gemini_vision_qa(
             return {"pass": False, "issues": [f"Vision QA exception after retries: {last_err} (fail-closed)."]}
 
     return {"pass": False, "issues": [f"Vision QA failed: {last_err}"]}
+
+
+def check_scene_panels(video, props):
+    """Batch settled states, retaining frame attribution and failing closed."""
+    import tempfile
+    groups = []
+    fps = props["fps"]
+    for i, scene in enumerate(props["scenes"]):
+        start = scene["startFrame"]
+        end = start + scene["durationInFrames"] - scene["transitionOutFrames"]
+        lo = start + (props["scenes"][i-1]["transitionOutFrames"] if i else 0)
+        frames = {min(end-1,lo+round(.35*fps)),end-1}
+        frames.update(b["frame"]-1 for b in scene["micro_beats"][1:] if lo < b["frame"] < end)
+        for f in sorted(frames):
+            groups.append((f/fps,dict(id=i,seconds=round(f/fps,3),visual=scene["visual"],
+                                       native={k:scene[k] for k in ("items","entries","tracks","totalCount","idleCount","cta") if k in scene})))
+    issues=[]
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)
+        for start in range(0,len(groups),8):
+            batch=groups[start:start+8]
+            batch+=batch[-1:]*(8-len(batch))
+            sheet=Image.new("RGB",(1920,540))
+            for j,(t,info) in enumerate(batch):
+                image=_extract_frame_image(video,t,path/"frame.png")
+                sheet.paste(image,(480*(j%4),270*(j//4)))
+            sheet.save(path/"batch.jpg",quality=94)
+            report=run_gemini_vision_qa(path/"batch.jpg",passages=[json.dumps(x) for t,x in batch])
+            if not report["pass"]:
+                issues.extend(report.get("issues") or ["Unconfirmed scene batch"])
+                break
+    return {"pass":not issues,"issues":issues,"planned_samples":len(groups)}

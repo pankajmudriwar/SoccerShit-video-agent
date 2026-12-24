@@ -1234,6 +1234,10 @@ def _validate_directed_geometry(chapters, source_text):
                 raise ValueError(f"Act {ch} beat {i}: {reason} after two correction attempts")
 
 
+def pronunciation(text):
+    return re.sub(r"(?<=\d)\s*MiB\b", " mebibytes", text)
+
+
 def synthesize_longform_chapters_audio(
     storyboard: Dict[str, Any],
     work_dir: Path,
@@ -1282,12 +1286,12 @@ def synthesize_longform_chapters_audio(
         if consistent_backup:
             import asyncio
             from worker.longform_voice import record
-            ch_mp3, ts_data = asyncio.run(record(ch_text, ch_dir))
+            ch_mp3, ts_data = asyncio.run(record(pronunciation(ch_text), ch_dir))
             speaker = "edge-tts:en-US-AndrewMultilingualNeural"
         else:
             ch_mp3 = synthesize_and_clean_audio(
-                ch_text or ch.get("chapter_title") or f"Act {idx + 1}",
-                ch_dir, narration_beats=narration_beats, voice_preset=voice_preset,
+                pronunciation(ch_text) or ch.get("chapter_title") or f"Act {idx + 1}",
+                ch_dir, narration_beats=[dict(b, text=pronunciation(b["text"])) for b in narration_beats], voice_preset=voice_preset,
             )
             engine = (ch_dir / "tts_engine.txt").read_text().strip()
             # Gemini model tiers can share the same voice. Never switch speaker mid-story.

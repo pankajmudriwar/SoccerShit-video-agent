@@ -155,6 +155,8 @@ def prepare_longform_job(
         target_duration_min=target_duration_min,
         voice_preset=voice_preset,
     )
+    from worker.longform_semantic import review_story
+    review_story(storyboard, (companion.get("research.json") or {}).get("raw_excerpt") or "")
     script=' '.join(b['spoken_text'] for ch in storyboard['chapters'] for b in ch['beats'])
     update_job_status(sb,job_id,extra={'generated_script':script})
     companion.prepare(script)
@@ -195,6 +197,13 @@ def prepare_longform_job(
         props["illustrations"] = illustrated_shots(storyboard)
         props["brand"] = "FetchUp"
 
+    from worker.longform_semantic import plan
+    from worker.compile_micro_beats import _words_in_window
+    for scene in props["scenes"]:
+        segment = _words_in_window(storyboard["words"], scene["start_sec"], scene["end_sec"])
+        if segment:
+            scene["spoken_text"] = segment
+    plan(props, evidence.get("raw_excerpt") or "")
     thumb_path = out_dir / "thumbnail.jpg"
     generate_longform_thumbnail(thumb_path, storyboard)
 
@@ -323,6 +332,9 @@ def stitch_qa_and_upload_longform_job(
                          if t-3 <= w["start"] < t+3) for t in sheet["sample_times"]]
     vision_res = run_gemini_vision_qa(qa_sheet, passages=passages)
 
+    if vision_res["pass"] and any("visual" in s for s in props["scenes"]):
+        from worker.longform_qa import check_scene_panels
+        vision_res = check_scene_panels(final_mp4, props)
     from worker.fetchup_motion import history,inspect_frames
     diverse=not storyboard.get("motion_plan") or inspect_frames(final_mp4,storyboard,history(sb,job_id))
     all_issues: List[str] = list(motion_res.get("issues") or []) + list(audio_res.get("issues") or []) + list(vision_res.get("issues") or [])
