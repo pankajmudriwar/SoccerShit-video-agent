@@ -1,0 +1,16 @@
+name: Shorts visual QA checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  dom-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install playwright pillow
+      - run: PYTHONPATH=. python -m unittest -v tests.test_dom_audit_js
