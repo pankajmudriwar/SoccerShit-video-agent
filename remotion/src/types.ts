@@ -90,10 +90,40 @@ export const SceneSchema = z
   .object({
     visual:z.object({
       kind:z.enum(["architecture","process","metric","comparison","code","terminal","history","evidence","takeaway","cta"]),
-      concept:z.string().min(3).max(46), objective:z.string().min(8),
+      concept:z.string().min(3), objective:z.string().min(8),
       layout:z.enum(["full","split","native"]), basis:z.enum(["source","illustration","hypothesis"]),
       narration:z.string().min(1),component:z.string(),quote:z.string(),
-      rows:z.array(z.object({label:z.string().min(1).max(24),detail:z.string().min(1).max(42)})).min(2).max(4)
+      rows:z.array(z.object({label:z.string().min(1),detail:z.string().min(1)})).max(4).optional(),
+      statement:z.string().optional(),
+      statementSize:z.number().optional(),
+      statementLayout:z.boolean().optional(),
+      statementPhrases:z.array(z.string().min(1)).optional(),
+      graphicLayout:z.boolean().optional(),
+      graphic:z.object({
+        objects:z.array(z.string()).min(2).max(6).optional(),
+        action:z.string().optional(),
+        template:z.string().optional(),
+        roles:z.record(z.object({object:z.string(), label:z.string().optional()})).optional(),
+        labels:z.array(z.string()).max(3).optional(),
+        heading:z.string().optional(),
+        literal:z.string().optional(),
+        composition:z.string().optional(),
+        variant:z.string().optional()
+      }).optional()
+    }).superRefine((v,c)=>{
+      if(v.graphicLayout){
+        if(!v.graphic) c.addIssue({code:"custom",message:"Illustrated graphic missing"});
+        return;
+      }
+      if(v.statementLayout){
+        c.addIssue({code:"custom",message:"Statement layout is not allowed"});
+        return;
+      }
+      if(!v.rows||v.rows.length<2) c.addIssue({code:"custom",message:"visual rows missing"});
+      if(v.concept.length>46) c.addIssue({code:"custom",message:"concept exceeds 46"});
+      for(const row of v.rows||[]){
+        if(row.label.length>24||row.detail.length>42) c.addIssue({code:"custom",message:"visual row exceeds length limits"});
+      }
     }).optional(),
     contrastInvert:z.boolean().optional(),
     cta:z.enum(['review','try']).optional(),
@@ -303,7 +333,7 @@ export const PropsSchema = z.object({
         chapter: z.string(),
         seed: z.number().int(),
         camera: z.enum(["orbit", "push", "drift", "snap", "crane"]),
-        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe"]),
+        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe", "cut"]),
         cue: z.number().min(0).max(1),
         start: z.number(),
         duration: z.number().positive(),

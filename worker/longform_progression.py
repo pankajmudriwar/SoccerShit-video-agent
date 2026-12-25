@@ -153,6 +153,13 @@ def repair_plan(props, result, count, attempt):
     for j in ids:
         s = props["scenes"][j]
         direct_scene(s, props["fps"], words, attempt)
+        visual = s.get("visual") or {}
+        graphic = visual.get("graphic") or {}
+        if visual.get("graphicLayout") and graphic:
+            labels = list(graphic.get("labels") or graphic.get("objects") or ["scene"])
+            beats = s.get("micro_beats") or [{}]
+            s["focusWords"] = [labels[min(i, len(labels) - 1)] for i in range(len(beats))]
+            s["progression"] = [graphic.get("composition") or graphic.get("action") or "scene" for _ in beats]
         chunks.update(
             k
             for k, (a, b) in enumerate(ranges)

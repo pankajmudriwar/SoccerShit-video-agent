@@ -158,8 +158,11 @@ def _split_scenes_to_four_to_six_seconds(
                 if next_ch_start > b_end and next_ch_start - b_end <= 0.6:
                     b_end = next_ch_start
             dur = max(1.0, b_end - b_start)
-            if dur <= 5.8:
+            # Keep one sentence together when it fits the 6.5s scene cap, so the
+            # picture, voice and captions stay on the same sentence.
+            if dur <= 6.5:
                 seg = copy.deepcopy(beat)
+                seg["beat_narration"] = str(beat.get("spoken_text") or "")
                 seg["start_sec"] = round(b_start, 3)
                 seg["end_sec"] = round(b_end, 3)
                 seg["act_index"] = act_num
@@ -186,12 +189,21 @@ def _split_scenes_to_four_to_six_seconds(
                     split_t = round((prev_c + b_end - remaining * 4.0) * 0.5, 3)
                 else:
                     split_t = _nearest_word_boundary(words, ideal, lo, hi, prefer_punctuation=True)
+                    sentence_cuts = [
+                        float(word.get("end") or word.get("start") or 0.0)
+                        for word in words
+                        if lo <= float(word.get("end") or 0.0) <= hi
+                        and str(word.get("w") or "").rstrip()[-1:] in ".!?;"
+                    ]
+                    if sentence_cuts:
+                        split_t = min(sentence_cuts, key=lambda t: abs(t - ideal))
                 cuts.append(split_t)
             cuts.append(b_end)
 
             base_arch = str(beat.get("archetype") or "mechanism_flow")
             for p_i in range(len(cuts) - 1):
                 seg = copy.deepcopy(beat)
+                seg["beat_narration"] = str(beat.get("spoken_text") or "")
                 seg["start_sec"] = round(cuts[p_i], 3)
                 seg["end_sec"] = round(cuts[p_i + 1], 3)
                 seg["act_index"] = act_num

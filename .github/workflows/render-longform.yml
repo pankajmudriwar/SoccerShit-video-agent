@@ -117,15 +117,15 @@ jobs:
             --out-dir longform_prep
 
       - name: Upload Prepared Long-Form Assets
-        if: steps.params.outputs.action == 'render-longform'
+        if: always() && steps.params.outputs.action == 'render-longform' && hashFiles('longform_prep/checkpoint.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: longform-prep-${{ steps.params.outputs.job_id }}
           path: longform_prep/
           retention-days: 1
 
-      - name: Cache Finished Prepare Assets
-        if: success() && steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != ''
+      - name: Cache Prepare Checkpoint Assets
+        if: always() && steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != '' && hashFiles('longform_prep/checkpoint.json') != ''
         uses: actions/cache@v4
         with:
           path: longform_prep
@@ -157,7 +157,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         chunk_index: ${{ fromJson(needs.prepare.outputs.chunk_matrix) }}
 
@@ -231,7 +231,7 @@ jobs:
           retention-days: 1
 
       - name: Cache Finished Chunk
-        if: success()
+        if: success() && hashFiles(format('longform_chunks/chunk_{0}.mp4', matrix.chunk_index)) != ''
         uses: actions/cache@v4
         with:
           path: longform_chunks/chunk_${{ matrix.chunk_index }}.mp4

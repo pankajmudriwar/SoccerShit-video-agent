@@ -6,6 +6,36 @@ from pydantic import BaseModel, Field
 from worker.longform_progression import GEOMETRY, PRO
 
 
+LABEL_MAX = 24
+DETAIL_MAX = 42
+CONCEPT_MAX = 46
+OBJECTIVE_MAX = 120
+CONCEPT_MIN = 3
+OBJECTIVE_MIN = 8
+# Fail rather than ship a repetitive video: more than 25% fallbacks, and never fewer than 3 allowed.
+FALLBACK_RATIO = 0.25
+FALLBACK_MIN_ALLOWED = 3
+
+_NEGATIONS = {"not", "no", "never", "without", "nor", "cannot", "can't", "don't", "doesn't", "isn't", "aren't"}
+_CONDITIONS = {
+    "if", "unless", "until", "only", "after", "before", "once", "when", "while", "except",
+    "must", "about", "without", "during", "since",
+}
+_UNITS = {
+    "ms", "s", "sec", "secs", "second", "seconds", "minute", "minutes", "hour", "hours",
+    "kb", "mb", "gb", "tb", "kib", "mib", "gib", "%", "x",
+}
+_CLAUSE_SPLIT = re.compile(
+    r"(?<=[,;:])\s+|\s+(?:and|but|or)\s+|\s+(?=(?:if|unless|until|once|when|while|after|before|except)\b)",
+    re.I,
+)
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"“])")
+_PLACEHOLDER = re.compile(r"(?i)^(?:the|with|without|and|from|then|one|just|it|this|a|placeholder|tbd|lorem.*)$")
+STATEMENT_MIN_PX = 42
+STATEMENT_MAX_PX = 84
+STATEMENT_MAX_CHARS_AT_MIN = 220
+
+
 class Detail(BaseModel):
     label: str = Field(min_length=1,max_length=24)
     detail: str = Field(min_length=1,max_length=42)
@@ -22,6 +52,35 @@ class Visual(BaseModel):
 
 class Batch(BaseModel):
     visuals: list[Visual]
+
+
+class LooseDetail(BaseModel):
+    label: str = Field(min_length=1)
+    detail: str = Field(min_length=1)
+
+
+class LooseVisual(BaseModel):
+    concept: str = Field(min_length=1)
+    objective: str = Field(min_length=1)
+    kind: Literal["architecture","process","metric","comparison","code","terminal","history","evidence","takeaway","cta"]
+    basis: Literal["source","illustration","hypothesis"]
+    quote: str = ""
+    rows: list[LooseDetail] = Field(min_length=2,max_length=4)
+
+
+class LooseBatch(BaseModel):
+    visuals: list[LooseVisual]
+
+
+VISUAL_PLAN_PROMPT = (
+    "Return one explanatory visual per passage in order. Never tokenize the headline or speech. "
+    "Each row is a meaningful progressive state, with a concise technical label and its role, relation or consequence. "
+    "Exact character limits: concept 3-46, objective 8-120, row label 1-24, row detail 1-42. Stay inside those limits. "
+    "Use actual terms from the source. Quote one verbatim source passage for factual data. "
+    "For metrics put exact value and unit in detail and condition in label. Never compare unrelated tests. "
+    "Code, terminal output and quotations must be literal excerpts. No invented results. "
+    "Respect native components. For illustrative takeaways omit numbers and use an empty quote."
+)
 
 
 def validate(v,scene,source):
@@ -56,6 +115,32 @@ def validate(v,scene,source):
 
 
 def attach(scene,v,source,previous=None):
+    extra = {}
+    if isinstance(v, dict) and v.get("statementLayout"):
+        validate_statement(scene, v)
+        statement = v["statement"]
+        words = statement.split()
+        phrases = statement_phrases(statement, len(scene.get("micro_beats") or []) or 1)
+        scene["visual"] = dict(
+            concept=v.get("concept") or statement[:CONCEPT_MAX],
+            objective=v.get("objective") or "Show the fact-checked narration statement",
+            kind=v.get("kind") or "takeaway",
+            basis=v.get("basis") or "illustration",
+            quote=v.get("quote") or "",
+            rows=list(v.get("rows") or []),
+            layout="full",
+            component=scene["archetype"],
+            narration=full_beat_narration(scene),
+            statement=statement,
+            statementSize=v.get("statementSize") or STATEMENT_MIN_PX,
+            statementLayout=True,
+            statementPhrases=phrases,
+        )
+        scene["focusWords"] = phrases
+        scene["progression"] = [statement for _ in phrases]
+        return "full"
+    if isinstance(v, dict):
+        v = Visual(**{key: v[key] for key in ("concept", "objective", "kind", "basis", "quote", "rows")})
     validate(v,scene,source)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
     layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")
@@ -65,36 +150,375 @@ def attach(scene,v,source,previous=None):
     return layout
 
 
-def plan(props,source):
+def _token_key(word):
+    return re.sub(r"[^a-z0-9%]+", "", str(word or "").lower())
+
+
+def _protected_drop(text):
+    blob = str(text or "")
+    tokens = [_token_key(word) for word in blob.split() if _token_key(word)]
+    if any(token in _NEGATIONS or token in _CONDITIONS for token in tokens):
+        return True
+    if re.search(r"\d", blob):
+        return True
+    return any(token in _UNITS for token in tokens)
+
+
+def _clause_prefixes(text):
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        return []
+    matches = list(_CLAUSE_SPLIT.finditer(cleaned))
+    if not matches:
+        return []
+    prefixes = []
+    cursor = 0
+    for index, match in enumerate(matches):
+        prefix = cleaned[:match.start()].strip(" ,;:")
+        dropped = cleaned[match.end():].strip(" ,;:")
+        if prefix and dropped:
+            prefixes.append((prefix, dropped, False))
+        cursor = match.end()
+    return prefixes
+
+
+def shorten_prose(text, limit):
+    """Drop only a trailing clause, and only when that clause has no condition, negation, number or unit."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        return ""
+    if len(cleaned) <= limit:
+        return cleaned
+    chosen = ""
+    for prefix, dropped, _last in _clause_prefixes(cleaned):
+        if len(prefix) <= limit and dropped and not _protected_drop(dropped):
+            chosen = prefix
+    return chosen
+
+
+def field_limit_error(field, text, limit):
+    return (
+        f"{field} is {len(str(text or '').strip())} characters, maximum {limit}; "
+        "rewrite it as a complete phrase and keep the condition"
+    )
+
+
+def _literal_fits(text, quote, limit):
+    value = str(text or "").strip()
+    return bool(value) and len(value) <= limit and value in str(quote or "")
+
+
+def normalize_visual(raw, scene, source):
+    """Turn a parsed visual into the strict contract, shortening prose only when meaning stays intact."""
+    data = raw.model_dump() if hasattr(raw, "model_dump") else dict(raw)
+    kind = data.get("kind")
+    literal = kind in ("code", "terminal", "evidence")
+    concept = str(data.get("concept") or "").strip()
+    objective = str(data.get("objective") or "").strip()
+    if len(concept) > CONCEPT_MAX:
+        concept = shorten_prose(concept, CONCEPT_MAX)
+        if not concept:
+            raise ValueError(field_limit_error("concept", data.get("concept"), CONCEPT_MAX))
+    if len(objective) > OBJECTIVE_MAX:
+        objective = shorten_prose(objective, OBJECTIVE_MAX)
+        if not objective:
+            raise ValueError(field_limit_error("objective", data.get("objective"), OBJECTIVE_MAX))
+    if len(concept) < CONCEPT_MIN or len(objective) < OBJECTIVE_MIN:
+        raise ValueError("visual heading could not be shortened safely")
+    rows = []
+    for row in data.get("rows") or []:
+        label = str(row.get("label") or "").strip()
+        detail = str(row.get("detail") or "").strip()
+        if literal:
+            if not _literal_fits(detail, data.get("quote"), DETAIL_MAX):
+                raise ValueError("literal excerpt cannot fit without cutting the command")
+            if len(label) > LABEL_MAX:
+                shortened = shorten_prose(label, LABEL_MAX)
+                if not shortened:
+                    raise ValueError(field_limit_error("label", label, LABEL_MAX))
+                label = shortened
+        else:
+            if len(label) > LABEL_MAX:
+                shortened = shorten_prose(label, LABEL_MAX)
+                if not shortened:
+                    raise ValueError(field_limit_error("label", label, LABEL_MAX))
+                label = shortened
+            if len(detail) > DETAIL_MAX:
+                shortened = shorten_prose(detail, DETAIL_MAX)
+                if not shortened:
+                    raise ValueError(field_limit_error("detail", detail, DETAIL_MAX))
+                detail = shortened
+            if not label or not detail:
+                raise ValueError("visual row could not be shortened safely")
+        if kind == "architecture" and label.casefold() not in str(data.get("quote") or "").casefold():
+            raise ValueError("unsupported architecture label " + label.casefold())
+        rows.append({"label": label, "detail": detail})
+    visual = Visual(
+        concept=concept,
+        objective=objective,
+        kind=kind,
+        basis=data.get("basis"),
+        quote=str(data.get("quote") or ""),
+        rows=rows,
+    )
+    validate(visual, scene, source)
+    return visual
+
+
+def full_beat_narration(scene):
+    return str(scene.get("beat_narration") or scene.get("spoken_text") or "").strip()
+
+
+def split_sentences(narration):
+    """Split on sentence stops, but not inside .env, v4.0, 14.bak, image tags or versions."""
+    text = " ".join(str(narration or "").split())
+    if not text:
+        return []
+    parts = []
+    start = 0
+    for match in re.finditer(r"[.!?]", text):
+        end = match.end()
+        nxt = text[end:end + 1]
+        prev = text[max(0, match.start() - 12):match.start()]
+        following = text[end:end + 12]
+        if match.group() == "." and (
+            re.search(r"(?:^|[\s/])\.?[A-Za-z0-9_-]*$", prev) and re.match(r"[A-Za-z0-9]", following)
+            or re.search(r"\d$", prev) and re.match(r"\d", following)
+            or re.search(r"(?:^|[\s])v?\d+$", prev) and re.match(r"\d", following)
+        ):
+            continue
+        if nxt and not nxt.isspace():
+            continue
+        sentence = text[start:end].strip()
+        if sentence:
+            parts.append(sentence)
+        start = end
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts or [text]
+
+
+def complete_units(narration):
+    text = " ".join(str(narration or "").split())
+    units = []
+    for sentence in split_sentences(text):
+        sentence = sentence.strip()
+        if sentence:
+            units.append(sentence)
+            for clause in _CLAUSE_SPLIT.split(sentence):
+                clause = re.sub(r"^(?:and|but|or)\s+", "", clause.strip(" ,;:"), flags=re.I)
+                last = _token_key(clause.split()[-1]) if clause.split() else ""
+                if clause and clause != sentence and last not in _CONDITIONS and last not in _NEGATIONS:
+                    units.append(clause)
+    seen = set()
+    ordered = []
+    for unit in units:
+        key = unit.casefold()
+        if key not in seen and unit in text:
+            seen.add(key)
+            ordered.append(unit)
+    return ordered
+
+
+def statement_fits(text, size=STATEMENT_MIN_PX):
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned or len(cleaned) > STATEMENT_MAX_CHARS_AT_MIN:
+        return False
+    # Widescreen safe area above captions: about 1600px wide and 620px tall.
+    chars_per_line = max(18, int(1600 / (size * 0.52)))
+    lines = max(1, (len(cleaned) + chars_per_line - 1) // chars_per_line)
+    return lines * size * 1.18 <= 620
+
+
+def _window_overlap(unit, window):
+    if not window:
+        return 0
+    unit_tokens = re.findall(r"[A-Za-z0-9$%+./'-]+", str(unit or "").lower())
+    window_tokens = re.findall(r"[A-Za-z0-9$%+./'-]+", str(window or "").lower())
+    if not unit_tokens or not window_tokens:
+        return 0
+    unit_set = set(unit_tokens)
+    return sum(1 for token in window_tokens if token in unit_set)
+
+
+def choose_statement(narration, window=""):
+    sentences = [unit for unit in split_sentences(narration) if unit in narration]
+    clauses = [unit for unit in complete_units(narration) if unit not in sentences]
+    ranked_sentences = sorted(sentences, key=lambda unit: (-_window_overlap(unit, window), narration.find(unit)))
+    ranked_clauses = sorted(clauses, key=lambda unit: (-_window_overlap(unit, window), narration.find(unit)))
+    for size in range(STATEMENT_MAX_PX, STATEMENT_MIN_PX - 1, -4):
+        for unit in ranked_sentences:
+            if unit in narration and statement_fits(unit, size):
+                return unit, size
+        for unit in ranked_clauses:
+            if unit in narration and statement_fits(unit, size):
+                return unit, size
+    return "", 0
+
+
+def validate_statement(scene, visual):
+    """Statement fallback contract. Narration has already passed the fact check."""
+    narration = full_beat_narration(scene)
+    statement = str((visual or {}).get("statement") or "").strip()
+    if not narration:
+        raise ValueError("missing narration")
+    if not statement:
+        raise ValueError("empty fallback statement")
+    if _PLACEHOLDER.fullmatch(statement) or statement.endswith(("…", "...")):
+        raise ValueError("placeholder fallback statement")
+    if statement not in narration:
+        raise ValueError("fallback statement is not an exact substring of the beat narration")
+    units = set(complete_units(narration)) | set(split_sentences(narration))
+    if statement not in units and statement.rstrip(".!?") not in {unit.rstrip(".!?") for unit in units}:
+        raise ValueError("fallback statement is not a complete sentence or clause")
+    size = int((visual or {}).get("statementSize") or STATEMENT_MIN_PX)
+    if size < STATEMENT_MIN_PX or not statement_fits(statement, size):
+        raise ValueError("fallback statement does not fit the layout")
+    return statement
+
+
+def _source_quote_for(text, source):
+    source = str(source or "")
+    numbers = re.findall(r"\d[\d,.]*", text)
+    if not numbers:
+        return ""
+    for number in numbers:
+        idx = source.find(number)
+        if idx < 0:
+            return ""
+        start = max(0, idx - 24)
+        end = min(len(source), idx + 36)
+        quote = source[start:end].strip()
+        if len(quote) >= 12 and quote in source and all(n in quote for n in numbers):
+            return quote
+    window = source[:80].strip()
+    return window if len(window) >= 12 and all(n in window for n in numbers) else ""
+
+
+def _fitting_clauses(narration, limit):
+    found = []
+    for unit in complete_units(narration):
+        piece = unit.rstrip(".!?")
+        if piece and piece in narration and len(piece) <= limit and piece.casefold() not in {item.casefold() for item in found}:
+            if not re.fullmatch(r"(?i)(?:the|with|without|and|from|then|one|just|it|this|a|node ?\d+|step ?\d+|placeholder|tbd|lorem.*)", piece):
+                found.append(piece)
+    return found
+
+
+def statement_phrases(statement, beat_count):
+    """Split a statement into contiguous phrases aligned to the scene beats."""
+    words = str(statement or "").split()
+    count = max(1, int(beat_count or 1))
+    if not words:
+        return [str(statement or "")]
+    if len(words) <= count:
+        phrases = words[:]
+        while len(phrases) < count:
+            phrases.append(words[-1])
+        return phrases
+    sizes = [len(words) // count] * count
+    for index in range(len(words) % count):
+        sizes[index] += 1
+    phrases = []
+    cursor = 0
+    for size in sizes:
+        phrases.append(" ".join(words[cursor:cursor + size]))
+        cursor += size
+    return phrases
+
+
+def fallback_visual(scene, source=""):
+    """Illustrated fallback. Never place a narration sentence on screen."""
+    from worker.longform_graphics import plan_graphic
+    graphic = plan_graphic(scene, source)
+    return {
+        "kind": "takeaway",
+        "concept": (graphic.get("labels") or ["Illustrated"])[0],
+        "objective": "Show the narration with illustrated objects",
+        "basis": "illustration",
+        "quote": "",
+        "rows": [],
+        "graphicLayout": True,
+        "graphic": graphic,
+    }
+
+
+def fallback_limit(scene_count):
+    import math
+    return max(FALLBACK_MIN_ALLOWED, math.ceil(max(0, scene_count) * FALLBACK_RATIO))
+
+
+def plan(props, source):
+    """Plan an illustrated graphic for every content scene. Gemini is optional."""
     from worker.longform_director import _call_llm_with_retry
-    previous=None
-    for start in range(0,len(props["scenes"]),8):
-        scenes=props["scenes"][start:start+8]
-        pending=list(range(len(scenes)))
-        errors={}
+    from worker.longform_graphics import (
+        GRAPHIC_PLAN_PROMPT,
+        GraphicBatch,
+        attach_graphic,
+        normalize_graphic,
+        plan_graphic,
+    )
+    previous = None
+    planned = 0
+    failed_scenes = []
+    scenes_all = props.get("scenes") or []
+    for start in range(0, len(scenes_all), 8):
+        scenes = scenes_all[start:start + 8]
+        pending = list(range(len(scenes)))
+        errors = {}
         for attempt in range(3):
-            context=[dict(id=start+i,component=scenes[i]["archetype"],speech=scenes[i]["spoken_text"],error=errors.get(i)) for i in pending]
-            batch=_call_llm_with_retry(
-                "Return one explanatory visual per passage in order. Never tokenize the headline or speech. "
-                "Each row is a meaningful progressive state, with a concise technical label and its role, relation or consequence. "
-                "Use actual terms from the source. Quote one verbatim source passage for factual data. "
-                "For metrics put exact value and unit in detail and condition in label. Never compare unrelated tests. "
-                "Code, terminal output and quotations must be literal excerpts. No invented results. "
-                "Respect native components. For illustrative takeaways omit numbers and use an empty quote.",
-                json.dumps(context)+"\nEvidence only:\n"+source[:10000],Batch,attempts=1)
-            if len(batch.visuals)!=len(pending):
-                errors={i:"incorrect visual count" for i in pending}
+            if not pending:
+                break
+            context = [dict(
+                id=start + i,
+                speech=scenes[i].get("beat_narration") or scenes[i]["spoken_text"],
+                window=scenes[i]["spoken_text"],
+                error=errors.get(i),
+            ) for i in pending]
+            try:
+                batch = _call_llm_with_retry(
+                    GRAPHIC_PLAN_PROMPT,
+                    json.dumps(context) + "\nEvidence only:\n" + source[:10000],
+                    GraphicBatch,
+                    attempts=1,
+                )
+            except Exception as exc:
+                errors = {i: str(exc)[:180] for i in pending}
+                print(f"[LongformSemantic] Graphic batch unavailable: {exc}")
                 continue
-            errors={}
-            for i,v in zip(pending,batch.visuals):
+            if len(batch.visuals) != len(pending):
+                errors = {i: "incorrect visual count" for i in pending}
+                continue
+            next_pending = []
+            next_errors = {}
+            for i, raw in zip(pending, batch.visuals):
                 try:
-                    previous=attach(scenes[i],v,source,previous)
-                except ValueError as e:
-                    errors[i]=str(e)
-            pending=list(errors)
-            if not pending:break
-        if pending:
-            raise ValueError(f"Scene {start+pending[0]} visual: {errors[pending[0]]}")
+                    graphic = normalize_graphic(raw, scenes[i], source, previous)
+                    previous = attach_graphic(scenes[i], graphic, previous)
+                except Exception as exc:
+                    next_pending.append(i)
+                    next_errors[i] = str(exc)
+            pending = next_pending
+            errors = next_errors
+        for i in pending:
+            try:
+                graphic = plan_graphic(scenes[i], source, previous)
+                previous = attach_graphic(scenes[i], graphic, previous)
+                scenes[i]["visual_fallback"] = True
+                planned += 1
+                print(f"[LongformSemantic] Scene {start + i} used a deterministic illustrated scene: {errors.get(i, 'retries exhausted')}")
+            except Exception as exc:
+                failed_scenes.append((start + i, str(exc)))
+                print(f"[LongformSemantic] Scene {start + i} illustrated scene failed: {exc}")
+    if failed_scenes:
+        detail = "; ".join(f"scene {index}: {reason}" for index, reason in failed_scenes)
+        raise ValueError(f"Illustrated scene failed for {detail}")
+    # The deterministic illustrated planner is the quality path when Gemini is down,
+    # so a graphics outage does not fail the video by itself.
+    props["visual_fallbacks"] = planned
+    props["graphic_planner_scenes"] = planned
+    return props
 
 
 class Finding(BaseModel):

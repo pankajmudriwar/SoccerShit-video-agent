@@ -833,7 +833,7 @@ def build_caption_groups(
             if pause > 0.32 or len(cur) >= max_words or cur_chars > max_chars:
                 _flush()
         cur.append({"w": raw_w, "start": w_start, "end": w_end})
-        if raw_w[-1] in ".!?;:" and len(cur) >= 3:
+        if raw_w[-1] in ".!?;:":
             _flush()
     _flush()
     return groups

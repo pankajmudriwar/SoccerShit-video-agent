@@ -47,6 +47,7 @@ const SceneRouter: React.FC<{ scene: SceneProps }> = ({ scene }) => {
 };
 
 import { Geometry, geometric, phase } from "./scenes/Geometry";
+import { IllustratedScene } from "./scenes/IllustratedScene";
 
 type Shape = { shape: "circle_reveal" | "diagonal_wipe" };
 const Reveal = ({
@@ -82,16 +83,49 @@ const Shot = ({
   if (s.visual) {
     const v=s.visual,c=resolveTheme(theme,s),wide=v.layout==="full";
     checkTextContrast(c);
+    if (v.graphicLayout && v.graphic) {
+      return <IllustratedScene scene={s} theme={theme}/>;
+    }
+    if (v.statementLayout && v.statement) {
+      const size=Math.max(42, Math.min(84, v.statementSize || 64));
+      const words=v.statement.split(/\s+/).filter(Boolean);
+      const beatCount=Math.max(1, s.micro_beats.length);
+      const phrases=(v.statementPhrases && v.statementPhrases.length===beatCount)
+        ? v.statementPhrases
+        : Array.from({length:beatCount}, (_,j)=>{
+            const start=Math.floor(j*words.length/beatCount);
+            const end=Math.floor((j+1)*words.length/beatCount);
+            return words.slice(start, Math.max(start+1, end)).join(" ") || words[words.length-1] || v.statement;
+          });
+      const last=i>=beatCount-1;
+      const sweep=Math.max(0.08, Math.min(1, (i+t)/beatCount));
+      return <AbsoluteFill style={{background:c.background,color:c.ink,fontFamily:c.font}}>
+        <div style={{position:"absolute",left:120,right:120,top:150,bottom:210,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:28}}>
+          <div style={{width:"100%",fontWeight:800,fontSize:size,lineHeight:1.18,textAlign:"center",overflowWrap:"anywhere"}}>
+            {phrases.map((phrase,j)=>{
+              const emphasized=last || j<=i;
+              return <span key={j} style={{color:emphasized?c.ink:c.muted}}>
+                {phrase}{j<phrases.length-1?" ":""}
+              </span>;
+            })}
+          </div>
+          <div style={{width:"72%",height:10,background:c.border}}>
+            <div style={{height:"100%",width:`${Math.round(sweep*100)}%`,background:c.accent}}/>
+          </div>
+        </div>
+      </AbsoluteFill>
+    }
     const horizontal=wide&&["architecture","process","history","metric","comparison"].includes(v.kind);
     const code=["terminal","code"].includes(v.kind);
-    const width=horizontal?1700/v.rows.length:wide?1660:940;
+    const rows=v.rows||[];
+    const width=horizontal?1700/Math.max(1,rows.length):wide?1660:940;
     const heading=wide?Math.min(84,2700/v.concept.length):66;
     return <AbsoluteFill style={{background:c.background,color:c.ink,fontFamily:c.font}}>
       <div style={{position:"absolute",left:110,top:96,fontSize:30,fontWeight:700,color:c.accent}}>
         FetchUp　/　{v.kind.toUpperCase()}　/　{v.basis.toUpperCase()}</div>
       <div style={{position:"absolute",left:110,top:wide?167:285,width:wide?1700:650,fontWeight:800,fontSize:heading,lineHeight:1.08,overflowWrap:"anywhere"}}>{v.concept}</div>
-      {v.rows.map(({label,detail},j)=>{
-        const a=Math.min(1,Math.max(0,(i+t)/s.micro_beats.length*v.rows.length-j));
+      {rows.map(({label,detail},j)=>{
+        const a=Math.min(1,Math.max(0,(i+t)/s.micro_beats.length*Math.max(1,rows.length)-j));
         const x=horizontal?110+width*j:wide?110:842;
         const y=horizontal?405:wide?310+j*129:190+j*154;
         const size=Math.min(horizontal?48:42,(width-75)*1.65/(Math.max(12,detail.length)));
@@ -101,7 +135,7 @@ const Shot = ({
           <div style={{paddingTop:horizontal?30:8,fontSize:horizontal?Math.min(34,(width-52)*1.4/label.length):30,color:c.accent,fontWeight:700}}>{label}</div>
           <div style={{marginTop:horizontal?34:6,fontFamily:code?c.mono:c.font,fontSize:v.kind==="metric"?Math.min(86,(width-50)*1.5/detail.length):size,
             fontWeight:700,lineHeight:1.12,whiteSpace:code?"pre-wrap":"normal",overflowWrap:"anywhere"}}>{detail}</div>
-          {horizontal&&j<v.rows.length-1&&["architecture","process","history"].includes(v.kind)&&
+          {horizontal&&j<rows.length-1&&["architecture","process","history"].includes(v.kind)&&
             <span style={{position:"absolute",top:-36,right:-27,fontSize:48,color:c.accent}}>→</span>}
         </div>
       })}
