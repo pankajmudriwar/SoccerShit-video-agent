@@ -506,7 +506,10 @@ def _call_llm_with_retry(
     attempts: int = 2,
 ) -> Any:
     last_exc: Optional[Exception] = None
-    for attempt in range(1, attempts + 1):
+    budget = max(1, attempts)
+    attempt = 0
+    while attempt < budget:
+        attempt += 1
         try:
             res = call_with_fallback(
                 role="story_writer",
@@ -519,7 +522,10 @@ def _call_llm_with_retry(
                 return res
         except Exception as exc:
             last_exc = exc
-            print(f"[LongformDirector] LLM attempt {attempt}/{attempts} failed ({schema_cls.__name__}): {type(exc).__name__}: {exc}")
+            print(f"[LongformDirector] LLM attempt {attempt}/{budget} failed ({schema_cls.__name__}): {type(exc).__name__}: {exc}")
+            low = str(exc).lower()
+            if budget < 3 and any(token in low for token in ("429", "503", "quota", "unavailable", "overloaded")):
+                budget = 3
     raise RuntimeError(f"Long-form LLM generation failed for {schema_cls.__name__}: {last_exc}") from last_exc
 
 
@@ -1088,15 +1094,22 @@ def direct_longform_storyboard(
         repeats = repeated_lines(beats_dicts, prior)
         if repeats:
             issues.append(f"Replace these repeated lines with new details: {repeats[:3]}")
-        if issues:
+        rewrite_budget = 3 if repeats else 1
+        for rewrite_attempt in range(rewrite_budget if issues else 0):
             try:
                 rw_user = (
                     f"Rewrite these beats as crisp InsiderForce documentary narration fixing ({', '.join(issues)}), "
-                    f"keeping all facts and ~{words_per_act} total words.\n"
+                    f"keeping all facts and ~{words_per_act} total words. "
+                    f"Do not reuse earlier openings or recap previous acts.\n"
                     f"Continue after {continuity}. Ground all claims in {source_text[:3800]}\nBeats:\n{json.dumps(beats_dicts, ensure_ascii=False)}"
                 )
-                rw: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, rw_user, act_schema, attempts=1)
-                beats_dicts = [b.model_dump() for b in rw.beats]
+                rw: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, rw_user, act_schema, attempts=2)
+                candidate = [b.model_dump() for b in rw.beats]
+                if repeats and repeated_lines(candidate, prior) and rewrite_attempt + 1 < rewrite_budget:
+                    beats_dicts = candidate
+                    continue
+                beats_dicts = candidate
+                break
             except Exception as rw_exc:
                 print(f"[LongformDirector] Non-fatal Act {idx + 1} rewrite warning: {rw_exc}")
 
@@ -1154,8 +1167,89 @@ def direct_longform_storyboard(
         "yt_tags": bp.yt_tags,
         "chapters": chapters_out,
     }
+    repair_repeated_chapters(sb_dict, source_text, act_sys=act_sys, act_schema=act_schema)
     _validate_directed_geometry(sb_dict["chapters"], source_text)
     return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
+
+
+def _chapter_repeat_rewrite(chapters, source_text, act_sys, act_schema):
+    from worker.longform_illustrations import repeated_lines
+
+    rewritten = False
+    prior: List[Dict[str, Any]] = []
+    for chapter in chapters:
+        chapter_beats = chapter.get("beats") or []
+        chapter_repeats = repeated_lines(chapter_beats, prior)
+        thin = any(len(str(beat.get("spoken_text") or "").split()) < 8 or not str(beat.get("spoken_text") or "").strip()
+                   for beat in chapter_beats)
+        prior.extend(chapter_beats)
+        if not chapter_repeats and not thin:
+            continue
+        try:
+            rw = _call_llm_with_retry(
+                act_sys or "Rewrite repeated documentary narration with new source-backed details.",
+                "Replace repeated or emptied beats with new details from the source. "
+                "Do not add filler, recap lines, or template sentences. Keep 5-8 beats.\n"
+                f"Repeated: {chapter_repeats[:4]}\nSource:\n{str(source_text)[:3800]}\n"
+                f"Beats:\n{json.dumps(chapter_beats, ensure_ascii=False)}",
+                act_schema,
+                attempts=2,
+            )
+            candidate = [b.model_dump() for b in rw.beats]
+            others = [b for other in chapters if other is not chapter for b in other.get("beats") or []]
+            if candidate and not repeated_lines(candidate, others):
+                chapter["beats"] = candidate
+                rewritten = True
+        except Exception as exc:
+            print(f"[LongformDirector] Chapter repeat rewrite warning: {exc}")
+    return rewritten
+
+
+def repair_repeated_chapters(storyboard, source_text, act_sys="", act_schema=None, max_rounds=2):
+    """Rewrite repeats, then drop later duplicates. Never pad spoken narration."""
+    from worker.longform_illustrations import (
+        repair_structure_ok,
+        repeated_lines,
+        uniquify_repeated_narration,
+        _word_count,
+    )
+
+    chapters = storyboard.get("chapters") or []
+    original_counts = [len(chapter.get("beats") or []) for chapter in chapters]
+    min_chapter_beats = 5 if original_counts and min(original_counts) >= 5 else 1
+    min_words = 800 if _word_count(chapters) >= 800 else 0
+    if act_schema is None and source_text:
+        try:
+            act_schema, _ = _act_contract(str(source_text)[:3800])
+        except Exception:
+            act_schema = None
+
+    for _ in range(max_rounds):
+        beats = [b for ch in chapters for b in ch.get("beats") or []]
+        if not repeated_lines(beats, []) and repair_structure_ok(chapters, min_chapter_beats, min_words):
+            return _finalize_timing_estimates(storyboard) if storyboard.get("chapters") else storyboard
+        if act_schema is None:
+            break
+        if not _chapter_repeat_rewrite(chapters, source_text, act_sys, act_schema):
+            break
+
+    snapshot = json.loads(json.dumps(chapters))
+    uniquify_repeated_narration(chapters, min_chapter_beats=min_chapter_beats, min_words=min_words)
+    beats = [b for ch in chapters for b in ch.get("beats") or []]
+    if repeated_lines(beats, []) or not repair_structure_ok(chapters, min_chapter_beats, min_words):
+        storyboard["chapters"] = snapshot
+        chapters = storyboard["chapters"]
+        if act_schema is not None:
+            _chapter_repeat_rewrite(chapters, source_text, act_sys, act_schema)
+        beats = [b for ch in chapters for b in ch.get("beats") or []]
+        if repeated_lines(beats, []) or not repair_structure_ok(chapters, min_chapter_beats, min_words):
+            uniquify_repeated_narration(chapters, min_chapter_beats=min_chapter_beats, min_words=min_words)
+            beats = [b for ch in chapters for b in ch.get("beats") or []]
+        if repeated_lines(beats, []) or not repair_structure_ok(chapters, min_chapter_beats, min_words):
+            raise ValueError(
+                "Repeated narration after chapter repair. Review the script before synthesis."
+            )
+    return _finalize_timing_estimates(storyboard)
 
 
 def _stack_terms(source, beat):
@@ -1231,7 +1325,34 @@ def _validate_directed_geometry(chapters, source_text):
                 except RuntimeError as exc:
                     reason += f". Correction unavailable ({type(exc).__name__})"
             else:
-                raise ValueError(f"Act {ch} beat {i}: {reason} after two correction attempts")
+                print(f"[LongformDirector] Act {ch} beat {i}: {reason}; falling back to story_metaphor_stage")
+                spoken = beat.get("spoken_text")
+                headline = beat.get("headline")
+                cues = [str(cue.get("phrase") or "").strip() for cue in (beat.get("cue_phrases") or []) if str(cue.get("phrase") or "").strip()]
+                spoken_bits = str(spoken or "").split()
+                labels = [text for text in [headline, *cues, " ".join(spoken_bits[:3]), " ".join(spoken_bits[3:6])] if text][:3]
+                while len(labels) < 3:
+                    labels.append(labels[-1] if labels else (headline or str(spoken or "")[:24]))
+                safe = [re.sub(r"[<>&]", "", label)[:24] for label in labels]
+                beat["svg_markup"] = (
+                    '<svg viewBox="0 0 880 420" xmlns="http://www.w3.org/2000/svg">'
+                    f'<g data-cue="0"><rect x="60" y="90" width="210" height="230" rx="22" fill="#FFFFFF" stroke="#DC2626" stroke-width="4"/>'
+                    f'<text x="165" y="220" font-size="22" font-weight="800" fill="#0F172A" text-anchor="middle">{safe[0]}</text></g>'
+                    f'<g data-cue="1"><path d="M 285 205 C 360 120, 420 290, 495 205" fill="none" stroke="#4F46E5" stroke-width="6" stroke-linecap="round"/>'
+                    f'<text x="390" y="200" font-size="20" font-weight="700" fill="#0F172A" text-anchor="middle">{safe[1]}</text></g>'
+                    f'<g data-cue="2"><rect x="510" y="90" width="310" height="230" rx="22" fill="#FFFFFF" stroke="#059669" stroke-width="4"/>'
+                    f'<text x="665" y="220" font-size="22" font-weight="800" fill="#059669" text-anchor="middle">{safe[2]}</text></g>'
+                    "</svg>"
+                )
+                _convert_to_editorial_archetype(beat, "story_metaphor_stage")
+                for field in (
+                    "totalCount", "idleCount", "iconType", "icon", "before", "after",
+                    "tracks", "items", "variant", "geometry_evidence", "beforeLabel", "afterLabel",
+                ):
+                    beat[field] = None
+                beat["spoken_text"] = spoken
+                beat["headline"] = headline
+                beat["metaphor_caption"] = beat.get("metaphor_caption") or headline or ""
 
 
 def pronunciation(text):

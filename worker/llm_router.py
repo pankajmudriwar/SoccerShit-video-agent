@@ -481,7 +481,19 @@ def call_with_fallback(
         except Exception as groq_exc:
             errors.append(f"groq:llama-3.3-70b-versatile: {str(groq_exc)[:100]}")
 
-    raise RuntimeError(f"All models failed for role '{role}': {' | '.join(errors[-4:])}")
+    detail = " | ".join(errors[-4:])
+    joined = " ".join(errors).lower()
+    if "429" in joined or "quota" in joined or "resource_exhausted" in joined:
+        raise RuntimeError(
+            "Gemini quota is used up. Wait for the quota to reset or raise the Gemini quota, "
+            f"then retry this job. All models failed for role '{role}': {detail}"
+        )
+    if "503" in joined or "unavailable" in joined or "high demand" in joined:
+        raise RuntimeError(
+            "Gemini is temporarily overloaded after bounded retries. Wait a few minutes, "
+            f"then retry this job. All models failed for role '{role}': {detail}"
+        )
+    raise RuntimeError(f"All models failed for role '{role}': {detail}")
 
 
 def generate_image_with_fallback(

@@ -96,6 +96,15 @@ jobs:
           TARGET_JOB: ${{ steps.params.outputs.job_id }}
         run: python -m worker.release_policy
 
+      - name: Restore Finished Prepare Assets
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != ''
+        uses: actions/cache@v4
+        with:
+          path: longform_prep
+          key: longform-prep-${{ steps.params.outputs.job_id }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            longform-prep-${{ steps.params.outputs.job_id }}-${{ github.sha }}-
+
       - name: Prepare Micro-Beats, Master Audio & Thumbnail
         env:
           FETCHUP_SMART_AUTHORIZED: ${{ steps.release_policy.outputs.approved }}
@@ -115,20 +124,29 @@ jobs:
           path: longform_prep/
           retention-days: 1
 
+      - name: Cache Finished Prepare Assets
+        if: success() && steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != ''
+        uses: actions/cache@v4
+        with:
+          path: longform_prep
+          key: longform-prep-${{ steps.params.outputs.job_id }}-${{ github.sha }}-${{ github.run_id }}
+
       - name: Mark Job Failed on Prepare Error/Cancellation
         if: (failure() || cancelled()) && steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != ''
         shell: bash
         run: |
           python - << 'PY'
           import os, requests
+          from pathlib import Path
           url = os.environ.get("SUPABASE_URL", "").rstrip("/")
           key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
           jid = "${{ steps.params.outputs.job_id }}"
+          reason = Path("longform_failure.txt").read_text(encoding="utf-8").strip() if Path("longform_failure.txt").exists() else "Long-form prepare failed. Retry this job after checking the Actions log."
           if url and key and jid:
               requests.patch(
                   f"{url}/rest/v1/video_jobs?id=eq.{jid}",
                   headers={"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                  json={"status": "failed", "current_step_log": "Long-form prepare failed on GitHub Actions."},
+                  json={"status": "failed", "current_step_log": reason[:500], "error_message": reason[:600]},
                   timeout=15,
               )
           PY
@@ -168,6 +186,14 @@ jobs:
             npm install
           fi
 
+      - name: Restore Finished Chunks
+        uses: actions/cache@v4
+        with:
+          path: longform_chunks
+          key: longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}-${{ github.sha }}-
+
       - name: Download Prepared Long-Form Assets
         uses: actions/download-artifact@v4
         with:
@@ -186,11 +212,16 @@ jobs:
         shell: bash
         run: |
           mkdir -p longform_chunks
-          node remotion/scripts/render-chunk.mjs \
-            --props longform_prep/props.json \
-            --chunk-index "${{ matrix.chunk_index }}" \
-            --total-chunks "${{ needs.prepare.outputs.total_chunks }}" \
-            --out "longform_chunks/chunk_${{ matrix.chunk_index }}.mp4"
+          chunk="longform_chunks/chunk_${{ matrix.chunk_index }}.mp4"
+          if [ -s "$chunk" ]; then
+            echo "Reusing finished chunk ${{ matrix.chunk_index }}"
+          else
+            node remotion/scripts/render-chunk.mjs \
+              --props longform_prep/props.json \
+              --chunk-index "${{ matrix.chunk_index }}" \
+              --total-chunks "${{ needs.prepare.outputs.total_chunks }}" \
+              --out "$chunk"
+          fi
 
       - name: Upload Rendered Chunk Artifact
         uses: actions/upload-artifact@v4
@@ -198,6 +229,13 @@ jobs:
           name: longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}
           path: longform_chunks/chunk_${{ matrix.chunk_index }}.mp4
           retention-days: 1
+
+      - name: Cache Finished Chunk
+        if: success()
+        uses: actions/cache@v4
+        with:
+          path: longform_chunks/chunk_${{ matrix.chunk_index }}.mp4
+          key: longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}-${{ github.sha }}-${{ github.run_id }}
 
   stitch_and_upload:
     needs: [prepare, render_chunks]
@@ -290,3 +328,24 @@ jobs:
           name: longform-qa-failed-${{ needs.prepare.outputs.job_id }}
           path: longform_qa_failed/
           retention-days: 1
+
+      - name: Mark Job Failed on Stitch/QA Error
+        if: failure() && needs.prepare.outputs.job_id != ''
+        shell: bash
+        run: |
+          python - << 'PY'
+          import os, requests
+          from pathlib import Path
+          url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+          key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+          jid = "${{ needs.prepare.outputs.job_id }}"
+          reason = Path("longform_failure.txt").read_text(encoding="utf-8").strip() if Path("longform_failure.txt").exists() else "Long-form stitch or QA failed. Inspect the QA artifact, then retry this job."
+          print(reason)
+          if url and key and jid:
+              requests.patch(
+                  f"{url}/rest/v1/video_jobs?id=eq.{jid}",
+                  headers={"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                  json={"status": "failed", "current_step_log": reason[:500], "error_message": reason[:600]},
+                  timeout=15,
+              )
+          PY

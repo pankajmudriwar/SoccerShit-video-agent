@@ -55,7 +55,11 @@ def _mock_insiderforce_llm(role, system_instruction, user_input, schema_cls=None
         )
 
     if issubclass(schema_cls, LongformActBeatsV5Schema):
-        act_m = re.search(r"Act (\d+) of", user_input)
+        act_m = (
+            re.search(r"Act (\d+) of", user_input)
+            or re.search(r"Expand Act (\d+)", user_input)
+            or re.search(r'"headline": "Act (\d+) Shift', user_input)
+        )
         act_num = int(act_m.group(1)) if act_m else 1
         archs = [
             "editorial_headline_hook" if act_num == 1 else "story_metaphor_stage",
@@ -69,7 +73,7 @@ def _mock_insiderforce_llm(role, system_instruction, user_input, schema_cls=None
         for b_i, arch in enumerate(archs):
             spoken = (
                 f"In act {act_num} beat {b_i + 1}, you're seeing why legacy cloud wrappers can't defend a two-second screenshot tax. "
-                f"That's a massive shift in unit economics, and it's forcing teams to rethink how desktop automation scales."
+                f"Act {act_num} beat {b_i + 1} shows a massive shift in unit economics that forces teams to rethink desktop automation scale."
             )
             beats.append(
                 LongformBeatV5Schema(

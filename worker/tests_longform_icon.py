@@ -78,9 +78,10 @@ class IconContract(unittest.TestCase):
         stack["items"] = None
         with patch("worker.longform_director._call_llm_with_retry",
                    return_value=StackFields(variant="layers",items=["not supplied","Queue","Output"])) as call:
-            with self.assertRaisesRegex(ValueError,"Act 1 beat 1: isometric_stack.items"):
-                _validate_directed_geometry(chapters,SOURCE)
+            _validate_directed_geometry(chapters,SOURCE)
             self.assertEqual(call.call_count,2)
+            self.assertEqual(stack["archetype"], "story_metaphor_stage")
+            self.assertIsNone(stack.get("items"))
 
     def test_source_selection(self):
         from worker.longform_director import _act_contract
