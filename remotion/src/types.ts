@@ -90,10 +90,22 @@ export const SceneSchema = z
   .object({
     visual:z.object({
       kind:z.enum(["architecture","process","metric","comparison","code","terminal","history","evidence","takeaway","cta"]),
-      concept:z.string().min(3).max(46), objective:z.string().min(8),
+      concept:z.string().min(3), objective:z.string().min(8),
       layout:z.enum(["full","split","native"]), basis:z.enum(["source","illustration","hypothesis"]),
       narration:z.string().min(1),component:z.string(),quote:z.string(),
-      rows:z.array(z.object({label:z.string().min(1).max(24),detail:z.string().min(1).max(42)})).min(2).max(4)
+      rows:z.array(z.object({label:z.string().min(1),detail:z.string().min(1)})).min(2).max(4),
+      statement:z.string().optional(),
+      statementSize:z.number().optional(),
+      statementLayout:z.boolean().optional()
+    }).superRefine((v,c)=>{
+      if(v.statementLayout){
+        if(!v.statement) c.addIssue({code:"custom",message:"Fallback statement missing"});
+        return;
+      }
+      if(v.concept.length>46) c.addIssue({code:"custom",message:"concept exceeds 46"});
+      for(const row of v.rows){
+        if(row.label.length>24||row.detail.length>42) c.addIssue({code:"custom",message:"visual row exceeds length limits"});
+      }
     }).optional(),
     contrastInvert:z.boolean().optional(),
     cta:z.enum(['review','try']).optional(),

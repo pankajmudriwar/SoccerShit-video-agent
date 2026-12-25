@@ -82,6 +82,14 @@ const Shot = ({
   if (s.visual) {
     const v=s.visual,c=resolveTheme(theme,s),wide=v.layout==="full";
     checkTextContrast(c);
+    if (v.statementLayout && v.statement) {
+      const size=Math.max(42, Math.min(84, v.statementSize || 64));
+      return <AbsoluteFill style={{background:c.background,color:c.ink,fontFamily:c.font}}>
+        <div style={{position:"absolute",left:120,right:120,top:150,bottom:210,display:"flex",alignItems:"center",justifyContent:"center"}}>
+          <div style={{width:"100%",fontWeight:800,fontSize:size,lineHeight:1.18,textAlign:"center",overflowWrap:"anywhere"}}>{v.statement}</div>
+        </div>
+      </AbsoluteFill>
+    }
     const horizontal=wide&&["architecture","process","history","metric","comparison"].includes(v.kind);
     const code=["terminal","code"].includes(v.kind);
     const width=horizontal?1700/v.rows.length:wide?1660:940;

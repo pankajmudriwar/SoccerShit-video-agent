@@ -313,6 +313,8 @@ def prepare_longform_job(
     from worker.longform_semantic import plan
     from worker.compile_micro_beats import _words_in_window
     for scene in props["scenes"]:
+        if not scene.get("beat_narration"):
+            scene["beat_narration"] = str(scene.get("spoken_text") or "")
         segment = _words_in_window(storyboard["words"], scene["start_sec"], scene["end_sec"])
         if segment:
             scene["spoken_text"] = segment

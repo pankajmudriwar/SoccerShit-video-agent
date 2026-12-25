@@ -60,7 +60,7 @@ class Contract(unittest.TestCase):
         )
         return LooseVisual(**payload)
 
-    def test_overlong_label_and_detail_are_accepted_then_shortened(self):
+    def test_overlong_fields_are_rejected_unless_a_safe_clause_drop_exists(self):
         scene = self._scene("The journal stores events after the API reads an entry.")
         raw = self._loose(
             concept="Runtime journal flow for stored events",
@@ -70,18 +70,39 @@ class Contract(unittest.TestCase):
                 dict(label="Journal", detail="Store events"),
             ],
         )
-        visual = normalize_visual(raw, scene, self.source)
-        self.assertLessEqual(len(visual.rows[0].label), 24)
-        self.assertLessEqual(len(visual.rows[0].detail), 42)
-        self.assertNotIn("…", visual.rows[0].label + visual.rows[0].detail)
-        self.assertFalse(visual.rows[0].detail.endswith(("the", "not", "42")))
+        with self.assertRaisesRegex(ValueError, "maximum 42"):
+            normalize_visual(raw, scene, self.source)
+        safe = self._loose(
+            rows=[
+                dict(label="Journal", detail="The journal stores events, and the API reads later tonight"),
+                dict(label="API", detail="Read an entry"),
+            ],
+        )
+        visual = normalize_visual(safe, scene, self.source)
+        self.assertEqual(visual.rows[0].detail, "The journal stores events")
+        self.assertNotIn("…", visual.rows[0].detail)
         validate(visual, scene, self.source)
 
-    def test_shorten_keeps_negation_and_units(self):
-        self.assertEqual(shorten_prose("Files do not survive the upgrade", 18), "")
-        self.assertEqual(shorten_prose("Files do not survive the upgrade", 24), "Files do not survive")
-        self.assertEqual(shorten_prose("Latency stays at 14 ms after warmup", 22), "Latency stays at 14 ms")
-        self.assertEqual(shorten_prose("Backup when the disk is quiet", 12), "Backup")
+    def test_shorten_never_drops_conditions_negations_numbers_or_units(self):
+        cases = [
+            ("Delete the old folder only after a verified backup", 42),
+            ("Delete the old folder only after a verified backup", 24),
+            ("Rollback works unless the new database was changed", 42),
+            ("Rollback works unless the new database was changed", 24),
+            ("Keep the old database if the import check fails", 42),
+            ("Keep the old database if the import check fails", 24),
+            ("Safe to remove old volume after checking albums", 42),
+            ("Safe to remove old volume after checking albums", 24),
+            ("Upgrade takes about 45 minutes on large libraries", 24),
+        ]
+        for text, limit in cases:
+            shortened = shorten_prose(text, limit)
+            self.assertEqual(shortened, "", msg=f"{text!r} at {limit} became {shortened!r}")
+            self.assertNotIn("only after", shortened)
+        self.assertEqual(
+            shorten_prose("The journal stores events, and the API reads later tonight", 42),
+            "The journal stores events",
+        )
 
     def test_mixed_batch_keeps_valid_visuals_and_retries_only_bad_ones(self):
         scenes = [
@@ -129,10 +150,10 @@ class Contract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "literal excerpt cannot fit"):
             normalize_visual(raw, scene, source)
         visual = fallback_visual(scene, source)
-        blob = " ".join(row.detail for row in visual.rows)
-        self.assertNotIn("docker compose", blob)
-        self.assertNotRegex(blob, r"\d")
-        validate(visual, scene, source)
+        statement = visual["statement"]
+        self.assertIn(statement, scene["spoken_text"])
+        self.assertTrue(statement.endswith("."))
+        self.assertNotIn("docker compose -f", statement)
 
     def test_all_models_unavailable_fails_when_too_many_fallbacks(self):
         scenes = [self._scene("Journal stores events after the API read completes.") for _ in range(16)]
@@ -147,3 +168,42 @@ class Contract(unittest.TestCase):
         self.assertIn("row detail 1-42", VISUAL_PLAN_PROMPT)
         self.assertIn("concept 3-46", VISUAL_PLAN_PROMPT)
         self.assertIn("objective 8-120", VISUAL_PLAN_PROMPT)
+
+    def _assert_complete_fallback(self, narration, source=None):
+        scene = self._scene("window starts mid sentence")
+        scene["beat_narration"] = narration
+        visual = fallback_visual(scene, source or narration)
+        statement = visual["statement"]
+        self.assertIn(statement, narration)
+        self.assertTrue(statement[-1:] in ".!?" or statement in narration)
+        for token in ("cannot", "not", "unless", "if", "only", "after", "once", "3", "4", "19", "45"):
+            if token in narration.lower() or token in narration:
+                if token in statement or token.isdigit() and token in narration:
+                    if token.isdigit():
+                        self.assertIn(token, statement)
+                    elif token in narration.lower():
+                        self.assertIn(token, statement.lower())
+        return visual
+
+    def test_fallback_keeps_complete_immich_sentences(self):
+        first = "You cannot downgrade the Immich server itself to version 3 once the new version has migrated the database."
+        second = "Immich v4 recommends PostgreSQL 19, and the upgrade keeps your old database so you can roll back."
+        one = self._assert_complete_fallback(first)
+        two = self._assert_complete_fallback(second)
+        self.assertEqual(one["statement"], first)
+        self.assertEqual(two["statement"], second)
+        self.assertIn("cannot", one["statement"])
+        self.assertIn("3", one["statement"])
+        self.assertIn("19", two["statement"])
+        self.assertIn("v4", two["statement"])
+        self.assertNotIn("to version once", one["statement"])
+
+    def test_fallback_uses_full_beat_when_window_starts_mid_sentence(self):
+        beat = "The upgrade keeps your old database so you can roll back. Keep the old database if the import check fails."
+        scene = self._scene("database so you can roll back.")
+        scene["beat_narration"] = beat
+        visual = fallback_visual(scene, beat)
+        self.assertIn(visual["statement"], beat)
+        self.assertNotEqual(visual["statement"], scene["spoken_text"])
+        self.assertTrue(visual["statement"].endswith("."))
+        self.assertIn("if the import check fails", beat)

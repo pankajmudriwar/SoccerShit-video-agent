@@ -160,6 +160,7 @@ def _split_scenes_to_four_to_six_seconds(
             dur = max(1.0, b_end - b_start)
             if dur <= 5.8:
                 seg = copy.deepcopy(beat)
+                seg["beat_narration"] = str(beat.get("spoken_text") or "")
                 seg["start_sec"] = round(b_start, 3)
                 seg["end_sec"] = round(b_end, 3)
                 seg["act_index"] = act_num
@@ -192,6 +193,7 @@ def _split_scenes_to_four_to_six_seconds(
             base_arch = str(beat.get("archetype") or "mechanism_flow")
             for p_i in range(len(cuts) - 1):
                 seg = copy.deepcopy(beat)
+                seg["beat_narration"] = str(beat.get("spoken_text") or "")
                 seg["start_sec"] = round(cuts[p_i], 3)
                 seg["end_sec"] = round(cuts[p_i + 1], 3)
                 seg["act_index"] = act_num

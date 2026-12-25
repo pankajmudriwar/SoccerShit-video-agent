@@ -16,17 +16,23 @@ OBJECTIVE_MIN = 8
 FALLBACK_RATIO = 0.25
 FALLBACK_MIN_ALLOWED = 3
 
-_DANGLING = {
-    "a", "an", "the", "and", "or", "but", "to", "of", "for", "with", "from", "in", "on", "at",
-    "by", "as", "if", "when", "unless", "while", "than", "that", "this", "these", "those",
-    "not", "no", "never", "without", "nor", "only", "into", "onto", "via",
-}
 _NEGATIONS = {"not", "no", "never", "without", "nor", "cannot", "can't", "don't", "doesn't", "isn't", "aren't"}
-_UNITS = {"ms", "s", "kb", "mb", "gb", "tb", "kib", "mib", "gib", "%", "x"}
-_STOP = {
-    "the", "and", "for", "you", "your", "just", "with", "from", "that", "this", "are", "was",
-    "were", "have", "has", "had", "will", "can", "then", "than", "they", "them", "their",
+_CONDITIONS = {
+    "if", "unless", "until", "only", "after", "before", "once", "when", "while", "except",
+    "must", "about", "without", "during", "since",
 }
+_UNITS = {
+    "ms", "s", "sec", "secs", "second", "seconds", "minute", "minutes", "hour", "hours",
+    "kb", "mb", "gb", "tb", "kib", "mib", "gib", "%", "x",
+}
+_CLAUSE_SPLIT = re.compile(
+    r"(?<=[,;:])\s+|\s+(?:and|but|or)\s+|\s+(?=(?:if|unless|until|once|when|while|after|before|except)\b)",
+    re.I,
+)
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+STATEMENT_MIN_PX = 42
+STATEMENT_MAX_PX = 84
+STATEMENT_MAX_CHARS_AT_MIN = 220
 
 
 class Detail(BaseModel):
@@ -108,12 +114,32 @@ def validate(v,scene,source):
 
 
 def attach(scene,v,source,previous=None):
+    extra = {}
+    if isinstance(v, dict):
+        extra = {key: v[key] for key in ("statement", "statementSize", "statementLayout") if key in v}
+        if extra.get("statementLayout"):
+            packed = type("FallbackVisual", (), {})()
+            packed.concept = v["concept"]
+            packed.objective = v["objective"]
+            packed.kind = v["kind"]
+            packed.basis = v["basis"]
+            packed.quote = v["quote"]
+            packed.rows = [type("FallbackRow", (), row)() for row in v["rows"]]
+            v = packed
+        else:
+            v = Visual(**{key: v[key] for key in ("concept", "objective", "kind", "basis", "quote", "rows")})
     validate(v,scene,source)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
-    layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")
-    scene["visual"]=dict(**v.model_dump(),layout=layout,component=scene["archetype"],narration=scene["spoken_text"])
+    layout="full" if extra.get("statementLayout") else ("native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full"))
+    payload = v.model_dump() if hasattr(v, "model_dump") else dict(concept=v.concept, objective=v.objective, kind=v.kind, basis=v.basis, quote=v.quote, rows=[{"label": row.label, "detail": row.detail} for row in v.rows])
+    scene["visual"]=dict(**payload,layout=layout,component=scene["archetype"],narration=full_beat_narration(scene),**extra)
     scene["focusWords"]=[v.rows[min(i,len(v.rows)-1)].label for i in range(len(scene["micro_beats"]))]
     scene["progression"]=[v.rows[min(i,len(v.rows)-1)].detail for i in range(len(scene["micro_beats"]))]
+    if extra.get("statement"):
+        statement = extra["statement"]
+        narration = full_beat_narration(scene)
+        if statement not in narration:
+            raise ValueError("fallback statement is not an exact substring of the beat narration")
     return layout
 
 
@@ -121,47 +147,53 @@ def _token_key(word):
     return re.sub(r"[^a-z0-9%]+", "", str(word or "").lower())
 
 
+def _protected_drop(text):
+    blob = str(text or "")
+    tokens = [_token_key(word) for word in blob.split() if _token_key(word)]
+    if any(token in _NEGATIONS or token in _CONDITIONS for token in tokens):
+        return True
+    if re.search(r"\d", blob):
+        return True
+    return any(token in _UNITS for token in tokens)
+
+
+def _clause_prefixes(text):
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        return []
+    matches = list(_CLAUSE_SPLIT.finditer(cleaned))
+    if not matches:
+        return []
+    prefixes = []
+    cursor = 0
+    for index, match in enumerate(matches):
+        prefix = cleaned[:match.start()].strip(" ,;:")
+        dropped = cleaned[match.end():].strip(" ,;:")
+        if prefix and dropped:
+            prefixes.append((prefix, dropped, False))
+        cursor = match.end()
+    return prefixes
+
+
 def shorten_prose(text, limit):
-    """Shorten at a word boundary. Never add an ellipsis or cut a negation, number, unit or condition."""
+    """Drop only a trailing clause, and only when that clause has no condition, negation, number or unit."""
     cleaned = " ".join(str(text or "").split())
     if not cleaned:
         return ""
     if len(cleaned) <= limit:
         return cleaned
-    words = cleaned.split()
-    kept = []
-    for index, word in enumerate(words):
-        candidate = " ".join(kept + [word])
-        if len(candidate) > limit:
-            break
-        kept.append(word)
-        nxt = words[index + 1] if index + 1 < len(words) else ""
-        if re.fullmatch(r"\d[\d,.]*", word) and _token_key(nxt) in _UNITS:
-            with_unit = " ".join(kept + [nxt])
-            if len(with_unit) <= limit:
-                kept.append(nxt)
-            else:
-                kept.pop()
-            break
-    while kept and _token_key(kept[-1]) in _DANGLING and _token_key(kept[-1]) not in _NEGATIONS:
-        kept.pop()
-    if kept and _token_key(kept[-1]) in _NEGATIONS:
-        return ""
-    shortened = " ".join(kept).strip(" ,;:")
-    if not shortened:
-        return ""
-    original_neg = any(_token_key(word) in _NEGATIONS for word in words)
-    kept_neg = any(_token_key(word) in _NEGATIONS for word in kept)
-    if original_neg and not kept_neg:
-        # A shorter prefix is safe only when the dropped tail is not the negated claim.
-        dropped = words[len(kept):]
-        if any(_token_key(word) in _NEGATIONS for word in dropped) or (
-            kept and any(_token_key(word) in _NEGATIONS for word in words[:len(kept) + 1])
-        ):
-            return ""
-    if shortened.endswith(("…", "...")):
-        return ""
-    return shortened
+    chosen = ""
+    for prefix, dropped, _last in _clause_prefixes(cleaned):
+        if len(prefix) <= limit and dropped and not _protected_drop(dropped):
+            chosen = prefix
+    return chosen
+
+
+def field_limit_error(field, text, limit):
+    return (
+        f"{field} is {len(str(text or '').strip())} characters, maximum {limit}; "
+        "rewrite it as a complete phrase and keep the condition"
+    )
 
 
 def _literal_fits(text, quote, limit):
@@ -174,8 +206,16 @@ def normalize_visual(raw, scene, source):
     data = raw.model_dump() if hasattr(raw, "model_dump") else dict(raw)
     kind = data.get("kind")
     literal = kind in ("code", "terminal", "evidence")
-    concept = shorten_prose(data.get("concept"), CONCEPT_MAX)
-    objective = shorten_prose(data.get("objective"), OBJECTIVE_MAX)
+    concept = str(data.get("concept") or "").strip()
+    objective = str(data.get("objective") or "").strip()
+    if len(concept) > CONCEPT_MAX:
+        concept = shorten_prose(concept, CONCEPT_MAX)
+        if not concept:
+            raise ValueError(field_limit_error("concept", data.get("concept"), CONCEPT_MAX))
+    if len(objective) > OBJECTIVE_MAX:
+        objective = shorten_prose(objective, OBJECTIVE_MAX)
+        if not objective:
+            raise ValueError(field_limit_error("objective", data.get("objective"), OBJECTIVE_MAX))
     if len(concept) < CONCEPT_MIN or len(objective) < OBJECTIVE_MIN:
         raise ValueError("visual heading could not be shortened safely")
     rows = []
@@ -186,14 +226,21 @@ def normalize_visual(raw, scene, source):
             if not _literal_fits(detail, data.get("quote"), DETAIL_MAX):
                 raise ValueError("literal excerpt cannot fit without cutting the command")
             if len(label) > LABEL_MAX:
-                label = shorten_prose(label, LABEL_MAX)
-            if not label:
-                raise ValueError("literal label could not be shortened safely")
+                shortened = shorten_prose(label, LABEL_MAX)
+                if not shortened:
+                    raise ValueError(field_limit_error("label", label, LABEL_MAX))
+                label = shortened
         else:
             if len(label) > LABEL_MAX:
-                label = shorten_prose(label, LABEL_MAX)
+                shortened = shorten_prose(label, LABEL_MAX)
+                if not shortened:
+                    raise ValueError(field_limit_error("label", label, LABEL_MAX))
+                label = shortened
             if len(detail) > DETAIL_MAX:
-                detail = shorten_prose(detail, DETAIL_MAX)
+                shortened = shorten_prose(detail, DETAIL_MAX)
+                if not shortened:
+                    raise ValueError(field_limit_error("detail", detail, DETAIL_MAX))
+                detail = shortened
             if not label or not detail:
                 raise ValueError("visual row could not be shortened safely")
         if kind == "architecture" and label.casefold() not in str(data.get("quote") or "").casefold():
@@ -211,65 +258,123 @@ def normalize_visual(raw, scene, source):
     return visual
 
 
-def _spoken_phrases(spoken, limit):
-    words = [w for w in re.findall(r"[A-Za-z0-9$%+./'-]+", str(spoken or "")) if w]
-    phrases = []
-    buf = []
-    for word in words:
-        if re.search(r"\d", word):
-            continue
-        if word.lower() in _STOP and not buf:
-            continue
-        trial = " ".join(buf + [word])
-        if len(trial) > limit:
-            if buf:
-                phrases.append(" ".join(buf))
-            buf = [word] if len(word) <= limit and word.lower() not in _STOP else []
-        else:
-            buf.append(word)
-    if buf:
-        phrases.append(" ".join(buf))
-    cleaned = []
-    for phrase in phrases:
-        text = shorten_prose(phrase, limit)
-        if text and text.casefold() not in {item.casefold() for item in cleaned}:
-            if not re.fullmatch(r"(?i)(?:the|with|without|and|from|then|one|just|it|this|a|node ?\d+|step ?\d+|placeholder|tbd|lorem.*)", text):
-                cleaned.append(text)
-    return cleaned
+def full_beat_narration(scene):
+    return str(scene.get("beat_narration") or scene.get("spoken_text") or "").strip()
+
+
+def complete_units(narration):
+    text = " ".join(str(narration or "").split())
+    units = []
+    for sentence in _SENTENCE_SPLIT.split(text):
+        sentence = sentence.strip()
+        if sentence:
+            units.append(sentence)
+            for clause in _CLAUSE_SPLIT.split(sentence):
+                clause = re.sub(r"^(?:and|but|or)\s+", "", clause.strip(" ,;:"), flags=re.I)
+                last = _token_key(clause.split()[-1]) if clause.split() else ""
+                if clause and clause != sentence and last not in _CONDITIONS and last not in _NEGATIONS:
+                    units.append(clause)
+    # Keep original order, longest complete units first within that order preference for sentences.
+    seen = set()
+    ordered = []
+    for unit in units:
+        key = unit.casefold()
+        if key not in seen and unit in text:
+            seen.add(key)
+            ordered.append(unit)
+    return ordered
+
+
+def statement_fits(text, size=STATEMENT_MIN_PX):
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned or len(cleaned) > STATEMENT_MAX_CHARS_AT_MIN:
+        return False
+    # Widescreen safe area above captions: about 1600px wide and 620px tall.
+    chars_per_line = max(18, int(1600 / (size * 0.52)))
+    lines = max(1, (len(cleaned) + chars_per_line - 1) // chars_per_line)
+    return lines * size * 1.18 <= 620
+
+
+def choose_statement(narration):
+    sentences = [unit for unit in complete_units(narration) if unit in narration and (unit[-1:] in ".!?" or unit == narration)]
+    clauses = [unit for unit in complete_units(narration) if unit not in sentences]
+    for size in range(STATEMENT_MAX_PX, STATEMENT_MIN_PX - 1, -4):
+        for unit in sentences + clauses:
+            if unit in narration and statement_fits(unit, size):
+                return unit, size
+    return "", 0
+
+
+def _source_quote_for(text, source):
+    source = str(source or "")
+    numbers = re.findall(r"\d[\d,.]*", text)
+    if not numbers:
+        return ""
+    for number in numbers:
+        idx = source.find(number)
+        if idx < 0:
+            return ""
+        start = max(0, idx - 24)
+        end = min(len(source), idx + 36)
+        quote = source[start:end].strip()
+        if len(quote) >= 12 and quote in source and all(n in quote for n in numbers):
+            return quote
+    window = source[:80].strip()
+    return window if len(window) >= 12 and all(n in window for n in numbers) else ""
+
+
+def _fitting_clauses(narration, limit):
+    found = []
+    for unit in complete_units(narration):
+        piece = unit.rstrip(".!?")
+        if piece and piece in narration and len(piece) <= limit and piece.casefold() not in {item.casefold() for item in found}:
+            if not re.fullmatch(r"(?i)(?:the|with|without|and|from|then|one|just|it|this|a|node ?\d+|step ?\d+|placeholder|tbd|lorem.*)", piece):
+                found.append(piece)
+    return found
 
 
 def fallback_visual(scene, source=""):
-    """Build a deterministic visual from already fact-checked narration. Add no new claims or numbers."""
-    spoken = str(scene.get("spoken_text") or "").strip()
-    if not spoken:
+    """Show one complete narration sentence or clause. Add no invented labels or partial sentences."""
+    narration = full_beat_narration(scene)
+    if not narration:
         raise ValueError("missing narration")
-    labels = _spoken_phrases(spoken, LABEL_MAX)
-    details = _spoken_phrases(spoken, DETAIL_MAX)
+    statement, size = choose_statement(narration)
+    if not statement or statement not in narration:
+        raise ValueError("no complete narration sentence fits the statement layout")
+    units = [item.rstrip(".!?") for item in complete_units(narration) if item.rstrip(".!?") in narration]
+    units = [item for item in units if item and not re.fullmatch(r"(?i)(?:the|with|without|and|from|then|one|just|it|this|a)", item)]
     rows = []
-    for label, detail in zip(labels, details[1:] + details[:1]):
-        if label.casefold() == detail.casefold():
-            detail = next((item for item in details if item.casefold() != label.casefold()), "")
-        if label and detail and label.casefold() != detail.casefold():
+    for index, label in enumerate(units):
+        detail = next((item for item in units[index + 1:] + units[:index] if item.casefold() != label.casefold()), "")
+        if label and detail:
             rows.append({"label": label, "detail": detail})
-        if len(rows) == 4:
+        if len(rows) == 2:
             break
-    if len(rows) < 2:
-        raise ValueError("narration cannot support a fallback visual")
-    spoken_plain = " ".join(word for word in spoken.split() if not re.search(r"\d", word))
-    concept = shorten_prose(spoken_plain, CONCEPT_MAX) or rows[0]["label"]
-    if len(concept) < CONCEPT_MIN:
-        concept = (rows[0]["label"] + " " + rows[1]["label"])[:CONCEPT_MAX]
-    objective = shorten_prose("Show the spoken point from this passage", OBJECTIVE_MAX)
-    visual = Visual(
-        concept=concept,
-        objective=objective,
-        kind="takeaway",
-        basis="illustration",
-        quote="",
-        rows=rows[:4],
-    )
+    concept = next((item for item in units if len(item) >= CONCEPT_MIN), "")
+    objective = next((item for item in units if len(item) >= OBJECTIVE_MIN), "")
+    if len(rows) < 2 or not concept or not objective:
+        raise ValueError("narration has no complete clauses that satisfy the visual contract")
+    quote = _source_quote_for(" ".join([statement, concept] + [row["label"] + " " + row["detail"] for row in rows]), source)
+    basis = "source" if quote else "illustration"
+    visual = type("FallbackVisual", (), {})()
+    visual.concept = concept
+    visual.objective = objective
+    visual.kind = "takeaway"
+    visual.basis = basis
+    visual.quote = quote
+    visual.rows = [type("FallbackRow", (), row)() for row in rows]
     validate(visual, scene, source)
-    return visual
+    return {
+        "concept": concept,
+        "objective": objective,
+        "kind": "takeaway",
+        "basis": basis,
+        "quote": quote,
+        "rows": rows,
+        "statement": statement,
+        "statementSize": size,
+        "statementLayout": True,
+    }
 
 
 def fallback_limit(scene_count):
