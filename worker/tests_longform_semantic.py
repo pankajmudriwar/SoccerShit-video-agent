@@ -112,17 +112,15 @@ class Contract(unittest.TestCase):
         calls = []
 
         def fake_llm(system, user, schema, attempts=2):
+            from worker.longform_graphics import GraphicBatch, GraphicPick
             calls.append(user)
             if len(calls) == 1:
-                return LooseBatch(visuals=[
-                    self._loose(rows=[dict(label="API", detail="Read an entry"), dict(label="Journal", detail="Store events")]),
-                    self._loose(rows=[
-                        dict(label="Cache", detail="Keep journal"),
-                        dict(label="Cache", detail="Keep journal"),
-                    ]),
+                return GraphicBatch(visuals=[
+                    GraphicPick(objects=["file", "database"], action="connect", labels=["journal"]),
+                    GraphicPick(objects=["file", "database"], action="neutral", labels=["Imaginary"]),
                 ])
-            return LooseBatch(visuals=[
-                self._loose(rows=[dict(label="Cache", detail="Keep journal nearby"), dict(label="Memory", detail="Later reads")]),
+            return GraphicBatch(visuals=[
+                GraphicPick(objects=["database", "server"], action="steps", labels=["Cache"]),
             ])
 
         props = {"scenes": scenes}
@@ -131,8 +129,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("Cache memory", calls[1])
         self.assertNotIn("Read the journal", calls[1])
-        self.assertEqual(scenes[0]["visual"]["rows"][0]["label"], "API")
-        self.assertEqual(scenes[1]["visual"]["rows"][0]["label"], "Cache")
+        self.assertEqual(scenes[0]["visual"]["graphic"]["objects"], ["file", "database"])
+        self.assertTrue(scenes[1]["visual"]["graphicLayout"])
         self.assertFalse(scenes[0].get("visual_fallback"))
 
     def test_literal_command_that_cannot_fit_uses_fallback(self):
@@ -150,17 +148,18 @@ class Contract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "literal excerpt cannot fit"):
             normalize_visual(raw, scene, source)
         visual = fallback_visual(scene, source)
-        statement = visual["statement"]
-        self.assertIn(statement, scene["spoken_text"])
-        self.assertTrue(statement.endswith("."))
-        self.assertNotIn("docker compose -f", statement)
+        self.assertTrue(visual["graphicLayout"])
+        self.assertNotIn("statement", visual)
+        self.assertNotIn("docker compose -f", " ".join(visual["graphic"].get("labels") or []))
 
-    def test_all_models_unavailable_fails_when_too_many_fallbacks(self):
+    def test_all_models_unavailable_still_plans_illustrated_scenes(self):
         scenes = [self._scene("Journal stores events after the API read completes.") for _ in range(16)]
         props = {"scenes": scenes}
         with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("all models failed")):
-            with self.assertRaisesRegex(ValueError, "Too many scenes needed a fallback visual"):
-                plan(props, self.source)
+            plan(props, self.source)
+        self.assertEqual(props["graphic_planner_scenes"], 16)
+        self.assertTrue(all(scene["visual"]["graphicLayout"] for scene in scenes))
+        self.assertTrue(all(not scene["visual"].get("statement") for scene in scenes))
 
     def test_prompt_states_character_limits(self):
         from worker.longform_semantic import VISUAL_PLAN_PROMPT
@@ -173,16 +172,10 @@ class Contract(unittest.TestCase):
         scene = self._scene("window starts mid sentence")
         scene["beat_narration"] = narration
         visual = fallback_visual(scene, source or narration)
-        statement = visual["statement"]
-        self.assertIn(statement, narration)
-        self.assertTrue(statement[-1:] in ".!?" or statement in narration)
-        for token in ("cannot", "not", "unless", "if", "only", "after", "once", "3", "4", "19", "45"):
-            if token in narration.lower() or token in narration:
-                if token in statement or token.isdigit() and token in narration:
-                    if token.isdigit():
-                        self.assertIn(token, statement)
-                    elif token in narration.lower():
-                        self.assertIn(token, statement.lower())
+        self.assertTrue(visual["graphicLayout"])
+        self.assertNotIn("statement", visual)
+        shown = " ".join([visual["graphic"].get("heading") or ""] + list(visual["graphic"].get("labels") or []))
+        self.assertNotIn(narration, shown)
         return visual
 
     def test_fallback_keeps_complete_immich_sentences(self):
@@ -190,13 +183,8 @@ class Contract(unittest.TestCase):
         second = "Immich v4 recommends PostgreSQL 19, and the upgrade keeps your old database so you can roll back."
         one = self._assert_complete_fallback(first)
         two = self._assert_complete_fallback(second)
-        self.assertEqual(one["statement"], first)
-        self.assertEqual(two["statement"], second)
-        self.assertIn("cannot", one["statement"])
-        self.assertIn("3", one["statement"])
-        self.assertIn("19", two["statement"])
-        self.assertIn("v4", two["statement"])
-        self.assertNotIn("to version once", one["statement"])
+        self.assertIn(one["graphic"]["action"], ("protect", "wait", "neutral", "rollback"))
+        self.assertEqual(two["graphic"]["action"], "rollback")
 
     def test_single_clause_fallbacks_work_with_empty_source(self):
         sentences = [
@@ -215,9 +203,9 @@ class Contract(unittest.TestCase):
             scene = self._scene(sentence)
             scene["beat_narration"] = sentence
             visual = fallback_visual(scene, "")
-            self.assertEqual(visual["statement"], sentence)
-            self.assertEqual(visual.get("rows") or [], [])
-            self.assertIn(visual["statement"], sentence)
+            self.assertTrue(visual["graphicLayout"])
+            self.assertNotIn("statement", visual)
+            self.assertGreaterEqual(len(visual["graphic"]["objects"]), 2)
 
     def test_statement_scene_passes_real_motion_gate(self):
         from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
@@ -247,10 +235,10 @@ class Contract(unittest.TestCase):
         with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("all models failed")):
             plan(props, "")
         visual = props["scenes"][0]["visual"]
-        self.assertTrue(visual["statementLayout"])
+        self.assertTrue(visual["graphicLayout"])
         self.assertFalse(visual.get("rows"))
-        self.assertEqual(visual["statement"], spoken)
-        self.assertIn("only after a verified backup", visual["statement"])
+        self.assertFalse(visual.get("statement"))
+        self.assertEqual(visual["graphic"]["action"], "wait")
         props["motion"] = [{
             "component": "type/poster", "labels": ["Backup", "folder", "check"], "headline": "Backup first",
             "chapter": "hook", "seed": 1, "camera": "push", "transition": "wipe", "cue": 0.4,
@@ -298,8 +286,8 @@ class Contract(unittest.TestCase):
         with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("all models failed")):
             plan(props, "")
         visual = props["scenes"][0]["visual"]
-        self.assertEqual(visual["statement"], spoken)
-        self.assertTrue(visual["statementLayout"])
+        self.assertTrue(visual["graphicLayout"])
+        self.assertFalse(visual.get("statement"))
         self.assertFalse(visual.get("rows"))
         props["motion"] = [{
             "component": "type/poster", "labels": ["Immich", "v4", "opt"], "headline": "Optional upgrade",
@@ -346,16 +334,16 @@ class Contract(unittest.TestCase):
         props = {"scenes": scenes}
         with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("all models failed")):
             plan(props, "")
-        statements = [scene["visual"]["statement"] for scene in scenes]
-        self.assertEqual(statements, windows)
-        self.assertEqual(len(set(statements)), 3)
+        compositions = [scene["visual"]["graphic"]["composition"] for scene in scenes]
+        self.assertTrue(all(scene["visual"]["graphicLayout"] for scene in scenes))
+        self.assertTrue(all(not scene["visual"].get("statement") for scene in scenes))
+        self.assertGreaterEqual(len(set(compositions)), 2)
 
     def test_fallback_uses_full_beat_when_window_starts_mid_sentence(self):
         beat = "The upgrade keeps your old database so you can roll back. Keep the old database if the import check fails."
         scene = self._scene("database so you can roll back.")
         scene["beat_narration"] = beat
         visual = fallback_visual(scene, beat)
-        self.assertIn(visual["statement"], beat)
-        self.assertNotEqual(visual["statement"], scene["spoken_text"])
-        self.assertTrue(visual["statement"].endswith("."))
-        self.assertIn("if the import check fails", beat)
+        self.assertTrue(visual["graphicLayout"])
+        self.assertNotIn("statement", visual)
+        self.assertIn(visual["graphic"]["action"], ("wait", "protect", "verify", "neutral", "rollback"))

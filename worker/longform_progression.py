@@ -154,12 +154,12 @@ def repair_plan(props, result, count, attempt):
         s = props["scenes"][j]
         direct_scene(s, props["fps"], words, attempt)
         visual = s.get("visual") or {}
-        if visual.get("statementLayout") and visual.get("statement"):
-            from worker.longform_semantic import statement_phrases
-            phrases = statement_phrases(visual["statement"], len(s.get("micro_beats") or []) or 1)
-            visual["statementPhrases"] = phrases
-            s["focusWords"] = phrases
-            s["progression"] = [visual["statement"] for _ in phrases]
+        graphic = visual.get("graphic") or {}
+        if visual.get("graphicLayout") and graphic:
+            labels = list(graphic.get("labels") or graphic.get("objects") or ["scene"])
+            beats = s.get("micro_beats") or [{}]
+            s["focusWords"] = [labels[min(i, len(labels) - 1)] for i in range(len(beats))]
+            s["progression"] = [graphic.get("composition") or graphic.get("action") or "scene" for _ in beats]
         chunks.update(
             k
             for k, (a, b) in enumerate(ranges)

@@ -111,11 +111,10 @@ def analyse(frames, props=None, step=0.25, interval=2, nominal=1.5):
             u = max(0,min(1,(frame-step*fps/2-cues[k0]["frame"])/max(1,stop-cues[k0]["frame"])))
             if cues[k0]["intensity"]=="punch":
                 u = u*u*(3-2*u)
-            if visual.get("statementLayout"):
-                # Statement text is centered in the 1920x1080 safe area
-                # (left/right 120, top 150, bottom 210). Samples are 640x360
-                # with the caption band already cropped.
-                region = (40, 50, 600, min(290, im.height))
+            if visual.get("graphicLayout") or visual.get("statementLayout"):
+                # Illustrated objects fill the safe area above the captions.
+                # Samples are 640x360 with the caption band already cropped.
+                region = (28, 36, 612, min(286, im.height))
             else:
                 n = max(1, len(visual.get("rows") or []))
                 j = min(n-1,int((k0+u)*n/len(cues)))

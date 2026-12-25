@@ -47,6 +47,7 @@ const SceneRouter: React.FC<{ scene: SceneProps }> = ({ scene }) => {
 };
 
 import { Geometry, geometric, phase } from "./scenes/Geometry";
+import { IllustratedScene } from "./scenes/IllustratedScene";
 
 type Shape = { shape: "circle_reveal" | "diagonal_wipe" };
 const Reveal = ({
@@ -82,6 +83,9 @@ const Shot = ({
   if (s.visual) {
     const v=s.visual,c=resolveTheme(theme,s),wide=v.layout==="full";
     checkTextContrast(c);
+    if (v.graphicLayout && v.graphic) {
+      return <IllustratedScene scene={s} theme={theme}/>;
+    }
     if (v.statementLayout && v.statement) {
       const size=Math.max(42, Math.min(84, v.statementSize || 64));
       const words=v.statement.split(/\s+/).filter(Boolean);

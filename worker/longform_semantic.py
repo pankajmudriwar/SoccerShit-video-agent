@@ -429,24 +429,19 @@ def statement_phrases(statement, beat_count):
 
 
 def fallback_visual(scene, source=""):
-    """Show one complete narration sentence or clause. Add no invented rows or source quote."""
-    narration = full_beat_narration(scene)
-    if not narration:
-        raise ValueError("missing narration")
-    statement, size = choose_statement(narration, str(scene.get("spoken_text") or ""))
-    visual = {
-        "concept": statement[:CONCEPT_MAX] if len(statement) >= CONCEPT_MIN else statement,
-        "objective": "Show the fact-checked narration statement",
+    """Illustrated fallback. Never place a narration sentence on screen."""
+    from worker.longform_graphics import plan_graphic
+    graphic = plan_graphic(scene, source)
+    return {
         "kind": "takeaway",
+        "concept": (graphic.get("labels") or ["Illustrated"])[0],
+        "objective": "Show the narration with illustrated objects",
         "basis": "illustration",
         "quote": "",
         "rows": [],
-        "statement": statement,
-        "statementSize": size,
-        "statementLayout": True,
+        "graphicLayout": True,
+        "graphic": graphic,
     }
-    validate_statement(scene, visual)
-    return visual
 
 
 def fallback_limit(scene_count):
@@ -455,9 +450,17 @@ def fallback_limit(scene_count):
 
 
 def plan(props, source):
+    """Plan an illustrated graphic for every content scene. Gemini is optional."""
     from worker.longform_director import _call_llm_with_retry
+    from worker.longform_graphics import (
+        GRAPHIC_PLAN_PROMPT,
+        GraphicBatch,
+        attach_graphic,
+        normalize_graphic,
+        plan_graphic,
+    )
     previous = None
-    fallbacks = 0
+    planned = 0
     failed_scenes = []
     scenes_all = props.get("scenes") or []
     for start in range(0, len(scenes_all), 8):
@@ -467,17 +470,22 @@ def plan(props, source):
         for attempt in range(3):
             if not pending:
                 break
-            context = [dict(id=start + i, component=scenes[i]["archetype"], speech=scenes[i]["spoken_text"], error=errors.get(i)) for i in pending]
+            context = [dict(
+                id=start + i,
+                speech=scenes[i].get("beat_narration") or scenes[i]["spoken_text"],
+                window=scenes[i]["spoken_text"],
+                error=errors.get(i),
+            ) for i in pending]
             try:
                 batch = _call_llm_with_retry(
-                    VISUAL_PLAN_PROMPT,
+                    GRAPHIC_PLAN_PROMPT,
                     json.dumps(context) + "\nEvidence only:\n" + source[:10000],
-                    LooseBatch,
+                    GraphicBatch,
                     attempts=1,
                 )
             except Exception as exc:
                 errors = {i: str(exc)[:180] for i in pending}
-                print(f"[LongformSemantic] Visual batch unavailable: {exc}")
+                print(f"[LongformSemantic] Graphic batch unavailable: {exc}")
                 continue
             if len(batch.visuals) != len(pending):
                 errors = {i: "incorrect visual count" for i in pending}
@@ -486,8 +494,8 @@ def plan(props, source):
             next_errors = {}
             for i, raw in zip(pending, batch.visuals):
                 try:
-                    visual = normalize_visual(raw, scenes[i], source)
-                    previous = attach(scenes[i], visual, source, previous)
+                    graphic = normalize_graphic(raw, scenes[i], source, previous)
+                    previous = attach_graphic(scenes[i], graphic, previous)
                 except Exception as exc:
                     next_pending.append(i)
                     next_errors[i] = str(exc)
@@ -495,24 +503,21 @@ def plan(props, source):
             errors = next_errors
         for i in pending:
             try:
-                visual = fallback_visual(scenes[i], source)
-                previous = attach(scenes[i], visual, source, previous)
+                graphic = plan_graphic(scenes[i], source, previous)
+                previous = attach_graphic(scenes[i], graphic, previous)
                 scenes[i]["visual_fallback"] = True
-                fallbacks += 1
-                print(f"[LongformSemantic] Scene {start + i} used a narration fallback visual: {errors.get(i, 'retries exhausted')}")
+                planned += 1
+                print(f"[LongformSemantic] Scene {start + i} used a deterministic illustrated scene: {errors.get(i, 'retries exhausted')}")
             except Exception as exc:
                 failed_scenes.append((start + i, str(exc)))
-                print(f"[LongformSemantic] Scene {start + i} fallback failed: {exc}")
+                print(f"[LongformSemantic] Scene {start + i} illustrated scene failed: {exc}")
     if failed_scenes:
         detail = "; ".join(f"scene {index}: {reason}" for index, reason in failed_scenes)
-        raise ValueError(f"Fallback visual failed for {detail}")
-    limit = fallback_limit(len(scenes_all))
-    if fallbacks > limit:
-        raise ValueError(
-            f"Too many scenes needed a fallback visual ({fallbacks} of {len(scenes_all)}; limit {limit}). "
-            "Retry visual planning instead of shipping a repetitive video."
-        )
-    props["visual_fallbacks"] = fallbacks
+        raise ValueError(f"Illustrated scene failed for {detail}")
+    # The deterministic illustrated planner is the quality path when Gemini is down,
+    # so a graphics outage does not fail the video by itself.
+    props["visual_fallbacks"] = planned
+    props["graphic_planner_scenes"] = planned
     return props
 
 

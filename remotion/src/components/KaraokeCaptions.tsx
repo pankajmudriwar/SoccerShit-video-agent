@@ -60,7 +60,14 @@ export const KaraokeCaptions: React.FC<{
           maxWidth: 1440,
         }}
       >
-        {activeGroup.words.slice(0, 6).map((wObj, idx) => {
+        {(() => {
+          const words = activeGroup.words;
+          let active = words.findIndex((word) => t >= word.start - 0.02 && t <= word.end + 0.08);
+          if (active < 0) active = words.findIndex((word) => word.start > t);
+          if (active < 0) active = Math.max(0, words.length - 1);
+          const start = Math.max(0, Math.min(active - 2, Math.max(0, words.length - 6)));
+          return words.slice(start, start + 6);
+        })().map((wObj, idx) => {
           const isActive = t >= wObj.start - 0.02 && t <= wObj.end + 0.08;
           return (
             <span

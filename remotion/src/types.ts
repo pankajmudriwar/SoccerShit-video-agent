@@ -97,10 +97,23 @@ export const SceneSchema = z
       statement:z.string().optional(),
       statementSize:z.number().optional(),
       statementLayout:z.boolean().optional(),
-      statementPhrases:z.array(z.string().min(1)).optional()
+      statementPhrases:z.array(z.string().min(1)).optional(),
+      graphicLayout:z.boolean().optional(),
+      graphic:z.object({
+        objects:z.array(z.string()).min(2).max(4),
+        action:z.string(),
+        labels:z.array(z.string()).max(3).optional(),
+        heading:z.string().optional(),
+        literal:z.string().optional(),
+        composition:z.string().optional()
+      }).optional()
     }).superRefine((v,c)=>{
+      if(v.graphicLayout){
+        if(!v.graphic) c.addIssue({code:"custom",message:"Illustrated graphic missing"});
+        return;
+      }
       if(v.statementLayout){
-        if(!v.statement) c.addIssue({code:"custom",message:"Fallback statement missing"});
+        c.addIssue({code:"custom",message:"Statement layout is not allowed"});
         return;
       }
       if(!v.rows||v.rows.length<2) c.addIssue({code:"custom",message:"visual rows missing"});
