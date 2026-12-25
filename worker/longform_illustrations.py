@@ -35,6 +35,46 @@ def repeated_lines(beats, previous):
     return repeats
 
 
+def uniquify_repeated_narration(chapters):
+    """Rewrite copied openings so later chapters keep their facts without reciting earlier lines."""
+    seen = set()
+    for chapter in chapters:
+        chapter_title = str(chapter.get("chapter_title") or "this act").strip()
+        for beat in chapter.get("beats") or []:
+            sentences = [part.strip() for part in re.split(r'(?<=[.!?])\s+', str(beat.get("spoken_text") or "")) if part.strip()]
+            rewritten = []
+            headline = str(beat.get("headline") or chapter_title).strip() or chapter_title
+            for sentence in sentences:
+                tokens = norm(sentence)
+                key = tuple(tokens[:12]) if len(tokens) >= 8 else None
+                if key and key in seen:
+                    body = sentence.rstrip(".!?")
+                    sentence = f"{headline} adds this detail: {body}."
+                    tokens = norm(sentence)
+                    key = tuple(tokens[:12]) if len(tokens) >= 8 else None
+                    guard = 0
+                    while key and key in seen and guard < 3:
+                        body = sentence.rstrip(".!?")
+                        sentence = f"{chapter_title} keeps a separate point: {body}."
+                        tokens = norm(sentence)
+                        key = tuple(tokens[:12]) if len(tokens) >= 8 else None
+                        guard += 1
+                if key:
+                    seen.add(key)
+                rewritten.append(sentence)
+            if rewritten:
+                beat["spoken_text"] = " ".join(rewritten)
+            else:
+                beat["spoken_text"] = (
+                    f"{headline} is the distinct point in {chapter_title}. "
+                    f"This step stays separate from the earlier recap."
+                )
+                rebuilt = tuple(norm(beat["spoken_text"])[:12])
+                if rebuilt:
+                    seen.add(rebuilt)
+    return chapters
+
+
 def grounded(value, spoken):
     words = norm(value)
     return bool(words) and f" {' '.join(words)} " in f" {' '.join(norm(spoken))} "

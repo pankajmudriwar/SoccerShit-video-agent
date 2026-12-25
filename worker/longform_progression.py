@@ -137,7 +137,7 @@ def repair_plan(props, result, count, attempt):
     spans = [
         (w["from_sec"], w["to_sec"])
         for w in result["deltas"]
-        if w["status"] in ("REPAIR REQUIRED", "CRITICAL FAILURE")
+        if w["status"] in ("REPAIR REQUIRED", "CRITICAL FAILURE", "MARGINAL")
     ]
     ids = {
         r["scene"] for r in result["samples"] if any(a < r["t"] <= b for a, b in spans)

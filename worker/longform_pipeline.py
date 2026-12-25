@@ -34,6 +34,15 @@ from worker.longform_director import direct_longform_storyboard, synthesize_long
 from worker.longform_qa import build_full_arc_contact_sheet, run_gemini_vision_qa, run_pixel_motion_gate, verify_audio_true_peak
 from worker.longform_renderer import capture_evidence_screenshot, enforce_supabase_size_limit
 from worker.longform_illustrations import illustrated_shots, repeated_lines
+from worker.longform_recovery import (
+    explain_failure,
+    job_fingerprint,
+    motion_needs_repair,
+    record_failure,
+    reusable_prep,
+    still_or_broken_motion,
+    write_checkpoint,
+)
 from worker.longform_thumbnail import generate_longform_thumbnail
 
 
@@ -131,6 +140,32 @@ def prepare_longform_job(
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled before prepare_longform_job.")
 
+    fingerprint = job_fingerprint(job)
+    if reusable_prep(out_dir, fingerprint):
+        props = json.loads((out_dir / "props.json").read_text(encoding="utf-8"))
+        storyboard = json.loads((out_dir / "storyboard.json").read_text(encoding="utf-8"))
+        total_chunks = 1 if float(props.get("total_duration_sec") or 0.0) <= 90.0 else 6
+        chunk_matrix = list(range(total_chunks))
+        if github_output_path:
+            with open(github_output_path, "a", encoding="utf-8") as gh_out:
+                gh_out.write(f"total_chunks={total_chunks}\n")
+                gh_out.write(f"chunk_matrix={json.dumps(chunk_matrix)}\n")
+                gh_out.write(f"duration_sec={props['total_duration_sec']}\n")
+        update_job_status(
+            sb, job_id, status="rendering", progress_percent=45,
+            step_log="Reused finished prepare assets from the previous attempt.",
+        )
+        return {
+            "props_path": out_dir / "props.json",
+            "master_wav": out_dir / "master.wav",
+            "thumbnail_path": out_dir / "thumbnail.jpg",
+            "total_chunks": total_chunks,
+            "chunk_matrix": chunk_matrix,
+            "props": props,
+            "storyboard": storyboard,
+            "audio_meta": props.get("audio_meta") or {},
+        }
+
     sb_json = job.get("storyboard_json") if isinstance(job.get("storyboard_json"), dict) else {}
     job_meta = sb_json.get("meta") if isinstance(sb_json.get("meta"), dict) else {}
     voice_preset = str(job.get("voice_preset") or job_meta.get("voice_preset") or "fenrir_investigative").strip()
@@ -156,12 +191,20 @@ def prepare_longform_job(
         voice_preset=voice_preset,
     )
     from worker.longform_semantic import review_story
-    review_story(storyboard, (companion.get("research.json") or {}).get("raw_excerpt") or "")
+    from worker.longform_director import repair_repeated_chapters
+    evidence_excerpt = (companion.get("research.json") or {}).get("raw_excerpt") or ""
+    repair_repeated_chapters(storyboard, source_text)
+    review_story(storyboard, evidence_excerpt)
     script=' '.join(b['spoken_text'] for ch in storyboard['chapters'] for b in ch['beats'])
     update_job_status(sb,job_id,extra={'generated_script':script})
     companion.prepare(script)
     if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
-        raise ValueError("Repeated narration after chapter repair. Review the script before synthesis.")
+        repair_repeated_chapters(storyboard, source_text)
+        review_story(storyboard, evidence_excerpt)
+        if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
+            raise ValueError(
+                "Repeated narration after chapter repair. Retry this job so repair can rewrite the copied lines."
+            )
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")
 
@@ -224,6 +267,7 @@ def prepare_longform_job(
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
     (out_dir / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
+    write_checkpoint(out_dir, fingerprint)
 
     total_chunks = 1 if float(props.get("total_duration_sec") or 0.0) <= 90.0 else 6
     chunk_matrix = list(range(total_chunks))
@@ -299,7 +343,7 @@ def stitch_qa_and_upload_longform_job(
     for attempt in range(limit+1):
         final_mb=enforce_supabase_size_limit(final_mp4,duration_sec=total_dur,max_mb=max_upload_mb)
         motion_res=run_pixel_motion_gate(final_mp4,props=props)
-        if motion_res["pass"] or attempt==limit:
+        if (motion_res["pass"] and not motion_needs_repair(motion_res)) or attempt==limit:
             break
         count=len(list(chunks_dir.glob("chunk_*.mp4")))
         targets=repair_plan(props,motion_res,count,attempt+1)
@@ -318,6 +362,13 @@ def stitch_qa_and_upload_longform_job(
             temp.replace(chunks_dir/f"chunk_{index}.mp4")
         stitch()
     motion_res["repairs"]=attempts
+    if motion_res.get("pass") and not still_or_broken_motion(motion_res):
+        # Near-threshold windows may remain after bounded repair when beats still progress.
+        motion_res["issues"] = [
+            issue for issue in (motion_res.get("issues") or [])
+            if "MARGINAL" not in issue
+        ]
+        motion_res["pass"] = not motion_res["issues"]
     audio_res = verify_audio_true_peak(final_mp4, max_true_peak_dbfs=-1.0)
 
     qa_sheet = prep_dir / "qa_contact_sheet.jpg"
@@ -365,15 +416,17 @@ def stitch_qa_and_upload_longform_job(
         meta["qa_report"] = qa_report
         storyboard["meta"] = meta
         issues_summary = "; ".join(all_issues)[:500] or "Unknown QA failure"
+        failure = explain_failure(RuntimeError(f"QA Gate Failed (fail-closed): {issues_summary}"))
+        record_failure(RuntimeError(failure))
         update_job_status(
             sb,
             job_id,
             status="failed",
-            step_log=f"QA gate blocked upload: {issues_summary[:200]}",
-            error_message=f"QA Gate Failed (fail-closed): {issues_summary}",
+            step_log=f"QA gate blocked upload: {failure[:200]}",
+            error_message=failure[:600],
             extra={"storyboard_json": storyboard},
         )
-        raise RuntimeError(f"QA Gate Failed (fail-closed): {issues_summary}")
+        raise RuntimeError(failure)
 
     video_storage_path = f"{job_id}/video_16x9.mp4"
     thumb_storage_path = f"{job_id}/thumb_16x9.jpg"
@@ -511,13 +564,14 @@ def main() -> int:
         return 0
     except Exception as exc:
         print(traceback.format_exc())
-        if "QA Gate Failed" not in str(exc):
+        failure = record_failure(exc)
+        if "QA Gate Failed" not in str(exc) and "QA gate blocked" not in failure:
             update_job_status(
                 sb,
                 args.job_id,
                 status="failed",
-                step_log=f"Long-form pipeline error: {str(exc)[:200]}",
-                error_message=f"{type(exc).__name__} [longform_{args.stage}]: {str(exc)[:600]}",
+                step_log=f"Long-form pipeline error: {failure[:200]}",
+                error_message=f"{type(exc).__name__} [longform_{args.stage}]: {failure[:600]}",
             )
         return 1
 

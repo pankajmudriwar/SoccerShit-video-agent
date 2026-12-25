@@ -32,7 +32,9 @@ VISION_QA_PROMPT = (
     "4. unreadable contrast (light text on light background or dark text on dark background)\n\n"
     "Reject nonsensical labels, unsupported relationships, fabricated evidence or duplicate rows. Check the objective and timestamps. "
     "5. Compare each panel to its spoken passage when supplied. Flag clear contradictions, "
-    "unrelated metrics, or generic placeholder labels. Ignore changes in background color, "
+    "unrelated metrics, or generic placeholder labels. On-screen text may be a shorter excerpt "
+    "of the narration; do not reject a panel only because the visible words are a contiguous "
+    "subset of the spoken line. Ignore changes in background color, "
     "word highlights, and legitimate repeated objects as their state changes.\n"
     'Respond ONLY with strict JSON: {"pass": boolean, "issues": ["short issue string", ...]}. '
     'If all 8 frames pass these checks, return {"pass": true, "issues": []}.'
@@ -257,7 +259,8 @@ def run_gemini_vision_qa(
                 if attempt < max_retries:
                     sleeper(float(2 ** attempt))
                     continue
-                return {"pass": False, "issues": [f"Vision QA failed after {max_retries + 1} attempts ({last_err})."]}
+                hint = " Gemini quota or capacity is exhausted; wait and retry." if "429" in last_err else " Retry after the model recovers."
+                return {"pass": False, "issues": [f"Vision QA failed after {max_retries + 1} attempts ({last_err}).{hint}"]}
 
             if status < 200 or status >= 300:
                 return {"pass": False, "issues": [f"Vision QA HTTP {status} (fail-closed)."]}
@@ -268,7 +271,8 @@ def run_gemini_vision_qa(
                 return {"pass": False, "issues": ["Vision QA returned zero candidates (fail-closed)."]}
             parts = ((candidates[0].get("content") or {}).get("parts")) or []
             raw_text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
-            return parse_vision_qa_response(raw_text)
+            from worker.longform_recovery import reconcile_vision_result
+            return reconcile_vision_result(parse_vision_qa_response(raw_text))
         except Exception as exc:
             last_err = type(exc).__name__
             if attempt < max_retries:
