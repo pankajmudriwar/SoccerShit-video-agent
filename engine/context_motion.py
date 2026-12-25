@@ -183,7 +183,7 @@ def render(beat, shot, i, count, brand):
       }
     });
     const tween=(name,from,to,at=st)=>all('.cm-'+name).forEach(el=>tl.fromTo(el,from,to,at));
-    tween('emphasis',{y:30,opacity:.65},{y:0,opacity:1,duration:.35,ease:'power3.out'});
+    tween('emphasis',{y:i===0?0:30,opacity:i===0?1:.65},{y:0,opacity:1,duration:i===0?.01:.35,ease:'power3.out'});
     tween('art',{scale:.91,transformOrigin:'50% 50%'},{scale:1.025,duration:dur,ease:'power1.out'});
     tween('result',{scale:.76,opacity:0,y:33,transformOrigin:'50% 50%'},
           {scale:1,y:0,opacity:1,duration:.44,ease:'back.out(1.65)'},reveal);

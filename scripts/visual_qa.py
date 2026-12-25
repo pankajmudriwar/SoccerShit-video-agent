@@ -489,6 +489,39 @@ DOM_AUDIT_JS = """
           break;
         }
       }
+      const capBox = strip.getBoundingClientRect();
+      const covered = [...scene.querySelectorAll(".motion-headline text, svg text, .headline-main, h1, h2")];
+      for (const el of covered) {
+        const label = (el.textContent || "").trim();
+        if (!label || label === "FetchUp") continue;
+        const box = el.getBoundingClientRect();
+        if (box.width < 4 || box.height < 4) continue;
+        const ix = Math.max(0, Math.min(capBox.right, box.right) - Math.max(capBox.left, box.left));
+        const iy = Math.max(0, Math.min(capBox.bottom, box.bottom) - Math.max(capBox.top, box.top));
+        if (ix > 8 && iy > 6) {
+          failures.push({code:"caption_covers_headline",sceneId:scene.id,message:`Caption covers label "${label.slice(0, 40)}"`});
+          break;
+        }
+      }
+    }
+    if (isOpeningCp) {
+      const clipRect = scene.querySelector("clipPath#reveal rect");
+      const clipCircle = scene.querySelector("clipPath#reveal circle");
+      const svg = scene.querySelector("svg");
+      const svgBox = svg ? svg.getBoundingClientRect() : null;
+      if (clipRect && svgBox && +clipRect.getAttribute("width") < svgBox.width * 0.92) {
+        failures.push({code:"partial_opening_frame",sceneId:scene.id,message:"Opening frame is half wiped or half drawn"});
+      }
+      if (clipCircle && +clipCircle.getAttribute("r") < 400) {
+        failures.push({code:"partial_opening_frame",sceneId:scene.id,message:"Opening frame is still iris-clipped"});
+      }
+      for (const text of scene.querySelectorAll(".motion-headline text")) {
+        const box = text.getBoundingClientRect();
+        const op = parseFloat(getComputedStyle(text.parentElement || text).opacity || "1");
+        if ((text.textContent || "").trim() && (op < 0.85 || box.width < 8 || box.left < 36 || box.right > 1044)) {
+          failures.push({code:"blank_opening_frame",sceneId:scene.id,message:`Opening headline "${(text.textContent || "").trim().slice(0, 40)}" is incomplete or cut off`});
+        }
+      }
     }
     const headlineEl = scene.querySelector("svg .motion-headline") || scene.querySelector(".headline-main, h1, h2, [class*='-head'], [class*='headline']");
     if (headlineEl) {
@@ -1172,6 +1205,38 @@ def run_visual_qa(
 
             # 11. End-of-video full-width progress bar check
             total_dur = float(page.evaluate('() => parseFloat(document.getElementById("root")?.dataset?.duration || "0")') or 0)
+            opening_times = [0.0, 1.5, 3.0, 4.5]
+            opening_frames = []
+            sampled_times = []
+            for sample_t in opening_times:
+                if total_dur and sample_t > max(0.2, total_dur - 0.05):
+                    continue
+                page.evaluate(
+                    '(t) => { if (window.__timelines && window.__timelines["main"]) window.__timelines["main"].seek(t, false); }',
+                    sample_t,
+                )
+                page.wait_for_timeout(30)
+                shot = qa_out / f"opening_t{sample_t:.2f}s.png"
+                page.screenshot(path=str(shot))
+                opening_frames.append(Image.open(shot))
+                sampled_times.append(sample_t)
+            try:
+                from worker.opening_hooks import inspect_opening_images
+                for issue in inspect_opening_images(opening_frames, sampled_times):
+                    report["failures"].append({
+                        "time": 0.0,
+                        "scene_id": windows[0]["id"] if windows else "scene1",
+                        "code": issue["code"],
+                        "sceneId": windows[0]["id"] if windows else "scene1",
+                        "message": issue["message"],
+                    })
+            except Exception as opening_exc:
+                report["failures"].append({
+                    "time": 0.0,
+                    "scene_id": "scene1",
+                    "code": "static_opening",
+                    "message": f"Opening check failed ({type(opening_exc).__name__})",
+                })
             if total_dur > 1.0:
                 page.evaluate(
                     '(t) => { if (window.__timelines && window.__timelines["main"]) window.__timelines["main"].seek(t, false); }',
@@ -1294,7 +1359,11 @@ def self_healing_qa_loop(
 
         if sb_data.get("motion_plan"):
             from worker.fetchup_motion import LIB,seed,repair_headings
+            from worker.opening_hooks import repair_weak_opening
             repair_headings(sb_data)
+            opening_codes = {"blank_opening_frame", "partial_opening_frame", "static_opening", "caption_covers_headline"}
+            if any((f.get("code") in opening_codes) for f in qa_report.get("failures", [])):
+                repair_weak_opening(sb_data, attempt)
             plan=sb_data["motion_plan"]
             for idx,sc in enumerate(sb_data["scenes"]):
                 if sc.get("scene_id") not in failing_sids:continue

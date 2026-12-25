@@ -291,7 +291,8 @@ def pass1_generate_script(
         f"SOURCE MATERIAL:\n{source_text}\n\n"
         "Write three hook_candidates for FetchUp developers, then perform the strongest.\n"
         "Follow one task or artifact through six beats.\n"
-        "hook (0-3s): in eight words or fewer show a surprising symptom or practical outcome.\n"
+        "hook (0-3s): the first spoken line is eight words or fewer, specific to this topic, and names a real problem, surprise or result from the source. No greeting, logo intro, channel welcome or generic warning.\n"
+        "If Director Instructions or SOURCE MATERIAL give an exact opening line, speak that line as written.\n"
         "problem (3-12s): ask the viewer to predict what happens. Make the stakes specific.\n"
         "reveal (12-24s): name the tool and explain one mechanism in plain English.\n"
         "proof (24-43s): demonstrate an input, action and observable output. Reuse the same example.\n"
@@ -377,7 +378,8 @@ def pass1_generate_script(
     cadence_hits = validate_spoken_cadence(out.spoken_narration)
     if cadence_hits:
         print(f"[Director] Spoken-cadence warning (essay connectors detected): {cadence_hits}")
-    return out
+    from worker.opening_hooks import apply_opening_to_short_script
+    return apply_opening_to_short_script(out, source_text, instructions)
 
 
 TTS_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
