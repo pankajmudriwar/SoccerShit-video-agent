@@ -263,8 +263,9 @@ def prepare_longform_job(
     if storyboard.get("visual_world") != "context_mode":
         _capture_verified_evidence(storyboard, out_dir / "evidence")
 
+    from worker.longform_resilience import validate_and_repair_scene_visuals
     props = compile_micro_beats(storyboard, words=audio_out.get("words"))
-    validate_micro_beats(props)
+    props, scene_warn_1 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=2)
     from worker.fetchup_motion import direct
     storyboard['motion_plan'],past=direct(sb,job,storyboard.get("title",""),props['scenes'])
     from worker.opening_hooks import prepare_opening_board
@@ -274,7 +275,7 @@ def prepare_longform_job(
     from worker.companion import Companion
     evidence=Companion(sb,job).get("research.json") or {}
     storyboard["motion_plan"]["toolkit"]=direct_toolkit(props,storyboard.get("title",""),str(job.get("instructions")),past,evidence.get("raw_excerpt") or "")
-    validate_micro_beats(props)
+    props, scene_warn_2 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=2)
     if storyboard.get("visual_world") == "context_mode":
         props["illustrations"] = illustrated_shots(storyboard)
         props["brand"] = "FetchUp"
@@ -285,7 +286,14 @@ def prepare_longform_job(
         segment = _words_in_window(storyboard["words"], scene["start_sec"], scene["end_sec"])
         if segment:
             scene["spoken_text"] = segment
-    plan(props, evidence.get("raw_excerpt") or "")
+    try:
+        plan(props, evidence.get("raw_excerpt") or "")
+    except Exception as plan_exc:
+        print(f"[LongformWorker:{job_id[:8]}] Semantic plan warning (applying safe full-canvas fallback): {str(plan_exc)[:200]}")
+        props, scene_warn_3 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=1)
+        scene_warn_2.extend(scene_warn_3)
+    if scene_warn_1 or scene_warn_2:
+        storyboard.setdefault("meta", {})["scene_repair_warnings"] = (scene_warn_1 + scene_warn_2)[:12]
     thumb_path = out_dir / "thumbnail.jpg"
     generate_longform_thumbnail(thumb_path, storyboard)
 
@@ -375,6 +383,8 @@ def stitch_qa_and_upload_longform_job(
     update_job_status(sb, job_id, status="rendering", progress_percent=84, step_log="Running fail-closed visual motion & Vision QA gate...")
 
     from worker.delivery import verify_export
+    from worker.longform_resilience import assert_no_prop_corruption
+    assert_no_prop_corruption(props)
     max_upload_mb = float(os.getenv("LONGFORM_MAX_UPLOAD_MB", "45.0") or "45.0")
     from worker.longform_progression import repair_plan
     attempts=[]
@@ -409,6 +419,13 @@ def stitch_qa_and_upload_longform_job(
         ]
         motion_res["pass"] = not motion_res["issues"]
     audio_res = verify_audio_true_peak(final_mp4, max_true_peak_dbfs=-1.0)
+    audio_meta = props.get("audio_meta") if isinstance(props.get("audio_meta"), dict) else {}
+    bgm_rms = audio_meta.get("bgm_rms_dbfs")
+    if bgm_rms is not None and float(bgm_rms) <= -45.0:
+        audio_res["pass"] = False
+        audio_res.setdefault("issues", []).append(
+            f"BGM stem RMS {float(bgm_rms):.2f} dBFS <= -45.0 dBFS threshold (inaudible BGM)."
+        )
 
     qa_sheet = prep_dir / "qa_contact_sheet.jpg"
     sheet = build_full_arc_contact_sheet(
@@ -428,12 +445,14 @@ def stitch_qa_and_upload_longform_job(
     from worker.fetchup_motion import history,inspect_frames
     diverse=not storyboard.get("motion_plan") or inspect_frames(final_mp4,storyboard,history(sb,job_id))
     all_issues: List[str] = list(motion_res.get("issues") or []) + list(audio_res.get("issues") or []) + list(vision_res.get("issues") or [])
-    qa_passed = bool(motion_res.get("pass")) and bool(audio_res.get("pass")) and bool(vision_res.get("pass"))
+    deterministic_ok = bool(motion_res.get("pass")) and bool(audio_res.get("pass")) and bool(diverse)
+    vision_transient_only = (not bool(vision_res.get("pass"))) and bool(vision_res.get("transient_error")) and deterministic_ok
+    qa_passed = deterministic_ok and bool(vision_res.get("pass"))
     if not diverse:
-        qa_passed=False
         all_issues.append("Repeated composition. Replan before release.")
     qa_report = {
         "pass": qa_passed,
+        "vision_transient_warning": vision_transient_only,
         "sha256": verify_export(final_mp4),
         "size_bytes": final_mp4.stat().st_size,
         "motion_gate": motion_res,
@@ -442,7 +461,17 @@ def stitch_qa_and_upload_longform_job(
         "issues": all_issues,
     }
 
-    if not qa_passed:
+    if vision_transient_only:
+        print(f"[LongformQA:{job_id[:8]}] WARNING: Vision QA transient timeout/error; preserving finished render as 1-day review artifact + awaiting_review ({all_issues[:2]}).")
+        if artifacts_dir is not None:
+            artifacts_dir.mkdir(parents=True, exist_ok=True)
+            (artifacts_dir / "qa_report.json").write_text(json.dumps(qa_report), encoding="utf-8")
+            if final_mp4.exists():
+                shutil.copy2(final_mp4, artifacts_dir / "final_16x9.mp4")
+            if qa_sheet.exists():
+                shutil.copy2(qa_sheet, artifacts_dir / "qa_contact_sheet.jpg")
+
+    if not qa_passed and not vision_transient_only:
         if artifacts_dir is not None:
             artifacts_dir.mkdir(parents=True, exist_ok=True)
             (artifacts_dir/"qa_report.json").write_text(json.dumps(qa_report), encoding="utf-8")
@@ -509,7 +538,11 @@ def stitch_qa_and_upload_longform_job(
         job_id,
         status="awaiting_review",
         progress_percent=95,
-        step_log="Long-Form Remotion v4 ready for review (QA Passed).",
+        step_log=(
+            "Long-Form Remotion v4 ready for review (Vision QA skipped after transient API timeout — verify 1-day artifact)."
+            if vision_transient_only
+            else "Long-Form Remotion v4 ready for review (QA Passed)."
+        ),
         extra={
             "storyboard_json": storyboard,
             "video_storage_path": video_storage_path,
@@ -517,7 +550,7 @@ def stitch_qa_and_upload_longform_job(
             "thumbnail_public_url": thumb_public_url,
             "yt_title": str(storyboard.get("yt_title") or storyboard.get("title") or "")[:100],
             "yt_description": yt_desc,
-            "yt_tags": storyboard.get("yt_tags") or ["AI", "Tech Strategy", "Documentary"],
+            "yt_tags": storyboard.get("yt_tags") or ["Tech Strategy", "Documentary", "FetchUp"],
         },
     )
     from worker.companion import Companion

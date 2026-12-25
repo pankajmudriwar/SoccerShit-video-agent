@@ -51,6 +51,30 @@ EXAMPLES = [
          "Compare page breaks, fonts and tables, then reopen an exported copy in the original editor.",
          "A single document cannot establish compatibility with every workflow.",
          "Pilot representative files first. Do not pretend a compatibility check was performed."]),
+    ("https://fidoalliance.org/passkeys/", "passkey",
+     "FIDO Passkeys vs passwords account takeover",
+     "Why passkeys stop phishing attacks that defeat SMS two-factor codes",
+     "The Hidden Hardware Trick Inside Every Passkey Login",
+     "Two identical login screens. Only one triggers your phone's secure enclave.",
+     "Why can a fake site never replay a passkey signature?", "Phish-proof", [
+         "Open on a convincing fake login screen requesting a six-digit SMS code.",
+         "Show why OTP codes travel safely to attackers while cryptographic passkeys check the origin domain.",
+         "Trace the WebAuthn challenge-response inside the device TPM or Secure Enclave.",
+         "Compare SMS 2FA, authenticator apps, and hardware-bound passkeys under phishing attack.",
+         "Recovery and cross-ecosystem syncing still create lock-in tradeoffs if backups aren't set up.",
+         "Audit which critical accounts already support FIDO passkeys and test recovery first."]),
+    ("https://www.cloudflare.com/learning/cdn/what-is-bgp/", "bgp",
+     "Cloudflare BGP internet routing outages",
+     "How one misconfigured BGP update can knock major apps offline worldwide",
+     "Why One Bad Routing Table Can Take Down Half The Internet",
+     "Zero cables were cut. Yet millions of users hit connection timeouts at once.",
+     "How does a single network announcement hijack global traffic?", "Global outage", [
+         "Show millions of app requests timing out while servers inside data centers remain healthy.",
+         "Explain Border Gateway Protocol as the internet's trust-based highway sign system.",
+         "Trace how an unintended route leak pulls traffic into a blackhole or congested link.",
+         "Contrast legacy unauthenticated announcements with RPKI cryptographic route validation.",
+         "Even automated safety filters cannot undo cascading retry storms immediately.",
+         "Inspect multi-region failover and DNS TTLs before relying on a single edge provider."]),
 ]
 
 

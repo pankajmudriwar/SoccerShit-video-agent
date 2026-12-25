@@ -59,29 +59,51 @@ async function main() {
     }
   }
 
-  const composition = await selectComposition({
-    serveUrl,
-    id: "InsiderForceLongform",
-    inputProps: props,
-    browserExecutable: process.env.CHROME_EXECUTABLE_PATH || null,
-    ...(binariesDirectory ? { binariesDirectory } : {}),
-  });
+  const isLinux = process.platform === "linux";
+  const chromeOpts = {
+    enableMultiProcessOnLinux: true,
+    ...(isLinux ? { gl: "angle", disableWebSecurity: false } : {}),
+  };
 
-  await renderMedia({
-    composition,
-    serveUrl,
-    codec: "h264",
-    crf: 25,
-    muted: true,
-    inputProps: props,
-    browserExecutable: process.env.CHROME_EXECUTABLE_PATH || null,
-    frameRange: [chunk.startFrame, chunk.endFrame],
-    outputLocation: outPath,
-    ...(binariesDirectory ? { binariesDirectory } : {}),
-    chromiumOptions: {
-      enableMultiProcessOnLinux: true,
-    },
-  });
+  let composition = null;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      composition = await selectComposition({
+        serveUrl,
+        id: "InsiderForceLongform",
+        inputProps: props,
+        browserExecutable: process.env.CHROME_EXECUTABLE_PATH || null,
+        chromiumOptions: chromeOpts,
+        ...(binariesDirectory ? { binariesDirectory } : {}),
+      });
+
+      await renderMedia({
+        composition,
+        serveUrl,
+        codec: "h264",
+        crf: 25,
+        muted: true,
+        inputProps: props,
+        browserExecutable: process.env.CHROME_EXECUTABLE_PATH || null,
+        frameRange: [chunk.startFrame, chunk.endFrame],
+        outputLocation: outPath,
+        timeoutInMilliseconds: 90000,
+        ...(binariesDirectory ? { binariesDirectory } : {}),
+        chromiumOptions: chromeOpts,
+      });
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) {
+        console.warn(`[render-chunk] Attempt ${attempt} transient failure on chunk ${chunkIndex}: ${err?.message || err}`);
+      }
+    }
+  }
+  if (lastErr) {
+    throw lastErr;
+  }
 
   const elapsedSec = ((Date.now() - t0) / 1000).toFixed(2);
   const renderFps = (chunk.frameCount / Math.max(0.1, Number(elapsedSec))).toFixed(2);

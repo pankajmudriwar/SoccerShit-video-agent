@@ -278,10 +278,10 @@ jobs:
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
       GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
       PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
-      WP_URL: ${{ vars.WP_URL || 'https://fetchup.xyz' }}
+      WP_URL: ${{ secrets.WP_URL || vars.WP_URL || 'https://www.fetchup.xyz' }}
       WP_USERNAME: ${{ secrets.WP_USERNAME }}
       WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
-      WP_TLS_INSECURE: ${{ vars.WP_TLS_INSECURE || 'false' }}
+      WP_TLS_INSECURE: ${{ secrets.WP_TLS_INSECURE || vars.WP_TLS_INSECURE || 'false' }}
       WP_PUBLISH_STATUS: ${{ github.event.client_payload.wp_status || 'preview' }}
       WP_REVISION: ${{ github.event.client_payload.wp_revision || github.event.inputs.wp_revision || '' }}
       GUIDE_JOB_ID: ${{ github.event.client_payload.job_id || github.event.inputs.job_id }}

@@ -87,16 +87,17 @@ const Shot = ({
     const width=horizontal?1700/v.rows.length:wide?1660:940;
     const heading=wide?Math.min(84,2700/v.concept.length):66;
     return <AbsoluteFill style={{background:c.background,color:c.ink,fontFamily:c.font}}>
+      <div style={{position:"absolute",left:0,top:0,height:5,width:`${Math.min(100,Math.max(1,u*100)).toFixed(2)}%`,background:c.accent,opacity:0.7}}/>
       <div style={{position:"absolute",left:110,top:96,fontSize:30,fontWeight:700,color:c.accent}}>
         FetchUp　/　{v.kind.toUpperCase()}　/　{v.basis.toUpperCase()}</div>
-      <div style={{position:"absolute",left:110,top:wide?167:285,width:wide?1700:650,fontWeight:800,fontSize:heading,lineHeight:1.08,overflowWrap:"anywhere"}}>{v.concept}</div>
+      <div style={{position:"absolute",left:110,top:wide?167:285,width:wide?1700:650,fontWeight:800,fontSize:heading,lineHeight:1.08,overflowWrap:"anywhere",transform:`translateY(${(1-Math.min(1,u*2))*8}px)`}}>{v.concept}</div>
       {v.rows.map(({label,detail},j)=>{
-        const a=Math.min(1,Math.max(0,(i+t)/s.micro_beats.length*v.rows.length-j));
+        const a=Math.min(1,Math.max(0.08,(i+t)/s.micro_beats.length*v.rows.length-j));
         const x=horizontal?110+width*j:wide?110:842;
         const y=horizontal?405:wide?310+j*129:190+j*154;
         const size=Math.min(horizontal?48:42,(width-75)*1.65/(Math.max(12,detail.length)));
         return <div key={j} style={{position:"absolute",left:x,top:y,width:width-32,height:horizontal?330:122,
-          borderTop:"3px solid "+c.border,opacity:Math.min(1,a*6),transform:"translateY("+32*(1-a)+"px)"}}>
+          borderTop:"3px solid "+c.border,opacity:Math.min(1,a*6),transform:`translateY(${32*(1-a)+Math.sin(u*Math.PI+j)*4}px)`}}>
           <div style={{height:6,background:c.accent,transform:"scaleX("+a+")",transformOrigin:"left"}}/>
           <div style={{paddingTop:horizontal?30:8,fontSize:horizontal?Math.min(34,(width-52)*1.4/label.length):30,color:c.accent,fontWeight:700}}>{label}</div>
           <div style={{marginTop:horizontal?34:6,fontFamily:code?c.mono:c.font,fontSize:v.kind==="metric"?Math.min(86,(width-50)*1.5/detail.length):size,

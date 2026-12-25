@@ -1,9 +1,5 @@
 name: FetchUp read-only monitoring
 on:
-  schedule:
-    - cron: '17 2 * * *'
-    - cron: '37 3 * * 1'
-    - cron: '47 4 1 * *'
   workflow_dispatch:
     inputs:
       level:
@@ -21,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      LEVEL: ${{ inputs.level || (github.event.schedule == '37 3 * * 1' && 'weekly') || (github.event.schedule == '47 4 1 * *' && 'monthly') || 'daily' }}
+      LEVEL: ${{ inputs.level || 'daily' }}
     steps:
       - uses: actions/checkout@v4
         with:

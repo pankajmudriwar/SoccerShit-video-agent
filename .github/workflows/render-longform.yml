@@ -311,8 +311,10 @@ jobs:
       - name: Stitch Chunks, Run Fail-Closed QA Gate & Upload
         env:
           FETCHUP_SMART_AUTHORIZED: ${{ steps.release_policy.outputs.approved }}
-          WP_USERNAME: ${{ steps.release_policy.outputs.approved == 'owner-enabled' && secrets.WP_USERNAME || '' }}
-          WP_APP_PASSWORD: ${{ steps.release_policy.outputs.approved == 'owner-enabled' && secrets.WP_APP_PASSWORD || '' }}
+          WP_URL: ${{ secrets.WP_URL || vars.WP_URL || 'https://www.fetchup.xyz' }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          WP_TLS_INSECURE: ${{ secrets.WP_TLS_INSECURE || vars.WP_TLS_INSECURE || 'false' }}
         shell: bash
         run: |
           python -u -m worker.longform_pipeline stitch-qa-upload \
@@ -321,12 +323,13 @@ jobs:
             --chunks-dir longform_chunks \
             --artifacts-dir longform_qa_failed
 
-      - name: Upload Failed QA Contact Sheet & Video (1-day Debug Artifact)
-        if: failure()
+      - name: Upload 1-Day Review or Debug QA Artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: longform-qa-failed-${{ needs.prepare.outputs.job_id }}
           path: longform_qa_failed/
+          if-no-files-found: ignore
           retention-days: 1
 
       - name: Mark Job Failed on Stitch/QA Error

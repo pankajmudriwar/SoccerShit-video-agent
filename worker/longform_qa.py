@@ -260,10 +260,18 @@ def run_gemini_vision_qa(
                     sleeper(float(2 ** attempt))
                     continue
                 hint = " Gemini quota or capacity is exhausted; wait and retry." if "429" in last_err else " Retry after the model recovers."
-                return {"pass": False, "issues": [f"Vision QA failed after {max_retries + 1} attempts ({last_err}).{hint}"]}
+                return {
+                    "pass": False,
+                    "transient_error": True,
+                    "issues": [f"Vision QA failed after {max_retries + 1} attempts ({last_err}).{hint}"],
+                }
 
             if status < 200 or status >= 300:
-                return {"pass": False, "issues": [f"Vision QA HTTP {status} (fail-closed)."]}
+                return {
+                    "pass": False,
+                    "transient_error": status in (408, 500, 502, 504),
+                    "issues": [f"Vision QA HTTP {status} (fail-closed)."],
+                }
 
             data = resp.json()
             candidates = (data or {}).get("candidates") or []
@@ -278,9 +286,13 @@ def run_gemini_vision_qa(
             if attempt < max_retries:
                 sleeper(float(2 ** attempt))
                 continue
-            return {"pass": False, "issues": [f"Vision QA exception after retries: {last_err} (fail-closed)."]}
+            return {
+                "pass": False,
+                "transient_error": True,
+                "issues": [f"Vision QA exception after retries: {last_err} (fail-closed)."],
+            }
 
-    return {"pass": False, "issues": [f"Vision QA failed: {last_err}"]}
+    return {"pass": False, "transient_error": True, "issues": [f"Vision QA failed: {last_err}"]}
 
 
 def check_scene_panels(video, props):

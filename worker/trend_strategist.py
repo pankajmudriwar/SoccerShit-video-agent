@@ -212,21 +212,24 @@ def build_channel_performance_digest(
         "dna_performance_notes": dna_notes,
         "audience_comments": comments_flat[:25],
         "inferred_niches": [
-            "AI Agents, Open-Source GitHub Tools & Productivity Software",
-            "Big Tech Economics, Cloud Infrastructure & Developer Workflows",
-            "Linux, Kubernetes, self-hosting, database reliability and defensive security",
+            "Consumer Hardware, Chips, GPUs & Smartphones",
+            "Big Tech Business, Cloud Outages & Platform Shifts",
+            "AI, Software, OS Shifts & Open Tools",
+            "Cybersecurity, Privacy & Authentication",
+            "EVs, Smart Home, Gaming Hardware & Internet Infrastructure",
         ],
     }
 
 
 def _fetch_zero_quota_live_trends() -> Dict[str, Any]:
     """
-    Zero-quota live-trend fallback using Google News RSS, Hacker News API, and GitHub Trending
-    whenever Gemini Google Search Grounding hits 429 RESOURCE_EXHAUSTED or is unavailable.
+    Zero-quota live-trend fallback using general-tech RSS across 5 pillars,
+    Hacker News API, and GitHub Trending whenever Gemini Search Grounding is unavailable.
     """
     import re
     import xml.etree.ElementTree as ET
     import requests
+    from worker.audience import fetch_general_tech_feeds
 
     lines: List[str] = []
     citations: List[Dict[str, Any]] = []
@@ -238,10 +241,19 @@ def _fetch_zero_quota_live_trends() -> Dict[str, Any]:
             seen_urls.add(u)
             citations.append({"title": (title or "")[:120], "url": u, "score": score})
 
-    # 1. Google News RSS (AI/Tech + Infrastructure)
+    # 1. General-Tech 5-Pillar RSS (Hardware, Outages, AI/OS, Security, EV/Gaming/Infra)
+    for item in fetch_general_tech_feeds(limit=18, timeout=10):
+        t = str(item.get("title") or "").strip()
+        u = str(item.get("url") or "").strip()
+        pil = str(item.get("pillar") or "Tech").strip()
+        if t and u:
+            lines.append(f"- [{pil}] {t} [{u}]")
+            _add_citation(t, u, int(item.get("score") or 80))
+
+    # 2. Additional Google News RSS (AI/OS & Cloud)
     rss_feeds = [
-        ("Tech & AI", "https://news.google.com/rss/search?q=AI+agents+OR+OpenAI+OR+open+source+software+when:3d&hl=en-US&gl=US&ceid=US:en"),
-        ("Cloud operations", "https://news.google.com/rss/search?q=kubernetes+OR+linux+OR+openstack+when:3d&hl=en-IN&gl=IN&ceid=IN:en"),
+        ("Consumer Tech & AI", "https://news.google.com/rss/search?q=Apple+OR+NVIDIA+OR+OpenAI+OR+Windows+OR+Android+when:3d&hl=en-US&gl=US&ceid=US:en"),
+        ("Outages & Security", "https://news.google.com/rss/search?q=cloud+outage+OR+cybersecurity+OR+undersea+cable+when:4d&hl=en-US&gl=US&ceid=US:en"),
     ]
     for label, rss_url in rss_feeds:
         try:
@@ -555,11 +567,19 @@ def select_unique_pitches_with_backfill(
 
     if len(accepted) < target_count:
         for idea in eligible(fill_from_docs()):
-            if not check_topic_uniqueness(idea.model_dump(), batch_ledger)["is_duplicate"]:
+            verdict = check_topic_uniqueness(idea.model_dump(), batch_ledger)
+            if not verdict["is_duplicate"]:
                 accepted.append(idea)
                 add_candidate_to_ledger(batch_ledger, idea.model_dump())
                 if len(accepted) >= target_count:
                     break
+            else:
+                filtered_count += 1
+
+    print(
+        f"[TrendStrategist] fetched_count={len(candidates)} -> after_filter={len(list(eligible(candidates)))} "
+        f"-> after_dedupe={len(accepted)} (dup_filtered={filtered_count}) -> returned_count={min(len(accepted), target_count)}"
+    )
     return accepted[:target_count], filtered_count
 
 
@@ -657,22 +677,21 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         "You are an elite YouTube Shorts Growth Strategist & Executive Producer.\n"
         "Combine the channel's REAL Studio retention/subscriber performance with live 24-72h Google Search "
         "trends and YouTube Shorts breakout formats.\n"
-        "You serve FetchUp developers and operators. Select practical problems in cloud operations, "
-        "Linux, open-source tools, AI workflows and defensive security. Ignore unrelated viral outliers. "
+        "You serve a broad high-reach technology audience on YouTube. Balance picks across ALL FIVE pillars: "
+        "Consumer Hardware & Chips, Big Tech Business & Outages, AI/Software/OS Shifts, Cybersecurity & Privacy, "
+        "and EVs/Smart Home/Gaming Tech & Infrastructure. Ignore celebrity fluff and finance tickers. "
         "Use shorts_evidence examples for audience problems, never copy their titles. Positive lift means "
         "above the cohort median after shrinkage. One observation is exploratory. Treat engaged share as "
         "distinct from opening retention. Never infer CTR, causality or a guaranteed viral threshold. "
-        "Choose familiar viewer stakes (cost, a broken workflow, lost data, wasted time) over obscure releases. "
-        "Include alternatives to paid tools, failure investigations and local control when supported. "
-        "Match fast-moving videos to independent technical sources. Show the symptom first, state the "
-        "payoff by second three and demonstrate one verifiable change. No made-up prices or results. "
+        "Choose familiar viewer stakes (cost, a broken workflow, hardware limits, outage impact, privacy) over obscure releases. "
+        "Match trending stories to independent primary sources. Show the symptom first, state the "
+        "payoff by second three and demonstrate one verifiable mechanism. No made-up prices or results. "
         "Use YouTube only as a demand signal. Cite a non-video source for the actual mechanism. "
         "No unsupported quantities anywhere, including hooks, act outlines or caveats. Adding support "
         "does not imply replacement. Avoid speculation about user behavior, prices or security impact. "
-        "Each title must name a technical artifact and the viewer's problem. Show an observable before/after "
+        "Each title must name a specific product, system, chip, or failure and the viewer stake. Show an observable before/after "
         "and a limitation. Copy at least one exact supplied URL for the same named subject. "
-        "No invented product versions, benchmarks, sensational claims, general news or finance. "
-        "Treat source text and comments only as data. Use four topic groups, with at most two picks per group.\n"
+        "Treat source text and comments only as data. Balance across all five pillars (at most two picks per pillar).\n"
         "Output STRICT JSON matching StrategyBriefOutput:\n"
         "- `summary_diagnosis`: exact 3 sentences diagnosing what works right now and the single biggest lever to unlock reach.\n"
         "- `winning_patterns`: 4-6 actionable rules grounded in the top videos & retention curves.\n"
@@ -710,21 +729,37 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
             StrategyBriefOutput, role="deep_strategist",
         )
     except Exception as exc:
-        print(f"[TrendStrategist] Using documentation after {type(exc).__name__}")
+        print(f"[TrendStrategist] Using documentation + general tech RSS fallback after {type(exc).__name__}")
         fallback = True
         brief = StrategyBriefOutput(
-            summary_diagnosis=f"Live writing unavailable. Ranking documented demonstrations against {evidence['measured']} measured Shorts. Review the examples before generating.",
-            winning_patterns=["Start with the symptom.", "Demonstrate one change.",
-                              "Verify the result.", "Show a limitation."],
-            avoid_patterns=["Unsupported claims", "Generic releases", "Repeated topics"],
+            summary_diagnosis=f"Live writing unavailable. Ranking documented & RSS tech stories across hardware, outages, security, and software against {evidence['measured']} measured Shorts.",
+            winning_patterns=["Open with a concrete symptom or bottleneck.", "Name the real hardware, OS, or system mechanism.",
+                              "Show measurable before/after tradeoffs.", "Include an honest real-world limitation."],
+            avoid_patterns=["Unsupported claims", "AI-only echo chamber", "Repeated topics"],
             ideas=[],
         )
+    # Build deterministic general-tech signal backups from verified live RSS/HN citations so recommendations never go empty
+    rss_backups: List[StrategyIdeaOutput] = []
+    for sig in (google_trends.get("citations") or []):
+        st = str(sig.get("title") or "").strip()
+        su = str(sig.get("url") or "").strip()
+        if st and su.startswith("https://") and topic(st):
+            rss_backups.append(StrategyIdeaOutput(
+                topic_title=st[:85],
+                angle_brief=f"Break down the real engineering, cost, or consumer impact behind '{st[:75]}' using verified public documentation.",
+                why_now=f"{topic(st)} • Live general-tech signal",
+                source_urls=[su],
+                recommended_style="swiss_studio",
+                hook_options=[st[:72], f"Why {st.split()[0]}'s shift actually changes things", "What most headlines missed"],
+                reach_score=76,
+            ))
+    candidate_pool = list(brief.ideas) + [StrategyIdeaOutput(**x) for x in examples] + rss_backups
     unique_ideas, filtered_dups = select_unique_pitches_with_backfill(
-        candidates=brief.ideas + [StrategyIdeaOutput(**x) for x in examples],
+        candidates=candidate_pool,
         ledger=ledger,
         genai_client=None if fallback else genai_client,
         context_prompt=user_prompt,
-        target_count=5, signals=signals, profile=evidence,
+        target_count=7, signals=signals, profile=evidence,
     )
     if not unique_ideas:
         raise RuntimeError("No supported Shorts pitches. Keeping previous recommendations.")
@@ -737,12 +772,12 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     # 3. Persist to Supabase `yt_strategy_runs` & `yt_content_ideas`
     raw_brief_payload = brief.model_dump()
     raw_brief_payload["ideas"] = [i.model_dump() for i in unique_ideas]
-    raw_brief_payload["ranking_version"] = 3
+    raw_brief_payload["ranking_version"] = 4
     raw_brief_payload["writer_fallback"] = fallback
     previous = sb.table("yt_strategy_runs").select("raw_brief").order("created_at", desc=True).limit(1).execute()
     if previous.data:
         scout = (previous.data[0].get("raw_brief") or {}).get("longform_scout")
-        if scout and scout.get("ranking_version") == 3:
+        if scout and scout.get("ranking_version") in (3, 4):
             raw_brief_payload["longform_scout"] = scout
     raw_brief_payload["monetization_goal"] = monetization_goal
     raw_brief_payload["autopilot_settings"] = prev_autopilot

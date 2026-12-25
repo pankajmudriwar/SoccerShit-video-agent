@@ -22,10 +22,26 @@ def ui_stems(directory):
 
 def direct_toolkit(props, topic, audience, past, source=''):
     from worker.longform_progression import direct_scene
+    import hashlib
     text=(topic+' '+audience).lower()
-    props['themePreset']=('terminal' if re.search(r'code|developer|rust|python', text)
-        else 'marine' if re.search(r'cloud|network|security',text)
-        else 'orchard' if re.search(r'design|creative',text) else 'paper')
+    if re.search(r'code|developer|rust|python|linux|open.?source|os\b|software|browser|agent', text):
+        preset = 'terminal'
+    elif re.search(r'cloud|network|security|privacy|breach|ransomware|outage|undersea|cable|server', text):
+        preset = 'marine'
+    elif re.search(r'design|creative|hardware|chip|iphone|samsung|apple|gpu|gaming|console|ev|battery|smart\s+home', text):
+        preset = 'orchard'
+    else:
+        presets = ('paper', 'terminal', 'marine', 'orchard')
+        idx = int(hashlib.sha256(f"{topic}:{len(past)}".encode()).hexdigest()[:6], 16) % len(presets)
+        preset = presets[idx]
+    if past and isinstance(past, list):
+        recent = [str(p.get('primary') or p.get('themePreset') or '') for p in past[:2] if isinstance(p, dict)]
+        if preset in recent:
+            for cand in ('paper', 'marine', 'orchard', 'terminal'):
+                if cand not in recent:
+                    preset = cand
+                    break
+    props['themePreset'] = preset
     recent=[k for plan in past[:5] for shot in plan.get('shots',[]) if (k:=shot.get('toolkit'))]
     used=[]
     words=[w for g in props.get('caption_groups',[]) for w in g['words']]

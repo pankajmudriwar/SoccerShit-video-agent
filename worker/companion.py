@@ -324,21 +324,23 @@ class Companion:
             if not auto:raise RuntimeError(self.state['error']) from None
 
 def release(c,review,revision):
-    from worker.wp_blog_publisher import _wp_credentials
+    from worker.wp_blog_publisher import _wp_credentials, _wp_post, _format_wp_error, resolve_category_ids
     _,headers,tls=_wp_credentials()
     if not tls:raise Hold('WordPress TLS verification required.')
     def get(path):return read(API+path,headers).json()
     def post(path,payload):
-        res=requests.post(API+path,json=payload,headers=headers,timeout=25,allow_redirects=False)
-        if res.status_code not in (200,201):raise Hold(f'WordPress HTTP {res.status_code}. Reconcile before retry.')
+        res=_wp_post(API+path,headers=headers,json_body=payload,verify=tls,timeout=25)
+        if res.status_code not in (200,201):
+            diag=_format_wp_error(res,f'POST {path}')
+            print('[WP] ERROR',diag)
+            raise Hold(f'{diag}. Reconcile before retry.')
         return res.json()
     draft=review['draft'];slug=draft['wp_slug']
     if not re.fullmatch('[a-z0-9]+(?:-[a-z0-9]+)*',slug):raise Hold('Invalid slug.')
     marker='<!-- fetchup:'+c.id+':'+revision+' -->'
     content=review['html']+'\n'+marker
     url=ROOT+slug+'/'
-    categories=get('categories?slug=technology')
-    if len(categories)!=1:raise Hold('Technology category unavailable')
+    cat_ids=resolve_category_ids(['Technology'],wp_url_override=ROOT.rstrip('/')) or [1]
     records=get('posts?context=edit&status=any&slug='+slug)
     lock=c.get('publication.json')
     if lock and lock.get('revision')!=revision:raise Hold('Existing release requires reconciliation.')
@@ -372,8 +374,15 @@ def release(c,review,revision):
             if json.loads(c.bucket.download(key))!=reservation:
                 raise Hold('Slug reserved by another job or revision. Reconcile before publishing.') from None
         c.put('publication.json',reservation,new=True)
-        item=post('posts',dict(status='draft',slug=slug,title=draft['wp_title'],content=content,
-                  excerpt=draft['seo_description'],categories=[categories[0]['id']]))
+        try:
+            item=post('posts',dict(status='draft',slug=slug,title=draft['wp_title'],content=content,
+                      excerpt=draft['seo_description'],categories=cat_ids))
+        except Hold as post_exc:
+            if '400' in str(post_exc) and 'categor' in str(post_exc).lower() and cat_ids!=[1]:
+                item=post('posts',dict(status='draft',slug=slug,title=draft['wp_title'],content=content,
+                          excerpt=draft['seo_description'],categories=[1]))
+            else:
+                raise
     path='posts/'+str(int(item['id']))
     saved=get(path+'?context=edit')
     if (saved['slug']!=slug or saved['content']['raw']!=content or saved['title']['raw']!=draft['wp_title']

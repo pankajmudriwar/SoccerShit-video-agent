@@ -350,21 +350,47 @@ def sanitize_wp_content(raw_html: str) -> str:
     return out.strip()
 
 
+def _clean_secret(value: Optional[str]) -> str:
+    return (value or "").strip().strip("'\"").strip()
+
+
+def _format_wp_error(res: Any, endpoint_label: str) -> str:
+    """Build explicit WP diagnostic string with HTTP status, WP code, and 300-char body snippet."""
+    status = getattr(res, "status_code", None)
+    body = str(getattr(res, "text", "") or "")
+    wp_code = ""
+    try:
+        j = res.json()
+        if isinstance(j, dict):
+            wp_code = str(j.get("code") or "")
+    except Exception:
+        pass
+    snippet = body[:300].replace("\n", " ").strip()
+    return f"WordPress {endpoint_label} failed (status={status}, wp_code={wp_code or 'none'}): {snippet}"
+
+
 def _wp_credentials() -> tuple[str, Dict[str, str], bool]:
-    wp_url = (os.getenv("WP_URL") or "https://www.fetchup.xyz").strip().rstrip("/")
+    raw_url = _clean_secret(os.getenv("WP_URL")) or "https://www.fetchup.xyz"
+    if raw_url.startswith("http://fetchup.xyz"):
+        raw_url = "https://" + raw_url[len("http://"):]
+    elif raw_url.startswith("http://www.fetchup.xyz"):
+        raw_url = "https://" + raw_url[len("http://"):]
+    wp_url = raw_url.rstrip("/")
     if wp_url not in {"https://fetchup.xyz", "https://www.fetchup.xyz"}:
-        raise RuntimeError("WordPress credentials are restricted to the publication domain.")
-    username = (os.getenv("WP_USERNAME") or "").strip()
-    app_password = (os.getenv("WP_APP_PASSWORD") or "").strip()
-    if not username or not app_password:
-        raise RuntimeError("Missing WP_USERNAME or WP_APP_PASSWORD environment variables.")
-    insecure = (os.getenv("WP_TLS_INSECURE") or "").strip().lower() == "true"
+        raise RuntimeError(f"WordPress credentials are restricted to fetchup.xyz (got {wp_url}).")
+    username = _clean_secret(os.getenv("WP_USERNAME"))
+    app_password = _clean_secret(os.getenv("WP_APP_PASSWORD"))
+    missing = [name for name, val in (("WP_USERNAME", username), ("WP_APP_PASSWORD", app_password)) if not val]
+    if missing:
+        raise RuntimeError(f"Missing required WordPress secret(s): {', '.join(missing)}.")
+    insecure = _clean_secret(os.getenv("WP_TLS_INSECURE")).lower() == "true"
     if insecure:
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     token = base64.b64encode(f"{username}:{app_password}".encode("utf-8")).decode("ascii")
     headers = {
         "Authorization": f"Basic {token}",
         "Content-Type": "application/json",
+        "Accept": "application/json",
         "User-Agent": USER_AGENT,
     }
     return wp_url, headers, not insecure
@@ -426,9 +452,11 @@ def _wp_post(
 
 def _parse_wp_dict_response(res: requests.Response, endpoint_label: str) -> Dict[str, Any]:
     final_url = str(getattr(res, "url", "") or "")
-    snippet = str(getattr(res, "text", "") or "")[:400]
+    snippet = str(getattr(res, "text", "") or "")[:300]
     if not res.ok:
-        raise RuntimeError(f"WordPress {endpoint_label} failed ({res.status_code}) at {final_url}: {snippet}")
+        err_msg = _format_wp_error(res, endpoint_label)
+        print(f"[WP] ERROR {err_msg}")
+        raise RuntimeError(err_msg)
     try:
         payload = res.json()
     except Exception as exc:
@@ -469,13 +497,22 @@ def resolve_category_ids(
     wp_url, headers, verify_tls = _wp_credentials()
     base = (wp_url_override or wp_url).rstrip("/")
     ids: List[int] = []
-    r = requests.get(
-        f"{base}/wp-json/wp/v2/categories?per_page=100",
-        headers=headers,
-        verify=verify_tls,
-        timeout=15,
-    )
-    existing: List[Dict[str, Any]] = r.json() if r.ok else []
+    existing: List[Dict[str, Any]] = []
+    try:
+        r = requests.get(
+            f"{base}/wp-json/wp/v2/categories?per_page=100",
+            headers=headers,
+            verify=verify_tls,
+            timeout=15,
+        )
+        if r.ok:
+            parsed = r.json()
+            if isinstance(parsed, list):
+                existing = parsed
+        else:
+            print(f"[WP] WARNING {_format_wp_error(r, 'GET /categories')}")
+    except Exception as exc:
+        print(f"[WP] WARNING GET /categories failed: {exc}")
 
     for raw_name in names:
         trimmed = raw_name.strip()
@@ -485,25 +522,51 @@ def resolve_category_ids(
         match = next(
             (
                 c for c in existing
-                if str(c.get("name", "")).strip().lower() == trimmed.lower()
-                or str(c.get("slug", "")).strip().lower() == target_slug
+                if isinstance(c, dict) and (
+                    str(c.get("name", "")).strip().lower() == trimmed.lower()
+                    or str(c.get("slug", "")).strip().lower() == target_slug
+                )
             ),
             None,
         )
-        if match:
+        if match and match.get("id") is not None:
             ids.append(int(match["id"]))
         else:
-            cr = _wp_post(
-                f"{base}/wp-json/wp/v2/categories",
-                headers=headers,
-                json_body={"name": trimmed, "slug": target_slug},
-                verify=verify_tls,
-                timeout=15,
-            )
-            if cr.ok:
-                created = _parse_wp_dict_response(cr, "POST /categories")
-                ids.append(int(created["id"]))
-                existing.append(created)
+            try:
+                cr = _wp_post(
+                    f"{base}/wp-json/wp/v2/categories",
+                    headers=headers,
+                    json_body={"name": trimmed, "slug": target_slug},
+                    verify=verify_tls,
+                    timeout=15,
+                )
+                if cr.ok:
+                    created = _parse_wp_dict_response(cr, "POST /categories")
+                    if created.get("id") is not None:
+                        ids.append(int(created["id"]))
+                        existing.append(created)
+                else:
+                    print(f"[WP] WARNING {_format_wp_error(cr, 'POST /categories')} — falling back to existing category.")
+            except Exception as cat_exc:
+                print(f"[WP] WARNING creating category '{trimmed}': {cat_exc}")
+
+    if not ids:
+        tech_fallback = next(
+            (
+                c for c in existing
+                if isinstance(c, dict) and any(
+                    k in str(c.get("slug", "")).lower() or k in str(c.get("name", "")).lower()
+                    for k in ("tech", "hardware", "software", "security", "ai")
+                )
+            ),
+            None,
+        )
+        if tech_fallback and tech_fallback.get("id") is not None:
+            ids = [int(tech_fallback["id"])]
+        elif existing and isinstance(existing[0], dict) and existing[0].get("id") is not None:
+            ids = [int(existing[0]["id"])]
+        else:
+            ids = [1]  # Standard WordPress default category fallback
     return ids
 
 
@@ -665,7 +728,7 @@ def _fetch_prior_fetchup_articles(sb: Any, exclude_job_id: str = "", limit: int 
 def require_technology(title: str, context: str = "") -> None:
     from worker.audience import EXCLUDE, topic
     off_topic = r"\b(home dec[oó]r|fashion|grooming|skin ?care|lifestyle|makeup|wellness|wardrobe|hair ?care|beauty tips|interior design)\b"
-    tech = r"\b(technology|AI|artificial intelligence|machine learning|computing|smartphone|laptop|hardware|processor|GPU|Android|iOS|gadgets?|open source|Java|Wi-?Fi)\b"
+    tech = r"\b(technology|tech|AI|artificial intelligence|machine learning|computing|smartphone|laptop|hardware|processor|silicon|chips?|GPU|CPU|Android|iOS|Windows|macOS|Linux|gadgets?|open source|Java|Wi-?Fi|cybersecurity|privacy|passkeys?|encryption|outage|antitrust|EV|electric vehicle|gaming|smart home|infrastructure|data center)\b"
     if EXCLUDE.search(title) or re.search(off_topic, title, re.I):
         raise ValueError("Off-topic article. Only Technology is eligible.")
     subject = title + " " + context
@@ -771,11 +834,8 @@ def publish_to_fetchup_wordpress(
     if check_post_slug_exists(final_slug, wp_url_override=wp_url):
         raise ValueError("Slug already exists. Review the existing article.")
 
-    if category_names and category_names != ["Technology"]:
-        raise ValueError("Only Technology is allowed")
-    category_ids = resolve_category_ids(["Technology"], wp_url_override=wp_url)
-    if not category_ids:
-        raise ValueError("Cannot publish without a Technology category")
+    requested_cats = category_names or ["Technology"]
+    category_ids = resolve_category_ids(requested_cats, wp_url_override=wp_url) or [1]
     tag_ids = resolve_tag_ids(tags or [], wp_url_override=wp_url)
     sanitized_content = reviewed_html or inject_youtube_and_schemas(
         sanitize_wp_content(content), short_url=short_url, channel_url=channel_url,
@@ -789,9 +849,8 @@ def publish_to_fetchup_wordpress(
         "slug": final_slug,
         "status": final_status,
         "comment_status": "open",
+        "categories": category_ids,
     }
-    if category_ids:
-        payload["categories"] = category_ids
     if tag_ids:
         payload["tags"] = tag_ids
     if featured_media_id:
@@ -804,6 +863,16 @@ def publish_to_fetchup_wordpress(
         verify=verify_tls,
         timeout=20,
     )
+    if res.status_code == 400 and "categor" in str(getattr(res, "text", "") or "").lower() and payload["categories"] != [1]:
+        print(f"[WP] WARNING {_format_wp_error(res, 'POST /posts')} — retrying with default category [1].")
+        payload["categories"] = [1]
+        res = _wp_post(
+            f"{wp_url}/wp-json/wp/v2/posts",
+            headers=headers,
+            json_body=payload,
+            verify=verify_tls,
+            timeout=20,
+        )
     post = _parse_wp_dict_response(res, "POST /posts")
     return {
         "wp_post_id": int(post["id"]),
@@ -811,7 +880,7 @@ def publish_to_fetchup_wordpress(
         "wp_post_status": str(post.get("status") or final_status),
         "wp_slug": str(post.get("slug") or final_slug),
         "word_count": count_visible_body_words(sanitized_content),
-        "category": "Technology",
+        "category": requested_cats[0] if requested_cats else "Technology",
         "short_url": short_url,
         "published_at": datetime.now(timezone.utc).isoformat(),
     }

@@ -401,10 +401,10 @@ export default function StrategyPage() {
           <div className="studio-card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
             <div>
               <h2 className="text-base font-extrabold text-[#111111] dark:text-[#F8FAFC]">
-                16:9 InsiderForce Story &amp; Documentary Scout (5–6.5 min)
+                16:9 Investigative Tech &amp; Story Scout (5–6.5 min)
               </h2>
               <p className="mt-0.5 text-xs text-gray-600 dark:text-[#94A3B8]">
-                Business moat breakdowns, hidden mechanisms &amp; industry clashes—zero fake coding tutorials.
+                Consumer hardware &amp; chips, big tech outages, cybersecurity, AI/OS shifts &amp; infrastructure—zero fake tutorials.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

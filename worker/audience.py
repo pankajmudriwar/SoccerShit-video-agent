@@ -4,20 +4,19 @@ from collections import defaultdict
 from urllib.parse import urlsplit
 
 TOPICS = {
-    "Cloud & operations": r"openstack|kubernetes|k8s|cloud|aws|azure|gcp|docker|containers?|devops|linux|servers?|hosting|self.host\w*|infrastructure|deploy\w*|terraform|raspberry pi|vps",
-    "Developer tools": r"github|git|open.source|repos?|repositories|developers?|coding|code|debug\w*|programming|software|api[s]?|cli|sql\w*|databases?|postgres\w*|python|javascript|typescript|rust|saas|backend\w*|frontend\w*|terminal|web apps?|context mode|log lines?|(?:core )?(?:web )?vitals? metrics|core (?:web )?vitals|libreoffice|microsoft office",
-    "AI workflows": r"ai agents?|coding agents?|agentic|llms?|local ai|ai tools?|ai models?|ai subscriptions?|inference|mcp|rag|ollama|n8n|automat\w*|workflows?|chatgpt|claude|copilot",
-    "Security": r"cybersecurity|security|ssh|passkeys?|passwords?|vulnerabilit\w*|cve|patch\w*|encryption|privacy|auth|authentication|authorization|oauth|backups?",
+    "Consumer Hardware & Chips": r"apple|iphone|macbook|ipad|samsung|pixel|qualcomm|snapdragon|nvidia|amd|intel|tsmc|arm|chip[s]?|silicon|processor|cpu|gpu|npu|oled|battery|usb-c|camera|wearable|vision pro|foldable|hardware|laptop|smartphone",
+    "Big Tech Business & Outages": r"outage|downtime|antitrust|doj|ftc|acquisition|merger|layoffs?|cloud|aws|azure|gcp|cloudflare|crowdstrike|microsoft|google|meta|amazon|app store|pricing|subscription|antitrust|monopoly|revenue|margin|shutdown",
+    "AI, Software & OS Shifts": r"ai|llm|agent\w*|openai|anthropic|claude|gemini|ollama|windows|macos|ios|android|linux|browser|chrome|firefox|open.source|github|git|software|app[s]?|api[s]?|cli|sql\w*|postgres\w*|python|typescript|rust|docker|kubernetes|k8s|mcp|workflow\w*",
+    "Cybersecurity & Privacy": r"cybersecurity|security|breach|ransomware|malware|zero.day|vulnerabilit\w*|cve|patch\w*|encryption|passkey\w*|password\w*|privacy|tracking|telemetry|phishing|2fa|auth\w*|oauth|vpn|firewall|supply chain attack|hijacked",
+    "EVs, Smart Home, Gaming Tech & Infrastructure": r"ev\b|electric vehicle|tesla|rivian|charging|solid.state|smart home|matter\b|thread\b|home assistant|steam deck|nintendo|switch|playstation|xbox|gaming|dlss|frame gen|undersea cable|data center|power grid|fiber|starlink|telecom",
 }
-EXCLUDE = re.compile(r"\b(home decor|home décor|interior design|skin ?care|lifestyle|grooming|makeup|wellness|fashion tips|rbi|sensex|nifty|stock market|personal finance|mortgages?|loans?|wealth|crypto trading|medical|ct scans?|diagnosis|celebrity|elections?|football|recipes?|food|wildlife|real estate|travel agents?|trading bots?|video games?|gaming|cyberpunk|gameplay|sports betting)\b", re.I)
-ACTION = re.compile(r"\b(debug|fix|build|find|test|compare|deploy|trace|reduce|replace|save|run|detect|protect|avoid|restore|inspect|monitor|migrate|install|measure|automate|troubleshoot|verify)\w*\b", re.I)
+EXCLUDE = re.compile(r"\b(home decor|home décor|interior design|skin ?care|lifestyle|grooming|makeup|wellness|fashion tips|rbi|sensex|nifty|stock market|personal finance|mortgages?|loans?|wealth|crypto trading|medical|ct scans?|diagnosis|celebrity|elections?|football|recipes?|food|wildlife|real estate|travel agents?|trading bots?|sports betting)\b", re.I)
+ACTION = re.compile(r"\b(debug|fix|build|find|test|compare|deploy|trace|reduce|replace|save|run|detect|protect|avoid|restore|inspect|monitor|migrate|install|measure|automate|troubleshoot|verify|explain|reveal|break)\w*\b", re.I)
 
 
 def topic(text):
     if EXCLUDE.search(text):
         return None
-    if re.search(r"\b(?:security|cybersecurity|breach|hijacked|vulnerabilit\w*|cve|data leak|supply chain attack)\b", text, re.I):
-        return "Security"
     counts = {k: len(re.findall(r"\b(?:" + v + r")\b", text, re.I)) for k, v in TOPICS.items()}
     best = max(counts, key=counts.get)
     return best if counts[best] else None
@@ -179,7 +178,7 @@ def ranked_candidates(ideas, signals, profile):
         yield group, score, urls, idea
 
 
-# Stable primary sources for practical demonstrations. Never describe these as breaking news.
+# Stable primary sources across broad technology pillars. Never describe these as breaking news.
 GUIDES = [
     ("Git bisect", "https://git-scm.com/docs/git-bisect",
      "Find the Git commit that broke a passing test",
@@ -190,9 +189,15 @@ GUIDES = [
     ("Ollama", "https://docs.ollama.com/faq",
      "Check whether Ollama is using your GPU",
      "Run ollama ps with a model loaded. Inspect the PROCESSOR column for CPU, GPU or a split. Explain model placement separately from speed. Never invent a benchmark."),
-    ("PostgreSQL", "https://www.postgresql.org/docs/current/using-explain.html",
-     "Inspect a slow PostgreSQL query before adding an index",
-     "Use EXPLAIN on a SELECT to locate the scan and estimate. Explain why a sequential scan may be sensible on a small table. Avoid claiming cost units are milliseconds."),
+    ("Cloudflare BGP", "https://www.cloudflare.com/learning/cdn/what-is-bgp/",
+     "How one BGP routing leak knocks major cloud apps offline globally",
+     "Trace how Border Gateway Protocol route announcements direct global traffic and how RPKI route origin validation stops accidental blackholes."),
+    ("FIDO Passkeys", "https://fidoalliance.org/passkeys/",
+     "Why passkeys stop phishing attacks that bypass SMS codes",
+     "Show how WebAuthn cryptographic keys bound to the origin domain reject fake login domains inside device hardware enclaves."),
+    ("USB-C Power", "https://www.usb.org/usb-charger-pd",
+     "Why identical USB-C cables charge devices at wildly different speeds",
+     "Compare USB Power Delivery negotiation and e-marker chips inside cables to explain wattage drops across phones and laptops."),
     ("Docker", "https://docs.docker.com/build/cache/optimize/",
      "Fix Docker builds that reinstall dependencies on every edit",
      "Compare copying the whole project before npm install with copying package files first, installing dependencies, then copying source. Show cache invalidation after a source edit versus a dependency change."),
@@ -205,12 +210,19 @@ def evergreen_candidates():
 
     def available(row):
         name, url, *_ = row
-        terms = {"Git bisect": "git bisect", "Kubernetes": "--previous", "Ollama": "ollama ps",
-                 "PostgreSQL": "sequential scan", "Docker": "npm install"}
+        terms_map = {
+            "Git bisect": "git bisect",
+            "Kubernetes": "--previous",
+            "Ollama": "ollama ps",
+            "Cloudflare BGP": "bgp",
+            "FIDO Passkeys": "passkey",
+            "USB-C Power": "power delivery",
+            "Docker": "npm install",
+        }
         try:
             response = requests.get(url, timeout=5)
             return (response.ok and urlsplit(response.url).hostname == urlsplit(url).hostname
-                    and terms[name] in response.text.lower())
+                    and terms_map.get(name, "") in response.text.lower())
         except requests.RequestException:
             return False
 
@@ -224,25 +236,67 @@ def evergreen_candidates():
             "Git bisect": ("Which commit broke the test?", "Stop checking every commit by hand."),
             "Kubernetes": ("Your pod restarted. Where did the logs go?", "The crash is in the previous container."),
             "Ollama": ("Is that model actually on your GPU?", "A loaded model can split across processors."),
-            "PostgreSQL": ("Does this query need another index?", "Query cost is not milliseconds."),
+            "Cloudflare BGP": ("Zero cables cut. Why did half the internet go dark?", "Routing tables decide where traffic goes."),
+            "FIDO Passkeys": ("Two identical login screens. Only one catches phishing.", "Your phone checks the real domain."),
+            "USB-C Power": ("Two identical USB-C cables, half the charging speed.", "A tiny e-marker chip caps wattage."),
             "Docker": ("One edit. Every dependency installs again.", "Which line broke the build cache?"),
         }
-        yield dict(topic_title=title, angle_brief=brief, source_urls=[url], reach_score=60,
-                   why_now="Evergreen demonstration from the official documentation.",
+        yield dict(topic_title=title, angle_brief=brief, source_urls=[url], reach_score=64,
+                   why_now="Evergreen technology explainer from official documentation.",
                    hook_options=[title, *hooks[name]])
 
 
+def fetch_general_tech_feeds(limit: int = 20, timeout: int = 10) -> list[dict]:
+    """Fetch recent general-tech RSS headlines across hardware, outages, security, AI/OS, and infra."""
+    import xml.etree.ElementTree as ET
+    import requests
+
+    feeds = [
+        ("Consumer Hardware & Chips", "https://news.google.com/rss/search?q=Apple+OR+NVIDIA+OR+AMD+OR+TSMC+OR+smartphone+chip+when:4d&hl=en-US&gl=US&ceid=US:en"),
+        ("Big Tech Business & Outages", "https://news.google.com/rss/search?q=cloud+outage+OR+antitrust+OR+CrowdStrike+OR+Cloudflare+when:5d&hl=en-US&gl=US&ceid=US:en"),
+        ("AI, Software & OS Shifts", "https://news.google.com/rss/search?q=Windows+OR+macOS+OR+Android+OR+open+source+AI+when:4d&hl=en-US&gl=US&ceid=US:en"),
+        ("Cybersecurity & Privacy", "https://feeds.feedburner.com/TheHackersNews"),
+        ("EVs, Smart Home, Gaming Tech & Infrastructure", "https://arstechnica.com/feed/"),
+    ]
+    items_out: list[dict] = []
+    seen_urls: set[str] = set()
+    for pillar, rss_url in feeds:
+        try:
+            resp = requests.get(rss_url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0"})
+            if not resp.ok:
+                continue
+            root = ET.fromstring(resp.text)
+            for item in root.findall(".//item")[:5]:
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                desc = re.sub(r"<[^>]+>", " ", (item.findtext("description") or "")).strip()[:180]
+                if not title or not link.startswith("https://") or link in seen_urls or EXCLUDE.search(title):
+                    continue
+                seen_urls.add(link)
+                items_out.append({
+                    "title": title,
+                    "description": desc or title,
+                    "url": link,
+                    "pillar": topic(title + " " + desc) or pillar,
+                    "score": 80,
+                })
+                if len(items_out) >= limit:
+                    return items_out
+        except Exception as exc:
+            print(f"[AudienceFeeds] Feed warning ({pillar}): {str(exc)[:100]}")
+    return items_out
+
+
 def discovery_queries(profile, day):
-    """Reserve one of three searches for exploration outside the two best known angles."""
+    """Balance search discovery across all 5 high-reach general technology pillars."""
     queries = {
-        "cost savings": "free open source software alternatives",
-        "workflow automation": "AI coding agent workflow mistakes",
-        "local control": "self hosted Linux tools",
-        "failure diagnosis": "Docker Kubernetes debugging",
-        "tradeoffs": "local AI vs cloud AI",
-        "Security": "developer security mistakes",
+        "Consumer Hardware & Chips": "Apple NVIDIA TSMC processor smartphone hardware news",
+        "Big Tech Business & Outages": "cloud outage antitrust Google Apple Microsoft tech news",
+        "AI, Software & OS Shifts": "Windows Android macOS AI browser software update",
+        "Cybersecurity & Privacy": "cybersecurity breach zero-day privacy passkeys",
+        "EVs, Smart Home, Gaming Tech & Infrastructure": "EV battery gaming hardware data center infrastructure tech",
     }
     def weight(key):
         return profile.get("signals", {}).get(key, {}).get("lift", 0)
     ordered = sorted(queries, key=weight, reverse=True)
-    return [queries[key] for key in [*ordered[:2], ordered[2 + day % (len(ordered)-2)]]]
+    return [queries[key] for key in [*ordered[:3], ordered[3 + day % max(1, len(ordered) - 3)]]]

@@ -66,9 +66,16 @@ export async function GET() {
     }
 
     const strategyRun = runRes.data ?? null;
-    const ideas = (ideasRes.data ?? []).filter(
-      (idea) => strategyRun?.channel_metrics?.topic_affinity && idea.strategy_run_id === strategyRun.id && idea.status === "suggested"
-    ).sort((a, b) => a.rank_order - b.rank_order);
+    const rawIdeas = (ideasRes.data ?? []).filter((idea) => idea.status === "suggested");
+    const runMatchedIdeas = strategyRun
+      ? rawIdeas.filter((idea) => idea.strategy_run_id === strategyRun.id)
+      : rawIdeas;
+    const ideas = (runMatchedIdeas.length > 0 ? runMatchedIdeas : rawIdeas).sort(
+      (a, b) => a.rank_order - b.rank_order
+    );
+    console.info(
+      `[GET /api/strategy] raw_ideas=${ideasRes.data?.length ?? 0} suggested=${rawIdeas.length} matched_run=${runMatchedIdeas.length} returned=${ideas.length} has_topic_affinity=${Boolean(strategyRun?.channel_metrics?.topic_affinity)}`
+    );
 
     return NextResponse.json({
       strategyRun,

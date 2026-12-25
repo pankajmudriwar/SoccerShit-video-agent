@@ -21,11 +21,26 @@ from typing import Any, Dict, List, Optional, Sequence
 try:
     from worker.audio_mix import _find_bgm_track, _probe_duration
     from worker.config import ROOT_DIR
-    from worker.sfx_synth import ensure_longform_v4_sfx_pack
+    from worker.sfx_synth import ensure_bgm_loops, ensure_longform_v4_sfx_pack
 except ImportError:
     from audio_mix import _find_bgm_track, _probe_duration
     from config import ROOT_DIR
-    from sfx_synth import ensure_longform_v4_sfx_pack
+    from sfx_synth import ensure_bgm_loops, ensure_longform_v4_sfx_pack
+
+
+def measure_wav_rms_dbfs(wav_path: Path) -> float:
+    """Compute stereo RMS level in dBFS for a 16-bit PCM WAV file."""
+    import struct
+    import wave
+
+    with wave.open(str(wav_path), "rb") as wf:
+        raw = wf.readframes(wf.getnframes())
+    n = len(raw) // 2
+    if n <= 0:
+        return -120.0
+    samples = struct.unpack(f"<{n}h", raw)
+    mean_sq = sum((s / 32768.0) ** 2 for s in samples) / float(n)
+    return round(20.0 * math.log10(max(math.sqrt(mean_sq), 1e-9)), 2)
 
 
 _LUFS_RE = re.compile(r"^\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", re.MULTILINE)
@@ -168,6 +183,7 @@ def mix_longform_master_audio(
       - Normalized to -14.0 LUFS with true-peak <= -1.0 dBFS asserted before return
     """
     work_dir.mkdir(parents=True, exist_ok=True)
+    ensure_bgm_loops(ROOT_DIR / "assets" / "bgm")
     sfx_pack = ensure_longform_v4_sfx_pack(ROOT_DIR / "assets" / "sfx_v4")
     bgm_track = _find_bgm_track("swiss_studio", bgm_preset=bgm_preset, job_id=job_id)
 
@@ -187,6 +203,10 @@ def mix_longform_master_audio(
 
     bgm_wav = work_dir / "bgm_with_drops.wav"
     render_dropped_bgm_wav(bgm_track, total_dur_sec=total_dur, drop_times=default_drops, out_wav_path=bgm_wav)
+    raw_bgm_rms = measure_wav_rms_dbfs(bgm_wav)
+    # Place resting BGM bed cleanly at -24.0 dBFS (inside -22..-26 dBFS pause target)
+    bgm_gain_db = max(-12.0, min(6.0, -24.0 - raw_bgm_rms))
+    fade_out_st = max(0.4, total_dur - 0.8)
 
     riser_targets = list(cues.get("tension_riser_targets") or [])
     if not riser_targets:
@@ -201,12 +221,13 @@ def mix_longform_master_audio(
     ]
     filter_parts: List[str] = [
         f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=pad_len={pad_samples},atrim=duration={total_dur:.3f}[voice_main]",
-        f"[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={total_dur:.3f},"
-        "equalizer=f=2200:t=q:w=1.2:g=-4.5,highshelf=f=6000:g=-5,volume=-14dB[bgm_stem]",
+        f"[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,aloop=loop=-1:size=2e+09,atrim=duration={total_dur:.3f},"
+        f"afade=t=in:st=0:d=0.4,afade=t=out:st={fade_out_st:.3f}:d=0.8,"
+        f"equalizer=f=2200:t=q:w=1.2:g=-4.5,highshelf=f=6000:g=-5,volume={bgm_gain_db:.2f}dB[bgm_stem]",
     ]
-    # Note: voice_main is NOT attenuated by BGM drops; gentle sidechain keeps narration crystal-clear
+    # Note: voice_main is NOT attenuated by BGM drops; ducking targets -28..-34 dBFS under speech
     filter_parts.append("[voice_main]asplit=2[voice_out][voice_sc]")
-    filter_parts.append("[bgm_stem][voice_sc]sidechaincompress=threshold=0.025:ratio=3.5:attack=120:release=420[bgm_ducked]")
+    filter_parts.append("[bgm_stem][voice_sc]sidechaincompress=threshold=0.02:ratio=6:attack=30:release=350,asplit=2[bgm_ducked][bgm_tap]")
     mix_labels: List[str] = ["[voice_out]", "[bgm_ducked]"]
     input_idx = 2
 
@@ -248,9 +269,11 @@ def mix_longform_master_audio(
         input_idx += 1
 
     pre_norm_wav = work_dir / f"{out_wav_path.stem}_pre_norm.wav"
+    bgm_tap_wav = work_dir / f"{out_wav_path.stem}_bgm_stem_check.wav"
     filter_parts.append(
         f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0,"
-        "loudnorm=I=-14.0:TP=-1.0:LRA=9[master]"
+        "alimiter=limit=0.89:level=0,"
+        "loudnorm=I=-14.0:TP=-1.5:LRA=9[master]"
     )
 
     subprocess.run(
@@ -258,14 +281,20 @@ def mix_longform_master_audio(
             "ffmpeg", "-y",
             *inputs,
             "-filter_complex", ";".join(filter_parts),
-            "-map", "[master]",
-            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
-            str(pre_norm_wav),
+            "-map", "[master]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(pre_norm_wav),
+            "-map", "[bgm_tap]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(bgm_tap_wav),
         ],
         check=True,
         capture_output=True,
         text=True,
     )
+
+    bgm_stem_rms = measure_wav_rms_dbfs(bgm_tap_wav)
+    bgm_tap_wav.unlink(missing_ok=True)
+    if bgm_stem_rms <= -45.0:
+        raise AssertionError(
+            f"BGM stem RMS {bgm_stem_rms:.2f} dBFS <= -45.0 dBFS threshold (inaudible BGM)."
+        )
 
     # Measure & guarantee true-peak <= -1.0 dBFS before muxing
     levels = measure_audio_levels(pre_norm_wav)
@@ -274,7 +303,7 @@ def mix_longform_master_audio(
         subprocess.run(
             [
                 "ffmpeg", "-y", "-i", str(pre_norm_wav),
-                "-af", "alimiter=limit=0.87096:attack=5:release=50:level=false",
+                "-af", "alimiter=limit=0.87096:attack=5:release=50:level=0",
                 "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
                 str(out_wav_path),
             ],
@@ -297,6 +326,8 @@ def mix_longform_master_audio(
         "duration_sec": round(total_dur, 3),
         "integrated_lufs": levels["integrated_lufs"],
         "true_peak_dbfs": levels["true_peak_dbfs"],
+        "bgm_rms_dbfs": bgm_stem_rms,
+        "bgm_gain_db": round(bgm_gain_db, 2),
         "tension_risers": len(riser_targets[:4]),
         "bgm_drops": len(default_drops),
         "micro_sfx_events": min(48, len(sfx_events)),
