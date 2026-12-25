@@ -198,6 +198,97 @@ class Contract(unittest.TestCase):
         self.assertIn("v4", two["statement"])
         self.assertNotIn("to version once", one["statement"])
 
+    def test_single_clause_fallbacks_work_with_empty_source(self):
+        sentences = [
+            "Upgrading right now is optional.",
+            "Immich is officially moving to PostgreSQL 19.",
+            "Immich plans to deprecate support for Postgres versions below 18 in v5.",
+            "Change IMMICH_VERSION in the .env file from v3 to v4.",
+            "Then replace the database container image with its -upgrade equivalent.",
+            "Stop the containers, delete the 19 folder, move the contents of 14.bak back into the database folder, and switch the image tag.",
+            "You cannot downgrade the Immich server itself to version 3 once the new version has migrated the database.",
+        ]
+        from worker.longform_semantic import split_sentences
+        self.assertEqual(split_sentences("Change IMMICH_VERSION in the .env file from v3 to v4."), ["Change IMMICH_VERSION in the .env file from v3 to v4."])
+        self.assertEqual(split_sentences("Immich v4.0 keeps 14.bak beside .env. Then restart."), ["Immich v4.0 keeps 14.bak beside .env.", "Then restart."])
+        for sentence in sentences:
+            scene = self._scene(sentence)
+            scene["beat_narration"] = sentence
+            visual = fallback_visual(scene, "")
+            self.assertEqual(visual["statement"], sentence)
+            self.assertEqual(visual.get("rows") or [], [])
+            self.assertIn(visual["statement"], sentence)
+
+    def test_plan_single_sentence_fallback_passes_schema(self):
+        from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
+        spoken = "Upgrading right now is optional."
+        words = [{"w": w, "start": i * 0.4, "end": i * 0.4 + 0.3} for i, w in enumerate(spoken.replace(".", "").split())]
+        board = {
+            "title": "Optional upgrade",
+            "chapters": [{
+                "chapter_index": 1, "chapter_title": "Open", "start_sec": 0.0, "end_sec": 4.0,
+                "beats": [{
+                    "archetype": "editorial_headline_hook", "headline": "Optional",
+                    "spoken_text": spoken, "beat_narration": spoken, "start_sec": 0.0, "end_sec": 4.0,
+                    "cue_events": [
+                        {"t_sec": 0.0, "abs_sec": 0.0, "action": "reveal_cue", "target_index": 0},
+                        {"t_sec": 1.85, "abs_sec": 1.85, "action": "reveal_cue", "target_index": 1},
+                    ],
+                }],
+            }],
+            "total_duration_sec": 4.0, "caption_groups": [],
+        }
+        props = compile_micro_beats(board, words=words, fps=24)
+        validate_micro_beats(props)
+        props["scenes"][0]["beat_narration"] = spoken
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("all models failed")):
+            plan(props, "")
+        visual = props["scenes"][0]["visual"]
+        self.assertEqual(visual["statement"], spoken)
+        self.assertTrue(visual["statementLayout"])
+        self.assertFalse(visual.get("rows"))
+        props["motion"] = [{
+            "component": "type/poster", "labels": ["Immich", "v4", "opt"], "headline": "Optional upgrade",
+            "chapter": "hook", "seed": 1, "camera": "push", "transition": "wipe", "cue": 0.4,
+            "start": 0, "duration": 4, "code": "", "source": "", "metrics": [],
+        }]
+        import json, subprocess, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            props_path = Path(tmp) / "props.json"
+            props_path.write_text(json.dumps(props), encoding="utf-8")
+            parsed = subprocess.run(
+                ["node", "-e", "const {PropsSchema}=require('./remotion/src/types.ts');"],
+                capture_output=True, text=True,
+            )
+            # Schema is TypeScript; validate by rendering one frame range through Remotion.
+            out = Path(tmp) / "one.mp4"
+            rendered = subprocess.run(
+                ["node", "remotion/scripts/render-chunk.mjs", "--props", str(props_path), "--chunk-index", "0", "--total-chunks", "1", "--out", str(out)],
+                capture_output=True, text=True, timeout=180,
+            )
+            self.assertEqual(rendered.returncode, 0, rendered.stderr[-400:])
+            self.assertTrue(out.exists() and out.stat().st_size > 0)
+
+    def test_split_beat_prefers_the_sentence_in_each_window(self):
+        beat = "Upgrading right now is optional. Immich is officially moving to PostgreSQL 19. Back up the database first."
+        windows = [
+            "Upgrading right now is optional.",
+            "Immich is officially moving to PostgreSQL 19.",
+            "Back up the database first.",
+        ]
+        scenes = []
+        for window in windows:
+            scene = self._scene(window)
+            scene["beat_narration"] = beat
+            scenes.append(scene)
+        props = {"scenes": scenes}
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("all models failed")):
+            plan(props, "")
+        statements = [scene["visual"]["statement"] for scene in scenes]
+        self.assertEqual(statements, windows)
+        self.assertEqual(len(set(statements)), 3)
+
     def test_fallback_uses_full_beat_when_window_starts_mid_sentence(self):
         beat = "The upgrade keeps your old database so you can roll back. Keep the old database if the import check fails."
         scene = self._scene("database so you can roll back.")

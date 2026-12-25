@@ -29,7 +29,8 @@ _CLAUSE_SPLIT = re.compile(
     r"(?<=[,;:])\s+|\s+(?:and|but|or)\s+|\s+(?=(?:if|unless|until|once|when|while|after|before|except)\b)",
     re.I,
 )
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"“])")
+_PLACEHOLDER = re.compile(r"(?i)^(?:the|with|without|and|from|then|one|just|it|this|a|placeholder|tbd|lorem.*)$")
 STATEMENT_MIN_PX = 42
 STATEMENT_MAX_PX = 84
 STATEMENT_MAX_CHARS_AT_MIN = 220
@@ -115,31 +116,35 @@ def validate(v,scene,source):
 
 def attach(scene,v,source,previous=None):
     extra = {}
+    if isinstance(v, dict) and v.get("statementLayout"):
+        validate_statement(scene, v)
+        statement = v["statement"]
+        words = statement.split()
+        scene["visual"] = dict(
+            concept=v.get("concept") or statement[:CONCEPT_MAX],
+            objective=v.get("objective") or "Show the fact-checked narration statement",
+            kind=v.get("kind") or "takeaway",
+            basis=v.get("basis") or "illustration",
+            quote=v.get("quote") or "",
+            rows=list(v.get("rows") or []),
+            layout="full",
+            component=scene["archetype"],
+            narration=full_beat_narration(scene),
+            statement=statement,
+            statementSize=v.get("statementSize") or STATEMENT_MIN_PX,
+            statementLayout=True,
+        )
+        scene["focusWords"] = [words[min(i, len(words) - 1)] for i in range(len(scene.get("micro_beats") or []) or 1)]
+        scene["progression"] = [statement for _ in scene["focusWords"]]
+        return "full"
     if isinstance(v, dict):
-        extra = {key: v[key] for key in ("statement", "statementSize", "statementLayout") if key in v}
-        if extra.get("statementLayout"):
-            packed = type("FallbackVisual", (), {})()
-            packed.concept = v["concept"]
-            packed.objective = v["objective"]
-            packed.kind = v["kind"]
-            packed.basis = v["basis"]
-            packed.quote = v["quote"]
-            packed.rows = [type("FallbackRow", (), row)() for row in v["rows"]]
-            v = packed
-        else:
-            v = Visual(**{key: v[key] for key in ("concept", "objective", "kind", "basis", "quote", "rows")})
+        v = Visual(**{key: v[key] for key in ("concept", "objective", "kind", "basis", "quote", "rows")})
     validate(v,scene,source)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
-    layout="full" if extra.get("statementLayout") else ("native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full"))
-    payload = v.model_dump() if hasattr(v, "model_dump") else dict(concept=v.concept, objective=v.objective, kind=v.kind, basis=v.basis, quote=v.quote, rows=[{"label": row.label, "detail": row.detail} for row in v.rows])
-    scene["visual"]=dict(**payload,layout=layout,component=scene["archetype"],narration=full_beat_narration(scene),**extra)
+    layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")
+    scene["visual"]=dict(**v.model_dump(),layout=layout,component=scene["archetype"],narration=scene["spoken_text"])
     scene["focusWords"]=[v.rows[min(i,len(v.rows)-1)].label for i in range(len(scene["micro_beats"]))]
     scene["progression"]=[v.rows[min(i,len(v.rows)-1)].detail for i in range(len(scene["micro_beats"]))]
-    if extra.get("statement"):
-        statement = extra["statement"]
-        narration = full_beat_narration(scene)
-        if statement not in narration:
-            raise ValueError("fallback statement is not an exact substring of the beat narration")
     return layout
 
 
@@ -262,10 +267,40 @@ def full_beat_narration(scene):
     return str(scene.get("beat_narration") or scene.get("spoken_text") or "").strip()
 
 
+def split_sentences(narration):
+    """Split on sentence stops, but not inside .env, v4.0, 14.bak, image tags or versions."""
+    text = " ".join(str(narration or "").split())
+    if not text:
+        return []
+    parts = []
+    start = 0
+    for match in re.finditer(r"[.!?]", text):
+        end = match.end()
+        nxt = text[end:end + 1]
+        prev = text[max(0, match.start() - 12):match.start()]
+        following = text[end:end + 12]
+        if match.group() == "." and (
+            re.search(r"(?:^|[\s/])\.?[A-Za-z0-9_-]*$", prev) and re.match(r"[A-Za-z0-9]", following)
+            or re.search(r"\d$", prev) and re.match(r"\d", following)
+            or re.search(r"(?:^|[\s])v?\d+$", prev) and re.match(r"\d", following)
+        ):
+            continue
+        if nxt and not nxt.isspace():
+            continue
+        sentence = text[start:end].strip()
+        if sentence:
+            parts.append(sentence)
+        start = end
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts or [text]
+
+
 def complete_units(narration):
     text = " ".join(str(narration or "").split())
     units = []
-    for sentence in _SENTENCE_SPLIT.split(text):
+    for sentence in split_sentences(text):
         sentence = sentence.strip()
         if sentence:
             units.append(sentence)
@@ -274,7 +309,6 @@ def complete_units(narration):
                 last = _token_key(clause.split()[-1]) if clause.split() else ""
                 if clause and clause != sentence and last not in _CONDITIONS and last not in _NEGATIONS:
                     units.append(clause)
-    # Keep original order, longest complete units first within that order preference for sentences.
     seen = set()
     ordered = []
     for unit in units:
@@ -295,14 +329,49 @@ def statement_fits(text, size=STATEMENT_MIN_PX):
     return lines * size * 1.18 <= 620
 
 
-def choose_statement(narration):
-    sentences = [unit for unit in complete_units(narration) if unit in narration and (unit[-1:] in ".!?" or unit == narration)]
+def _window_overlap(unit, window):
+    if not window:
+        return 0
+    if window in unit or unit in window:
+        return len(window)
+    unit_tokens = set(re.findall(r"[A-Za-z0-9$%+./'-]+", unit.lower()))
+    window_tokens = set(re.findall(r"[A-Za-z0-9$%+./'-]+", window.lower()))
+    return len(unit_tokens & window_tokens)
+
+
+def choose_statement(narration, window=""):
+    sentences = [unit for unit in split_sentences(narration) if unit in narration]
     clauses = [unit for unit in complete_units(narration) if unit not in sentences]
+    ranked = sorted(
+        sentences + clauses,
+        key=lambda unit: (-_window_overlap(unit, window), 0 if unit in sentences else 1, narration.find(unit)),
+    )
     for size in range(STATEMENT_MAX_PX, STATEMENT_MIN_PX - 1, -4):
-        for unit in sentences + clauses:
+        for unit in ranked:
             if unit in narration and statement_fits(unit, size):
                 return unit, size
     return "", 0
+
+
+def validate_statement(scene, visual):
+    """Statement fallback contract. Narration has already passed the fact check."""
+    narration = full_beat_narration(scene)
+    statement = str((visual or {}).get("statement") or "").strip()
+    if not narration:
+        raise ValueError("missing narration")
+    if not statement:
+        raise ValueError("empty fallback statement")
+    if _PLACEHOLDER.fullmatch(statement) or statement.endswith(("…", "...")):
+        raise ValueError("placeholder fallback statement")
+    if statement not in narration:
+        raise ValueError("fallback statement is not an exact substring of the beat narration")
+    units = set(complete_units(narration)) | set(split_sentences(narration))
+    if statement not in units and statement.rstrip(".!?") not in {unit.rstrip(".!?") for unit in units}:
+        raise ValueError("fallback statement is not a complete sentence or clause")
+    size = int((visual or {}).get("statementSize") or STATEMENT_MIN_PX)
+    if size < STATEMENT_MIN_PX or not statement_fits(statement, size):
+        raise ValueError("fallback statement does not fit the layout")
+    return statement
 
 
 def _source_quote_for(text, source):
@@ -334,47 +403,24 @@ def _fitting_clauses(narration, limit):
 
 
 def fallback_visual(scene, source=""):
-    """Show one complete narration sentence or clause. Add no invented labels or partial sentences."""
+    """Show one complete narration sentence or clause. Add no invented rows or source quote."""
     narration = full_beat_narration(scene)
     if not narration:
         raise ValueError("missing narration")
-    statement, size = choose_statement(narration)
-    if not statement or statement not in narration:
-        raise ValueError("no complete narration sentence fits the statement layout")
-    units = [item.rstrip(".!?") for item in complete_units(narration) if item.rstrip(".!?") in narration]
-    units = [item for item in units if item and not re.fullmatch(r"(?i)(?:the|with|without|and|from|then|one|just|it|this|a)", item)]
-    rows = []
-    for index, label in enumerate(units):
-        detail = next((item for item in units[index + 1:] + units[:index] if item.casefold() != label.casefold()), "")
-        if label and detail:
-            rows.append({"label": label, "detail": detail})
-        if len(rows) == 2:
-            break
-    concept = next((item for item in units if len(item) >= CONCEPT_MIN), "")
-    objective = next((item for item in units if len(item) >= OBJECTIVE_MIN), "")
-    if len(rows) < 2 or not concept or not objective:
-        raise ValueError("narration has no complete clauses that satisfy the visual contract")
-    quote = _source_quote_for(" ".join([statement, concept] + [row["label"] + " " + row["detail"] for row in rows]), source)
-    basis = "source" if quote else "illustration"
-    visual = type("FallbackVisual", (), {})()
-    visual.concept = concept
-    visual.objective = objective
-    visual.kind = "takeaway"
-    visual.basis = basis
-    visual.quote = quote
-    visual.rows = [type("FallbackRow", (), row)() for row in rows]
-    validate(visual, scene, source)
-    return {
-        "concept": concept,
-        "objective": objective,
+    statement, size = choose_statement(narration, str(scene.get("spoken_text") or ""))
+    visual = {
+        "concept": statement[:CONCEPT_MAX] if len(statement) >= CONCEPT_MIN else statement,
+        "objective": "Show the fact-checked narration statement",
         "kind": "takeaway",
-        "basis": basis,
-        "quote": quote,
-        "rows": rows,
+        "basis": "illustration",
+        "quote": "",
+        "rows": [],
         "statement": statement,
         "statementSize": size,
         "statementLayout": True,
     }
+    validate_statement(scene, visual)
+    return visual
 
 
 def fallback_limit(scene_count):
@@ -386,6 +432,7 @@ def plan(props, source):
     from worker.longform_director import _call_llm_with_retry
     previous = None
     fallbacks = 0
+    failed_scenes = []
     scenes_all = props.get("scenes") or []
     for start in range(0, len(scenes_all), 8):
         scenes = scenes_all[start:start + 8]
@@ -421,11 +468,18 @@ def plan(props, source):
             pending = next_pending
             errors = next_errors
         for i in pending:
-            visual = fallback_visual(scenes[i], source)
-            previous = attach(scenes[i], visual, source, previous)
-            scenes[i]["visual_fallback"] = True
-            fallbacks += 1
-            print(f"[LongformSemantic] Scene {start + i} used a narration fallback visual: {errors.get(i, 'retries exhausted')}")
+            try:
+                visual = fallback_visual(scenes[i], source)
+                previous = attach(scenes[i], visual, source, previous)
+                scenes[i]["visual_fallback"] = True
+                fallbacks += 1
+                print(f"[LongformSemantic] Scene {start + i} used a narration fallback visual: {errors.get(i, 'retries exhausted')}")
+            except Exception as exc:
+                failed_scenes.append((start + i, str(exc)))
+                print(f"[LongformSemantic] Scene {start + i} fallback failed: {exc}")
+    if failed_scenes:
+        detail = "; ".join(f"scene {index}: {reason}" for index, reason in failed_scenes)
+        raise ValueError(f"Fallback visual failed for {detail}")
     limit = fallback_limit(len(scenes_all))
     if fallbacks > limit:
         raise ValueError(

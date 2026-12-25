@@ -93,7 +93,7 @@ export const SceneSchema = z
       concept:z.string().min(3), objective:z.string().min(8),
       layout:z.enum(["full","split","native"]), basis:z.enum(["source","illustration","hypothesis"]),
       narration:z.string().min(1),component:z.string(),quote:z.string(),
-      rows:z.array(z.object({label:z.string().min(1),detail:z.string().min(1)})).min(2).max(4),
+      rows:z.array(z.object({label:z.string().min(1),detail:z.string().min(1)})).max(4).optional(),
       statement:z.string().optional(),
       statementSize:z.number().optional(),
       statementLayout:z.boolean().optional()
@@ -102,8 +102,9 @@ export const SceneSchema = z
         if(!v.statement) c.addIssue({code:"custom",message:"Fallback statement missing"});
         return;
       }
+      if(!v.rows||v.rows.length<2) c.addIssue({code:"custom",message:"visual rows missing"});
       if(v.concept.length>46) c.addIssue({code:"custom",message:"concept exceeds 46"});
-      for(const row of v.rows){
+      for(const row of v.rows||[]){
         if(row.label.length>24||row.detail.length>42) c.addIssue({code:"custom",message:"visual row exceeds length limits"});
       }
     }).optional(),

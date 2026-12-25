@@ -111,7 +111,7 @@ def analyse(frames, props=None, step=0.25, interval=2, nominal=1.5):
             u = max(0,min(1,(frame-step*fps/2-cues[k0]["frame"])/max(1,stop-cues[k0]["frame"])))
             if cues[k0]["intensity"]=="punch":
                 u = u*u*(3-2*u)
-            n = len(visual["rows"])
+            n = max(1, len(visual.get("rows") or []))
             j = min(n-1,int((k0+u)*n/len(cues)))
             if visual["layout"]=="split":
                 region=(280,66+j*51,604,113+j*51)
