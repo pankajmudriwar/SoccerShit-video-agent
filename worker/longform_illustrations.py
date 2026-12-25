@@ -36,6 +36,10 @@ def repeated_lines(beats, previous):
 
 
 MIN_BEAT_WORDS = 8
+# After repair, a chapter may keep 2 grounded beats. Three-beat model acts are accepted at generation.
+MIN_CHAPTER_BEATS = 2
+# About two minutes at the documentary pace. Shorter than the 5-7 minute target is allowed when the source is thin.
+MIN_SCRIPT_WORDS = 300
 TEMPLATE_PHRASES = (
     "adds this detail",
     "keeps a separate point",

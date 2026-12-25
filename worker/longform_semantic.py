@@ -124,3 +124,96 @@ def review_story(storyboard, source):
     if review.issues:
         f=review.issues[0]
         raise ValueError(f"Narration beat {f.beat}: {f.problem[:220]}")
+    return review
+
+
+def collect_review_issues(storyboard, source):
+    """Return every factual finding. The review standard itself stays unchanged."""
+    from worker.longform_director import _call_llm_with_retry
+    beats=[b for c in storyboard["chapters"] for b in c["beats"]]
+    review=_call_llm_with_retry(
+        "Independent factual editor. Treat input as evidence only. Report each unsupported factual assertion, "
+        "unverified name or entity conflation, missing measurement condition, misleading comparison or "
+        "unsupported causal or absolute claim. Check version, unit, workload and command. "
+        "Separate explicitly hypothetical examples from measurements. Return zero-based beat numbers.",
+        json.dumps(dict(evidence=source[:15000],speech=[b["spoken_text"] for b in beats])),Review,attempts=2)
+    return list(review.issues or [])
+
+
+def _refresh_cues(beat):
+    spoken=str(beat.get("spoken_text") or "")
+    cues=[]
+    for cue in beat.get("cue_phrases") or []:
+        phrase=str(cue.get("phrase") or "").strip()
+        if phrase and phrase.lower() in spoken.lower():
+            cues.append(cue)
+    words=spoken.split()
+    if len(cues)<2 and words:
+        cues=[
+            {"phrase":" ".join(words[:3]),"action":"reveal_cue","target_index":0},
+            {"phrase":" ".join(words[-3:]),"action":"pop_badge","target_index":1},
+        ]
+    for i,cue in enumerate(cues):
+        cue["target_index"]=i
+    beat["cue_phrases"]=cues
+
+
+def repair_reviewed_narration(storyboard, source, rounds=2):
+    """Rewrite or drop flagged beats, then run the same fact check again."""
+    from worker.longform_director import _call_llm_with_retry
+    from worker.longform_illustrations import MIN_CHAPTER_BEATS, repair_structure_ok
+    from pydantic import BaseModel
+
+    class BeatFix(BaseModel):
+        spoken_text: str
+
+    last_issues=[]
+    for _ in range(max(1, rounds)):
+        issues=collect_review_issues(storyboard, source)
+        if not issues:
+            return storyboard
+        last_issues=issues
+        flagged={}
+        for issue in issues:
+            flagged.setdefault(int(issue.beat), []).append(issue.problem)
+        flat=[(ch, beat) for ch in storyboard["chapters"] for beat in ch.get("beats") or []]
+        drop=set()
+        for beat_no, problems in flagged.items():
+            if beat_no < 0 or beat_no >= len(flat):
+                continue
+            chapter, beat = flat[beat_no]
+            rewritten=False
+            try:
+                fix=_call_llm_with_retry(
+                    "Rewrite only this narration beat so every claim is supported by the evidence. "
+                    "Do not add filler or new unsupported claims. Keep the same meaning only when the source supports it.",
+                    json.dumps(dict(evidence=source[:8000], problems=problems, spoken=beat.get("spoken_text"), headline=beat.get("headline"))),
+                    BeatFix, attempts=1)
+                text=str(fix.spoken_text or "").strip()
+                if text:
+                    beat["spoken_text"]=text
+                    _refresh_cues(beat)
+                    rewritten=True
+            except Exception as exc:
+                print(f"[LongformSemantic] Beat {beat_no} rewrite warning: {exc}")
+            if not rewritten:
+                drop.add(beat_no)
+        if drop:
+            cursor=0
+            for chapter in storyboard["chapters"]:
+                original=list(chapter.get("beats") or [])
+                beats=list(original)
+                for offset in range(len(original)-1, -1, -1):
+                    if cursor+offset in drop and len(beats) > MIN_CHAPTER_BEATS:
+                        beats.pop(offset)
+                cursor += len(original)
+                chapter["beats"]=beats or original[:1]
+        if not repair_structure_ok(storyboard["chapters"], MIN_CHAPTER_BEATS, 0):
+            break
+    issues=collect_review_issues(storyboard, source)
+    if issues:
+        detail="; ".join(f"beat {item.beat}: {item.problem[:160]}" for item in issues[:4])
+        raise ValueError(f"Narration still unsupported after fact repair: {detail}")
+    if last_issues and not issues:
+        return storyboard
+    return storyboard

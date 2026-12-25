@@ -219,6 +219,94 @@ class Reliability(unittest.TestCase):
             changed = dict(job, instructions="Different brief")
             self.assertFalse(reusable_prep(out, job_fingerprint(changed)))
 
+    def _long_beat(self, spoken, headline):
+        return {
+            "headline": headline,
+            "spoken_text": spoken,
+            "archetype": "mechanism_flow",
+            "cue_phrases": [
+                {"phrase": spoken.split()[0], "target_index": 0},
+                {"phrase": spoken.split()[-1].strip("."), "target_index": 1},
+            ],
+        }
+
+    def test_duplicate_acts_survive_failed_rewrites(self):
+        from worker.longform_director import repair_repeated_chapters
+        from worker.longform_illustrations import MIN_CHAPTER_BEATS, MIN_SCRIPT_WORDS
+
+        shared = "Long-running AI swarms eventually consume all available memory in the host."
+        chapters = []
+        for i in range(6):
+            beats = []
+            for j in range(5):
+                if i and j == 0:
+                    spoken = shared
+                elif i == 0 and j == 0:
+                    spoken = "The first act opens on a memory wall that operators can measure tonight."
+                else:
+                    spoken = (
+                        f"Act {i+1} beat {j+1} explains a distinct source detail about queue pressure "
+                        f"and the recovery window operators still need after the drain."
+                    )
+                beats.append(self._long_beat(spoken, f"Act {i+1} beat {j+1}"))
+            chapters.append({"chapter_title": f"Act {i+1}", "beats": beats})
+        storyboard = {"chapters": chapters}
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("rewrite failed")):
+            repair_repeated_chapters(storyboard, "source about memory")
+        beats = [b for ch in storyboard["chapters"] for b in ch["beats"]]
+        self.assertFalse(repeated_lines(beats, []))
+        self.assertTrue(all(len(ch["beats"]) >= MIN_CHAPTER_BEATS for ch in storyboard["chapters"]))
+        self.assertGreaterEqual(sum(len(b["spoken_text"].split()) for b in beats), MIN_SCRIPT_WORDS)
+        self._assert_no_templates(storyboard["chapters"])
+
+    def test_three_beat_acts_and_clamped_focus_box_are_accepted(self):
+        from worker.longform_director import LongformBeatV5Schema, _act_contract
+
+        schema, _ = _act_contract("plain source without numeric diagrams")
+        beat = {
+            "archetype": "evidence_press_card",
+            "headline": "Queue pressure",
+            "spoken_text": "Operators still need a measured recovery window after the drain.",
+            "cue_phrases": [
+                {"phrase": "Operators", "target_index": 0},
+                {"phrase": "drain", "target_index": 1},
+            ],
+            "focus_box": {"x_pct": 99, "y_pct": 18, "w_pct": 76, "h_pct": 60},
+        }
+        parsed = schema.model_validate({"beats": [beat, beat, beat]})
+        self.assertEqual(len(parsed.beats), 3)
+        self.assertEqual(parsed.beats[0].focus_box.x_pct, 95)
+        clamped = LongformBeatV5Schema.model_validate(beat)
+        self.assertEqual(clamped.focus_box.x_pct, 95)
+
+    def test_flagged_opening_is_rewritten_then_rechecked(self):
+        from worker.longform_semantic import Finding, Review, repair_reviewed_narration, review_story
+
+        story = {"chapters": [{"chapter_title": "Open", "beats": [
+            self._long_beat("Photo files survive while albums disappear from the library.", "Opening claim"),
+            self._long_beat("The source says albums and photo files are deleted together.", "Source line"),
+        ]}]}
+        source = "Albums and photo files are both deleted together."
+        reviews = [
+            Review(issues=[Finding(beat=0, problem="Unsupported factual assertion claiming photo files survive while albums disappear.")]),
+            Review(issues=[]),
+        ]
+
+        def fake_llm(system, user, schema, attempts=2):
+            name = getattr(schema, "__name__", "")
+            if name == "Review":
+                return reviews.pop(0)
+            if name == "BeatFix":
+                return schema(spoken_text="Albums and photo files are both deleted together.")
+            raise AssertionError(name)
+
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=fake_llm):
+            repair_reviewed_narration(story, source)
+        self.assertIn("deleted together", story["chapters"][0]["beats"][0]["spoken_text"])
+        with patch("worker.longform_director._call_llm_with_retry", return_value=Review(issues=[Finding(beat=0, problem="Unsupported factual assertion")])):
+            with self.assertRaisesRegex(ValueError, "Narration beat 0"):
+                review_story(story, source)
+
     def test_fact_check_still_blocks_unsupported_claims(self):
         from worker.longform_semantic import Finding, Review, review_story
 
