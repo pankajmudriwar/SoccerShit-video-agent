@@ -56,6 +56,8 @@ def job_fingerprint(job: Dict[str, Any]) -> str:
     payload = {
         "id": job.get("id"),
         "source_url": job.get("source_url") or job.get("source") or "",
+        "source_file_path": job.get("source_file_path") or "",
+        "raw_text": job.get("raw_text") or "",
         "instructions": job.get("instructions") or "",
         "voice_preset": job.get("voice_preset") or meta.get("voice_preset") or "",
         "bgm_preset": job.get("bgm_preset") or meta.get("bgm_preset") or "",

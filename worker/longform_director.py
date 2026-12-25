@@ -1007,8 +1007,6 @@ def direct_longform_storyboard(
     pitch: Optional[Dict[str, Any]] = None,
     target_duration_min: int = 6,
     voice_preset: str = "fenrir_investigative",
-    existing_chapters: Optional[List[Dict[str, Any]]] = None,
-    on_chapter=None,
 ) -> Dict[str, Any]:
     """
     InsiderForce 6-Act Documentary Director (5.5-6.5 min, 32-44 beats, 7 editorial archetypes).
@@ -1099,19 +1097,10 @@ def direct_longform_storyboard(
             "NEVER use consecutive identical archetypes. NEVER include raw http:// or https:// in spoken_text.\n\n"
             f"Source brief:\n{source_text[:3800]}"
         )
-        reused = None
-        if existing_chapters and idx < len(existing_chapters):
-            prior_chapter = existing_chapters[idx]
-            prior_beats = prior_chapter.get("beats") if isinstance(prior_chapter, dict) else None
-            if isinstance(prior_beats, list) and len(prior_beats) >= 3:
-                reused = prior_beats
-        if reused is not None:
-            beats_dicts = reused
-        else:
-            act_beats: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, act_user, act_schema, attempts=2)
-            beats_dicts = [b.model_dump() for b in act_beats.beats]
+        act_beats: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, act_user, act_schema, attempts=2)
+        beats_dicts = [b.model_dump() for b in act_beats.beats]
 
-        issues = [] if reused is not None else lint_conversational_chapter(beats_dicts)
+        issues = lint_conversational_chapter(beats_dicts)
         repeats = repeated_lines(beats_dicts, prior)
         if repeats:
             issues.append(f"Replace these repeated lines with new details: {repeats[:3]}")
@@ -1142,8 +1131,6 @@ def direct_longform_storyboard(
             "takeaway_rule": act_bp.takeaway_rule,
             "beats": beats_dicts,
         })
-        if on_chapter:
-            on_chapter(chapters_out)
 
     cur_words = sum(len(str(b.get("spoken_text") or "").split()) for c in chapters_out for b in c["beats"])
     if cur_words < min_words:

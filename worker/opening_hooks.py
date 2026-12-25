@@ -486,8 +486,17 @@ def prepare_opening_board(
     shots = plan.get("shots") or []
     scenes = board.get("scenes") or []
     spoken = ""
+    headline = ""
     if scenes:
-        spoken = str(scenes[0].get("spoken_text") or scenes[0].get("headline") or "")
+        spoken = str(scenes[0].get("spoken_text") or "")
+        headline = str(scenes[0].get("headline") or "")
+    if not spoken:
+        chapters = board.get("chapters") or []
+        first_beats = (chapters[0].get("beats") or []) if chapters else []
+        if first_beats:
+            spoken = str(first_beats[0].get("spoken_text") or "")
+            headline = headline or str(first_beats[0].get("headline") or "")
+    spoken = spoken or headline
     source = source or str(board.get("source_text") or (board.get("motion_plan") or {}).get("openingSource") or board.get("title") or "")
     if source:
         board["source_text"] = source

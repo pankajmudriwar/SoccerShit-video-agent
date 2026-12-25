@@ -296,8 +296,8 @@ class Reliability(unittest.TestCase):
             name = getattr(schema, "__name__", "")
             if name == "Review":
                 return reviews.pop(0)
-            if name == "BeatFix":
-                return schema(spoken_text="Albums and photo files are both deleted together.")
+            if name == "BeatRewrites":
+                return schema(rewrites=[{"beat": 0, "spoken_text": "Albums and photo files are both deleted together."}])
             raise AssertionError(name)
 
         with patch("worker.longform_director._call_llm_with_retry", side_effect=fake_llm):
@@ -319,6 +319,309 @@ class Reliability(unittest.TestCase):
                     {"chapters": [{"beats": [{"spoken_text": "The product uses a Node loop."}]}]},
                     "fcode explicitly rejects the Node.js/Python loop design.",
                 )
+
+    def _script_chapters(self, first_spoken, first_headline):
+        chapters = []
+        for i in range(6):
+            beats = []
+            for j in range(3):
+                if i == 0 and j == 0:
+                    spoken = first_spoken
+                    headline = first_headline
+                else:
+                    spoken = (
+                        f"Act {i+1} beat {j+1} explains a distinct source detail about queue pressure "
+                        f"and the recovery window operators still need after the drain."
+                    )
+                    headline = f"Act {i+1} beat {j+1}"
+                beat = self._long_beat(spoken, headline)
+                beat["subject_label"] = "photo files" if i == 0 and j == 0 else f"detail {j+1}"
+                beat["result_label"] = "albums disappear" if i == 0 and j == 0 else f"window {j+1}"
+                beat["items"] = ["photo files survive", "albums disappear"] if i == 0 and j == 0 else [f"item {j+1}a", f"item {j+1}b"]
+                beats.append(beat)
+            chapters.append({
+                "chapter_title": f"Act {i+1}",
+                "takeaway_rule": "photo files survive while albums disappear" if i == 0 else f"Act {i+1} takeaway",
+                "beats": beats,
+            })
+        return chapters
+
+    def test_pipeline_opening_line_cannot_restore_rejected_claim(self):
+        from worker.longform_pipeline import prepare_longform_job
+        from worker.longform_semantic import Finding, Review
+        from worker.opening_hooks import prepare_opening_board
+
+        false_line = "Your photo files can survive an Immich upgrade while every album disappears."
+        supported = "Albums and photo files are both deleted together during the upgrade."
+        source = "Albums and photo files are both deleted together during an Immich upgrade."
+        storyboard = {
+            "title": "Immich upgrade",
+            "chapters": self._script_chapters(
+                "Welcome back to the channel. The library still needs a backup plan tonight.",
+                "Welcome back",
+            ),
+        }
+        job = {
+            "id": "job-open-1",
+            "status": "queued",
+            "instructions": f'Opening line: "{false_line}"',
+            "raw_text": source,
+            "source_type": "text",
+            "voice_preset": "fenrir_investigative",
+            "storyboard_json": {"meta": {"format_mode": "long_16x9"}},
+        }
+        captured = {}
+
+        class FakeResult:
+            def __init__(self, data):
+                self.data = data
+
+        class FakeQuery:
+            def __init__(self, store):
+                self.store = store
+                self._single = False
+
+            def select(self, *_args, **_kwargs):
+                return self
+
+            def update(self, payload):
+                self.store["updates"].append(payload)
+                return self
+
+            def eq(self, *_args, **_kwargs):
+                return self
+
+            def maybe_single(self):
+                self._single = True
+                return self
+
+            def single(self):
+                self._single = True
+                return self
+
+            def execute(self):
+                return FakeResult(self.store["job"] if self._single or True else self.store["job"])
+
+        class FakeSB:
+            def __init__(self, job_row):
+                self.store = {"job": job_row, "updates": []}
+
+            def table(self, _name):
+                return FakeQuery(self.store)
+
+        class FakeCompanion:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def begin(self, text):
+                return text
+
+            def get(self, _name):
+                return {"raw_excerpt": source}
+
+            def prepare(self, _script):
+                return None
+
+        reviews = {"n": 0}
+
+        def fake_llm(system, user, schema, attempts=2):
+            name = getattr(schema, "__name__", "")
+            if name == "Review":
+                reviews["n"] += 1
+                speech = json.loads(user).get("speech") or []
+                first = speech[0] if speech else ""
+                if "survive" in first.lower() or "album disappears" in first.lower():
+                    return Review(issues=[Finding(beat=0, problem="Unsupported factual assertion claiming photo files survive while albums disappear.")])
+                return Review(issues=[])
+            if name == "BeatRewrites":
+                return schema(rewrites=[{"beat": 0, "spoken_text": supported}])
+            raise AssertionError(name)
+
+        def fake_audio(board, *_args, **_kwargs):
+            captured["storyboard"] = board
+            raise RuntimeError("stop-after-script")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("worker.longform_pipeline.ingest_job_source", return_value=source), \
+                 patch("worker.longform_pipeline.get_genai_client", return_value=MagicMock()), \
+                 patch("worker.longform_pipeline.direct_longform_storyboard", return_value=storyboard), \
+                 patch("worker.longform_pipeline.update_job_status"), \
+                 patch("worker.longform_pipeline.synthesize_longform_chapters_audio", side_effect=fake_audio), \
+                 patch("worker.companion.Companion", FakeCompanion), \
+                 patch("worker.longform_director._call_llm_with_retry", side_effect=fake_llm):
+                with self.assertRaisesRegex(RuntimeError, "stop-after-script"):
+                    prepare_longform_job(FakeSB(job), job["id"], Path(tmp))
+
+        final = captured["storyboard"]
+        beat = final["chapters"][0]["beats"][0]
+        blob = json.dumps(final)
+        self.assertNotIn("survive", beat["spoken_text"].lower())
+        self.assertIn("deleted together", beat["spoken_text"])
+        self.assertNotIn("survive", str(beat.get("headline") or "").lower())
+        self.assertNotIn("albums disappear", str(beat.get("headline") or "").lower())
+        self.assertNotIn("photo files survive", blob.lower())
+        self.assertGreaterEqual(reviews["n"], 2)
+
+        opening_board = {
+            "chapters": final["chapters"],
+            "source_text": source,
+            "motion_plan": {
+                "layout": ["type/poster"],
+                "transitions": ["wipe"],
+                "shots": [{
+                    "component": "type/poster",
+                    "labels": ["A", "B", "C"],
+                    "headline": beat.get("headline") or "",
+                    "transition": "wipe",
+                    "start": 0,
+                    "duration": 5.0,
+                }],
+            },
+        }
+        prepare_opening_board(opening_board, source=source)
+        opening_blob = json.dumps(opening_board["motion_plan"]["shots"][0].get("openingScene") or {})
+        self.assertNotIn("survive", opening_blob.lower())
+        self.assertNotIn("album disappears", opening_blob.lower())
+        self.assertIn("deleted", opening_blob.lower())
+
+    def test_saved_draft_is_not_reused_under_a_new_blueprint(self):
+        from worker.longform_pipeline import prepare_longform_job
+
+        draft_line = "Draft beat text that must never be reused under a new blueprint title."
+        source = "Albums and photo files are both deleted together during an Immich upgrade."
+        job = {
+            "id": "job-draft-1",
+            "status": "queued",
+            "instructions": "Stay close to the source",
+            "raw_text": source,
+            "source_type": "text",
+            "storyboard_json": {"meta": {"format_mode": "long_16x9"}},
+        }
+        job["storyboard_json"]["longform_draft"] = {
+            "fingerprint": job_fingerprint(job),
+            "chapters": self._script_chapters(draft_line, "Draft headline"),
+        }
+        seen = {}
+
+        class FakeResult:
+            def __init__(self, data):
+                self.data = data
+
+        class FakeQuery:
+            def select(self, *_a, **_k):
+                return self
+            def update(self, *_a, **_k):
+                return self
+            def eq(self, *_a, **_k):
+                return self
+            def maybe_single(self):
+                return self
+            def single(self):
+                return self
+            def execute(self):
+                return FakeResult(job)
+
+        class FakeSB:
+            def table(self, _name):
+                return FakeQuery()
+
+        class FakeCompanion:
+            def __init__(self, *_a, **_k):
+                pass
+            def begin(self, text):
+                return text
+            def get(self, _name):
+                return {"raw_excerpt": source}
+            def prepare(self, _script):
+                return None
+
+        def fake_direct(*_args, **kwargs):
+            seen["kwargs"] = kwargs
+            return {
+                "title": "Fresh blueprint",
+                "chapters": self._script_chapters(
+                    "The source says albums and photo files are deleted together.",
+                    "Deleted together",
+                ),
+            }
+
+        def fake_audio(board, *_a, **_k):
+            seen["storyboard"] = board
+            raise RuntimeError("stop-after-script")
+
+        from worker.longform_semantic import Review
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("worker.longform_pipeline.ingest_job_source", return_value=source), \
+                 patch("worker.longform_pipeline.get_genai_client", return_value=MagicMock()), \
+                 patch("worker.longform_pipeline.direct_longform_storyboard", side_effect=fake_direct), \
+                 patch("worker.longform_pipeline.update_job_status"), \
+                 patch("worker.longform_pipeline.synthesize_longform_chapters_audio", side_effect=fake_audio), \
+                 patch("worker.companion.Companion", FakeCompanion), \
+                 patch("worker.longform_director._call_llm_with_retry", return_value=Review(issues=[])):
+                with self.assertRaisesRegex(RuntimeError, "stop-after-script"):
+                    prepare_longform_job(FakeSB(), job["id"], Path(tmp))
+
+        self.assertNotIn("existing_chapters", seen.get("kwargs") or {})
+        blob = json.dumps(seen["storyboard"])
+        self.assertNotIn(draft_line, blob)
+        self.assertIn("deleted together", blob)
+
+        base = {"id": "job-1", "instructions": "Stay close to the source", "raw_text": "original source"}
+        edited = dict(base, raw_text="edited source about a different product")
+        self.assertNotEqual(job_fingerprint(base), job_fingerprint(edited))
+
+    def test_multi_beat_fact_repair_uses_one_model_call(self):
+        from worker.longform_semantic import Finding, Review, repair_reviewed_narration
+
+        story = {"chapters": [{"chapter_title": "Open", "beats": [
+            self._long_beat("Photo files survive while albums disappear from the library tonight.", "Survive claim"),
+            self._long_beat("Every album is restored automatically after the Immich upgrade finishes.", "Restore claim"),
+            self._long_beat("The source says albums and photo files are deleted together.", "Source line"),
+        ]}]}
+        source = "Albums and photo files are both deleted together."
+        rewrite_calls = []
+        reviews = [
+            Review(issues=[
+                Finding(beat=0, problem="Unsupported survival claim."),
+                Finding(beat=1, problem="Unsupported restore claim."),
+            ]),
+            Review(issues=[]),
+        ]
+
+        def fake_llm(system, user, schema, attempts=2):
+            name = getattr(schema, "__name__", "")
+            if name == "Review":
+                return reviews.pop(0)
+            if name == "BeatRewrites":
+                rewrite_calls.append(json.loads(user))
+                return schema(rewrites=[
+                    {"beat": 0, "spoken_text": "Albums and photo files are both deleted together."},
+                    {"beat": 1, "spoken_text": "The upgrade does not restore albums that were deleted."},
+                ])
+            raise AssertionError(name)
+
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=fake_llm):
+            repair_reviewed_narration(story, source)
+        self.assertEqual(len(rewrite_calls), 1)
+        self.assertEqual(len(rewrite_calls[0]["beats"]), 2)
+        self.assertIn("deleted together", story["chapters"][0]["beats"][0]["spoken_text"])
+        self.assertIn("does not restore", story["chapters"][0]["beats"][1]["spoken_text"])
+        self.assertNotIn("survive", story["chapters"][0]["beats"][0]["headline"].lower())
+
+    def test_fact_check_cleans_doubled_function_words(self):
+        from worker.longform_semantic import Review, collect_review_issues
+
+        story = {"chapters": [{"beats": [{"spoken_text": "Read the the journal before the upgrade."}]}]}
+        seen = {}
+
+        def fake_llm(system, user, schema, attempts=2):
+            seen["speech"] = json.loads(user)["speech"]
+            return Review(issues=[])
+
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=fake_llm):
+            collect_review_issues(story, "Read the journal before the upgrade.")
+        self.assertEqual(story["chapters"][0]["beats"][0]["spoken_text"], "Read the journal before the upgrade.")
+        self.assertEqual(seen["speech"], ["Read the journal before the upgrade."])
 
 
 if __name__ == "__main__":
