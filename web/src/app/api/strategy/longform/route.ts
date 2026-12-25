@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { dispatchGitHubWorkflow } from "@/lib/github";
+import { startRenderJob } from "@/lib/jobDispatch";
+import { createSupabaseJobStore } from "@/lib/jobDispatchStore";
 import type { LongformPitch } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -109,8 +111,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const dispatch = await dispatchGitHubWorkflow("render_longform", job.id, "swiss_studio");
-    return NextResponse.json({ ok: true, job, dispatch });
+    const started = await startRenderJob(
+      createSupabaseJobStore(sb),
+      dispatchGitHubWorkflow,
+      job.id,
+      { renderStyle: "swiss_studio" }
+    );
+    if (!started.ok) {
+      return NextResponse.json(
+        { error: started.error, job },
+        { status: started.status }
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      job,
+      dispatch: { ok: true, message: started.message },
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Long-form strategy action failed" },

@@ -229,7 +229,9 @@ export default function JobsQueuePage() {
                           <span>Stop</span>
                         </button>
                       )}
-                      {(job.status === "cancelled" || job.status === "failed") && (
+                      {(job.status === "cancelled" ||
+                        job.status === "failed" ||
+                        (job.status === "queued" && job.progress_percent <= 2)) && (
                         <button
                           type="button"
                           disabled={busyJobId === job.id}
