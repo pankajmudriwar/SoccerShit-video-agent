@@ -192,7 +192,9 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
             options=[k for k in options if family+'/'+k!=past[0]['layout'][-1]]
         component=family+'/'+max(options,key=preference)
         cut=min(TRANS,key=lambda k:transitions[k]*.2+bool(cuts and cuts[-1]==k)*4+seed((key,k))%100/100)
-        layout.append(component);cuts.append(cut);recent[component]+=2;transitions[cut]+=1
+        if not i:
+            cut='cut'
+        layout.append(component);cuts.append(cut);recent[component]+=2;transitions[cut]=transitions.get(cut,0)+1
         st=float(sc.get('start_sec') or 0);end=float(sc.get('cut_sec') or sc.get('end_sec') or st+4)
         dur=max(.1,end-st)
         cue=max(.14,min(.8,(float((sc.get('cues') or {}).get('c2') or st+dur*.45)-st)/dur))
@@ -201,6 +203,7 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         shots.append(dict(component=component,labels=labels,headline=headline,chapter=purpose,seed=key,
             purpose=purpose,camera=camera,transition=cut,typography='stagger' if family=='type' else 'editorial',
             emphasis=h.emphasis if h and h.emphasis in line else labels[1],cue=cue,start=st,duration=dur,
+            open=not i,
             tone=h.tone[:35] if h else 'explanatory',metrics=metrics if family=='data' else [],
             source=facts.get('source','') if family=='data' else '',
             assetRequirement='approved image or abstract illustration' if family in ('product','documentary') else 'vector',
@@ -272,6 +275,7 @@ def direct(sb,job,title,scenes,attempt=0):
     if measured and measured['source']==facts['source']:
         facts['metrics']=measured['metrics']
     p=plan(job['id'],title,scenes,past,hints,audience,facts,attempt)
+    p['openingSource']=str(facts.get('excerpt') or title or '')[:800]
     provide_assets(p,Companion(sb,job))
     if past and p['opening']==past[0]['opening']:
         raise ValueError('Approved asset would repeat the last opening. Select another composition.')
@@ -281,6 +285,8 @@ def direct(sb,job,title,scenes,attempt=0):
 
 def stage(board):
     # Replace untrusted scene HTML and JS before any QA browser opens.
+    from worker.opening_hooks import prepare_opening_board
+    prepare_opening_board(board, source=str(board.get('source_text') or (board.get('motion_plan') or {}).get('openingSource') or ''))
     for i,(sc,shot) in enumerate(zip(board['scenes'],board['motion_plan']['shots'])):
         import html
         sc.update(html_content='<span>'+html.escape(' '.join([shot['headline'],*shot['labels']]))+'</span>',gsap_script='',needs_flux_image=False,web_url='',visual_grammar='fetchup_'+shot['component'].replace('/','_'),
@@ -295,14 +301,18 @@ def layer(shot,i,words,st,end):
             shot['cue']=max(.08,min(.9,(float(word['start'])-st)/max(.1,end-st)))
             break
     uid='fu'+str(i)
+    if i==0:
+        from worker.opening_hooks import prepare_opening_shot
+        spoken=' '.join(str(w.get('word') or '') for w in words if st<=float(w['start'])<end)
+        prepare_opening_shot(shot, words, spoken=spoken, source=str(shot.get('sourceText') or ''))
     wrapper=f'<div id="{uid}" style="position:absolute;inset:0;background:#0b1120"></div>'
     data=json.dumps(shot,ensure_ascii=True).replace('<',r'\u003c').replace('>',r'\u003e')
-    # A property setter also fires when a seek suppresses callback events.
+    # Paint the settled first frame immediately so a seek to 0 never shows a wipe.
     script=f"""
       const spec={data}, stage=document.querySelector('#{uid}');
       const playhead={{set progress(value){{stage.innerHTML=paint(spec,value)}},get progress(){{return 0}}}};
-      playhead.progress=0.02;
-      tl.fromTo(playhead,{{progress:0.02}},{{progress:1,duration:{max(end-st,.15)},ease:"none",immediateRender:false}},st);
+      playhead.progress=0;
+      tl.fromTo(playhead,{{progress:0}},{{progress:1,duration:{max(end-st,.15)},ease:"none",immediateRender:true}},st);
     """
     tokens=[w for w in words if st<=float(w['start'])<end]
     for pos in range(0,len(tokens),4):
@@ -315,7 +325,7 @@ def layer(shot,i,words,st,end):
             script+=f'tl.set("#{wid}",{{color:"#6ce4ff"}},{float(w["start"])});tl.set("#{wid}",{{color:"#fff"}},{float(w["end"])});'
         size=max(22,min(52,int(1050/max(len(caption),1))))
         cid=f'{uid}cap{pos}'
-        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;word-spacing:10px;top:1308px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{"&nbsp;".join(spans)}</div>'
+        wrapper+=f'<div id="{cid}" class="if-caption-line" style="position:absolute;word-spacing:10px;top:1424px;left:88px;width:814px;text-align:center;font:bold {size}px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:hidden;z-index:5">{"&nbsp;".join(spans)}</div>'
         until=tokens[pos+4]['start'] if pos+4<len(tokens) else end
         script+=f'tl.set("#{cid}",{{autoAlpha:1}},{float(chunk[0]["start"])});tl.set("#{cid}",{{autoAlpha:0}},{float(until)});'
     return wrapper,script
@@ -347,3 +357,9 @@ def provide_assets(plan,companion):
         plan['layout'][index]=shot['component']
     plan['opening']=plan['layout'][0]
     plan['signature']=seed((plan['layout'],plan['transitions']))
+    if plan.get('shots'):
+        from worker.opening_hooks import prepare_opening_shot
+        shot=plan['shots'][0]
+        prepare_opening_shot(shot, spoken=str(shot.get('spoken') or shot.get('headline') or ''), source=str(shot.get('sourceText') or plan.get('openingSource') or ''))
+        if plan.get('transitions'):
+            plan['transitions'][0]='cut'

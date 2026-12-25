@@ -426,6 +426,35 @@ def compile_qa_and_render(
         max_retries=2,
         genai_client=genai_client,
     )
+    opening_codes = {"blank_opening_frame", "partial_opening_frame", "static_opening", "caption_covers_headline", "misleading_opening_text"}
+    opening_tries = 0
+    while (not qa_passed) and opening_tries < 2 and any(
+        (f.get("code") in opening_codes) for f in (qa_report.get("failures") or [])
+    ):
+        from worker.opening_hooks import repair_weak_opening
+        sb_repair = json.loads(sb_path.read_text(encoding="utf-8"))
+        repair_weak_opening(sb_repair, opening_tries)
+        sb_path.write_text(json.dumps(sb_repair, indent=2), encoding="utf-8")
+        compile_composition(
+            storyboard_path=sb_path,
+            timestamps_path=timestamps_path,
+            audio_src="assets/voiceover_en_clean.mp3",
+            out_html_path=html_path,
+            watermark_override=watermark,
+            audio_probe_path=master_audio_path,
+            cover_image_src=cover_src_rel,
+        )
+        qa_passed, qa_report = self_healing_qa_loop(
+            html_path=html_path,
+            storyboard_path=sb_path,
+            timestamps_path=timestamps_path,
+            audio_path=master_audio_path,
+            watermark=watermark,
+            max_retries=1,
+            genai_client=genai_client,
+        )
+        opening_tries += 1
+        print(f"[RenderPipeline] Opening repair try {opening_tries}: passed={qa_passed}")
     # Keep the actual repaired storyboard and failures with the review copy.
     sb_dict = json.loads(sb_path.read_text(encoding="utf-8"))
     failures = qa_report.get("failures") or []

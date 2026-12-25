@@ -190,6 +190,8 @@ def prepare_longform_job(
         target_duration_min=target_duration_min,
         voice_preset=voice_preset,
     )
+    from worker.opening_hooks import apply_opening_to_longform
+    apply_opening_to_longform(storyboard, source_text, (job.get("instructions") or "").strip())
     from worker.longform_semantic import review_story
     from worker.longform_director import repair_repeated_chapters
     evidence_excerpt = (companion.get("research.json") or {}).get("raw_excerpt") or ""
@@ -230,6 +232,8 @@ def prepare_longform_job(
     validate_micro_beats(props)
     from worker.fetchup_motion import direct
     storyboard['motion_plan'],past=direct(sb,job,storyboard.get("title",""),props['scenes'])
+    from worker.opening_hooks import prepare_opening_board
+    prepare_opening_board(storyboard, audio_out.get("words"))
     props['motion']=storyboard['motion_plan']['shots']
     from worker.longform_toolkit import direct_toolkit
     from worker.companion import Companion

@@ -40,7 +40,7 @@ export const IllustratedStory: React.FC<LongformProps> = props => {
       <div>{shot.chapter.slice(0,52)} • {index+1}/{shots.length}</div>
     </div>
     <div style={{position:'absolute',left:flip?1040:84,width:790,top:190,height:630,display:'flex',flexDirection:'column',justifyContent:'center',fontSize:Math.min(133,1170/Math.max(1,maxChars)),fontWeight:900,lineHeight:1,letterSpacing:'-.048em',overflowWrap:'anywhere'}}>
-      {title.map((line,i)=><div key={i} style={{color:i?shot.accent:shot.fg,transform:`translateY(${(1-ease(age*2.7))*i*48}px)`}}>{line}</div>)}
+      {title.map((line,i)=><div key={i} style={{color:i?shot.accent:shot.fg,transform:index===0?'none':`translateY(${(1-ease(age*2.7))*i*48}px)`}}>{line}</div>)}
     </div>
     <img src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(image)} alt="" style={{
       position:'absolute',width:927,height:666,top:177,left:flip?60:930,

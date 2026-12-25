@@ -484,9 +484,10 @@ def compile_composition(
             scenes_js.append(f'  HFMotion.addSceneTransition(tl, "#{sid}", "#{next_sid}", {cut_en:.2f}, "{trans_type}");')
 
     shell_template = (ROOT_DIR / "engine" / "stage_shell.html").read_text(encoding="utf-8")
+    if windows:
+        windows[0]["inspect_times"][0] = 0.0
     if context_mode:
         # A paused GSAP timeline can skip zero-time sets when first seeking to zero.
-        windows[0]["inspect_times"][0] = 0.0
         shell_template = shell_template.replace("tl.seek(0);", "tl.render(0, false, true);")
         shell_template = shell_template.replace("</head>", """<style>
           #progress-fill {background:#ff603b!important}
