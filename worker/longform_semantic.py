@@ -120,6 +120,7 @@ def attach(scene,v,source,previous=None):
         validate_statement(scene, v)
         statement = v["statement"]
         words = statement.split()
+        phrases = statement_phrases(statement, len(scene.get("micro_beats") or []) or 1)
         scene["visual"] = dict(
             concept=v.get("concept") or statement[:CONCEPT_MAX],
             objective=v.get("objective") or "Show the fact-checked narration statement",
@@ -133,9 +134,10 @@ def attach(scene,v,source,previous=None):
             statement=statement,
             statementSize=v.get("statementSize") or STATEMENT_MIN_PX,
             statementLayout=True,
+            statementPhrases=phrases,
         )
-        scene["focusWords"] = [words[min(i, len(words) - 1)] for i in range(len(scene.get("micro_beats") or []) or 1)]
-        scene["progression"] = [statement for _ in scene["focusWords"]]
+        scene["focusWords"] = phrases
+        scene["progression"] = [statement for _ in phrases]
         return "full"
     if isinstance(v, dict):
         v = Visual(**{key: v[key] for key in ("concept", "objective", "kind", "basis", "quote", "rows")})
@@ -332,22 +334,24 @@ def statement_fits(text, size=STATEMENT_MIN_PX):
 def _window_overlap(unit, window):
     if not window:
         return 0
-    if window in unit or unit in window:
-        return len(window)
-    unit_tokens = set(re.findall(r"[A-Za-z0-9$%+./'-]+", unit.lower()))
-    window_tokens = set(re.findall(r"[A-Za-z0-9$%+./'-]+", window.lower()))
-    return len(unit_tokens & window_tokens)
+    unit_tokens = re.findall(r"[A-Za-z0-9$%+./'-]+", str(unit or "").lower())
+    window_tokens = re.findall(r"[A-Za-z0-9$%+./'-]+", str(window or "").lower())
+    if not unit_tokens or not window_tokens:
+        return 0
+    unit_set = set(unit_tokens)
+    return sum(1 for token in window_tokens if token in unit_set)
 
 
 def choose_statement(narration, window=""):
     sentences = [unit for unit in split_sentences(narration) if unit in narration]
     clauses = [unit for unit in complete_units(narration) if unit not in sentences]
-    ranked = sorted(
-        sentences + clauses,
-        key=lambda unit: (-_window_overlap(unit, window), 0 if unit in sentences else 1, narration.find(unit)),
-    )
+    ranked_sentences = sorted(sentences, key=lambda unit: (-_window_overlap(unit, window), narration.find(unit)))
+    ranked_clauses = sorted(clauses, key=lambda unit: (-_window_overlap(unit, window), narration.find(unit)))
     for size in range(STATEMENT_MAX_PX, STATEMENT_MIN_PX - 1, -4):
-        for unit in ranked:
+        for unit in ranked_sentences:
+            if unit in narration and statement_fits(unit, size):
+                return unit, size
+        for unit in ranked_clauses:
             if unit in narration and statement_fits(unit, size):
                 return unit, size
     return "", 0
@@ -400,6 +404,28 @@ def _fitting_clauses(narration, limit):
             if not re.fullmatch(r"(?i)(?:the|with|without|and|from|then|one|just|it|this|a|node ?\d+|step ?\d+|placeholder|tbd|lorem.*)", piece):
                 found.append(piece)
     return found
+
+
+def statement_phrases(statement, beat_count):
+    """Split a statement into contiguous phrases aligned to the scene beats."""
+    words = str(statement or "").split()
+    count = max(1, int(beat_count or 1))
+    if not words:
+        return [str(statement or "")]
+    if len(words) <= count:
+        phrases = words[:]
+        while len(phrases) < count:
+            phrases.append(words[-1])
+        return phrases
+    sizes = [len(words) // count] * count
+    for index in range(len(words) % count):
+        sizes[index] += 1
+    phrases = []
+    cursor = 0
+    for size in sizes:
+        phrases.append(" ".join(words[cursor:cursor + size]))
+        cursor += size
+    return phrases
 
 
 def fallback_visual(scene, source=""):

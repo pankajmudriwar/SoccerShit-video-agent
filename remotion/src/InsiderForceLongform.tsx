@@ -84,9 +84,30 @@ const Shot = ({
     checkTextContrast(c);
     if (v.statementLayout && v.statement) {
       const size=Math.max(42, Math.min(84, v.statementSize || 64));
+      const words=v.statement.split(/\s+/).filter(Boolean);
+      const beatCount=Math.max(1, s.micro_beats.length);
+      const phrases=(v.statementPhrases && v.statementPhrases.length===beatCount)
+        ? v.statementPhrases
+        : Array.from({length:beatCount}, (_,j)=>{
+            const start=Math.floor(j*words.length/beatCount);
+            const end=Math.floor((j+1)*words.length/beatCount);
+            return words.slice(start, Math.max(start+1, end)).join(" ") || words[words.length-1] || v.statement;
+          });
+      const last=i>=beatCount-1;
+      const sweep=Math.max(0.08, Math.min(1, (i+t)/beatCount));
       return <AbsoluteFill style={{background:c.background,color:c.ink,fontFamily:c.font}}>
-        <div style={{position:"absolute",left:120,right:120,top:150,bottom:210,display:"flex",alignItems:"center",justifyContent:"center"}}>
-          <div style={{width:"100%",fontWeight:800,fontSize:size,lineHeight:1.18,textAlign:"center",overflowWrap:"anywhere"}}>{v.statement}</div>
+        <div style={{position:"absolute",left:120,right:120,top:150,bottom:210,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:28}}>
+          <div style={{width:"100%",fontWeight:800,fontSize:size,lineHeight:1.18,textAlign:"center",overflowWrap:"anywhere"}}>
+            {phrases.map((phrase,j)=>{
+              const emphasized=last || j<=i;
+              return <span key={j} style={{color:emphasized?c.ink:c.muted}}>
+                {phrase}{j<phrases.length-1?" ":""}
+              </span>;
+            })}
+          </div>
+          <div style={{width:"72%",height:10,background:c.border}}>
+            <div style={{height:"100%",width:`${Math.round(sweep*100)}%`,background:c.accent}}/>
+          </div>
         </div>
       </AbsoluteFill>
     }

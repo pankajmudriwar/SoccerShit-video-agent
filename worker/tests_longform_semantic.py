@@ -219,6 +219,60 @@ class Contract(unittest.TestCase):
             self.assertEqual(visual.get("rows") or [], [])
             self.assertIn(visual["statement"], sentence)
 
+    def test_statement_scene_passes_real_motion_gate(self):
+        from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
+        from worker.longform_qa import run_pixel_motion_gate
+        spoken = "Delete the old folder only after a verified backup."
+        words = [{"w": w, "start": i * 0.42, "end": i * 0.42 + 0.35} for i, w in enumerate(spoken.replace(".", "").split())]
+        board = {
+            "title": "Backup first",
+            "chapters": [{
+                "chapter_index": 1, "chapter_title": "Open", "start_sec": 0.0, "end_sec": 5.2,
+                "beats": [{
+                    "archetype": "editorial_headline_hook", "headline": "Backup first",
+                    "spoken_text": spoken, "beat_narration": spoken, "start_sec": 0.0, "end_sec": 5.2,
+                    "cue_events": [
+                        {"t_sec": 0.0, "abs_sec": 0.0, "action": "reveal_cue", "target_index": 0},
+                        {"t_sec": 1.8, "abs_sec": 1.8, "action": "reveal_cue", "target_index": 1},
+                        {"t_sec": 3.4, "abs_sec": 3.4, "action": "reveal_cue", "target_index": 2},
+                    ],
+                }],
+            }],
+            "total_duration_sec": 5.2,
+            "caption_groups": [{"start_sec": 0.0, "end_sec": 5.2, "words": words}],
+        }
+        props = compile_micro_beats(board, words=words, fps=24)
+        validate_micro_beats(props)
+        props["scenes"][0]["beat_narration"] = spoken
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("all models failed")):
+            plan(props, "")
+        visual = props["scenes"][0]["visual"]
+        self.assertTrue(visual["statementLayout"])
+        self.assertFalse(visual.get("rows"))
+        self.assertEqual(visual["statement"], spoken)
+        self.assertIn("only after a verified backup", visual["statement"])
+        props["motion"] = [{
+            "component": "type/poster", "labels": ["Backup", "folder", "check"], "headline": "Backup first",
+            "chapter": "hook", "seed": 1, "camera": "push", "transition": "wipe", "cue": 0.4,
+            "start": 0, "duration": 5.2, "code": "", "source": "", "metrics": [],
+        }]
+        props["caption_groups"] = board["caption_groups"]
+        import json, subprocess, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            props_path = Path(tmp) / "props.json"
+            props_path.write_text(json.dumps(props), encoding="utf-8")
+            out = Path(tmp) / "statement.mp4"
+            rendered = subprocess.run(
+                ["node", "remotion/scripts/render-chunk.mjs", "--props", str(props_path), "--chunk-index", "0", "--total-chunks", "1", "--out", str(out)],
+                capture_output=True, text=True, timeout=180,
+            )
+            self.assertEqual(rendered.returncode, 0, rendered.stderr[-400:])
+            gate = run_pixel_motion_gate(out, props=props)
+            self.assertTrue(gate["pass"], gate.get("issues"))
+            self.assertFalse(any("frozen" in issue or "missing progression" in issue for issue in gate["issues"]))
+            self.assertTrue(all(beat["active"] for beat in gate["beats"]))
+
     def test_plan_single_sentence_fallback_passes_schema(self):
         from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
         spoken = "Upgrading right now is optional."
@@ -269,6 +323,13 @@ class Contract(unittest.TestCase):
             )
             self.assertEqual(rendered.returncode, 0, rendered.stderr[-400:])
             self.assertTrue(out.exists() and out.stat().st_size > 0)
+
+    def test_window_prefers_the_full_sentence_over_a_clause(self):
+        from worker.longform_semantic import choose_statement
+        narration = "Immich keeps photo files and albums in separate stores, so a photo file can remain on disk while an album record is missing from the database."
+        window = "separate stores so a photo file can remain on disk while an album record is missing from the database"
+        statement, _size = choose_statement(narration, window)
+        self.assertEqual(statement, narration)
 
     def test_split_beat_prefers_the_sentence_in_each_window(self):
         beat = "Upgrading right now is optional. Immich is officially moving to PostgreSQL 19. Back up the database first."

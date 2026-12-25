@@ -111,14 +111,20 @@ def analyse(frames, props=None, step=0.25, interval=2, nominal=1.5):
             u = max(0,min(1,(frame-step*fps/2-cues[k0]["frame"])/max(1,stop-cues[k0]["frame"])))
             if cues[k0]["intensity"]=="punch":
                 u = u*u*(3-2*u)
-            n = max(1, len(visual.get("rows") or []))
-            j = min(n-1,int((k0+u)*n/len(cues)))
-            if visual["layout"]=="split":
-                region=(280,66+j*51,604,113+j*51)
-            elif visual["kind"] in ("architecture","process","history","metric","comparison"):
-                region=(36+j*566//n,145,36+(j+1)*566//n,261)
+            if visual.get("statementLayout"):
+                # Statement text is centered in the 1920x1080 safe area
+                # (left/right 120, top 150, bottom 210). Samples are 640x360
+                # with the caption band already cropped.
+                region = (40, 50, 600, min(290, im.height))
             else:
-                region=(36,107+j*43,598,155+j*43)
+                n = max(1, len(visual.get("rows") or []))
+                j = min(n-1,int((k0+u)*n/len(cues)))
+                if visual["layout"]=="split":
+                    region=(280,66+j*51,604,113+j*51)
+                elif visual["kind"] in ("architecture","process","history","metric","comparison"):
+                    region=(36+j*566//n,145,36+(j+1)*566//n,261)
+                else:
+                    region=(36,107+j*43,598,155+j*43)
             target = measure(prev,im,region)
         flash = m["area"] > 0.66 * (roi[2] - roi[0]) * (roi[3] - roi[1])
         active = not transition and not flash and m["local"] >= 5 and m["area"] >= 24

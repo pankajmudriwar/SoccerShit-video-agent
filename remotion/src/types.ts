@@ -96,7 +96,8 @@ export const SceneSchema = z
       rows:z.array(z.object({label:z.string().min(1),detail:z.string().min(1)})).max(4).optional(),
       statement:z.string().optional(),
       statementSize:z.number().optional(),
-      statementLayout:z.boolean().optional()
+      statementLayout:z.boolean().optional(),
+      statementPhrases:z.array(z.string().min(1)).optional()
     }).superRefine((v,c)=>{
       if(v.statementLayout){
         if(!v.statement) c.addIssue({code:"custom",message:"Fallback statement missing"});
@@ -316,7 +317,7 @@ export const PropsSchema = z.object({
         chapter: z.string(),
         seed: z.number().int(),
         camera: z.enum(["orbit", "push", "drift", "snap", "crane"]),
-        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe"]),
+        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe", "cut"]),
         cue: z.number().min(0).max(1),
         start: z.number(),
         duration: z.number().positive(),
