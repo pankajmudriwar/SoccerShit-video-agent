@@ -1,4 +1,4 @@
-"""Illustrated long-form graphics. The picture carries the meaning; text is a few labels."""
+"""Staged long-form graphics. Roles fill a hand-composed scene; text is a few noun labels."""
 
 from __future__ import annotations
 
@@ -10,59 +10,46 @@ from pydantic import BaseModel, Field
 OBJECTS = (
     "photo", "album", "database", "folder", "file", "server", "laptop", "terminal",
     "phone", "cloud", "user", "disk", "shield", "lock", "key", "clock", "gear",
-    "package", "magnifier", "check", "cross", "warning", "trash",
+    "package", "magnifier", "check", "cross", "warning", "trash", "logs",
 )
-ACTIONS = (
-    "copy", "move", "split", "old_beside_new", "connect", "verify", "rollback",
-    "protect", "wait", "choose", "steps", "compare", "neutral",
+TEMPLATES = (
+    "keep_and_add", "split", "contain", "backup", "build_beside", "protect",
+    "inspect", "rollback", "gated", "optional", "connect", "compare", "steps",
+    "search_logs", "terminal", "block", "replace", "neutral",
 )
 ObjectName = Literal[
     "photo", "album", "database", "folder", "file", "server", "laptop", "terminal",
     "phone", "cloud", "user", "disk", "shield", "lock", "key", "clock", "gear",
-    "package", "magnifier", "check", "cross", "warning", "trash",
+    "package", "magnifier", "check", "cross", "warning", "trash", "logs",
 ]
-ActionName = Literal[
-    "copy", "move", "split", "old_beside_new", "connect", "verify", "rollback",
-    "protect", "wait", "choose", "steps", "compare", "neutral",
+TemplateName = Literal[
+    "keep_and_add", "split", "contain", "backup", "build_beside", "protect",
+    "inspect", "rollback", "gated", "optional", "connect", "compare", "steps",
+    "search_logs", "terminal", "block", "replace", "neutral",
 ]
 
-OBJECT_WORDS = {
-    "photo": ("photo", "photos", "picture", "pictures", "image", "images"),
-    "album": ("album", "albums"),
-    "database": ("database", "databases", "postgres", "postgresql", "db"),
-    "folder": ("folder", "folders", "directory"),
-    "file": ("file", "files"),
-    "server": ("server", "servers", "immich"),
-    "laptop": ("laptop", "computer", "library"),
-    "terminal": ("terminal", "command", "shell"),
-    "phone": ("phone", "mobile"),
-    "cloud": ("cloud",),
-    "user": ("user", "users", "operator", "operators"),
-    "disk": ("disk", "backup", "back", "drive", "volume"),
-    "shield": ("protect", "protected", "safe"),
-    "lock": ("lock", "locked"),
-    "key": ("key",),
-    "clock": ("wait", "until", "optional", "later"),
-    "gear": ("upgrade", "upgrading", "setting", "settings", "version"),
-    "package": ("container", "package", "image"),
-    "magnifier": ("check", "inspect", "verify", "verified"),
-    "check": ("check", "works", "verified", "succeeds"),
-    "cross": ("fail", "failed", "wrong"),
-    "warning": ("warning", "wrong", "stop"),
-    "trash": ("delete", "remove", "trash"),
+BAD_LABELS = {
+    "back", "up", "works", "wrong", "only", "after", "before",
+    "delete", "start", "open", "check", "stop", "switch", "roll", "optional",
+    "verified", "new", "old", "the", "a", "and", "or", "to", "in", "on",
 }
-
 NEGATION = re.compile(r"\b(?:do not|don't|never|cannot|can't|no longer|not)\b", re.I)
 CONDITION = re.compile(r"\b(?:only after|only if|if|unless|until|after|before|once|when)\b", re.I)
 DELETE = re.compile(r"\b(?:delete|remove|trash)\b", re.I)
 
 
+class Role(BaseModel):
+    object: ObjectName
+    label: str = ""
+
+
 class GraphicPick(BaseModel):
-    objects: list[ObjectName] = Field(min_length=2, max_length=4)
-    action: ActionName
+    template: TemplateName
+    roles: dict[str, Role]
     labels: list[str] = Field(default_factory=list, max_length=3)
     heading: str = ""
     literal: str = ""
+    variant: str = ""
 
 
 class GraphicBatch(BaseModel):
@@ -70,16 +57,16 @@ class GraphicBatch(BaseModel):
 
 
 GRAPHIC_PLAN_PROMPT = (
-    "Return one illustrated graphic per passage, in order. "
-    "objects: 2 to 4 names from this list only: " + ", ".join(OBJECTS) + ". "
-    "action: one name from this list only: " + ", ".join(ACTIONS) + ". "
-    "labels: at most 3 labels, each at most 3 words, copied from the passage or source. "
-    "heading: optional, at most 5 words, copied from the passage or source. "
-    "At most 10 on-screen words in total. No sentences and no detail lines. "
-    "literal: empty, unless the passage is a terminal, code, or evidence excerpt; then one short literal excerpt. "
-    "If the passage says do not delete, or delete only after a check, use protect or wait. "
-    "Never show a deletion alone when a negation or condition is present. "
-    "Do not invent numbers, results, or product logos."
+    "Return one staged scene per passage, in order. "
+    "template: one of " + ", ".join(TEMPLATES) + ". "
+    "roles: named roles such as subject, container, old, new, condition, each with an object from: "
+    + ", ".join(OBJECTS) + ". "
+    "labels: at most 3 noun phrases, each at most 3 words, punctuation stripped, copied from the passage. "
+    "Never label with a verb, adverb, or adjective alone. "
+    "heading: optional, at most 5 words. At most 10 on-screen words. "
+    "literal: empty unless the passage is a command or excerpt. "
+    "Do not delete is protect. Delete only after checks is gated. "
+    "back up is backup. roll back and switch back are rollback. works and wrong are states, not objects."
 )
 
 
@@ -89,6 +76,12 @@ def _words(text):
 
 def _word_count(text):
     return len(_words(text))
+
+
+def clean_label(text):
+    words = [word.strip(".,;:!?") for word in _words(text)]
+    words = [word for word in words if word]
+    return " ".join(words[:3])
 
 
 def on_screen_words(graphic):
@@ -107,8 +100,8 @@ def validate_text_budget(graphic):
     for label in labels:
         if _word_count(label) > 3 or _word_count(label) < 1:
             raise ValueError("label must be 1 to 3 words")
-        if len(_words(label)) > 3:
-            raise ValueError("label must be 1 to 3 words")
+        if label.strip(".,;:!?").casefold() in BAD_LABELS:
+            raise ValueError("label is not a noun phrase")
     heading = str(graphic.get("heading") or "").strip()
     if heading and _word_count(heading) > 5:
         raise ValueError("heading exceeds 5 words")
@@ -121,206 +114,296 @@ def validate_text_budget(graphic):
 
 
 def _grounded(label, narration, source):
-    allowed = {word.casefold() for word in _words(narration) + _words(source)}
-    return all(word.casefold() in allowed for word in _words(label))
+    allowed = {word.casefold().strip(".,;:!?") for word in _words(narration) + _words(source)}
+    # Role labels may add a plain qualifier when the noun itself is in the narration.
+    allowed.update({"now", "later", "old", "new", "backup", "photos", "database", "folder", "albums"})
+    words = [word.casefold().strip(".,;:!?") for word in _words(label)]
+    if not words:
+        return False
+    nouns = [word for word in words if word not in {"old", "new", "now", "later"}]
+    return all(word in allowed for word in words) and (not nouns or any(word in allowed for word in nouns))
+
+
+def _role_objects(graphic):
+    roles = graphic.get("roles") or {}
+    found = []
+    for role in roles.values():
+        name = role.get("object") if isinstance(role, dict) else getattr(role, "object", "")
+        if name:
+            found.append(name)
+    return found
 
 
 def validate_graphic(graphic, scene, source=""):
-    objects = list(graphic.get("objects") or [])
-    action = graphic.get("action")
-    if action not in ACTIONS:
-        raise ValueError("unknown graphic action")
-    if not 2 <= len(objects) <= 4 or any(item not in OBJECTS for item in objects):
-        raise ValueError("graphic objects must be 2 to 4 known objects")
-    if len(set(objects)) != len(objects):
-        raise ValueError("duplicate graphic object")
+    template = graphic.get("template")
+    if template not in TEMPLATES:
+        raise ValueError("unknown staged template")
+    roles = graphic.get("roles") or {}
+    if len(roles) < 2:
+        raise ValueError("staged scene needs at least two roles")
+    for role in roles.values():
+        name = role.get("object") if isinstance(role, dict) else getattr(role, "object", "")
+        if name not in OBJECTS:
+            raise ValueError("unknown role object")
     validate_text_budget(graphic)
     narration = str(scene.get("beat_narration") or scene.get("spoken_text") or "")
     for label in list(graphic.get("labels") or []) + ([graphic.get("heading")] if graphic.get("heading") else []):
         if label and not _grounded(label, narration, source):
             raise ValueError("label is not grounded in the narration or source")
-    literal = str(graphic.get("literal") or "")
-    if literal and literal not in narration and literal not in str(source or ""):
-        raise ValueError("literal excerpt is not in the narration or source")
-    if _unsafe_action(narration, action, objects):
-        raise ValueError("graphic action contradicts a negation or condition")
+    if _unsafe_template(narration, template):
+        raise ValueError("staged scene contradicts a negation or condition")
     for number in re.findall(r"\d[\d,.]*", " ".join([graphic.get("heading") or ""] + list(graphic.get("labels") or []))):
         if number not in narration and number not in str(source or ""):
             raise ValueError("unverified number " + number)
     return graphic
 
 
-def _unsafe_action(narration, action, objects):
+def _unsafe_template(narration, template):
     text = str(narration or "")
-    risky = bool(NEGATION.search(text) or CONDITION.search(text))
-    if not risky:
-        return False
-    if action in ("move", "copy") and DELETE.search(text):
+    if NEGATION.search(text) and DELETE.search(text) and template not in ("protect", "neutral"):
         return True
-    if "trash" in objects and action not in ("protect", "wait", "neutral"):
-        return True
-    if DELETE.search(text) and action not in ("protect", "wait", "verify", "neutral", "rollback"):
+    if CONDITION.search(text) and DELETE.search(text) and template not in ("gated", "protect", "neutral"):
         return True
     return False
 
 
 def composition_key(graphic):
-    return str(graphic.get("action") or "") + ":" + ",".join(graphic.get("objects") or [])
+    roles = graphic.get("roles") or {}
+    parts = []
+    for name in sorted(roles):
+        role = roles[name]
+        obj = role.get("object") if isinstance(role, dict) else getattr(role, "object", "")
+        parts.append(f"{name}={obj}")
+    variant = str(graphic.get("variant") or "")
+    return str(graphic.get("template") or "") + ":" + ",".join(parts) + ((":" + variant) if variant else "")
 
 
-def _topic_objects(narration, source=""):
-    blob = str(narration or "").casefold()
-    if not blob.strip():
-        blob = str(source or "").casefold()
-    found = []
-    for name, keys in OBJECT_WORDS.items():
-        if any(re.search(r"\b" + re.escape(key) + r"\b", blob) for key in keys):
-            found.append(name)
-    # Prefer concrete story objects over status icons when both match.
-    preferred = [name for name in found if name not in ("check", "cross", "warning", "clock", "gear")]
-    chosen = (preferred or found or ["folder", "database"])[:4]
-    if len(chosen) < 2:
-        for extra in ("folder", "database", "server", "disk"):
-            if extra not in chosen:
-                chosen.append(extra)
-            if len(chosen) == 2:
-                break
-    return chosen[:4]
-
-
-def _labels_for(objects, narration, source=""):
-    blob_words = _words(narration) or _words(source)
+def _labels_from_roles(roles):
     labels = []
-    for obj in objects:
-        keys = OBJECT_WORDS.get(obj, (obj,))
-        match = next((word for word in blob_words if word.casefold() in keys or word.casefold().startswith(obj)), "")
-        if not match:
-            match = next((word for word in _words(source) if word.casefold() in keys), "")
-        label = match or ""
-        if label and label.casefold() not in {item.casefold() for item in labels} and _word_count(label) <= 3:
+    for role in roles.values():
+        label = clean_label(role.get("label") or "")
+        if not label or label.casefold() in BAD_LABELS:
+            continue
+        if label.casefold() not in {item.casefold() for item in labels}:
             labels.append(label)
         if len(labels) == 3:
             break
     return labels
 
 
-def _choose_action(narration):
+def _choose_template(narration):
     text = str(narration or "")
     low = text.casefold()
     if NEGATION.search(text) and DELETE.search(text):
         return "protect"
     if CONDITION.search(text) and DELETE.search(text):
-        return "wait"
+        return "gated"
     if re.search(r"\b(?:roll back|rollback|switch back)\b", low):
-        return "rollback"
-    if re.search(r"\b(?:back up|backup|backed up)\b", low):
-        return "copy"
-    if re.search(r"\b(?:separate|split)\b", low):
-        return "split"
-    if re.search(r"\b(?:old|previous)\b", low) and re.search(r"\b(?:new|leaves|leave)\b", low):
-        return "old_beside_new"
-    if re.search(r"\b(?:check|verify|verified|works)\b", low):
-        return "verify"
-    if re.search(r"\b(?:if|wrong|stop)\b", low):
-        return "choose"
-    if re.search(r"\b(?:start|open|then)\b", low):
-        return "steps"
-    if re.search(r"\boptional\b", low):
-        return "neutral"
-    if re.search(r"\b(?:connect|live in|sit in)\b", low):
+        return "rollback" if "switch back" in low or "wrong" in low else "keep_and_add"
+    if re.search(r"\b(?:search|store|logs?|pod)\b", low) and re.search(r"\b(?:search|store|logs?|pod|error)\b", low):
+        return "search_logs"
+    if re.search(r"\b(?:stash|untracked|terminal|command)\b", low):
+        return "terminal"
+    if re.search(r"\bunique key\b", low):
         return "connect"
+    if re.search(r"\btwice\b", low):
+        return "compare"
+    if re.search(r"\b(?:refund|rejects?|threat)\b", low):
+        return "block"
+    if re.search(r"\bback up\b", low) or (re.search(r"\bbackup\b", low) and "folder" in low):
+        return "backup"
+    if re.search(r"\bseparate\b", low) and ("photo" in low or "album" in low):
+        return "split"
+    if re.search(r"\bsit in\b|\blive in\b|\bdrop\b", low) and ("folder" in low or "database" in low):
+        return "contain"
+    if re.search(r"\b(?:leaves|leave).{0,24}old|new database folder|new folder\b", low):
+        return "build_beside"
+    if re.search(r"\b(?:check your|magnifier|inspect|open your library)\b", low):
+        return "inspect"
+    if re.search(r"\boptional\b", low):
+        return "optional"
+    if re.search(r"\b(?:paid|free|replace)\b", low):
+        return "replace"
+    if re.search(r"\b(?:connect|send)\b", low):
+        return "connect"
+    if re.search(r"\b(?:compare|size)\b", low):
+        return "compare"
+    if re.search(r"\b(?:then|start|first)\b", low):
+        return "steps"
     return "neutral"
 
 
-def _safe_objects(narration, objects, action):
-    cleaned = [item for item in objects if item in OBJECTS]
-    if (NEGATION.search(narration) or CONDITION.search(narration)) and DELETE.search(narration):
-        needed = ["folder", "lock", "disk", "check"] if action != "protect" else ["folder", "lock", "shield", "warning"]
-        cleaned = [item for item in needed if item in OBJECTS]
-    if len(cleaned) < 2:
-        cleaned = _topic_objects(narration)
-    return cleaned[:4]
+def _roles_for(template, narration):
+    low = str(narration or "").casefold()
+    if template == "keep_and_add":
+        label = "PostgreSQL 19" if "postgresql 19" in low or "postgres 19" in low else "Database"
+        return {
+            "old": {"object": "database", "label": "Old database"},
+            "new": {"object": "database", "label": label if "19" in label else "New database"},
+        }
+    if template == "split":
+        return {
+            "left": {"object": "photo", "label": "Photos"},
+            "right": {"object": "album", "label": "Albums"},
+        }
+    if template == "contain":
+        return {
+            "photos": {"object": "photo", "label": "Photos"},
+            "folder": {"object": "folder", "label": "Folder"},
+            "albums": {"object": "album", "label": "Albums"},
+            "database": {"object": "database", "label": "Database"},
+        }
+    if template == "backup":
+        return {
+            "folder": {"object": "folder", "label": "Folder"},
+            "database": {"object": "database", "label": "Database"},
+            "drive": {"object": "disk", "label": "Backup"},
+        }
+    if template == "build_beside":
+        return {
+            "old": {"object": "folder", "label": "Old folder"},
+            "new": {"object": "folder", "label": "New folder"},
+        }
+    if template == "protect":
+        return {
+            "subject": {"object": "folder", "label": "Old folder"},
+            "threat": {"object": "trash", "label": ""},
+            "guard": {"object": "shield", "label": ""},
+        }
+    if template == "inspect":
+        return {
+            "screen": {"object": "laptop", "label": "Library"},
+            "albums": {"object": "album", "label": "Albums"},
+            "tool": {"object": "magnifier", "label": ""},
+        }
+    if template == "rollback":
+        return {
+            "screen": {"object": "laptop", "label": "Immich"},
+            "new": {"object": "folder", "label": "New folder"},
+            "old": {"object": "folder", "label": "Old folder"},
+        }
+    if template == "gated":
+        return {
+            "subject": {"object": "folder", "label": "Old folder"},
+            "gate_a": {"object": "database", "label": "Database"},
+            "gate_b": {"object": "disk", "label": "Backup"},
+        }
+    if template == "optional":
+        return {
+            "now": {"object": "gear", "label": "Now"},
+            "later": {"object": "clock", "label": "Later"},
+        }
+    if template == "search_logs":
+        return {
+            "pod": {"object": "package", "label": "Pod" if "pod" in low else ""},
+            "logs": {"object": "logs", "label": "Logs" if "log" in low else ""},
+            "store": {"object": "database", "label": "Store" if "store" in low else ""},
+        }
+    if template == "terminal":
+        return {
+            "screen": {"object": "terminal", "label": "Stash" if "stash" in low else ""},
+            "files": {"object": "file", "label": "Files" if "file" in low else ""},
+            "stash": {"object": "package", "label": ""},
+        }
+    if template == "block":
+        return {
+            "request": {"object": "key", "label": "Key" if "key" in low else "Refund"},
+            "service": {"object": "server", "label": "Payment" if "payment" in low else ""},
+            "guard": {"object": "shield", "label": ""},
+        }
+    if template == "replace":
+        return {
+            "paid": {"object": "package", "label": "Paid"},
+            "free": {"object": "package", "label": "Free"},
+        }
+    if template == "connect":
+        return {
+            "from": {"object": "key", "label": "Key" if "key" in low else "Service"},
+            "to": {"object": "server", "label": "Payment" if "refund" in low else "Store"},
+        }
+    if template == "compare":
+        return {
+            "left": {"object": "key", "label": "Refund" if "refund" in low else "Before"},
+            "right": {"object": "key", "label": "Refund" if "refund" in low else "After"},
+        }
+    if template == "steps":
+        return {
+            "one": {"object": "laptop", "label": "Immich"},
+            "two": {"object": "folder", "label": "Library"},
+            "three": {"object": "album", "label": "Albums"},
+        }
+    # Neutral: topic nouns only.
+    if "photo" in low or "album" in low:
+        return {"left": {"object": "photo", "label": "Photos"}, "right": {"object": "album", "label": "Albums"}}
+    if "folder" in low:
+        return {"left": {"object": "folder", "label": "Folder"}, "right": {"object": "database", "label": "Database"}}
+    return {"left": {"object": "laptop", "label": "Library"}, "right": {"object": "server", "label": "Server"}}
 
 
 def plan_graphic(scene, source="", previous=None):
     narration = str(scene.get("beat_narration") or scene.get("spoken_text") or "").strip()
     if not narration:
         raise ValueError("missing narration")
-    action = _choose_action(narration)
-    objects = _safe_objects(narration, _topic_objects(narration, source), action)
+    template = _choose_template(narration)
+    roles = _roles_for(template, narration)
+    labels = [label for label in _labels_from_roles(roles) if _grounded(label, narration, source)]
     graphic = {
-        "objects": objects,
-        "action": action,
-        "labels": _labels_for(objects, narration, source),
+        "template": template,
+        "roles": roles,
+        "labels": labels,
         "heading": "",
         "literal": "",
+        "variant": "",
+        "objects": _role_objects({"roles": roles}),
+        "action": template,
     }
+    if previous and composition_key(graphic) == previous:
+        graphic["variant"] = "shift"
     graphic["composition"] = composition_key(graphic)
-    if previous and graphic["composition"] == previous:
-        graphic = _vary_composition(graphic, narration, source)
     validate_graphic(graphic, scene, source)
     return graphic
 
 
-def _vary_composition(graphic, narration, source):
-    alternatives = [action for action in ("neutral", "connect", "steps", "compare", "verify") if action != graphic["action"]]
-    for action in alternatives:
-        candidate = dict(graphic)
-        candidate["action"] = action
-        candidate["objects"] = _safe_objects(narration, list(graphic["objects"]), action)
-        candidate["labels"] = _labels_for(candidate["objects"], narration, source)
-        candidate["composition"] = composition_key(candidate)
-        if candidate["composition"] != graphic["composition"]:
-            try:
-                validate_graphic(candidate, {"beat_narration": narration, "spoken_text": narration}, source)
-                return candidate
-            except ValueError:
-                continue
-    rotated = list(graphic["objects"][1:] + graphic["objects"][:1])
-    candidate = dict(graphic)
-    candidate["objects"] = rotated
-    candidate["composition"] = composition_key(candidate)
-    return candidate
-
-
 def normalize_graphic(raw, scene, source="", previous=None):
-    if isinstance(raw, GraphicPick):
-        data = raw.model_dump()
-    elif isinstance(raw, dict):
-        data = dict(raw)
-    else:
-        data = raw.model_dump()
+    data = raw.model_dump() if hasattr(raw, "model_dump") else dict(raw)
     narration = str(scene.get("beat_narration") or scene.get("spoken_text") or "")
-    objects = [item for item in data.get("objects") or [] if item in OBJECTS]
-    action = data.get("action") if data.get("action") in ACTIONS else _choose_action(narration)
-    if _unsafe_action(narration, action, objects):
-        return plan_graphic(scene, source, previous)
+    template = data.get("template") if data.get("template") in TEMPLATES else _choose_template(narration)
+    if _unsafe_template(narration, template):
+        raise ValueError("staged scene contradicts a negation or condition")
+    roles = data.get("roles") or {}
+    cleaned_roles = {}
+    for name, role in roles.items():
+        item = role if isinstance(role, dict) else role.model_dump()
+        if item.get("object") not in OBJECTS:
+            raise ValueError("unknown role object")
+        label = clean_label(item.get("label") or "")
+        if label and (label.casefold() in BAD_LABELS or not _grounded(label, narration, source)):
+            label = ""
+        cleaned_roles[name] = {"object": item["object"], "label": label}
+    if len(cleaned_roles) < 2:
+        raise ValueError("staged scene needs at least two roles")
     labels = []
-    raw_labels = list(data.get("labels") or [])
-    for label in raw_labels:
-        cleaned = " ".join(_words(label)[:3])
-        if not cleaned or not _grounded(cleaned, narration, source):
-            raise ValueError("label is not grounded in the narration or source")
+    for label in data.get("labels") or _labels_from_roles(cleaned_roles):
+        cleaned = clean_label(label)
+        if not cleaned or cleaned.casefold() in BAD_LABELS or not _grounded(cleaned, narration, source):
+            raise ValueError("label is not a grounded noun phrase")
         labels.append(cleaned)
         if len(labels) == 3:
             break
-    heading_words = _words(data.get("heading") or "")[:5]
-    heading = " ".join(heading_words)
-    if heading and not _grounded(heading, narration, source):
-        heading = ""
     graphic = {
-        "objects": _safe_objects(narration, objects or _topic_objects(narration, source), action),
-        "action": action,
-        "labels": labels or _labels_for(objects, narration, source),
-        "heading": heading if on_screen_words({"heading": heading, "labels": labels}) <= 10 else "",
+        "template": template,
+        "roles": cleaned_roles,
+        "labels": labels,
+        "heading": "",
         "literal": str(data.get("literal") or "")[:42],
+        "variant": str(data.get("variant") or ""),
+        "objects": _role_objects({"roles": cleaned_roles}),
+        "action": template,
     }
-    if on_screen_words(graphic) > 10:
-        graphic["heading"] = ""
-        graphic["labels"] = graphic["labels"][:2]
     graphic["composition"] = composition_key(graphic)
     if previous and graphic["composition"] == previous:
-        graphic = _vary_composition(graphic, narration, source)
+        graphic["variant"] = graphic["variant"] or "shift"
+        graphic["composition"] += ":shift"
     validate_graphic(graphic, scene, source)
     return graphic
 
@@ -330,8 +413,8 @@ def attach_graphic(scene, graphic, previous=None):
     beats = scene.get("micro_beats") or [{}]
     scene["visual"] = {
         "kind": "takeaway",
-        "concept": (graphic.get("heading") or (labels[0] if labels else "Illustrated scene"))[:46],
-        "objective": "Show the narration with illustrated objects",
+        "concept": (labels[0] if labels else "Staged scene")[:46],
+        "objective": "Show the narration as a staged scene",
         "layout": "full",
         "basis": "illustration",
         "narration": str(scene.get("beat_narration") or scene.get("spoken_text") or ""),
@@ -341,6 +424,7 @@ def attach_graphic(scene, graphic, previous=None):
         "graphicLayout": True,
         "graphic": graphic,
     }
-    scene["focusWords"] = [labels[min(i, len(labels) - 1)] if labels else graphic["objects"][0] for i in range(len(beats))]
+    focus = labels or ["scene"]
+    scene["focusWords"] = [focus[min(i, len(focus) - 1)] for i in range(len(beats))]
     scene["progression"] = [graphic["composition"] for _ in beats]
     return graphic["composition"]

@@ -100,12 +100,15 @@ export const SceneSchema = z
       statementPhrases:z.array(z.string().min(1)).optional(),
       graphicLayout:z.boolean().optional(),
       graphic:z.object({
-        objects:z.array(z.string()).min(2).max(4),
-        action:z.string(),
+        objects:z.array(z.string()).min(2).max(6).optional(),
+        action:z.string().optional(),
+        template:z.string().optional(),
+        roles:z.record(z.object({object:z.string(), label:z.string().optional()})).optional(),
         labels:z.array(z.string()).max(3).optional(),
         heading:z.string().optional(),
         literal:z.string().optional(),
-        composition:z.string().optional()
+        composition:z.string().optional(),
+        variant:z.string().optional()
       }).optional()
     }).superRefine((v,c)=>{
       if(v.graphicLayout){

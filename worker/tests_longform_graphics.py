@@ -34,19 +34,18 @@ class Graphics(unittest.TestCase):
             "beat_narration": "Do not delete the old folder yet.",
         }
         graphic = plan_graphic(blocked, blocked["beat_narration"])
-        self.assertEqual(graphic["action"], "protect")
-        self.assertNotIn("trash", graphic["objects"])
-        self.assertTrue({"lock", "shield"} & set(graphic["objects"]))
+        self.assertEqual(graphic["template"], "protect")
+        self.assertEqual(graphic["roles"]["threat"]["object"], "trash")
+        self.assertEqual(graphic["roles"]["guard"]["object"], "shield")
 
         conditional = {
             "spoken_text": "Delete the old folder only after a verified backup.",
             "beat_narration": "Delete the old folder only after a verified backup.",
         }
         waited = plan_graphic(conditional, conditional["beat_narration"])
-        self.assertEqual(waited["action"], "wait")
-        self.assertIn("folder", waited["objects"])
-        self.assertTrue({"disk", "check", "lock"} & set(waited["objects"]))
-        self.assertNotEqual(waited["action"], "move")
+        self.assertEqual(waited["template"], "gated")
+        self.assertEqual(waited["roles"]["subject"]["object"], "folder")
+        self.assertEqual(waited["roles"]["gate_b"]["label"], "Backup")
 
         visual = fallback_visual(conditional, "")
         self.assertTrue(visual["graphicLayout"])
@@ -62,7 +61,7 @@ class Graphics(unittest.TestCase):
         second = dict(first)
         one = plan_graphic(first, first["beat_narration"])
         two = plan_graphic(second, second["beat_narration"], previous=composition_key(one))
-        self.assertNotEqual(composition_key(one), composition_key(two))
+        self.assertNotEqual(one["composition"], two["composition"])
 
     def test_unavailable_gemini_plans_illustrated_scenes(self):
         scenes = []

@@ -5,11 +5,14 @@ import type { SceneProps } from "../types";
 import { phase } from "./Geometry";
 
 type Graphic = {
-  objects: string[];
-  action: string;
+  objects?: string[];
+  action?: string;
+  template?: string;
+  roles?: Record<string, { object: string; label?: string }>;
   labels?: string[];
   heading?: string;
   literal?: string;
+  variant?: string;
 };
 
 const INK = "#10213B";
@@ -137,79 +140,184 @@ function ObjectArt({ name, x, y, size, hot }: { name: string; x: number; y: numb
       <rect x={s * 0.28} y={s * 0.3} width={s * 0.44} height={s * 0.52} rx={8} {...common} />
       <path d={`M${s * 0.22} ${s * 0.3} H${s * 0.78} M${s * 0.4} ${s * 0.22} H${s * 0.6}`} stroke={stroke} strokeWidth={8} />
     </>;
+  } else if (name === "logs") {
+    body = <>
+      <rect x={s * 0.16} y={s * 0.1} width={s * 0.68} height={s * 0.78} rx={12} {...common} />
+      {[0.28, 0.44, 0.6].map((yy) => <rect key={yy} x={s * 0.28} y={s * yy} width={s * 0.44} height={s * 0.06} rx={4} fill="#D7E4F5" />)}
+    </>;
   } else {
     body = <rect x={s * 0.16} y={s * 0.16} width={s * 0.68} height={s * 0.68} rx={20} {...common} />;
   }
   return <g transform={`translate(${x} ${y})`}>{body}</g>;
 }
 
-function layout(count: number) {
-  if (count <= 2) return [{ x: 240, y: 200 }, { x: 1140, y: 200 }];
-  if (count === 3) return [{ x: 140, y: 220 }, { x: 760, y: 180 }, { x: 1380, y: 220 }];
-  return [{ x: 180, y: 130 }, { x: 1140, y: 130 }, { x: 180, y: 470 }, { x: 1140, y: 470 }];
+type Role = { object: string; label?: string };
+
+function Label({ x, y, text }: { x: number; y: number; text?: string }) {
+  if (!text) return null;
+  return <text x={x} y={y} textAnchor="middle" fill={INK} fontSize="44" fontWeight="800">{text}</text>;
+}
+
+function Stage() {
+  return <>
+    <rect x="0" y="0" width="1920" height="1080" fill={PAPER} />
+    <rect x="80" y="120" width="1760" height="760" rx="36" fill="#EFEAE0" />
+    <rect x="80" y="820" width="1760" height="18" fill="#D9D1C3" />
+    <rect x="1560" y="36" width="300" height="54" rx="16" fill={INK} />
+    <text x="1710" y="72" textAnchor="middle" fill="#fff" fontSize="26" fontWeight="700">FetchUp</text>
+  </>;
 }
 
 export const IllustratedScene: React.FC<{ scene: SceneProps; theme?: Theme }> = ({ scene, theme }) => {
   const frame = useCurrentFrame();
   const { i, t } = phase(scene, frame);
   const colors = resolveTheme(theme, scene);
-  const graphic = (scene.visual?.graphic || { objects: ["folder", "database"], action: "neutral" }) as Graphic;
-  const objects = graphic.objects.slice(0, 4);
-  const labels = (graphic.labels || []).slice(0, 3);
+  const graphic = (scene.visual?.graphic || { template: "neutral", roles: {} }) as Graphic & { template?: string; roles?: Record<string, Role>; variant?: string };
+  const roles = graphic.roles || {};
   const beats = Math.max(1, scene.micro_beats.length);
-  const progress = clamp((i + t) / beats);
-  const spots = layout(objects.length);
-  const size = objects.length > 3 ? 230 : objects.length === 3 ? 300 : 360;
-  const travel = graphic.action === "copy" || graphic.action === "move" || graphic.action === "rollback";
-  const scan = graphic.action === "verify" || graphic.action === "wait";
-  const tokenX = spots[0].x + size * 0.2 + (spots[Math.min(1, spots.length - 1)].x - spots[0].x) * progress;
-  const scanX = spots[Math.min(1, spots.length - 1)].x + 40 + progress * (size - 80);
-  const checked = scan ? progress > 0.62 : false;
-  const locked = graphic.action === "protect" || (graphic.action === "wait" && progress < 0.78);
+  const p = clamp((i + t) / beats);
+  const template = graphic.template || "neutral";
+  const nudge = graphic.variant ? 36 : 0;
+  const role = (name: string, fallback: string) => roles[name]?.object || fallback;
+  const label = (name: string) => roles[name]?.label || "";
 
   return (
     <AbsoluteFill style={{ background: colors.background, color: colors.ink, fontFamily: "Arial, sans-serif" }}>
       <svg width="1920" height="1080" viewBox="0 0 1920 1080">
-        <rect x="1560" y="36" width="300" height="54" rx="16" fill={INK} />
-        <text x="1710" y="72" textAnchor="middle" fill="#fff" fontSize="26" fontWeight="700">FetchUp</text>
-        {graphic.heading ? (
-          <text x="960" y="120" textAnchor="middle" fill={INK} fontSize="48" fontWeight="800">{graphic.heading}</text>
-        ) : null}
-        {graphic.action === "connect" || graphic.action === "split" || travel ? (
-          <path
-            d={`M${spots[0].x + size * 0.7} ${spots[0].y + size * 0.4} H${spots[Math.min(1, spots.length - 1)].x}`}
-            stroke={ACCENT}
-            strokeWidth="10"
-            strokeDasharray={graphic.action === "split" ? "18 16" : undefined}
-            fill="none"
-          />
-        ) : null}
-        {objects.map((name, index) => {
-          const spot = spots[index];
-          const shift = graphic.action === "split" ? (index === 0 ? -70 * progress : 70 * progress) : Math.sin((progress + index) * 6) * 10;
-          const rise = (graphic.action === "steps" && index <= i ? -28 : 0) + Math.cos((progress + index) * 5) * 8;
-          return (
-            <g key={`${name}-${index}`} transform={`translate(${shift} ${rise})`}>
-              <ObjectArt name={name} x={spot.x} y={spot.y} size={size} hot={index === Math.min(i, objects.length - 1)} />
-              {labels[index] ? (
-                <text x={spot.x + size / 2} y={spot.y + size * 0.92 + 42} textAnchor="middle" fill={INK} fontSize="42" fontWeight="800">
-                  {labels[index]}
-                </text>
-              ) : null}
-            </g>
-          );
-        })}
-        {travel ? <circle cx={tokenX} cy={spots[0].y + size * 0.42} r="34" fill={ACCENT} /> : null}
-        {scan ? <circle cx={scanX} cy={spots[Math.min(1, spots.length - 1)].y + size * 0.45} r="26" fill={ACCENT} /> : null}
-        {locked ? <ObjectArt name="lock" x={spots[0].x + size * 0.58} y={spots[0].y + size * 0.38} size={140} hot /> : null}
-        {checked ? <ObjectArt name="check" x={1500} y={640} size={170} hot /> : null}
-        <rect x="160" y="820" width={Math.max(40, 1600 * progress)} height="14" rx="7" fill={ACCENT} />
-        {graphic.literal ? (
-          <g>
-            <rect x="360" y="700" width="1200" height="120" rx="18" fill="#101C32" />
-            <text x="400" y="774" fill="#D7F5C8" fontSize="40" fontFamily="monospace">{graphic.literal}</text>
+        <Stage />
+        <g transform={`translate(${nudge} 0)`}>
+        {template === "keep_and_add" && <>
+          <ObjectArt name="database" x={220} y={220} size={460} hot={false} />
+          <Label x={450} y={740} text={label("old") || "Old database"} />
+          <g transform={`translate(0 ${180 * (1 - p)})`} opacity={0.35 + 0.65 * p}>
+            <ObjectArt name="database" x={1040} y={220} size={460} hot />
+            <Label x={1270} y={740} text={label("new") || "PostgreSQL 19"} />
           </g>
-        ) : null}
+          {p > 0.55 && <path d="M1180 280 C 980 120, 620 120, 520 280" fill="none" stroke={ACCENT} strokeWidth="14" strokeDasharray={`${420 * Math.min(1, (p - 0.55) / 0.45)} 420`} />}
+        </>}
+        {template === "split" && <>
+          <g transform={`translate(${-280 * p} 0)`}>
+            <ObjectArt name="photo" x={620} y={240} size={420} hot={false} />
+            <Label x={830} y={740} text={label("left") || "Photos"} />
+          </g>
+          <g transform={`translate(${280 * p} 0)`}>
+            <ObjectArt name="album" x={860} y={240} size={420} hot />
+            <Label x={1070} y={740} text={label("right") || "Albums"} />
+          </g>
+          {p > 0.35 && <rect x="940" y="180" width="16" height="560" rx="8" fill={ACCENT} opacity={Math.min(1, (p - 0.35) / 0.3)} />}
+        </>}
+        {template === "contain" && <>
+          <path d="M180 430 H360 L410 360 H700 V760 H180 Z" fill="#F6D889" stroke={INK} strokeWidth="8" />
+          <clipPath id="folder-mouth"><rect x="190" y="430" width="500" height="320" /></clipPath>
+          <g transform={`translate(0 ${-40 + 280 * Math.min(1, p / 0.5)})`}>
+            <ObjectArt name="photo" x={300} y={160} size={250} hot />
+          </g>
+          <path d="M180 470 H700 V760 H180 Z" fill="#F3C96A" stroke={INK} strokeWidth="8" />
+          <Label x={440} y={820} text={label("folder") || "Folder"} />
+          <ellipse cx="1370" cy="300" rx="190" ry="70" fill="#fff" stroke={ACCENT} strokeWidth="8" />
+          <path d="M1180 300 V620 C1180 690 1560 690 1560 620 V300" fill="#fff" stroke={ACCENT} strokeWidth="8" />
+          <ellipse cx="1370" cy="620" rx="190" ry="70" fill="#F3EFE4" stroke={ACCENT} strokeWidth="8" />
+          <Label x={1370} y={800} text={label("database") || "Database"} />
+          <clipPath id="db-mouth"><rect x="1190" y="310" width="360" height="300" /></clipPath>
+          {p > 0.45 && <g clipPath="url(#db-mouth)" transform={`translate(0 ${-220 + 300 * Math.min(1, (p - 0.45) / 0.45)})`}>
+            <ObjectArt name="album" x={1220} y={250} size={140} hot />
+            <ObjectArt name="user" x={1340} y={270} size={120} hot={false} />
+            <ObjectArt name="gear" x={1450} y={280} size={110} hot={false} />
+          </g>}
+        </>}
+        {template === "backup" && <>
+          <ObjectArt name="folder" x={120} y={160} size={400} hot={false} />
+          <Label x={320} y={600} text={label("folder") || "Folder"} />
+          <ObjectArt name="database" x={120} y={500} size={280} hot={false} />
+          <Label x={260} y={820} text={label("database") || "Database"} />
+          <rect x="1120" y="200" width="560" height="500" rx="28" fill="#fff" stroke={ACCENT} strokeWidth="8" />
+          <rect x="1180" y="260" width="440" height="70" rx="12" fill="#D7E4F5" />
+          <circle cx="1400" cy="500" r="70" fill="#D7E4F5" stroke={ACCENT} strokeWidth="8" />
+          <Label x={1400} y={800} text={label("drive") || "Backup"} />
+          <Label x={320} y={150} text={label("folder") || "Folder"} />
+          <g transform={`translate(${740 * p} ${20 * p})`}><ObjectArt name="folder" x={500} y={180} size={150} hot /></g>
+          <g transform={`translate(${760 * p} ${-20 * p})`}><ObjectArt name="database" x={480} y={520} size={140} hot={false} /></g>
+          {p > 0.7 && <ObjectArt name="check" x={1500} y={220} size={140} hot />}
+          {p > 0.85 && <ObjectArt name="check" x={1500} y={400} size={140} hot />}
+        </>}
+        {template === "build_beside" && <>
+          <ObjectArt name="folder" x={180} y={230} size={520} hot={false} />
+          <Label x={440} y={820} text={label("old") || "Old folder"} />
+          <g opacity={0.25 + 0.75 * p} transform={`translate(${40 * (1 - p)} 0)`}>
+            <ObjectArt name="folder" x={1080} y={230} size={520} hot />
+            <Label x={1340} y={820} text={label("new") || "New folder"} />
+            {p > 0.45 && <ObjectArt name="file" x={1220} y={360} size={180} hot />}
+          </g>
+        </>}
+        {template === "protect" && <>
+          <ObjectArt name="folder" x={620} y={200} size={620} hot={false} />
+          <Label x={930} y={860} text={label("subject") || "Old folder"} />
+          <ObjectArt name="lock" x={980} y={430} size={180} hot />
+          <g transform={`translate(${p < 0.55 ? 420 * (p / 0.55) : 420 * (1 - (p - 0.55) / 0.45)} 0)`}>
+            <ObjectArt name="trash" x={40} y={280} size={340} hot={false} />
+          </g>
+          <ObjectArt name="shield" x={1180} y={250} size={280} hot />
+        </>}
+        {template === "inspect" && <>
+          <ObjectArt name="laptop" x={360} y={160} size={980} hot={false} />
+          <Label x={850} y={860} text={label("screen") || "Library"} />
+          {p > 0.2 && [0, 1, 2, 3].map((n) => <ObjectArt key={n} name="photo" x={560 + (n % 2) * 220} y={250 + Math.floor(n / 2) * 160} size={180} hot={false} />)}
+          <g transform={`translate(${280 * p} ${40 * Math.sin(p * 6)})`}>
+            <ObjectArt name="magnifier" x={700} y={280} size={220} hot />
+          </g>
+          {p > 0.75 && <ObjectArt name="check" x={1280} y={220} size={160} hot />}
+        </>}
+        {template === "rollback" && <>
+          <ObjectArt name="laptop" x={120} y={180} size={620} hot={false} />
+          <ObjectArt name="folder" x={1180} y={140} size={360} hot={p < 0.5} />
+          <Label x={1360} y={530} text={label("new") || "New folder"} />
+          <ObjectArt name="folder" x={1180} y={560} size={280} hot={p >= 0.5} />
+          <Label x={1320} y={860} text={label("old") || "Old folder"} />
+          <path d={`M740 340 H${1120 - 280 * Math.min(1, p / 0.5)}`} stroke={p < 0.5 ? BAD : "#D9D1C3"} strokeWidth="16" />
+          <g transform={`translate(0 ${12 * Math.sin(p * 12)})`}>
+            {p < 0.55 && <ObjectArt name="warning" x={300} y={250} size={220} hot />}
+          </g>
+          {p > 0.5 && <path d="M740 500 C 900 620, 1040 680, 1180 680" fill="none" stroke={ACCENT} strokeWidth="16" strokeDasharray={`${900 * Math.min(1, (p - 0.5) / 0.5)} 900`} />}
+        </>}
+        {template === "gated" && <>
+          <ObjectArt name="folder" x={120} y={220} size={520} hot={false} />
+          <Label x={380} y={820} text={label("subject") || "Old folder"} />
+          {p < 0.82 && <ObjectArt name="lock" x={420} y={420} size={180} hot />}
+          <ObjectArt name="database" x={860} y={180} size={400} hot={p > 0.25} />
+          <Label x={1060} y={640} text={label("gate_a") || "Database"} />
+          <g opacity={Math.min(1, p / 0.35)} transform={`translate(0 ${30 * (1 - Math.min(1, p / 0.35))})`}>
+            <ObjectArt name="check" x={1180} y={180} size={140} hot />
+          </g>
+          <ObjectArt name="disk" x={860} y={470} size={400} hot={p > 0.55} />
+          <Label x={1060} y={900} text={label("gate_b") || "Backup"} />
+          {p > 0.7 && <ObjectArt name="check" x={1180} y={500} size={140} hot />}
+        </>}
+        {template === "optional" && <>
+          <rect x="180" y="200" width="700" height="560" rx="32" fill="#fff" stroke={INK} strokeWidth="8" />
+          <rect x="1040" y="200" width="700" height="560" rx="32" fill="#fff" stroke={INK} strokeWidth="8" />
+          <ObjectArt name="gear" x={340} y={280} size={360} hot={false} />
+          <ObjectArt name="clock" x={1200} y={280} size={360} hot={false} />
+          <Label x={530} y={700} text="Now" />
+          <Label x={1390} y={700} text="Later" />
+          <path d={`M960 180 V${180 + 520 * p}`} stroke={ACCENT} strokeWidth="10" />
+        </>}
+        {(template === "neutral" || template === "connect" || template === "compare" || template === "steps" || template === "search_logs" || template === "terminal" || template === "block" || template === "replace") && <>
+          <ObjectArt name={role("left", role("from", role("pod", role("screen", role("request", role("paid", "laptop"))))))} x={180} y={220} size={520} hot={false} />
+          <Label x={440} y={820} text={label("left") || label("from") || label("pod") || label("screen") || label("request") || label("paid")} />
+          <ObjectArt name={role("right", role("to", role("store", role("stash", role("service", role("free", "server"))))))} x={1120} y={220} size={520} hot />
+          <Label x={1380} y={820} text={label("right") || label("to") || label("store") || label("stash") || label("service") || label("free")} />
+          {template === "connect" && <path d={`M700 460 H${700 + 420 * p}`} stroke={ACCENT} strokeWidth="16" />}
+          {template === "search_logs" && <g transform={`translate(${360 * p} ${30 * Math.sin(p * 8)})`}><ObjectArt name="logs" x={620} y={300} size={240} hot /></g>}
+          {template === "search_logs" && p > 0.55 && <ObjectArt name="magnifier" x={980} y={250} size={200} hot />}
+          {template === "terminal" && <g transform={`translate(${40 * Math.sin(p * 10)} ${20 * p})`}><ObjectArt name="file" x={820} y={280} size={220} hot /></g>}
+          {template === "block" && <g transform={`translate(${220 * p} ${16 * Math.sin(p * 10)})`}><ObjectArt name="key" x={620} y={320} size={200} hot /></g>}
+          {template === "block" && <g transform={`translate(0 ${-40 * Math.min(1, p)})`} opacity={0.35 + 0.65 * p}><ObjectArt name="shield" x={860} y={280} size={240} hot /></g>}
+          {template === "compare" && <g transform={`translate(${40 * p} ${20 * Math.sin(p * 8)})`}><ObjectArt name="key" x={820} y={300} size={200} hot /></g>}
+          {template === "connect" && <g transform={`translate(${300 * p} 0)`}><ObjectArt name="key" x={700} y={300} size={180} hot /></g>}
+          {template === "replace" && <g transform={`translate(${-80 * p} 0)`} opacity={1 - 0.5 * p}><ObjectArt name="package" x={180} y={220} size={520} hot={false} /></g>}
+          {template === "terminal" && graphic.literal ? <text x="960" y="780" textAnchor="middle" fill={INK} fontSize="40" fontFamily="monospace">{graphic.literal}</text> : null}
+        </>}
+        </g>
       </svg>
     </AbsoluteFill>
   );

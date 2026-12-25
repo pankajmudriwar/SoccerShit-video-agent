@@ -116,11 +116,11 @@ class Contract(unittest.TestCase):
             calls.append(user)
             if len(calls) == 1:
                 return GraphicBatch(visuals=[
-                    GraphicPick(objects=["file", "database"], action="connect", labels=["journal"]),
-                    GraphicPick(objects=["file", "database"], action="neutral", labels=["Imaginary"]),
+                    GraphicPick(template="connect", roles={"from": {"object": "file", "label": "journal"}, "to": {"object": "database", "label": ""}}, labels=["journal"]),
+                    GraphicPick(template="neutral", roles={"left": {"object": "file", "label": "Imaginary"}, "right": {"object": "database", "label": ""}}, labels=["Imaginary"]),
                 ])
             return GraphicBatch(visuals=[
-                GraphicPick(objects=["database", "server"], action="steps", labels=["Cache"]),
+                GraphicPick(template="steps", roles={"one": {"object": "database", "label": "Cache"}, "two": {"object": "server", "label": ""}}, labels=["Cache"]),
             ])
 
         props = {"scenes": scenes}
@@ -129,7 +129,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("Cache memory", calls[1])
         self.assertNotIn("Read the journal", calls[1])
-        self.assertEqual(scenes[0]["visual"]["graphic"]["objects"], ["file", "database"])
+        self.assertEqual(scenes[0]["visual"]["graphic"]["template"], "connect")
         self.assertTrue(scenes[1]["visual"]["graphicLayout"])
         self.assertFalse(scenes[0].get("visual_fallback"))
 
@@ -183,8 +183,8 @@ class Contract(unittest.TestCase):
         second = "Immich v4 recommends PostgreSQL 19, and the upgrade keeps your old database so you can roll back."
         one = self._assert_complete_fallback(first)
         two = self._assert_complete_fallback(second)
-        self.assertIn(one["graphic"]["action"], ("protect", "wait", "neutral", "rollback"))
-        self.assertEqual(two["graphic"]["action"], "rollback")
+        self.assertIn(one["graphic"]["template"], ("protect", "gated", "neutral", "rollback", "keep_and_add"))
+        self.assertEqual(two["graphic"]["template"], "keep_and_add")
 
     def test_single_clause_fallbacks_work_with_empty_source(self):
         sentences = [
@@ -205,7 +205,7 @@ class Contract(unittest.TestCase):
             visual = fallback_visual(scene, "")
             self.assertTrue(visual["graphicLayout"])
             self.assertNotIn("statement", visual)
-            self.assertGreaterEqual(len(visual["graphic"]["objects"]), 2)
+            self.assertGreaterEqual(len(visual["graphic"]["roles"]), 2)
 
     def test_statement_scene_passes_real_motion_gate(self):
         from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
@@ -238,7 +238,7 @@ class Contract(unittest.TestCase):
         self.assertTrue(visual["graphicLayout"])
         self.assertFalse(visual.get("rows"))
         self.assertFalse(visual.get("statement"))
-        self.assertEqual(visual["graphic"]["action"], "wait")
+        self.assertEqual(visual["graphic"]["template"], "gated")
         props["motion"] = [{
             "component": "type/poster", "labels": ["Backup", "folder", "check"], "headline": "Backup first",
             "chapter": "hook", "seed": 1, "camera": "push", "transition": "wipe", "cue": 0.4,
@@ -346,4 +346,4 @@ class Contract(unittest.TestCase):
         visual = fallback_visual(scene, beat)
         self.assertTrue(visual["graphicLayout"])
         self.assertNotIn("statement", visual)
-        self.assertIn(visual["graphic"]["action"], ("wait", "protect", "verify", "neutral", "rollback"))
+        self.assertIn(visual["graphic"]["template"], ("gated", "protect", "inspect", "neutral", "rollback", "keep_and_add"))
