@@ -176,7 +176,7 @@ def _start_static_server(root_dir: Path) -> tuple[socketserver.TCPServer, int]:
     return httpd, port
 
 
-DOM_AUDIT_JS = """
+DOM_AUDIT_JS = r"""
 (opts) => {
   const isFinalCp = !opts || opts.isFinalCp !== false;
   const isOpeningCp = Boolean(opts && opts.isOpeningCp);
@@ -540,8 +540,9 @@ DOM_AUDIT_JS = """
       }
       for (let i = 0; i < visible.length - 1; i++) {
         const pair = visible[i] + " " + visible[i + 1];
-        if (/\b(update|delete|stop|run|install)\s+(first|now|all)\b/i.test(pair) && !new RegExp(pair.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(spoken)) {
-          failures.push({code:"misleading_opening_text",sceneId:scene.id,message:`Opening text combines words into "${pair}"`});
+        const hit = pair.match(/\b(update|delete|stop|run|install)\s+(first|now|all)\b/i);
+        if (hit && !new RegExp("\\b" + hit[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i").test(spoken)) {
+          failures.push({code:"misleading_opening_text",sceneId:scene.id,message:`Opening text combines words into "${hit[0]}"`});
           break;
         }
       }
@@ -1066,8 +1067,11 @@ def run_visual_qa(
                 scene_counter_series: Dict[str, List[Tuple[float, float, str]]] = {}
 
                 for cp_idx, check_t in enumerate(times):
-                    is_opening_cp = (cp_idx == 0)
-                    is_opening_head_cp = (cp_idx == 1) if has_split_head_cp else (cp_idx == 0)
+                    # Opening-frame checks belong to the first scene only. Later scenes
+                    # may still be wiping in at their own first checkpoint.
+                    is_first_scene = w is windows[0]
+                    is_opening_cp = is_first_scene and cp_idx == 0
+                    is_opening_head_cp = is_first_scene and ((cp_idx == 1) if has_split_head_cp else (cp_idx == 0))
                     is_diff_shot = (not has_split_head_cp) or (cp_idx in (0, 2, 3))
                     is_final_cp = (cp_idx == len(times) - 1)
                     page.evaluate(

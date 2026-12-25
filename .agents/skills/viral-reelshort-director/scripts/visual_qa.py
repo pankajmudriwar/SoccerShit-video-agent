@@ -176,7 +176,7 @@ def _start_static_server(root_dir: Path) -> tuple[socketserver.TCPServer, int]:
     return httpd, port
 
 
-DOM_AUDIT_JS = """
+DOM_AUDIT_JS = r"""
 (opts) => {
   const isFinalCp = !opts || opts.isFinalCp !== false;
   const isOpeningCp = Boolean(opts && opts.isOpeningCp);
