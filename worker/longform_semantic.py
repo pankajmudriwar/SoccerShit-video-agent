@@ -6,6 +6,29 @@ from pydantic import BaseModel, Field
 from worker.longform_progression import GEOMETRY, PRO
 
 
+LABEL_MAX = 24
+DETAIL_MAX = 42
+CONCEPT_MAX = 46
+OBJECTIVE_MAX = 120
+CONCEPT_MIN = 3
+OBJECTIVE_MIN = 8
+# Fail rather than ship a repetitive video: more than 25% fallbacks, and never fewer than 3 allowed.
+FALLBACK_RATIO = 0.25
+FALLBACK_MIN_ALLOWED = 3
+
+_DANGLING = {
+    "a", "an", "the", "and", "or", "but", "to", "of", "for", "with", "from", "in", "on", "at",
+    "by", "as", "if", "when", "unless", "while", "than", "that", "this", "these", "those",
+    "not", "no", "never", "without", "nor", "only", "into", "onto", "via",
+}
+_NEGATIONS = {"not", "no", "never", "without", "nor", "cannot", "can't", "don't", "doesn't", "isn't", "aren't"}
+_UNITS = {"ms", "s", "kb", "mb", "gb", "tb", "kib", "mib", "gib", "%", "x"}
+_STOP = {
+    "the", "and", "for", "you", "your", "just", "with", "from", "that", "this", "are", "was",
+    "were", "have", "has", "had", "will", "can", "then", "than", "they", "them", "their",
+}
+
+
 class Detail(BaseModel):
     label: str = Field(min_length=1,max_length=24)
     detail: str = Field(min_length=1,max_length=42)
@@ -22,6 +45,35 @@ class Visual(BaseModel):
 
 class Batch(BaseModel):
     visuals: list[Visual]
+
+
+class LooseDetail(BaseModel):
+    label: str = Field(min_length=1)
+    detail: str = Field(min_length=1)
+
+
+class LooseVisual(BaseModel):
+    concept: str = Field(min_length=1)
+    objective: str = Field(min_length=1)
+    kind: Literal["architecture","process","metric","comparison","code","terminal","history","evidence","takeaway","cta"]
+    basis: Literal["source","illustration","hypothesis"]
+    quote: str = ""
+    rows: list[LooseDetail] = Field(min_length=2,max_length=4)
+
+
+class LooseBatch(BaseModel):
+    visuals: list[LooseVisual]
+
+
+VISUAL_PLAN_PROMPT = (
+    "Return one explanatory visual per passage in order. Never tokenize the headline or speech. "
+    "Each row is a meaningful progressive state, with a concise technical label and its role, relation or consequence. "
+    "Exact character limits: concept 3-46, objective 8-120, row label 1-24, row detail 1-42. Stay inside those limits. "
+    "Use actual terms from the source. Quote one verbatim source passage for factual data. "
+    "For metrics put exact value and unit in detail and condition in label. Never compare unrelated tests. "
+    "Code, terminal output and quotations must be literal excerpts. No invented results. "
+    "Respect native components. For illustrative takeaways omit numbers and use an empty quote."
+)
 
 
 def validate(v,scene,source):
@@ -65,36 +117,218 @@ def attach(scene,v,source,previous=None):
     return layout
 
 
-def plan(props,source):
+def _token_key(word):
+    return re.sub(r"[^a-z0-9%]+", "", str(word or "").lower())
+
+
+def shorten_prose(text, limit):
+    """Shorten at a word boundary. Never add an ellipsis or cut a negation, number, unit or condition."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        return ""
+    if len(cleaned) <= limit:
+        return cleaned
+    words = cleaned.split()
+    kept = []
+    for index, word in enumerate(words):
+        candidate = " ".join(kept + [word])
+        if len(candidate) > limit:
+            break
+        kept.append(word)
+        nxt = words[index + 1] if index + 1 < len(words) else ""
+        if re.fullmatch(r"\d[\d,.]*", word) and _token_key(nxt) in _UNITS:
+            with_unit = " ".join(kept + [nxt])
+            if len(with_unit) <= limit:
+                kept.append(nxt)
+            else:
+                kept.pop()
+            break
+    while kept and _token_key(kept[-1]) in _DANGLING and _token_key(kept[-1]) not in _NEGATIONS:
+        kept.pop()
+    if kept and _token_key(kept[-1]) in _NEGATIONS:
+        return ""
+    shortened = " ".join(kept).strip(" ,;:")
+    if not shortened:
+        return ""
+    original_neg = any(_token_key(word) in _NEGATIONS for word in words)
+    kept_neg = any(_token_key(word) in _NEGATIONS for word in kept)
+    if original_neg and not kept_neg:
+        # A shorter prefix is safe only when the dropped tail is not the negated claim.
+        dropped = words[len(kept):]
+        if any(_token_key(word) in _NEGATIONS for word in dropped) or (
+            kept and any(_token_key(word) in _NEGATIONS for word in words[:len(kept) + 1])
+        ):
+            return ""
+    if shortened.endswith(("…", "...")):
+        return ""
+    return shortened
+
+
+def _literal_fits(text, quote, limit):
+    value = str(text or "").strip()
+    return bool(value) and len(value) <= limit and value in str(quote or "")
+
+
+def normalize_visual(raw, scene, source):
+    """Turn a parsed visual into the strict contract, shortening prose only when meaning stays intact."""
+    data = raw.model_dump() if hasattr(raw, "model_dump") else dict(raw)
+    kind = data.get("kind")
+    literal = kind in ("code", "terminal", "evidence")
+    concept = shorten_prose(data.get("concept"), CONCEPT_MAX)
+    objective = shorten_prose(data.get("objective"), OBJECTIVE_MAX)
+    if len(concept) < CONCEPT_MIN or len(objective) < OBJECTIVE_MIN:
+        raise ValueError("visual heading could not be shortened safely")
+    rows = []
+    for row in data.get("rows") or []:
+        label = str(row.get("label") or "").strip()
+        detail = str(row.get("detail") or "").strip()
+        if literal:
+            if not _literal_fits(detail, data.get("quote"), DETAIL_MAX):
+                raise ValueError("literal excerpt cannot fit without cutting the command")
+            if len(label) > LABEL_MAX:
+                label = shorten_prose(label, LABEL_MAX)
+            if not label:
+                raise ValueError("literal label could not be shortened safely")
+        else:
+            if len(label) > LABEL_MAX:
+                label = shorten_prose(label, LABEL_MAX)
+            if len(detail) > DETAIL_MAX:
+                detail = shorten_prose(detail, DETAIL_MAX)
+            if not label or not detail:
+                raise ValueError("visual row could not be shortened safely")
+        if kind == "architecture" and label.casefold() not in str(data.get("quote") or "").casefold():
+            raise ValueError("unsupported architecture label " + label.casefold())
+        rows.append({"label": label, "detail": detail})
+    visual = Visual(
+        concept=concept,
+        objective=objective,
+        kind=kind,
+        basis=data.get("basis"),
+        quote=str(data.get("quote") or ""),
+        rows=rows,
+    )
+    validate(visual, scene, source)
+    return visual
+
+
+def _spoken_phrases(spoken, limit):
+    words = [w for w in re.findall(r"[A-Za-z0-9$%+./'-]+", str(spoken or "")) if w]
+    phrases = []
+    buf = []
+    for word in words:
+        if re.search(r"\d", word):
+            continue
+        if word.lower() in _STOP and not buf:
+            continue
+        trial = " ".join(buf + [word])
+        if len(trial) > limit:
+            if buf:
+                phrases.append(" ".join(buf))
+            buf = [word] if len(word) <= limit and word.lower() not in _STOP else []
+        else:
+            buf.append(word)
+    if buf:
+        phrases.append(" ".join(buf))
+    cleaned = []
+    for phrase in phrases:
+        text = shorten_prose(phrase, limit)
+        if text and text.casefold() not in {item.casefold() for item in cleaned}:
+            if not re.fullmatch(r"(?i)(?:the|with|without|and|from|then|one|just|it|this|a|node ?\d+|step ?\d+|placeholder|tbd|lorem.*)", text):
+                cleaned.append(text)
+    return cleaned
+
+
+def fallback_visual(scene, source=""):
+    """Build a deterministic visual from already fact-checked narration. Add no new claims or numbers."""
+    spoken = str(scene.get("spoken_text") or "").strip()
+    if not spoken:
+        raise ValueError("missing narration")
+    labels = _spoken_phrases(spoken, LABEL_MAX)
+    details = _spoken_phrases(spoken, DETAIL_MAX)
+    rows = []
+    for label, detail in zip(labels, details[1:] + details[:1]):
+        if label.casefold() == detail.casefold():
+            detail = next((item for item in details if item.casefold() != label.casefold()), "")
+        if label and detail and label.casefold() != detail.casefold():
+            rows.append({"label": label, "detail": detail})
+        if len(rows) == 4:
+            break
+    if len(rows) < 2:
+        raise ValueError("narration cannot support a fallback visual")
+    spoken_plain = " ".join(word for word in spoken.split() if not re.search(r"\d", word))
+    concept = shorten_prose(spoken_plain, CONCEPT_MAX) or rows[0]["label"]
+    if len(concept) < CONCEPT_MIN:
+        concept = (rows[0]["label"] + " " + rows[1]["label"])[:CONCEPT_MAX]
+    objective = shorten_prose("Show the spoken point from this passage", OBJECTIVE_MAX)
+    visual = Visual(
+        concept=concept,
+        objective=objective,
+        kind="takeaway",
+        basis="illustration",
+        quote="",
+        rows=rows[:4],
+    )
+    validate(visual, scene, source)
+    return visual
+
+
+def fallback_limit(scene_count):
+    import math
+    return max(FALLBACK_MIN_ALLOWED, math.ceil(max(0, scene_count) * FALLBACK_RATIO))
+
+
+def plan(props, source):
     from worker.longform_director import _call_llm_with_retry
-    previous=None
-    for start in range(0,len(props["scenes"]),8):
-        scenes=props["scenes"][start:start+8]
-        pending=list(range(len(scenes)))
-        errors={}
+    previous = None
+    fallbacks = 0
+    scenes_all = props.get("scenes") or []
+    for start in range(0, len(scenes_all), 8):
+        scenes = scenes_all[start:start + 8]
+        pending = list(range(len(scenes)))
+        errors = {}
         for attempt in range(3):
-            context=[dict(id=start+i,component=scenes[i]["archetype"],speech=scenes[i]["spoken_text"],error=errors.get(i)) for i in pending]
-            batch=_call_llm_with_retry(
-                "Return one explanatory visual per passage in order. Never tokenize the headline or speech. "
-                "Each row is a meaningful progressive state, with a concise technical label and its role, relation or consequence. "
-                "Use actual terms from the source. Quote one verbatim source passage for factual data. "
-                "For metrics put exact value and unit in detail and condition in label. Never compare unrelated tests. "
-                "Code, terminal output and quotations must be literal excerpts. No invented results. "
-                "Respect native components. For illustrative takeaways omit numbers and use an empty quote.",
-                json.dumps(context)+"\nEvidence only:\n"+source[:10000],Batch,attempts=1)
-            if len(batch.visuals)!=len(pending):
-                errors={i:"incorrect visual count" for i in pending}
+            if not pending:
+                break
+            context = [dict(id=start + i, component=scenes[i]["archetype"], speech=scenes[i]["spoken_text"], error=errors.get(i)) for i in pending]
+            try:
+                batch = _call_llm_with_retry(
+                    VISUAL_PLAN_PROMPT,
+                    json.dumps(context) + "\nEvidence only:\n" + source[:10000],
+                    LooseBatch,
+                    attempts=1,
+                )
+            except Exception as exc:
+                errors = {i: str(exc)[:180] for i in pending}
+                print(f"[LongformSemantic] Visual batch unavailable: {exc}")
                 continue
-            errors={}
-            for i,v in zip(pending,batch.visuals):
+            if len(batch.visuals) != len(pending):
+                errors = {i: "incorrect visual count" for i in pending}
+                continue
+            next_pending = []
+            next_errors = {}
+            for i, raw in zip(pending, batch.visuals):
                 try:
-                    previous=attach(scenes[i],v,source,previous)
-                except ValueError as e:
-                    errors[i]=str(e)
-            pending=list(errors)
-            if not pending:break
-        if pending:
-            raise ValueError(f"Scene {start+pending[0]} visual: {errors[pending[0]]}")
+                    visual = normalize_visual(raw, scenes[i], source)
+                    previous = attach(scenes[i], visual, source, previous)
+                except Exception as exc:
+                    next_pending.append(i)
+                    next_errors[i] = str(exc)
+            pending = next_pending
+            errors = next_errors
+        for i in pending:
+            visual = fallback_visual(scenes[i], source)
+            previous = attach(scenes[i], visual, source, previous)
+            scenes[i]["visual_fallback"] = True
+            fallbacks += 1
+            print(f"[LongformSemantic] Scene {start + i} used a narration fallback visual: {errors.get(i, 'retries exhausted')}")
+    limit = fallback_limit(len(scenes_all))
+    if fallbacks > limit:
+        raise ValueError(
+            f"Too many scenes needed a fallback visual ({fallbacks} of {len(scenes_all)}; limit {limit}). "
+            "Retry visual planning instead of shipping a repetitive video."
+        )
+    props["visual_fallbacks"] = fallbacks
+    return props
 
 
 class Finding(BaseModel):

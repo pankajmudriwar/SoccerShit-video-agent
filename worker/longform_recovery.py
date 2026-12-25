@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -67,25 +68,66 @@ def job_fingerprint(job: Dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
-def write_checkpoint(out_dir: Path, fingerprint: str, stage: str = "prepare_complete") -> None:
+def current_code_version() -> str:
+    return (os.getenv("GITHUB_SHA") or os.getenv("LONGFORM_CODE_VERSION") or "local").strip() or "local"
+
+
+def write_checkpoint(out_dir: Path, fingerprint: str, stage: str = "prepare_complete", code_version: Optional[str] = None) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "checkpoint.json").write_text(
-        json.dumps({"fingerprint": fingerprint, "stage": stage}, indent=2),
+        json.dumps({
+            "fingerprint": fingerprint,
+            "stage": stage,
+            "code_version": code_version or current_code_version(),
+            "fact_checked": stage in {"script_ready", "audio_ready", "prepare_complete"},
+        }, indent=2),
         encoding="utf-8",
     )
 
 
-def reusable_prep(out_dir: Path, fingerprint: str) -> bool:
+def read_checkpoint(out_dir: Path) -> Dict[str, Any]:
     marker = Path(out_dir) / "checkpoint.json"
     if not marker.exists():
-        return False
+        return {}
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
     except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def checkpoint_matches(out_dir: Path, fingerprint: str, stages: Sequence[str], code_version: Optional[str] = None) -> bool:
+    data = read_checkpoint(out_dir)
+    if data.get("fingerprint") != fingerprint or data.get("stage") not in set(stages):
         return False
-    if data.get("fingerprint") != fingerprint or data.get("stage") != "prepare_complete":
+    expected = code_version or current_code_version()
+    saved = str(data.get("code_version") or "")
+    if saved and saved != expected:
+        return False
+    if data.get("stage") in {"script_ready", "audio_ready", "prepare_complete"} and data.get("fact_checked") is False:
+        return False
+    return True
+
+
+def reusable_prep(out_dir: Path, fingerprint: str) -> bool:
+    if not checkpoint_matches(out_dir, fingerprint, ("prepare_complete",)):
         return False
     return all((Path(out_dir) / name).is_file() and (Path(out_dir) / name).stat().st_size > 0 for name in PREP_MARKERS)
+
+
+def reusable_script(out_dir: Path, fingerprint: str) -> bool:
+    if not checkpoint_matches(out_dir, fingerprint, ("script_ready", "audio_ready", "prepare_complete")):
+        return False
+    path = Path(out_dir) / "storyboard.json"
+    return path.is_file() and path.stat().st_size > 0
+
+
+def reusable_audio(out_dir: Path, fingerprint: str) -> bool:
+    if not checkpoint_matches(out_dir, fingerprint, ("audio_ready", "prepare_complete")):
+        return False
+    voice = Path(out_dir) / "_work" / "longform_voiceover.mp3"
+    board = Path(out_dir) / "storyboard.json"
+    return voice.is_file() and voice.stat().st_size > 0 and board.is_file() and board.stat().st_size > 0
 
 
 def explain_failure(exc: BaseException) -> str:

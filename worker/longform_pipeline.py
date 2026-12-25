@@ -39,7 +39,9 @@ from worker.longform_recovery import (
     job_fingerprint,
     motion_needs_repair,
     record_failure,
+    reusable_audio,
     reusable_prep,
+    reusable_script,
     still_or_broken_motion,
     write_checkpoint,
 )
@@ -212,51 +214,79 @@ def prepare_longform_job(
     except Exception:
         target_duration_min = 6
 
-    update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...")
     source_text = ingest_job_source(sb, job, work_dir)
-    genai_client = get_genai_client()
     from worker.companion import Companion
     companion=Companion(sb,job)
-    source_text=companion.begin(source_text)
-    storyboard = direct_longform_storyboard(
-        genai_client,
-        source_text=source_text,
-        instructions=(job.get("instructions") or "").strip(),
-        pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
-        target_duration_min=target_duration_min,
-        voice_preset=voice_preset,
-    )
-    from worker.longform_illustrations import _word_count
-    evidence_excerpt = (companion.get("research.json") or {}).get("raw_excerpt") or ""
-    finalize_longform_script(
-        storyboard,
-        source_text,
-        (job.get("instructions") or "").strip(),
-        evidence_excerpt,
-    )
-    script=' '.join(b['spoken_text'] for ch in storyboard['chapters'] for b in ch['beats'])
-    words=_word_count(storyboard.get("chapters") or [])
-    note=""
-    if words < 800 or storyboard.get("repair_note"):
-        note=f" Script is shorter than the 5-7 minute target ({words} words) because repeats or thin source material were removed without padding."
-        storyboard["repair_note"]=note.strip()
-    update_job_status(sb,job_id,step_log=("Writing finished."+note)[:200], extra={'generated_script':script})
-    companion.prepare(script)
+    evidence_excerpt = ""
+    resumed_audio = reusable_audio(out_dir, fingerprint)
+    resumed_script = resumed_audio or reusable_script(out_dir, fingerprint)
+    if resumed_script:
+        storyboard = json.loads((out_dir / "storyboard.json").read_text(encoding="utf-8"))
+        evidence_excerpt = str(storyboard.get("evidence_excerpt") or "")
+        source_text = str(storyboard.get("source_text") or source_text)
+        update_job_status(sb, job_id, status="scripting", progress_percent=20, step_log="Reused the fact-checked script from the previous prepare attempt.")
+    else:
+        update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...")
+        genai_client = get_genai_client()
+        source_text=companion.begin(source_text)
+        storyboard = direct_longform_storyboard(
+            genai_client,
+            source_text=source_text,
+            instructions=(job.get("instructions") or "").strip(),
+            pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
+            target_duration_min=target_duration_min,
+            voice_preset=voice_preset,
+        )
+        from worker.longform_illustrations import _word_count
+        evidence_excerpt = (companion.get("research.json") or {}).get("raw_excerpt") or ""
+        finalize_longform_script(
+            storyboard,
+            source_text,
+            (job.get("instructions") or "").strip(),
+            evidence_excerpt,
+        )
+        script=' '.join(b['spoken_text'] for ch in storyboard['chapters'] for b in ch['beats'])
+        words=_word_count(storyboard.get("chapters") or [])
+        note=""
+        if words < 800 or storyboard.get("repair_note"):
+            note=f" Script is shorter than the 5-7 minute target ({words} words) because repeats or thin source material were removed without padding."
+            storyboard["repair_note"]=note.strip()
+        storyboard["source_text"] = source_text
+        storyboard["evidence_excerpt"] = evidence_excerpt
+        storyboard["fact_checked"] = True
+        (out_dir / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
+        write_checkpoint(out_dir, fingerprint, stage="script_ready")
+        update_job_status(sb,job_id,step_log=("Writing finished."+note)[:200], extra={'generated_script':script})
+        companion.prepare(script)
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")
 
-    update_job_status(sb, job_id, status="audio", progress_percent=28, step_log="Synthesizing narration and aligning chapter cues...")
+    if resumed_audio:
+        storyboard = json.loads((out_dir / "storyboard.json").read_text(encoding="utf-8"))
+        audio_out = {
+            "audio_path": work_dir / "longform_voiceover.mp3",
+            "words": storyboard.get("words") or [],
+            "storyboard": storyboard,
+        }
+        update_job_status(sb, job_id, status="audio", progress_percent=40, step_log="Reused recorded narration from the previous prepare attempt.")
+    else:
+        update_job_status(sb, job_id, status="audio", progress_percent=28, step_log="Synthesizing narration and aligning chapter cues...")
 
-    def chapter_progress(number, total, backup):
-        if is_job_cancelled(sb, job_id):
-            raise RuntimeError("Job cancelled during narration.")
-        action = "Matching backup voice" if backup else "Recording narration"
-        update_job_status(sb, job_id, status="audio", progress_percent=28 + int(12*(number-1)/total),
-                          step_log=f"{action} for chapter {number} of {total}...")
+        def chapter_progress(number, total, backup):
+            if is_job_cancelled(sb, job_id):
+                raise RuntimeError("Job cancelled during narration.")
+            action = "Matching backup voice" if backup else "Recording narration"
+            update_job_status(sb, job_id, status="audio", progress_percent=28 + int(12*(number-1)/total),
+                              step_log=f"{action} for chapter {number} of {total}...")
 
-    audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset,
-                                                   on_chapter=chapter_progress)
-    storyboard = audio_out["storyboard"]
+        audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset,
+                                                       on_chapter=chapter_progress)
+        storyboard = audio_out["storyboard"]
+        storyboard["source_text"] = source_text
+        storyboard["evidence_excerpt"] = evidence_excerpt
+        storyboard["fact_checked"] = True
+        (out_dir / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
+        write_checkpoint(out_dir, fingerprint, stage="audio_ready")
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during audio synthesis.")
 
@@ -273,7 +303,8 @@ def prepare_longform_job(
     from worker.longform_toolkit import direct_toolkit
     from worker.companion import Companion
     evidence=Companion(sb,job).get("research.json") or {}
-    storyboard["motion_plan"]["toolkit"]=direct_toolkit(props,storyboard.get("title",""),str(job.get("instructions")),past,evidence.get("raw_excerpt") or "")
+    evidence_excerpt = str(storyboard.get("evidence_excerpt") or evidence.get("raw_excerpt") or evidence_excerpt or "")
+    storyboard["motion_plan"]["toolkit"]=direct_toolkit(props,storyboard.get("title",""),str(job.get("instructions")),past,evidence_excerpt)
     validate_micro_beats(props)
     if storyboard.get("visual_world") == "context_mode":
         props["illustrations"] = illustrated_shots(storyboard)
@@ -285,7 +316,7 @@ def prepare_longform_job(
         segment = _words_in_window(storyboard["words"], scene["start_sec"], scene["end_sec"])
         if segment:
             scene["spoken_text"] = segment
-    plan(props, evidence.get("raw_excerpt") or "")
+    plan(props, evidence_excerpt)
     thumb_path = out_dir / "thumbnail.jpg"
     generate_longform_thumbnail(thumb_path, storyboard)
 

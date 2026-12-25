@@ -22,7 +22,9 @@ from worker.longform_recovery import (
     job_fingerprint,
     motion_needs_repair,
     reconcile_vision_result,
+    reusable_audio,
     reusable_prep,
+    reusable_script,
     still_or_broken_motion,
     visual_is_shorter_narration,
     write_checkpoint,
@@ -622,6 +624,108 @@ class Reliability(unittest.TestCase):
             collect_review_issues(story, "Read the journal before the upgrade.")
         self.assertEqual(story["chapters"][0]["beats"][0]["spoken_text"], "Read the journal before the upgrade.")
         self.assertEqual(seen["speech"], ["Read the journal before the upgrade."])
+
+    def test_resume_after_plan_failure_reuses_script_and_narration(self):
+        from worker.longform_pipeline import prepare_longform_job
+
+        source = "Albums and photo files are both deleted together during an Immich upgrade."
+        storyboard = {
+            "title": "Immich upgrade",
+            "visual_world": "context_mode",
+            "fact_checked": True,
+            "source_text": source,
+            "evidence_excerpt": source,
+            "words": [{"w": "Albums", "start": 0.0, "end": 0.4}],
+            "chapters": self._script_chapters(
+                "Albums and photo files are both deleted together during the upgrade.",
+                "Deleted together",
+            ),
+        }
+        for chapter in storyboard["chapters"]:
+            for index, beat in enumerate(chapter["beats"]):
+                beat["start_sec"] = float(index)
+                beat["end_sec"] = float(index) + 1.0
+        job = {
+            "id": "job-resume-1",
+            "status": "queued",
+            "instructions": "Stay close to the source",
+            "raw_text": source,
+            "source_type": "text",
+            "voice_preset": "fenrir_investigative",
+            "storyboard_json": {"meta": {"format_mode": "long_16x9"}},
+        }
+        fingerprint = job_fingerprint(job)
+        calls = {"direct": 0, "tts": 0}
+
+        class FakeResult:
+            def __init__(self, data):
+                self.data = data
+
+        class FakeQuery:
+            def select(self, *_a, **_k):
+                return self
+            def update(self, *_a, **_k):
+                return self
+            def eq(self, *_a, **_k):
+                return self
+            def maybe_single(self):
+                return self
+            def single(self):
+                return self
+            def execute(self):
+                return FakeResult(job)
+
+        class FakeSB:
+            def table(self, _name):
+                return FakeQuery()
+
+        class FakeCompanion:
+            def __init__(self, *_a, **_k):
+                pass
+            def begin(self, text):
+                calls["direct"] += 1
+                return text
+            def get(self, _name):
+                return {"raw_excerpt": source}
+            def prepare(self, _script):
+                return None
+
+        def boom_direct(*_a, **_k):
+            calls["direct"] += 1
+            raise AssertionError("script should have been reused")
+
+        def boom_tts(*_a, **_k):
+            calls["tts"] += 1
+            raise AssertionError("narration should have been reused")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            work = out / "_work"
+            work.mkdir()
+            (out / "storyboard.json").write_text(json.dumps(storyboard), encoding="utf-8")
+            (work / "longform_voiceover.mp3").write_bytes(b"voice")
+            write_checkpoint(out, fingerprint, stage="audio_ready")
+            self.assertTrue(reusable_script(out, fingerprint))
+            self.assertTrue(reusable_audio(out, fingerprint))
+            changed = dict(job, instructions="Different brief")
+            self.assertFalse(reusable_audio(out, job_fingerprint(changed)))
+
+            with patch("worker.longform_pipeline.ingest_job_source", return_value=source), \
+                 patch("worker.longform_pipeline.direct_longform_storyboard", side_effect=boom_direct), \
+                 patch("worker.longform_pipeline.synthesize_longform_chapters_audio", side_effect=boom_tts), \
+                 patch("worker.longform_pipeline.update_job_status"), \
+                 patch("worker.longform_pipeline.compile_micro_beats", return_value={"scenes": [{"spoken_text": "Albums and photo files are both deleted together.", "start_sec": 0, "end_sec": 4}], "total_duration_sec": 4}), \
+                 patch("worker.longform_pipeline.validate_micro_beats"), \
+                 patch("worker.fetchup_motion.direct", return_value=({"shots": []}, [])), \
+                 patch("worker.opening_hooks.prepare_opening_board"), \
+                 patch("worker.longform_toolkit.direct_toolkit", return_value={}), \
+                 patch("worker.longform_pipeline.illustrated_shots", return_value=[]), \
+                 patch("worker.longform_semantic.plan", side_effect=RuntimeError("plan-stage reached")), \
+                 patch("worker.companion.Companion", FakeCompanion):
+                with self.assertRaisesRegex(RuntimeError, "plan-stage reached"):
+                    prepare_longform_job(FakeSB(), job["id"], out)
+        self.assertEqual(calls["direct"], 0)
+        self.assertEqual(calls["tts"], 0)
 
 
 if __name__ == "__main__":
