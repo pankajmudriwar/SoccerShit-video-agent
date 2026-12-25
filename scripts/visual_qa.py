@@ -522,6 +522,29 @@ DOM_AUDIT_JS = """
           failures.push({code:"blank_opening_frame",sceneId:scene.id,message:`Opening headline "${(text.textContent || "").trim().slice(0, 40)}" is incomplete or cut off`});
         }
       }
+      const portrait = (svgBox && svgBox.height > svgBox.width);
+      for (const text of scene.querySelectorAll(".opening-scene text")) {
+        const label = (text.textContent || "").trim();
+        if (!label || label === "FetchUp") continue;
+        const box = text.getBoundingClientRect();
+        if (portrait && (box.right > 950 || box.bottom > 1420 || box.left < 48)) {
+          failures.push({code:"svg_overflow",sceneId:scene.id,message:`Opening label "${label.slice(0, 40)}" leaves the Shorts safe area`});
+          break;
+        }
+      }
+      const visible = [...scene.querySelectorAll(".opening-scene text")].map(el => (el.textContent || "").trim()).filter(Boolean);
+      const spoken = ((svg && svg.getAttribute("data-spoken")) || "") + " " + ((scene.querySelector("[data-spoken]") || {}).getAttribute?.("data-spoken") || "");
+      const joined = visible.join(" ");
+      if (/\bUPDATE FIRST\b/i.test(joined) && !/\bupdate first\b/i.test(spoken)) {
+        failures.push({code:"misleading_opening_text",sceneId:scene.id,message:"Opening text combines words into UPDATE FIRST"});
+      }
+      for (let i = 0; i < visible.length - 1; i++) {
+        const pair = visible[i] + " " + visible[i + 1];
+        if (/\b(update|delete|stop|run|install)\s+(first|now|all)\b/i.test(pair) && !new RegExp(pair.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(spoken)) {
+          failures.push({code:"misleading_opening_text",sceneId:scene.id,message:`Opening text combines words into "${pair}"`});
+          break;
+        }
+      }
     }
     const headlineEl = scene.querySelector("svg .motion-headline") || scene.querySelector(".headline-main, h1, h2, [class*='-head'], [class*='headline']");
     if (headlineEl) {
@@ -1361,7 +1384,7 @@ def self_healing_qa_loop(
             from worker.fetchup_motion import LIB,seed,repair_headings
             from worker.opening_hooks import repair_weak_opening
             repair_headings(sb_data)
-            opening_codes = {"blank_opening_frame", "partial_opening_frame", "static_opening", "caption_covers_headline"}
+            opening_codes = {"blank_opening_frame", "partial_opening_frame", "static_opening", "caption_covers_headline", "misleading_opening_text"}
             if any((f.get("code") in opening_codes) for f in qa_report.get("failures", [])):
                 repair_weak_opening(sb_data, attempt)
             plan=sb_data["motion_plan"]

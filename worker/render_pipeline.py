@@ -426,7 +426,7 @@ def compile_qa_and_render(
         max_retries=2,
         genai_client=genai_client,
     )
-    opening_codes = {"blank_opening_frame", "partial_opening_frame", "static_opening", "caption_covers_headline"}
+    opening_codes = {"blank_opening_frame", "partial_opening_frame", "static_opening", "caption_covers_headline", "misleading_opening_text"}
     opening_tries = 0
     while (not qa_passed) and opening_tries < 2 and any(
         (f.get("code") in opening_codes) for f in (qa_report.get("failures") or [])

@@ -275,6 +275,7 @@ def direct(sb,job,title,scenes,attempt=0):
     if measured and measured['source']==facts['source']:
         facts['metrics']=measured['metrics']
     p=plan(job['id'],title,scenes,past,hints,audience,facts,attempt)
+    p['openingSource']=str(facts.get('excerpt') or title or '')[:800]
     provide_assets(p,Companion(sb,job))
     if past and p['opening']==past[0]['opening']:
         raise ValueError('Approved asset would repeat the last opening. Select another composition.')
@@ -285,7 +286,7 @@ def direct(sb,job,title,scenes,attempt=0):
 def stage(board):
     # Replace untrusted scene HTML and JS before any QA browser opens.
     from worker.opening_hooks import prepare_opening_board
-    prepare_opening_board(board)
+    prepare_opening_board(board, source=str(board.get('source_text') or (board.get('motion_plan') or {}).get('openingSource') or ''))
     for i,(sc,shot) in enumerate(zip(board['scenes'],board['motion_plan']['shots'])):
         import html
         sc.update(html_content='<span>'+html.escape(' '.join([shot['headline'],*shot['labels']]))+'</span>',gsap_script='',needs_flux_image=False,web_url='',visual_grammar='fetchup_'+shot['component'].replace('/','_'),
@@ -302,7 +303,8 @@ def layer(shot,i,words,st,end):
     uid='fu'+str(i)
     if i==0:
         from worker.opening_hooks import prepare_opening_shot
-        prepare_opening_shot(shot, words)
+        spoken=' '.join(str(w.get('word') or '') for w in words if st<=float(w['start'])<end)
+        prepare_opening_shot(shot, words, spoken=spoken, source=str(shot.get('sourceText') or ''))
     wrapper=f'<div id="{uid}" style="position:absolute;inset:0;background:#0b1120"></div>'
     data=json.dumps(shot,ensure_ascii=True).replace('<',r'\u003c').replace('>',r'\u003e')
     # Paint the settled first frame immediately so a seek to 0 never shows a wipe.
@@ -357,6 +359,7 @@ def provide_assets(plan,companion):
     plan['signature']=seed((plan['layout'],plan['transitions']))
     if plan.get('shots'):
         from worker.opening_hooks import prepare_opening_shot
-        prepare_opening_shot(plan['shots'][0])
+        shot=plan['shots'][0]
+        prepare_opening_shot(shot, spoken=str(shot.get('spoken') or shot.get('headline') or ''), source=str(shot.get('sourceText') or plan.get('openingSource') or ''))
         if plan.get('transitions'):
             plan['transitions'][0]='cut'
