@@ -35,43 +35,100 @@ def repeated_lines(beats, previous):
     return repeats
 
 
-def uniquify_repeated_narration(chapters):
-    """Rewrite copied openings so later chapters keep their facts without reciting earlier lines."""
+MIN_BEAT_WORDS = 8
+TEMPLATE_PHRASES = (
+    "adds this detail",
+    "keeps a separate point",
+    "distinct point in",
+    "separate from the earlier recap",
+    "That shift reshapes how",
+)
+
+
+def _split_sentences(text):
+    return [part.strip() for part in re.split(r'(?<=[.!?])\s+', str(text or "")) if part.strip()]
+
+
+def _word_count(chapters):
+    return sum(len(str(beat.get("spoken_text") or "").split()) for chapter in chapters for beat in chapter.get("beats") or [])
+
+
+def drop_repeated_sentences(chapters):
+    """Keep the first copy of a repeated sentence and drop later copies. Add no new wording."""
     seen = set()
     for chapter in chapters:
-        chapter_title = str(chapter.get("chapter_title") or "this act").strip()
         for beat in chapter.get("beats") or []:
-            sentences = [part.strip() for part in re.split(r'(?<=[.!?])\s+', str(beat.get("spoken_text") or "")) if part.strip()]
-            rewritten = []
-            headline = str(beat.get("headline") or chapter_title).strip() or chapter_title
-            for sentence in sentences:
+            kept = []
+            for sentence in _split_sentences(beat.get("spoken_text")):
                 tokens = norm(sentence)
                 key = tuple(tokens[:12]) if len(tokens) >= 8 else None
                 if key and key in seen:
-                    body = sentence.rstrip(".!?")
-                    sentence = f"{headline} adds this detail: {body}."
-                    tokens = norm(sentence)
-                    key = tuple(tokens[:12]) if len(tokens) >= 8 else None
-                    guard = 0
-                    while key and key in seen and guard < 3:
-                        body = sentence.rstrip(".!?")
-                        sentence = f"{chapter_title} keeps a separate point: {body}."
-                        tokens = norm(sentence)
-                        key = tuple(tokens[:12]) if len(tokens) >= 8 else None
-                        guard += 1
+                    continue
                 if key:
                     seen.add(key)
-                rewritten.append(sentence)
-            if rewritten:
-                beat["spoken_text"] = " ".join(rewritten)
-            else:
-                beat["spoken_text"] = (
-                    f"{headline} is the distinct point in {chapter_title}. "
-                    f"This step stays separate from the earlier recap."
-                )
-                rebuilt = tuple(norm(beat["spoken_text"])[:12])
-                if rebuilt:
-                    seen.add(rebuilt)
+                kept.append(sentence)
+            beat["spoken_text"] = " ".join(kept).strip()
+            cues = []
+            spoken = beat["spoken_text"].lower()
+            for cue in beat.get("cue_phrases") or []:
+                phrase = str(cue.get("phrase") or "").strip()
+                if phrase and phrase.lower() in spoken:
+                    cues.append(cue)
+            if "cue_phrases" in beat:
+                beat["cue_phrases"] = cues
+    return chapters
+
+
+def _beat_too_thin(beat):
+    return len(str(beat.get("spoken_text") or "").split()) < MIN_BEAT_WORDS
+
+
+def prune_thin_beats(chapters, min_chapter_beats=1):
+    """Remove or merge beats left empty or too short. Never remove a chapter's only beat."""
+    for chapter in chapters:
+        beats = list(chapter.get("beats") or [])
+        if not beats:
+            continue
+        kept = []
+        for index, beat in enumerate(beats):
+            if not _beat_too_thin(beat):
+                kept.append(beat)
+                continue
+            remaining_after = len(beats) - index - 1
+            survivors_if_removed = len(kept) + remaining_after
+            if survivors_if_removed < max(1, min_chapter_beats):
+                kept.append(beat)
+                continue
+            leftover = str(beat.get("spoken_text") or "").strip()
+            if leftover:
+                if kept:
+                    kept[-1]["spoken_text"] = f"{kept[-1].get('spoken_text', '')} {leftover}".strip()
+                elif remaining_after:
+                    nxt = beats[index + 1]
+                    nxt["spoken_text"] = f"{leftover} {nxt.get('spoken_text', '')}".strip()
+                else:
+                    kept.append(beat)
+            # Empty leftovers are removed when the chapter still has another beat.
+        chapter["beats"] = kept or beats[:1]
+    return chapters
+
+
+def repair_structure_ok(chapters, min_chapter_beats=1, min_words=0):
+    if not chapters:
+        return False
+    for chapter in chapters:
+        beats = chapter.get("beats") or []
+        if len(beats) < max(1, min_chapter_beats):
+            return False
+        if any(not str(beat.get("spoken_text") or "").strip() for beat in beats):
+            return False
+    return _word_count(chapters) >= min_words
+
+
+def uniquify_repeated_narration(chapters, min_chapter_beats=1, min_words=0):
+    """Last-resort repeat repair: drop later duplicates, then merge or remove thin beats."""
+    drop_repeated_sentences(chapters)
+    prune_thin_beats(chapters, min_chapter_beats=min_chapter_beats)
     return chapters
 
 

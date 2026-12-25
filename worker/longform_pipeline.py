@@ -203,7 +203,7 @@ def prepare_longform_job(
         review_story(storyboard, evidence_excerpt)
         if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
             raise ValueError(
-                "Repeated narration after chapter repair. Retry this job so repair can rewrite the copied lines."
+                "Repeated narration after chapter repair. Review the script before synthesis."
             )
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")

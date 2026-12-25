@@ -6,7 +6,13 @@ from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
-from worker.longform_illustrations import repeated_lines, uniquify_repeated_narration
+from worker.longform_illustrations import (
+    TEMPLATE_PHRASES,
+    drop_repeated_sentences,
+    prune_thin_beats,
+    repeated_lines,
+    uniquify_repeated_narration,
+)
 from worker.longform_motion import analyse
 from worker.longform_progression import repair_plan
 from worker.longform_qa import parse_vision_qa_response, run_gemini_vision_qa
@@ -25,7 +31,47 @@ from worker.tests_longform_motion import frame, props
 
 
 class Reliability(unittest.TestCase):
-    def test_repeated_chapters_are_uniquified(self):
+    def _assert_no_templates(self, chapters):
+        blob = json.dumps(chapters)
+        for phrase in TEMPLATE_PHRASES:
+            self.assertNotIn(phrase, blob)
+
+    def test_duplicate_sentence_is_dropped(self):
+        chapters = [
+            {"chapter_title": "Open", "beats": [
+                {"headline": "Memory wall", "spoken_text": "Long-running AI swarms eventually consume all available memory. The first act keeps this fact."},
+            ]},
+            {"chapter_title": "Catch", "beats": [
+                {"headline": "Idle drain", "spoken_text": "Long-running AI swarms eventually consume all available memory. Idle servers then drain the remaining budget overnight."},
+            ]},
+        ]
+        self.assertTrue(repeated_lines([b for ch in chapters for b in ch["beats"]], []))
+        drop_repeated_sentences(chapters)
+        self.assertEqual(
+            chapters[1]["beats"][0]["spoken_text"],
+            "Idle servers then drain the remaining budget overnight.",
+        )
+        self.assertIn("Long-running AI swarms eventually consume all available memory.", chapters[0]["beats"][0]["spoken_text"])
+        self._assert_no_templates(chapters)
+
+    def test_emptied_beat_is_removed_or_merged(self):
+        chapters = [{
+            "chapter_title": "Catch",
+            "beats": [
+                {"headline": "Keep", "spoken_text": "Idle servers then drain the remaining budget overnight."},
+                {"headline": "Copy", "spoken_text": "Idle servers then drain the remaining budget overnight."},
+                {"headline": "Next", "spoken_text": "Operators still need a measured recovery window after the drain."},
+            ],
+        }]
+        drop_repeated_sentences(chapters)
+        self.assertEqual(chapters[0]["beats"][1]["spoken_text"], "")
+        prune_thin_beats(chapters, min_chapter_beats=1)
+        spoken = [beat["spoken_text"] for beat in chapters[0]["beats"]]
+        self.assertEqual(len(spoken), 2)
+        self.assertTrue(all(spoken))
+        self._assert_no_templates(chapters)
+
+    def test_chapter_only_beat_is_protected(self):
         chapters = [
             {"chapter_title": "Open", "beats": [
                 {"headline": "Memory wall", "spoken_text": "Long-running AI swarms eventually consume all available memory."},
@@ -34,13 +80,26 @@ class Reliability(unittest.TestCase):
                 {"headline": "Idle drain", "spoken_text": "Long-running AI swarms eventually consume all available memory."},
             ]},
         ]
-        beats = [b for ch in chapters for b in ch["beats"]]
-        self.assertTrue(repeated_lines(beats, []))
-        uniquify_repeated_narration(chapters)
-        repaired = [b for ch in chapters for b in ch["beats"]]
-        self.assertFalse(repeated_lines(repaired, []))
-        self.assertIn("Idle drain", chapters[1]["beats"][0]["spoken_text"])
-        self.assertIn("consume all available memory", chapters[1]["beats"][0]["spoken_text"])
+        uniquify_repeated_narration(chapters, min_chapter_beats=1)
+        self.assertEqual(len(chapters[1]["beats"]), 1)
+        self.assertEqual(chapters[1]["beats"][0]["spoken_text"], "")
+        self._assert_no_templates(chapters)
+
+    def test_impossible_repeat_repair_fails_clearly(self):
+        from worker.longform_director import repair_repeated_chapters
+
+        storyboard = {"chapters": [
+            {"chapter_title": "Open", "beats": [
+                {"headline": "Memory wall", "spoken_text": "Long-running AI swarms eventually consume all available memory."},
+            ]},
+            {"chapter_title": "Catch", "beats": [
+                {"headline": "Idle drain", "spoken_text": "Long-running AI swarms eventually consume all available memory."},
+            ]},
+        ]}
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=RuntimeError("rewrite unavailable")):
+            with self.assertRaisesRegex(ValueError, "Repeated narration after chapter repair"):
+                repair_repeated_chapters(storyboard, "source text about memory")
+        self._assert_no_templates(storyboard["chapters"])
 
     def test_unsupported_icon_falls_back_after_failed_correction(self):
         from worker.longform_director import _validate_directed_geometry
@@ -62,6 +121,9 @@ class Reliability(unittest.TestCase):
             _validate_directed_geometry(chapters, "40 servers, 0 idle.")
         self.assertEqual(icon["archetype"], "story_metaphor_stage")
         self.assertEqual(icon["spoken_text"], "Every server is busy")
+        self.assertNotIn("LEGACY TAX", icon.get("svg_markup") or "")
+        self.assertNotIn("DIRECT LEVERAGE", icon.get("svg_markup") or "")
+        self.assertIn("Every server is busy", icon.get("svg_markup") or "")
 
     def test_quota_and_overload_errors_are_actionable(self):
         from worker.llm_router import call_with_fallback, reset_router_state
