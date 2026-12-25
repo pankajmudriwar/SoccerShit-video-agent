@@ -113,6 +113,42 @@ def _capture_verified_evidence(storyboard: Dict[str, Any], evidence_dir: Path) -
             browser.close()
 
 
+def finalize_longform_script(
+    storyboard: Dict[str, Any],
+    source_text: str,
+    instructions: str,
+    evidence_excerpt: str,
+) -> Dict[str, Any]:
+    """Apply the opening, repair repeats, then run the fact check last.
+
+    Spoken text may change after a passing fact check only if the same check runs again.
+    """
+    from worker.opening_hooks import apply_opening_to_longform
+    from worker.longform_semantic import repair_reviewed_narration
+    from worker.longform_director import repair_repeated_chapters
+    from worker.longform_illustrations import MIN_SCRIPT_WORDS, _word_count
+
+    instructions = (instructions or "").strip()
+    apply_opening_to_longform(storyboard, source_text, instructions)
+    repair_repeated_chapters(storyboard, source_text)
+    apply_opening_to_longform(storyboard, source_text, instructions)
+    repair_reviewed_narration(storyboard, evidence_excerpt)
+    if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
+        repair_repeated_chapters(storyboard, source_text)
+        apply_opening_to_longform(storyboard, source_text, instructions)
+        repair_reviewed_narration(storyboard, evidence_excerpt)
+        if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
+            raise ValueError(
+                "Repeated narration after chapter repair. Review the script before synthesis."
+            )
+    words = _word_count(storyboard.get("chapters") or [])
+    if words < MIN_SCRIPT_WORDS:
+        raise ValueError(
+            f"Repeated narration after chapter repair. Script fell below the {MIN_SCRIPT_WORDS}-word floor."
+        )
+    return storyboard
+
+
 def prepare_longform_job(
     sb: Any,
     job_id: str,
@@ -190,23 +226,22 @@ def prepare_longform_job(
         target_duration_min=target_duration_min,
         voice_preset=voice_preset,
     )
-    from worker.opening_hooks import apply_opening_to_longform
-    apply_opening_to_longform(storyboard, source_text, (job.get("instructions") or "").strip())
-    from worker.longform_semantic import review_story
-    from worker.longform_director import repair_repeated_chapters
+    from worker.longform_illustrations import _word_count
     evidence_excerpt = (companion.get("research.json") or {}).get("raw_excerpt") or ""
-    repair_repeated_chapters(storyboard, source_text)
-    review_story(storyboard, evidence_excerpt)
+    finalize_longform_script(
+        storyboard,
+        source_text,
+        (job.get("instructions") or "").strip(),
+        evidence_excerpt,
+    )
     script=' '.join(b['spoken_text'] for ch in storyboard['chapters'] for b in ch['beats'])
-    update_job_status(sb,job_id,extra={'generated_script':script})
+    words=_word_count(storyboard.get("chapters") or [])
+    note=""
+    if words < 800 or storyboard.get("repair_note"):
+        note=f" Script is shorter than the 5-7 minute target ({words} words) because repeats or thin source material were removed without padding."
+        storyboard["repair_note"]=note.strip()
+    update_job_status(sb,job_id,step_log=("Writing finished."+note)[:200], extra={'generated_script':script})
     companion.prepare(script)
-    if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
-        repair_repeated_chapters(storyboard, source_text)
-        review_story(storyboard, evidence_excerpt)
-        if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
-            raise ValueError(
-                "Repeated narration after chapter repair. Review the script before synthesis."
-            )
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")
 

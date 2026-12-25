@@ -282,6 +282,16 @@ class LongformBeatV5Schema(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def normalize_geometry(cls, data):
+        if isinstance(data, dict) and isinstance(data.get("focus_box"), dict):
+            data = dict(data)
+            box = dict(data["focus_box"])
+            for key, lo, hi in (("x_pct", 0, 95), ("y_pct", 0, 95), ("w_pct", 5, 100), ("h_pct", 5, 100)):
+                if key in box and box[key] is not None:
+                    try:
+                        box[key] = max(lo, min(hi, int(box[key])))
+                    except (TypeError, ValueError):
+                        pass
+            data["focus_box"] = box
         if not isinstance(data, dict) or data.get("archetype") != "icon_array_analogy":
             return data
         data = dict(data)
@@ -378,7 +388,7 @@ class LongformBlueprintSchema(BaseModel):
 
 
 class LongformActBeatsV5Schema(BaseModel):
-    beats: List[LongformBeatV5Schema] = Field(min_length=5, max_length=8)
+    beats: List[LongformBeatV5Schema] = Field(min_length=3, max_length=8)
 
 
 def _act_contract(source):
@@ -407,7 +417,7 @@ def _act_contract(source):
     choices = tuple(k for k in allowed if k not in numeric)
     beat = create_model("SourceBeat", __base__=LongformBeatV5Schema, archetype=(Literal[choices], ...))
     act = create_model("SourceAct", __base__=LongformActBeatsV5Schema,
-                       beats=(List[beat], Field(min_length=5, max_length=8)))
+                       beats=(List[beat], Field(min_length=3, max_length=8)))
     return act, choices
 
 
@@ -1082,7 +1092,7 @@ def direct_longform_storyboard(
             f"Story Focus: {act_bp.story_focus}\n"
             f"Takeaway: {act_bp.takeaway_rule}\n"
             f"{hook_note}{url_note}\n"
-            f"Write 5-7 tightly paced visual beats (6-12s each, ~24-34 words per beat, totaling {words_per_act - 15} to {words_per_act + 15} words).\n"
+            f"Write 3-7 tightly paced visual beats (6-12s each, ~24-34 words per beat, totaling {words_per_act - 15} to {words_per_act + 15} words). Prefer 5-7 when the source supports it.\n"
             "Every beat MUST have 2-4 verbatim cue_phrases with sequential target_index (0, 1, 2, 3). "
             "NEVER use consecutive identical archetypes. NEVER include raw http:// or https:// in spoken_text.\n\n"
             f"Source brief:\n{source_text[:3800]}"
@@ -1189,7 +1199,7 @@ def _chapter_repeat_rewrite(chapters, source_text, act_sys, act_schema):
             rw = _call_llm_with_retry(
                 act_sys or "Rewrite repeated documentary narration with new source-backed details.",
                 "Replace repeated or emptied beats with new details from the source. "
-                "Do not add filler, recap lines, or template sentences. Keep 5-8 beats.\n"
+                "Do not add filler, recap lines, or template sentences. Keep 3-8 beats.\n"
                 f"Repeated: {chapter_repeats[:4]}\nSource:\n{str(source_text)[:3800]}\n"
                 f"Beats:\n{json.dumps(chapter_beats, ensure_ascii=False)}",
                 act_schema,
@@ -1215,23 +1225,37 @@ def repair_repeated_chapters(storyboard, source_text, act_sys="", act_schema=Non
     )
 
     chapters = storyboard.get("chapters") or []
-    original_counts = [len(chapter.get("beats") or []) for chapter in chapters]
-    min_chapter_beats = 5 if original_counts and min(original_counts) >= 5 else 1
-    min_words = 800 if _word_count(chapters) >= 800 else 0
+    from worker.longform_illustrations import MIN_CHAPTER_BEATS, MIN_SCRIPT_WORDS
+    min_chapter_beats = MIN_CHAPTER_BEATS
+    min_words = MIN_SCRIPT_WORDS
     if act_schema is None and source_text:
         try:
             act_schema, _ = _act_contract(str(source_text)[:3800])
         except Exception:
             act_schema = None
 
+    beats = [b for ch in chapters for b in ch.get("beats") or []]
+    if not repeated_lines(beats, []) and repair_structure_ok(chapters, min_chapter_beats, min_words):
+        return _finalize_timing_estimates(storyboard) if storyboard.get("chapters") else storyboard
+
+    # Deterministic drop first. Rewrite only if that would fall through the floor.
+    snapshot = json.loads(json.dumps(chapters))
+    uniquify_repeated_narration(chapters, min_chapter_beats=min_chapter_beats, min_words=min_words)
+    beats = [b for ch in chapters for b in ch.get("beats") or []]
+    if not repeated_lines(beats, []) and repair_structure_ok(chapters, min_chapter_beats, min_words):
+        storyboard["repair_note"] = "shortened_after_duplicate_drop"
+        return _finalize_timing_estimates(storyboard)
+    storyboard["chapters"] = snapshot
+    chapters = storyboard["chapters"]
+
     for _ in range(max_rounds):
-        beats = [b for ch in chapters for b in ch.get("beats") or []]
-        if not repeated_lines(beats, []) and repair_structure_ok(chapters, min_chapter_beats, min_words):
-            return _finalize_timing_estimates(storyboard) if storyboard.get("chapters") else storyboard
         if act_schema is None:
             break
         if not _chapter_repeat_rewrite(chapters, source_text, act_sys, act_schema):
             break
+        beats = [b for ch in chapters for b in ch.get("beats") or []]
+        if not repeated_lines(beats, []) and repair_structure_ok(chapters, min_chapter_beats, min_words):
+            return _finalize_timing_estimates(storyboard)
 
     snapshot = json.loads(json.dumps(chapters))
     uniquify_repeated_narration(chapters, min_chapter_beats=min_chapter_beats, min_words=min_words)
