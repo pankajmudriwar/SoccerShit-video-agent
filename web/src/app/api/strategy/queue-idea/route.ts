@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { dispatchGitHubWorkflow } from "@/lib/github";
+import { startRenderJob } from "@/lib/jobDispatch";
+import { createSupabaseJobStore } from "@/lib/jobDispatchStore";
 import type { RenderStyle } from "@/lib/types";
 
 function isMissingRenderStyleColumn(err: { code?: string; message?: string } | null): boolean {
@@ -112,7 +114,12 @@ export async function POST(req: NextRequest) {
     }
 
     const job = insertRes.data;
-    const dispatch = await dispatchGitHubWorkflow("render_video", job.id, recommendedStyle);
+    const started = await startRenderJob(
+      createSupabaseJobStore(sb),
+      dispatchGitHubWorkflow,
+      job.id,
+      { renderStyle: recommendedStyle }
+    );
 
     await sb
       .from("yt_content_ideas")
@@ -122,10 +129,17 @@ export async function POST(req: NextRequest) {
       })
       .eq("id", idea.id);
 
+    if (!started.ok) {
+      return NextResponse.json(
+        { error: started.error, job },
+        { status: started.status }
+      );
+    }
+
     return NextResponse.json({
       ok: true,
       job,
-      dispatch,
+      dispatch: { ok: true, message: started.message },
     });
   } catch (err) {
     return NextResponse.json(

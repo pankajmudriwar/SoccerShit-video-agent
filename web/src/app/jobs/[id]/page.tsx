@@ -398,6 +398,20 @@ export default function JobDetailPage({
           </p>
         )}
 
+        {(job.status === "failed" ||
+          job.status === "cancelled" ||
+          (job.status === "queued" && job.progress_percent <= 2)) && (
+          <button
+            type="button"
+            disabled={Boolean(actionLoading)}
+            onClick={() => handleTrigger("render_video")}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-black/15 bg-white px-5 py-2 text-xs font-extrabold text-[#111111] transition hover:bg-neutral-100 active:scale-95 disabled:opacity-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{actionLoading === "render_video" ? "Retrying..." : "Retry Render"}</span>
+          </button>
+        )}
+
         {!["awaiting_review", "published", "failed", "cancelled"].includes(job.status) && (
           <button
             type="button"
