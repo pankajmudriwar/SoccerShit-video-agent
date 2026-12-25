@@ -253,6 +253,128 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(attempts, [[999], [1]])
             self.assertEqual(res2["wp_post_id"], 9002)
 
+    def test_shorts_audio_mix_bgm_rms_and_true_peak(self) -> None:
+        from worker.audio_mix import mix_studio_audio
+        from worker.longform_audio import measure_audio_levels
+        from worker.sfx_synth import ensure_bgm_loops
+
+        ensure_bgm_loops(ROOT / "assets" / "bgm")
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            vo_mp3 = td / "voice.mp3"
+            out_mp3 = td / "voiceover_master.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi",
+                    "-i", "sine=frequency=215:duration=5.0:sample_rate=48000",
+                    "-af", "volume=-11dB,afade=t=in:st=0:d=0.05,afade=t=out:st=4.0:d=0.25,pan=stereo|c0=c0|c1=c0",
+                    "-b:a", "128k",
+                    str(vo_mp3),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            buf = []
+            with patch("builtins.print", side_effect=lambda *a, **k: buf.append(" ".join(str(x) for x in a))):
+                mixed = mix_studio_audio(
+                    vo_mp3,
+                    cut_times=[1.5, 3.0],
+                    pop_times=[0.8, 2.4],
+                    work_dir=td / "work",
+                    out_path=out_mp3,
+                    render_style="swiss_studio",
+                    bgm_preset="minimal_marimba",
+                    job_id="shorts-bgm-test",
+                )
+            self.assertTrue(mixed.exists())
+            log_line = "\n".join(buf)
+            import re as _re
+            m = _re.search(r"bgm_rms=(-?\d+(?:\.\d+)?)\s*dBFS", log_line)
+            self.assertIsNotNone(m, f"Missing bgm_rms log in: {log_line}")
+            bgm_rms = float(m.group(1))
+            self.assertGreater(bgm_rms, -45.0)
+            levels = measure_audio_levels(mixed)
+            self.assertLessEqual(levels["true_peak_dbfs"], -1.0)
+            print(f"[SHORTS_BGM_VERIFIED] bgm_rms_dbfs={bgm_rms:.2f} true_peak_dbfs={levels['true_peak_dbfs']:.2f} integrated_lufs={levels['integrated_lufs']:.2f}")
+
+    def test_director_auto_recovers_stopword_and_visual_diversity_before_abort(self) -> None:
+        from worker.longform_director import (
+            CuePhraseSchema,
+            LongformActBeatsV5Schema,
+            LongformBeatV5Schema,
+            LongformBlueprintAct,
+            LongformBlueprintSchema,
+            direct_longform_storyboard,
+        )
+        from worker.longform_resilience import assert_no_storyboard_corruption
+
+        with self.assertRaises(ValueError):
+            assert_no_storyboard_corruption({"chapters": []})
+        with self.assertRaises(ValueError):
+            assert_no_storyboard_corruption({"chapters": [{"beats": [{"headline": "Preview only", "spoken_text": "bad"}]}]})
+
+        bp = LongformBlueprintSchema(
+            title="How Cloud Outages Cascade Globally",
+            hero_tool_name="Cloudflare BGP",
+            hero_domain="cloudflare.com",
+            thumbnail_metric="60 SEC OUTAGE",
+            thumbnail_circled_word="GLOBAL",
+            thumbnail_category="OUTAGE",
+            yt_title="How One Config Update Can Take Down Major Apps Worldwide",
+            yt_description="Verified mechanism.",
+            yt_tags=["Outage", "Infrastructure"],
+            acts=[
+                LongformBlueprintAct(act_title=f"Act {i}", short_stinger_title=f"Act {i}", story_focus="Mechanism", assigned_source_url="", takeaway_rule="Verify routes.")
+                for i in range(1, 7)
+            ],
+        )
+
+        def _fake_llm(sys_p, user_p, schema_cls, attempts=2):
+            if schema_cls is LongformBlueprintSchema:
+                return bp
+            act_num = 1
+            for tok in range(1, 7):
+                if f"Act {tok} of" in user_p:
+                    act_num = tok
+                    break
+            beats = [
+                LongformBeatV5Schema(
+                    archetype="mechanism_flow",
+                    headline="The",  # deliberately triggers stopword check
+                    sublabel="And...",  # deliberately triggers clamped copy
+                    spoken_text=f"In act {act_num} beat {k}, routing tables propagate an unverified update across regional backbone routers forcing retries.",
+                    cue_phrases=[
+                        CuePhraseSchema(phrase="routing tables", action="reveal_cue", target_index=0),
+                        CuePhraseSchema(phrase="regional backbone", action="reveal_cue", target_index=1),
+                    ],
+                )
+                for k in range(1, 4)
+            ]
+            return LongformActBeatsV5Schema(beats=beats)
+
+        calls = {"n": 0}
+
+        def _inject_director_crash(chapters, src):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError(
+                    "Long-form director produced scene validation errors: "
+                    "stopword_or_clamped_copy; requires 6+ distinct visual elements without layout duplication"
+                )
+
+        with (
+            patch("worker.longform_director._call_llm_with_retry", side_effect=_fake_llm),
+            patch("worker.longform_director._validate_directed_geometry", side_effect=_inject_director_crash),
+        ):
+            sb = direct_longform_storyboard(None, source_text="BGP routing incident report across cloud providers.")
+
+        all_beats = [b for ch in sb["chapters"] for b in ch["beats"]]
+        distinct_archs = {b["archetype"] for b in all_beats}
+        self.assertGreaterEqual(len(distinct_archs), 6)
+        self.assertIn("director_recovery_note", sb)
+        self.assertNotIn("Preview only", json.dumps(sb))
+        self.assertTrue(all(b["headline"].lower() not in ("the", "and") and not b["headline"].endswith("...") for b in all_beats))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

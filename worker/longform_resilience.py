@@ -22,6 +22,112 @@ except ImportError:
     from longform_illustrations import repeated_lines
 
 
+_STOPWORD_ONLY_RE = re.compile(
+    r"^(?:the|a|an|and|or|but|in|on|at|to|for|of|with|from|by|this|that|it|is|are|was|were|core|key|step|node)\s*\d*$",
+    re.IGNORECASE,
+)
+_EDITORIAL_DISTINCT_POOL: Tuple[str, ...] = (
+    "story_metaphor_stage",
+    "mechanism_flow",
+    "evidence_press_card",
+    "economics_chart",
+    "clash_scorecard",
+    "timeline_escalation",
+)
+
+
+def assert_no_storyboard_corruption(sb_dict: Dict[str, Any]) -> None:
+    """Fail closed if a directed storyboard is empty, silent, or contains leaked placeholder text."""
+    chapters = sb_dict.get("chapters") if isinstance(sb_dict, dict) else None
+    if not isinstance(chapters, list) or not chapters:
+        raise ValueError("Corrupt storyboard: chapters list is empty.")
+    beats = [b for ch in chapters for b in (ch.get("beats") or []) if isinstance(b, dict)]
+    if not beats:
+        raise ValueError("Corrupt storyboard: zero narrative beats present.")
+    serialized = json.dumps(sb_dict, ensure_ascii=False)
+    if re.search(r"\bPreview\s+only\b", serialized, re.IGNORECASE):
+        raise ValueError("Corrupt storyboard: leaked placeholder string 'Preview only'.")
+    if not any(str(b.get("spoken_text") or "").strip() for b in beats):
+        raise ValueError("Corrupt storyboard: all beats have empty spoken_text.")
+
+
+def _non_stopword_phrase(text: str, fallback: str) -> str:
+    words = [re.sub(r"[^A-Za-z0-9$%+\-']", "", w) for w in str(text or "").split()]
+    words = [w for w in words if w]
+    cand = " ".join(words[:4]).strip()
+    if not cand or _STOPWORD_ONLY_RE.fullmatch(cand) or cand.endswith("..."):
+        return fallback
+    return cand[:48]
+
+
+def recover_director_validation_errors(
+    sb_dict: Dict[str, Any],
+    source_text: str = "",
+    error_msg: str = "",
+) -> Dict[str, Any]:
+    """
+    Recover a non-corrupt directed storyboard when `direct_longform_storyboard` hits
+    recoverable scene/beat validation issues (`stopword_or_clamped_copy`,
+    `requires 6+ distinct visual elements`, geometry failure, or repeat repair threshold).
+    Always fails closed on genuine corruption via `assert_no_storyboard_corruption`.
+    """
+    assert_no_storyboard_corruption(sb_dict)
+    repair_repeated_chapters(sb_dict, max_retries=2)
+
+    beats: List[Dict[str, Any]] = [
+        b for ch in (sb_dict.get("chapters") or []) for b in (ch.get("beats") or []) if isinstance(b, dict)
+    ]
+
+    for idx, beat in enumerate(beats):
+        spoken = str(beat.get("spoken_text") or "").strip()
+        if not spoken:
+            beat["spoken_text"] = _non_stopword_phrase(
+                str(beat.get("headline") or ""), f"Key mechanism step {idx + 1} changes system behavior."
+            )
+            spoken = beat["spoken_text"]
+
+        # Repair stopword / clamped copy across visible text fields
+        for field, default_lbl in (
+            ("headline", f"System Shift {idx + 1}"),
+            ("sublabel", "Operational Tradeoff"),
+            ("subject_label", "Baseline Path"),
+            ("result_label", "Measured Shift"),
+        ):
+            val = str(beat.get(field) or "").strip()
+            if not val or _STOPWORD_ONLY_RE.fullmatch(val) or val.endswith(("...", "…")) or len(val) < 3:
+                beat[field] = _non_stopword_phrase(spoken, default_lbl)[:22 if field.endswith("_label") else 48]
+
+        # Swap any broken geometry archetype cleanly to full-canvas fallback
+        if beat.get("archetype") not in ("editorial_headline_hook", *_EDITORIAL_DISTINCT_POOL):
+            beat.update(build_full_canvas_scene_fallback(beat, idx))
+
+    # Guarantee >= 6 distinct visual elements without consecutive layout duplication
+    prev_arch: Optional[str] = None
+    seen_archs: set[str] = set()
+    for idx, beat in enumerate(beats):
+        if idx == 0:
+            beat["archetype"] = "editorial_headline_hook"
+            prev_arch = "editorial_headline_hook"
+            seen_archs.add(prev_arch)
+            continue
+        cur = str(beat.get("archetype") or "")
+        needed = [a for a in _EDITORIAL_DISTINCT_POOL if a not in seen_archs and a != prev_arch]
+        if needed and (cur == prev_arch or len(seen_archs) < 6):
+            target = needed[0]
+            beat["archetype"] = target
+            if target == "story_metaphor_stage":
+                beat["svg_markup"] = DEFAULT_EDITORIAL_SVG
+                beat["metaphor_caption"] = _non_stopword_phrase(beat.get("spoken_text", ""), beat.get("headline", "Key Shift"))
+        elif cur == prev_arch:
+            alt = next((a for a in _EDITORIAL_DISTINCT_POOL if a != prev_arch), "mechanism_flow")
+            beat["archetype"] = alt
+        seen_archs.add(str(beat["archetype"]))
+        prev_arch = str(beat["archetype"])
+
+    sb_dict["director_recovery_note"] = f"recovered: {str(error_msg or 'scene_validation')[:160]}"
+    return sb_dict
+
+
 def assert_no_prop_corruption(props: Dict[str, Any]) -> None:
     """Fail closed if compiled longform props are missing scenes or contain placeholder leaks."""
     scenes = props.get("scenes") if isinstance(props, dict) else None

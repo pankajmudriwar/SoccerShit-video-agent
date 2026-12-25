@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from worker.sfx_synth import BGM_PRESET_FILES, ensure_bgm_loops, ensure_sfx_pack
+from worker.sfx_synth import BGM_PRESET_FILES, ensure_bgm_loops, ensure_sfx_pack, measure_wav_rms_dbfs
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
@@ -227,19 +227,21 @@ def mix_studio_audio(
     ]
     input_idx = 1
 
-    # Mix warm copyright-free BGM loop across FULL duration with vocal-pocket EQ + smooth sidechain ducking
+    # Mix warm copyright-free BGM loop across FULL duration with vocal-pocket EQ + dynamic RMS leveling
     bgm_track = _find_bgm_track(theme_id, bgm_preset=bgm_preset, job_id=job_id)
     bgm_trim_dur = round(total_dur + 1.0, 2)
     fade_out_st = max(0.5, total_dur - 0.5)
+    raw_bgm_rms = measure_wav_rms_dbfs(bgm_track) if bgm_track.suffix.lower() == ".wav" else -22.5
+    bgm_gain_db = max(-12.0, min(6.0, -24.0 - raw_bgm_rms))
     inputs.extend(["-stream_loop", "-1", "-i", str(bgm_track)])
     filter_parts.append(
         f"[{input_idx}:a]atrim=duration={bgm_trim_dur:.2f},aresample=48000,"
         f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
         f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_st:.2f}:d=0.5,atrim=duration={total_dur:.2f},"
-        f"equalizer=f=2200:t=q:w=1.2:g=-4.5,highshelf=f=6000:g=-5,volume=-13dB[bgm_raw]"
+        f"equalizer=f=2200:t=q:w=1.2:g=-4.5,highshelf=f=6000:g=-5,volume={bgm_gain_db:.2f}dB[bgm_raw]"
     )
     filter_parts.append("[voice]asplit=2[voice_main][voice_sc]")
-    filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=4:attack=120:release=450[bgm_ducked]")
+    filter_parts.append("[bgm_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=4:attack=30:release=350,asplit=2[bgm_ducked][bgm_tap]")
     mix_labels: List[str] = ["[voice_main]", "[bgm_ducked]"]
     input_idx += 1
 
@@ -293,25 +295,33 @@ def mix_studio_audio(
         input_idx += 1
 
     n_mix = len(mix_labels)
+    bgm_tap_wav = work_dir / f"{target_out.stem}_bgm_stem.wav"
     filter_parts.append(
         f"{''.join(mix_labels)}amix=inputs={n_mix}:duration=first:normalize=0,"
-        f"loudnorm=I=-14:TP=-1.0:LRA=9[master]"
+        f"alimiter=limit=0.89:level=0,"
+        f"loudnorm=I=-14:TP=-1.5:LRA=9[master]"
     )
 
     cmd = [
         "ffmpeg", "-y",
         *inputs,
         "-filter_complex", ";".join(filter_parts),
-        "-map", "[master]",
-        "-ar", "48000", "-ac", "2", "-b:a", "128k",
-        str(target_out),
+        "-map", "[master]", "-ar", "48000", "-ac", "2", "-b:a", "128k", str(target_out),
+        "-map", "[bgm_tap]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(bgm_tap_wav),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0 or not target_out.exists():
         raise RuntimeError(f"Audio mix failed:\n{res.stderr[-700:]}")
 
+    bgm_rms_dbfs = measure_wav_rms_dbfs(bgm_tap_wav) if bgm_tap_wav.exists() else -120.0
+    bgm_tap_wav.unlink(missing_ok=True)
+    if bgm_rms_dbfs <= -45.0:
+        raise AssertionError(
+            f"Shorts BGM stem RMS {bgm_rms_dbfs:.2f} dBFS <= -45.0 dBFS threshold (inaudible BGM)."
+        )
+
     print(
-        f"[AudioMix] Mastered {target_out.name} (-14 LUFS, style={render_style}, bgm={bgm_track.name}) with "
-        f"2 hook thumps, {len(ordered_events)} typed SFX events."
+        f"[AudioMix] Mastered {target_out.name} (-14 LUFS, style={render_style}, bgm={bgm_track.name}, "
+        f"bgm_rms={bgm_rms_dbfs:.2f} dBFS, gain={bgm_gain_db:+.2f} dB) with 2 hook thumps, {len(ordered_events)} typed SFX events."
     )
     return target_out

@@ -21,26 +21,11 @@ from typing import Any, Dict, List, Optional, Sequence
 try:
     from worker.audio_mix import _find_bgm_track, _probe_duration
     from worker.config import ROOT_DIR
-    from worker.sfx_synth import ensure_bgm_loops, ensure_longform_v4_sfx_pack
+    from worker.sfx_synth import ensure_bgm_loops, ensure_longform_v4_sfx_pack, measure_wav_rms_dbfs
 except ImportError:
     from audio_mix import _find_bgm_track, _probe_duration
     from config import ROOT_DIR
-    from sfx_synth import ensure_bgm_loops, ensure_longform_v4_sfx_pack
-
-
-def measure_wav_rms_dbfs(wav_path: Path) -> float:
-    """Compute stereo RMS level in dBFS for a 16-bit PCM WAV file."""
-    import struct
-    import wave
-
-    with wave.open(str(wav_path), "rb") as wf:
-        raw = wf.readframes(wf.getnframes())
-    n = len(raw) // 2
-    if n <= 0:
-        return -120.0
-    samples = struct.unpack(f"<{n}h", raw)
-    mean_sq = sum((s / 32768.0) ** 2 for s in samples) / float(n)
-    return round(20.0 * math.log10(max(math.sqrt(mean_sq), 1e-9)), 2)
+    from sfx_synth import ensure_bgm_loops, ensure_longform_v4_sfx_pack, measure_wav_rms_dbfs
 
 
 _LUFS_RE = re.compile(r"^\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", re.MULTILINE)

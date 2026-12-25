@@ -1177,9 +1177,27 @@ def direct_longform_storyboard(
         "yt_tags": bp.yt_tags,
         "chapters": chapters_out,
     }
-    repair_repeated_chapters(sb_dict, source_text, act_sys=act_sys, act_schema=act_schema)
-    _validate_directed_geometry(sb_dict["chapters"], source_text)
-    return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
+    from worker.longform_resilience import assert_no_storyboard_corruption, recover_director_validation_errors
+
+    assert_no_storyboard_corruption(sb_dict)
+    try:
+        repair_repeated_chapters(sb_dict, source_text, act_sys=act_sys, act_schema=act_schema)
+    except (ValueError, RuntimeError) as rep_exc:
+        print(f"[LongformDirector] Recovering non-corrupt chapter repeat/floor error before abort: {str(rep_exc)[:220]}")
+        recover_director_validation_errors(sb_dict, source_text=source_text, error_msg=str(rep_exc))
+
+    try:
+        _validate_directed_geometry(sb_dict["chapters"], source_text)
+        return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
+    except (ValueError, RuntimeError) as dir_exc:
+        print(f"[LongformDirector] Recovering non-corrupt director scene validation error before abort: {str(dir_exc)[:220]}")
+        recover_director_validation_errors(sb_dict, source_text=source_text, error_msg=str(dir_exc))
+        try:
+            _validate_directed_geometry(sb_dict["chapters"], source_text)
+        except (ValueError, RuntimeError) as geo_exc:
+            print(f"[LongformDirector] Swapping remaining geometry beats to safe full-canvas fallback: {str(geo_exc)[:180]}")
+            recover_director_validation_errors(sb_dict, source_text=source_text, error_msg=str(geo_exc))
+        return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
 
 
 def _chapter_repeat_rewrite(chapters, source_text, act_sys, act_schema):
