@@ -422,7 +422,7 @@ def validate_generated_scene(
                     default_bg_hex = tokens["bg"]
                     for idx_t, t_val in enumerate(seek_pts):
                         diag = page.evaluate(
-                            """({ sid, t, checkReadability, defaultBg }) => {
+                            r"""({ sid, t, checkReadability, defaultBg }) => {
                                 window.__timelines["main"].seek(t, false);
                                 const sc = document.getElementById(sid);
                                 if (!sc) return { missing: true };
@@ -430,7 +430,7 @@ def validate_generated_scene(
                                     if (!el) return true;
                                     if (el === sc || el.classList.contains('scene-camera-wrap')) return true;
                                     const idCls = `${el.id || ''} ${String(el.className || '')}`.toLowerCase();
-                                    if (/(^|[-_\\s])(bg|backdrop|grid|canvas|glow|orb|blur|wrapper|container)([-_\\s]|$)/.test(idCls)) return true;
+                                    if (/(^|[-_\s])(bg|backdrop|grid|canvas|glow|orb|blur|wrapper|container)([-_\s]|$)/.test(idCls)) return true;
                                     const r = el.getBoundingClientRect();
                                     if (r.width >= 1060 && r.height >= 1900) return true;
                                     return false;
@@ -495,7 +495,7 @@ def validate_generated_scene(
                                 if (checkReadability) {
                                     const parseRgb = (cssCol) => {
                                         if (!cssCol || cssCol === 'transparent') return null;
-                                        const m = cssCol.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+                                        const m = cssCol.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
                                         if (!m) return null;
                                         return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
                                     };
@@ -652,7 +652,7 @@ def validate_generated_scene(
                                 const stuckBlur = checkReadability ? safeTargets
                                     .map(el => {
                                         const f = getComputedStyle(el).filter || '';
-                                        const m = f.match(/blur\\(\\s*([\\d.]+)px\\)/i);
+                                        const m = f.match(/blur\(\s*([\d.]+)px\)/i);
                                         return { id: el.id || el.tagName, blurPx: m ? parseFloat(m[1]) : 0 };
                                     })
                                     .filter(x => x.blurPx > 0.25)

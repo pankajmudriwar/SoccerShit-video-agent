@@ -248,7 +248,7 @@ class TestKineticVarietyAndTTS(unittest.TestCase):
 
                 for sc in sb.scenes:
                     sample_t = round(float(sc.start_sec) + 0.85, 2)
-                    page.evaluate(f"() => {{ window.__timelines['main'].seek({sample_t}); }}")
+                    page.evaluate(r"(t) => { window.__timelines['main'].seek(t); }", sample_t)
                     page.wait_for_timeout(30)
                     err = page.evaluate("""(sid) => {
                         const root = document.getElementById('root');

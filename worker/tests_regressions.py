@@ -375,6 +375,125 @@ class RegressionTests(unittest.TestCase):
         self.assertNotIn("Preview only", json.dumps(sb))
         self.assertTrue(all(b["headline"].lower() not in ("the", "and") and not b["headline"].endswith("...") for b in all_beats))
 
+    def test_playwright_evaluate_js_syntax_and_dom_audit_edge_cases(self) -> None:
+        import ast
+        import shutil
+        from playwright.sync_api import sync_playwright
+        from scripts.visual_qa import DOM_AUDIT_JS
+
+        scan_dirs = [ROOT / "worker", ROOT / "scripts", ROOT / ".agents" / "skills"]
+        js_snippets: list[tuple[str, str]] = []
+
+        for base in scan_dirs:
+            if not base.exists():
+                continue
+            for py in sorted(base.rglob("*.py")):
+                src = py.read_text(encoding="utf-8")
+                tree = ast.parse(src, filename=str(py))
+                const_nodes: dict[str, ast.Constant] = {}
+                for stmt in tree.body:
+                    if (
+                        isinstance(stmt, ast.Assign)
+                        and len(stmt.targets) == 1
+                        and isinstance(stmt.targets[0], ast.Name)
+                        and isinstance(stmt.value, ast.Constant)
+                        and isinstance(stmt.value.value, str)
+                    ):
+                        const_nodes[stmt.targets[0].id] = stmt.value
+
+                for node in ast.walk(tree):
+                    if not (
+                        isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "evaluate"
+                        and node.args
+                    ):
+                        continue
+                    rel = f"{py.relative_to(ROOT)}:{node.lineno}"
+                    arg0 = node.args[0]
+                    self.assertFalse(
+                        isinstance(arg0, ast.JoinedStr),
+                        f"Playwright evaluate() uses disallowed f-string interpolation at {rel}",
+                    )
+                    if isinstance(arg0, ast.Call) and isinstance(arg0.func, ast.Attribute):
+                        self.assertNotEqual(
+                            arg0.func.attr,
+                            "format",
+                            f"Playwright evaluate() uses disallowed .format() interpolation at {rel}",
+                        )
+                    self.assertFalse(
+                        isinstance(arg0, ast.BinOp),
+                        f"Playwright evaluate() uses disallowed string concatenation/% formatting at {rel}",
+                    )
+                    lit_node = None
+                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                        lit_node = arg0
+                    elif isinstance(arg0, ast.Name) and arg0.id in const_nodes:
+                        lit_node = const_nodes[arg0.id]
+                    if lit_node is not None:
+                        seg = ast.get_source_segment(src, lit_node) or ""
+                        if "\\" in seg:
+                            self.assertTrue(
+                                seg.startswith(("r", "R")),
+                                f"Playwright evaluate() JS with backslashes must use a raw string literal at {rel}",
+                            )
+                        js_snippets.append((rel, lit_node.value))
+
+        self.assertGreater(len(js_snippets), 10)
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "node CLI is required to syntax-check Playwright evaluate() JS")
+
+        bundled_js = "\n".join(f"const _eval_{idx} = ({code});" for idx, (_, code) in enumerate(js_snippets))
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+            tf.write(bundled_js)
+            tmp_js = Path(tf.name)
+        try:
+            chk = subprocess.run([node_bin, "--check", str(tmp_js)], capture_output=True, text=True)
+            if chk.returncode != 0:
+                for rel, code in js_snippets:
+                    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as sf:
+                        sf.write(f"const _fn = ({code});\n")
+                        sp = Path(sf.name)
+                    try:
+                        one = subprocess.run([node_bin, "--check", str(sp)], capture_output=True, text=True)
+                        self.assertEqual(one.returncode, 0, f"Invalid JS in {rel}: {one.stderr}")
+                    finally:
+                        sp.unlink(missing_ok=True)
+                self.fail(f"Combined JS check failed: {chk.stderr}")
+        finally:
+            tmp_js.unlink(missing_ok=True)
+
+        # Runtime Playwright verification with slashes, quotes, regex chars, and newlines in DOM text
+        html_probe = r"""<!doctype html>
+<html><body style="margin:0;background:#fff;width:1080px;height:1920px">
+  <div id="watermark" style="display:none"></div>
+  <div id="scene1" class="scene opening-scene" style="position:relative;width:1080px;height:1920px;opacity:1">
+    <h1 class="headline-main" style="position:absolute;top:240px;left:80px;font-size:64px;color:#0f172a">
+      C++/Rust Engine
+    </h1>
+    <svg data-spoken="Run C++/Rust don't stop update &quot;first&quot; (v1) [ok]" width="400" height="200">
+      <text x="20" y="60">update</text>
+      <text x="20" y="120">C++/Rust 'fast' &quot;first&quot;\n[100%]</text>
+    </svg>
+  </div>
+</body></html>"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True, channel="chrome")
+            try:
+                page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                page.set_content(html_probe, wait_until="domcontentloaded")
+                res = page.evaluate(
+                    DOM_AUDIT_JS,
+                    {"isOpeningCp": True, "isOpeningHeadCp": True, "isFinalCp": True, "needsImg": False},
+                )
+            finally:
+                browser.close()
+        self.assertIsInstance(res, dict)
+        self.assertIn("scene1", res.get("activeSceneIds", []))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
