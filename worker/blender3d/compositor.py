@@ -289,18 +289,28 @@ def render_overlay_frame(
                 ly = cy0 + pad_y + idx * line_h - int(2 * scale)
                 draw.text((lx, ly), ln, font=f_cap, fill=(250, 252, 255, alpha))
 
-    # 4. Subtle private-review watermark (Phase 1 safety)
+    # 4. Subtle private-review watermark (Phase 1 safety, readable on light or dark studio backdrops)
     if spec.watermark_text:
         wb = draw.textbbox((0, 0), spec.watermark_text, font=f_wm)
         ww, wh = wb[2] - wb[0], wb[3] - wb[1]
-        draw.text(
-            (w - ww - int(28 * scale), h - wh - int(26 * scale)),
-            spec.watermark_text,
-            font=f_wm,
-            fill=(45, 52, 64, 155),
-        )
+        wx = w - ww - int(28 * scale)
+        wy = h - wh - int(26 * scale)
+        draw.text((wx + 1, wy + 1), spec.watermark_text, font=f_wm, fill=(10, 14, 20, 145))
+        draw.text((wx, wy), spec.watermark_text, font=f_wm, fill=(220, 228, 238, 175))
 
     return overlay
+
+
+def measure_wav_rms_dbfs(wav_path: Path) -> float:
+    """Compute stereo RMS level in dBFS for a 16-bit PCM WAV file."""
+    with wave.open(str(wav_path), "rb") as wf:
+        raw = wf.readframes(wf.getnframes())
+    n = len(raw) // 2
+    if n <= 0:
+        return -120.0
+    samples = struct.unpack(f"<{n}h", raw)
+    mean_sq = sum((s / 32768.0) ** 2 for s in samples) / float(n)
+    return round(20.0 * math.log10(max(math.sqrt(mean_sq), 1e-9)), 2)
 
 
 def _write_stereo_wav(path: Path, left: List[float], right: List[float], sr: int = SR) -> Path:

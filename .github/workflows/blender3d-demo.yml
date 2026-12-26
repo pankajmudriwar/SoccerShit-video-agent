@@ -1,0 +1,138 @@
+name: Blender 3D Private Hindi Freewheel Demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: "Render quality preset (standard = full-1080p Workbench Studio, cinematic = Cycles CPU)"
+        required: false
+        default: "standard"
+        type: choice
+        options:
+          - standard
+          - cinematic
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender3d-demo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit_tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test deps and Devanagari font
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-noto-core libraqm0
+          pip install --upgrade pip
+          pip install pydantic Pillow edge-tts
+
+      - name: Run Blender 3D unit tests
+        run: python3 -m unittest worker/blender3d/tests/test_blender3d.py -v
+
+  render_shots:
+    needs: [unit_tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: true
+      matrix:
+        shot_id:
+          - s1_bike_reveal
+          - s2_exploded_cutaway
+          - s3_engage_vs_coast
+          - s4_macro_payoff
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Blender 4.x, Xvfb, FFmpeg, and Python deps
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            blender ffmpeg fonts-noto-core libraqm0 xvfb xauth libgl1 libegl1 libgl1-mesa-dri
+          pip install --upgrade pip
+          pip install pydantic Pillow edge-tts
+          blender --version
+
+      - name: Render shot ${{ matrix.shot_id }} (${{ inputs.preset || 'standard' }})
+        run: |
+          python3 -m worker.blender3d.demos.freewheel_hindi_short \
+            --preset "${{ inputs.preset || 'standard' }}" \
+            --shot-id "${{ matrix.shot_id }}" \
+            --out "shot_out_${{ matrix.shot_id }}" \
+            --timeout 1200
+
+      - name: Upload private shot frames artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender3d-shot-${{ matrix.shot_id }}
+          path: shot_out_${{ matrix.shot_id }}/blender_work/frames/
+          retention-days: 3
+
+  compose_and_qa:
+    needs: [render_shots]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg, Devanagari fonts, and Python deps
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ffmpeg fonts-noto-core libraqm0
+          pip install --upgrade pip
+          pip install pydantic Pillow edge-tts
+
+      - name: Download all 4 rendered shot artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: blender3d-shot-*
+          path: shot_parts
+
+      - name: Composite 1080x1920 Devanagari overlays, mux Hindi audio, and run QA gate
+        run: |
+          python3 -m worker.blender3d.demos.freewheel_hindi_short \
+            --preset "${{ inputs.preset || 'standard' }}" \
+            --compose-only-parts-dir shot_parts \
+            --out blender3d_demo_out
+
+      - name: Print QA report summary
+        run: cat blender3d_demo_out/qa_report.json
+
+      - name: Upload private demo MP4, contact sheet, and QA report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender3d-freewheel-hindi-demo-private
+          path: |
+            blender3d_demo_out/freewheel_hindi_demo_private.mp4
+            blender3d_demo_out/contact_sheet.png
+            blender3d_demo_out/qa_report.json
+            blender3d_demo_out/manifest.json
+          if-no-files-found: warn
+          retention-days: 7

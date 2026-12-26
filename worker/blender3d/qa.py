@@ -172,14 +172,17 @@ def run_qa_gate(
     expected_duration_range: Tuple[float, float] = (3.0, 90.0),
     report_path: Optional[Path] = None,
     contact_sheet_path: Optional[Path] = None,
+    bgm_wav_path: Optional[Path] = None,
+    max_size_mb: float = 45.0,
 ) -> Dict[str, Any]:
-    """Run automated visual, audio, motion, framing, and clearance QA checks."""
+    """Run automated visual, audio, motion, framing, size, BGM RMS, and clearance QA checks."""
     mp4_path = Path(mp4_path).resolve()
     checks: Dict[str, Dict[str, Any]] = {}
 
-    # 1. Stream & container check
+    # 1. Stream & container check (+ file size budget)
     probe = probe_video_streams(mp4_path)
     dur = probe["duration_sec"]
+    size_mb = round(probe["size_bytes"] / (1024.0 * 1024.0), 2)
     v = probe["video"]
     a = probe["audio"]
     stream_ok = (
@@ -189,14 +192,25 @@ def run_qa_gate(
         and v["height"] == expected_height
         and abs(v["fps"] - expected_fps) <= 0.25
         and expected_duration_range[0] <= dur <= expected_duration_range[1]
+        and size_mb <= max_size_mb
         and a["present"]
     )
-    checks["container_streams"] = {"passed": stream_ok, "detail": probe}
+    checks["container_streams"] = {"passed": stream_ok, "detail": {**probe, "size_mb": size_mb, "max_size_mb": max_size_mb}}
 
-    # 2. Audio loudness check
+    # 2. Audio loudness check (true peak <= -1.0 dBFS) + BGM RMS > -45 dBFS
     loud = measure_audio_loudness(mp4_path)
-    audio_ok = (-18.5 <= loud["lufs"] <= -10.5) and (loud["true_peak_db"] <= -0.3)
-    checks["audio_loudness"] = {"passed": audio_ok, "detail": loud}
+    bgm_rms_dbfs: Optional[float] = None
+    bgm_ok = True
+    if bgm_wav_path is not None and Path(bgm_wav_path).is_file():
+        from worker.blender3d.compositor import measure_wav_rms_dbfs
+
+        bgm_rms_dbfs = measure_wav_rms_dbfs(Path(bgm_wav_path))
+        bgm_ok = bgm_rms_dbfs > -45.0
+    audio_ok = (-18.5 <= loud["lufs"] <= -10.5) and (loud["true_peak_db"] <= -1.0) and bgm_ok
+    checks["audio_loudness"] = {
+        "passed": audio_ok,
+        "detail": {**loud, "bgm_rms_dbfs": bgm_rms_dbfs, "true_peak_limit_db": -1.0},
+    }
 
     # 3. Frame integrity & motion variance check
     frame_stds: List[float] = []
@@ -246,6 +260,10 @@ def run_qa_gate(
         ]
         cs_out = str(generate_contact_sheet(mp4_path, dur, contact_sheet_path, shot_labels=shot_labels))
 
+    tick_ts = manifest.get("tick_timestamps_sec")
+    if tick_ts is None:
+        tick_ts = [float(e["time_sec"]) for e in (manifest.get("sfx_events") or []) if e.get("sfx") == "ratchet_click"]
+
     overall = all(c["passed"] for c in checks.values())
     report = {
         "overall_passed": overall,
@@ -256,14 +274,17 @@ def run_qa_gate(
             "duration_sec": dur,
             "resolution": f"{v['width']}x{v['height']}",
             "fps": v["fps"],
-            "size_mb": round(probe["size_bytes"] / (1024.0 * 1024.0), 2),
+            "size_mb": size_mb,
             "lufs": loud["lufs"],
             "true_peak_db": loud["true_peak_db"],
+            "bgm_rms_dbfs": bgm_rms_dbfs,
+            "engine": (manifest.get("render") or {}).get("engine"),
+            "preset": (manifest.get("render") or {}).get("preset"),
             "render_elapsed_sec": manifest.get("elapsed_sec"),
             "avg_sec_per_frame": manifest.get("avg_sec_per_frame"),
             "blender_version": manifest.get("blender_version"),
             "sfx_count": len(manifest.get("sfx_events") or []),
-            "ratchet_click_count": sum(1 for e in (manifest.get("sfx_events") or []) if e.get("sfx") == "ratchet_click"),
+            "ratchet_click_count": len(tick_ts),
         },
     }
     if report_path is not None:

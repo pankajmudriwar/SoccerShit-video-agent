@@ -136,6 +136,7 @@ def build_blender_cmd(
     manifest_path: Path,
     driver_script: Path = DRIVER_SCRIPT,
     use_xvfb: bool = False,
+    shot_id: Optional[str] = None,
 ) -> List[str]:
     """Build the strictly parameterized Blender CLI invocation (never --python-expr)."""
     cmd = [
@@ -154,6 +155,8 @@ def build_blender_cmd(
         "--manifest",
         str(manifest_path),
     ]
+    if shot_id:
+        cmd.extend(["--shot-id", shot_id])
     if use_xvfb and shutil.which("xvfb-run"):
         cmd = ["xvfb-run", "-a", "-s", "-screen 0 1080x1920x24"] + cmd
     return cmd
@@ -170,6 +173,7 @@ def run_blender_job(
     allow_when_disabled: bool = False,
     resolution_scale_override: Optional[float] = None,
     render_step_override: Optional[int] = None,
+    shot_id: Optional[str] = None,
 ) -> Tuple[Path, Dict[str, Any]]:
     """Execute a validated RenderJobSpec inside an isolated Blender subprocess.
 
@@ -195,7 +199,12 @@ def run_blender_job(
     b_ver = get_blender_version(binary)
 
     cache = RenderCache(cache_dir) if cache_dir else None
-    use_cache = cache is not None and resolution_scale_override is None and render_step_override is None
+    use_cache = (
+        cache is not None
+        and resolution_scale_override is None
+        and render_step_override is None
+        and not shot_id
+    )
     if use_cache:
         cached_dir = cache.lookup(spec, b_ver)
         if cached_dir is not None:
@@ -217,8 +226,8 @@ def run_blender_job(
         payload["render_step"] = max(1, min(4, int(render_step_override)))
     spec_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    use_xvfb = spec.engine == "BLENDER_EEVEE" and not os.environ.get("DISPLAY")
-    cmd = build_blender_cmd(binary, spec_path, frames_dir, manifest_path, use_xvfb=use_xvfb)
+    use_xvfb = spec.engine in ("BLENDER_EEVEE", "BLENDER_WORKBENCH") and not os.environ.get("DISPLAY")
+    cmd = build_blender_cmd(binary, spec_path, frames_dir, manifest_path, use_xvfb=use_xvfb, shot_id=shot_id)
     env = sanitize_subprocess_env()
     log_path = work_dir / "blender.log"
 
@@ -260,7 +269,14 @@ def run_blender_job(
             pass
         raise RuntimeError(f"Blender subprocess exited with code {rc}.\nTail:\n{tail}")
 
-    manifest = verify_render_output(frames_dir, manifest_path, spec.total_frames)
+    if shot_id:
+        expected_frames = next(
+            (max(1, int(round(s.duration_sec * spec.fps))) for s in spec.shots if s.shot_id == shot_id),
+            0,
+        )
+    else:
+        expected_frames = spec.total_frames
+    manifest = verify_render_output(frames_dir, manifest_path, expected_frames)
     manifest["cache_hit"] = False
     manifest["wall_elapsed_sec"] = round(time.monotonic() - t0, 3)
     manifest["disk_bytes"] = _dir_size_bytes(frames_dir)

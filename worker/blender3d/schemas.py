@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 SCHEMA_VERSION = "1.0.0"
 
 EngineName = Literal["CYCLES", "BLENDER_WORKBENCH", "BLENDER_EEVEE"]
-PresetName = Literal["preview", "draft", "production"]
+PresetName = Literal["standard", "cinematic", "preview", "draft", "production"]
 AspectFormat = Literal["9:16", "16:9"]
 SceneFamily = Literal["reveal_orbit", "exploded_cutaway", "mechanical_motion"]
 AssetId = Literal["bicycle_assembly", "freewheel_pawl_assembly", "studio_backdrop"]
@@ -44,21 +44,20 @@ UNSAFE_CODE_RE = re.compile(
 
 # Preset defaults tuned for CPU-only GitHub Actions runners (4 vCPU, 15GB RAM)
 RENDER_PRESETS: Dict[PresetName, Dict[str, Any]] = {
-    "preview": {
+    "standard": {
+        "engine": "BLENDER_WORKBENCH",
         "samples": 8,
-        "resolution_scale": 0.5,
-        "max_bounces": 2,
-        "diffuse_bounces": 1,
-        "glossy_bounces": 1,
-        "transmission_bounces": 2,
-        "transparent_max_bounces": 2,
-        "use_adaptive_sampling": True,
-        "adaptive_threshold": 0.08,
-        "use_denoising": True,
-    },
-    "draft": {
-        "samples": 16,
+        "aa_samples": "8",
         "resolution_scale": 1.0,
+        "render_step": 1,
+        "per_frame_timeout_sec": 30.0,
+        "use_denoising": False,
+    },
+    "cinematic": {
+        "engine": "CYCLES",
+        "samples": 16,
+        "resolution_scale": 0.67,
+        "render_step": 1,
         "max_bounces": 4,
         "diffuse_bounces": 2,
         "glossy_bounces": 2,
@@ -66,11 +65,44 @@ RENDER_PRESETS: Dict[PresetName, Dict[str, Any]] = {
         "transparent_max_bounces": 4,
         "use_adaptive_sampling": True,
         "adaptive_threshold": 0.05,
-        "use_denoising": True,
+        "per_frame_timeout_sec": 45.0,
+        "use_denoising": False,
+    },
+    "preview": {
+        "engine": "CYCLES",
+        "samples": 5,
+        "resolution_scale": 0.42,
+        "render_step": 2,
+        "max_bounces": 1,
+        "diffuse_bounces": 1,
+        "glossy_bounces": 1,
+        "transmission_bounces": 2,
+        "transparent_max_bounces": 2,
+        "use_adaptive_sampling": True,
+        "adaptive_threshold": 0.14,
+        "per_frame_timeout_sec": 30.0,
+        "use_denoising": False,
+    },
+    "draft": {
+        "engine": "CYCLES",
+        "samples": 12,
+        "resolution_scale": 0.67,
+        "render_step": 1,
+        "max_bounces": 3,
+        "diffuse_bounces": 1,
+        "glossy_bounces": 2,
+        "transmission_bounces": 3,
+        "transparent_max_bounces": 3,
+        "use_adaptive_sampling": True,
+        "adaptive_threshold": 0.05,
+        "per_frame_timeout_sec": 45.0,
+        "use_denoising": False,
     },
     "production": {
+        "engine": "CYCLES",
         "samples": 32,
         "resolution_scale": 1.0,
+        "render_step": 1,
         "max_bounces": 6,
         "diffuse_bounces": 2,
         "glossy_bounces": 3,
@@ -78,7 +110,8 @@ RENDER_PRESETS: Dict[PresetName, Dict[str, Any]] = {
         "transparent_max_bounces": 6,
         "use_adaptive_sampling": True,
         "adaptive_threshold": 0.025,
-        "use_denoising": True,
+        "per_frame_timeout_sec": 90.0,
+        "use_denoising": False,
     },
 }
 
@@ -339,8 +372,8 @@ class RenderJobSpec(_StrictModel):
     width: int = Field(default=1080, ge=256, le=1920)
     height: int = Field(default=1920, ge=256, le=1920)
     fps: int = Field(default=24, ge=12, le=30)
-    preset: PresetName = "draft"
-    engine: EngineName = "CYCLES"
+    preset: PresetName = "standard"
+    engine: EngineName = "BLENDER_WORKBENCH"
     samples_override: Optional[int] = Field(default=None, ge=4, le=128)
     seed: int = Field(default=42, ge=0, le=999999)
     shots: List[ShotSpec] = Field(min_length=1, max_length=12)

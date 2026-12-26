@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional
 from worker.blender3d.compositor import composite_and_mux
 from worker.blender3d.qa import run_qa_gate
 from worker.blender3d.render_worker import run_blender_job
-from worker.blender3d.schemas import RenderJobSpec
+from worker.blender3d.schemas import RENDER_PRESETS, RenderJobSpec
 
 HINDI_NARRATION_SCRIPT = (
     "पैडल रोको तो भी साइकिल आगे क्यों चलती रहती है? "
@@ -35,13 +35,16 @@ HINDI_NARRATION_SCRIPT = (
 
 
 def build_freewheel_hindi_spec(
-    preset: str = "draft",
+    preset: str = "standard",
     fps: int = 24,
     width: int = 1080,
     height: int = 1920,
     samples_override: Optional[int] = None,
+    engine_override: Optional[str] = None,
 ) -> RenderJobSpec:
     """Construct the validated 36.0s 9:16 Hindi Short spec for the pawl-type freewheel."""
+    preset_cfg = RENDER_PRESETS.get(preset, RENDER_PRESETS["standard"])  # type: ignore[arg-type]
+    engine = engine_override or str(preset_cfg.get("engine", "BLENDER_WORKBENCH"))
     spec_dict: Dict[str, Any] = {
         "schema_version": "1.0.0",
         "job_id": "freewheel_hindi_short_v1",
@@ -52,7 +55,7 @@ def build_freewheel_hindi_spec(
         "height": height,
         "fps": fps,
         "preset": preset,
-        "engine": "CYCLES",
+        "engine": engine,
         "samples_override": samples_override,
         "seed": 108,
         "bgm_enabled": True,
@@ -362,9 +365,94 @@ async def _try_synthesize_hindi_tts(out_mp3: Path, text: str = HINDI_NARRATION_S
     return None
 
 
+def _fit_narration_duration(narration_mp3: Path, max_sec: float = 34.8) -> Path:
+    import subprocess
+
+    dur = float(
+        subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(narration_mp3)],
+            text=True,
+        ).strip()
+    )
+    if dur <= max_sec + 0.4:
+        return narration_mp3
+    ratio = min(1.30, dur / max_sec)
+    fitted = narration_mp3.with_name(f"{narration_mp3.stem}_fit.mp3")
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", str(narration_mp3), "-af", f"atempo={ratio:.4f}", "-ar", "48000", "-ac", "2", "-b:a", "192k", str(fitted)],
+        check=True,
+        capture_output=True,
+    )
+    print(f"[freewheel_demo] Fit Hindi TTS {dur:.2f}s -> {max_sec:.1f}s (atempo={ratio:.3f})", flush=True)
+    return fitted
+
+
+def merge_shot_parts(parts_dir: Path, merged_frames_dir: Path, spec: RenderJobSpec) -> Dict[str, Any]:
+    """Merge parallel CI matrix shot artifact directories into one complete frames/ + manifest.json."""
+    import shutil
+
+    merged_frames_dir.mkdir(parents=True, exist_ok=True)
+    manifests = []
+    for mp in sorted(parts_dir.rglob("manifest.json")):
+        data = json.loads(mp.read_text(encoding="utf-8"))
+        shot_dir = mp.parent
+        manifests.append((shot_dir, data))
+        for rel in data.get("frame_files") or []:
+            src = shot_dir / rel
+            dst = merged_frames_dir / rel
+            if src.is_file() and not dst.exists():
+                shutil.copy2(src, dst)
+
+    shots_by_id: Dict[str, Dict[str, Any]] = {}
+    all_sfx = []
+    render_info: Dict[str, Any] = {}
+    blender_ver = "unknown"
+    total_cpu_elapsed = 0.0
+    max_wall_elapsed = 0.0
+    for _, data in manifests:
+        render_info = data.get("render") or render_info
+        blender_ver = data.get("blender_version") or blender_ver
+        total_cpu_elapsed += float(data.get("elapsed_sec") or 0.0)
+        max_wall_elapsed = max(max_wall_elapsed, float(data.get("wall_elapsed_sec") or data.get("elapsed_sec") or 0.0))
+        for s in data.get("shots") or []:
+            shots_by_id[s["shot_id"]] = s
+        all_sfx.extend(data.get("sfx_events") or [])
+
+    ordered_shots = [shots_by_id[s.shot_id] for s in spec.shots if s.shot_id in shots_by_id]
+    if len(ordered_shots) != len(spec.shots):
+        missing = [s.shot_id for s in spec.shots if s.shot_id not in shots_by_id]
+        raise RuntimeError(f"Missing rendered shot parts for compose-only merge: {missing}")
+
+    frame_files = [f"frame_{i:05d}.png" for i in range(1, spec.total_frames + 1)]
+    for rel in frame_files:
+        fp = merged_frames_dir / rel
+        if not fp.is_file() or fp.stat().st_size < 128:
+            raise RuntimeError(f"Merged frame missing or corrupt: {fp}")
+
+    sorted_sfx = sorted(all_sfx, key=lambda e: float(e.get("time_sec", 0.0)))
+    tick_timestamps = [round(float(e["time_sec"]), 4) for e in sorted_sfx if e.get("sfx") == "ratchet_click"]
+    merged_manifest = {
+        "schema_version": "1.0.0",
+        "job_id": spec.job_id,
+        "blender_version": blender_ver,
+        "render": render_info,
+        "total_frames": len(frame_files),
+        "total_duration_sec": round(len(frame_files) / float(spec.fps), 4),
+        "elapsed_sec": round(total_cpu_elapsed, 3),
+        "wall_elapsed_sec": round(max_wall_elapsed, 3),
+        "avg_sec_per_frame": round(total_cpu_elapsed / float(max(1, len(frame_files))), 3),
+        "frame_files": frame_files,
+        "shots": ordered_shots,
+        "sfx_events": sorted_sfx,
+        "tick_timestamps_sec": tick_timestamps,
+    }
+    (merged_frames_dir / "manifest.json").write_text(json.dumps(merged_manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    return merged_manifest
+
+
 def build_demo(
     out_dir: Path,
-    preset: str = "draft",
+    preset: str = "standard",
     fps: int = 24,
     samples_override: Optional[int] = None,
     resolution_scale_override: Optional[float] = None,
@@ -372,6 +460,8 @@ def build_demo(
     timeout_sec: float = 1800.0,
     cache_dir: Optional[Path] = None,
     try_tts: bool = True,
+    shot_id: Optional[str] = None,
+    compose_only_parts_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -379,36 +469,65 @@ def build_demo(
     spec = build_freewheel_hindi_spec(preset=preset, fps=fps, samples_override=samples_override)
     (out_dir / "job_spec.json").write_text(json.dumps(spec.model_dump(mode="json"), indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print(
-        f"[freewheel_demo] Rendering PRIVATE Hindi Short: {spec.width}x{spec.height}@{spec.fps}fps "
-        f"({spec.total_duration_sec}s, {spec.total_frames} frames, preset={spec.preset}, "
-        f"samples={spec.effective_samples}, res_scale={resolution_scale_override or 'preset'}, "
-        f"render_step={render_step_override or 1})",
-        flush=True,
-    )
-    frames_dir, manifest = run_blender_job(
-        spec,
-        work_dir=out_dir / "blender_work",
-        cache_dir=cache_dir,
-        timeout_sec=timeout_sec,
-        allow_when_disabled=True,
-        resolution_scale_override=resolution_scale_override,
-        render_step_override=render_step_override,
-    )
+    if shot_id:
+        print(
+            f"[freewheel_demo] Rendering single matrix shot={shot_id} engine={spec.engine} "
+            f"preset={spec.preset} {spec.width}x{spec.height}@{spec.fps}fps",
+            flush=True,
+        )
+        frames_dir, manifest = run_blender_job(
+            spec,
+            work_dir=out_dir / "blender_work",
+            timeout_sec=timeout_sec,
+            allow_when_disabled=True,
+            resolution_scale_override=resolution_scale_override,
+            render_step_override=render_step_override,
+            shot_id=shot_id,
+        )
+        return {"overall_passed": True, "shot_id": shot_id, "frames_dir": str(frames_dir), "manifest": manifest}
+
+    if compose_only_parts_dir is not None:
+        frames_dir = out_dir / "merged_frames"
+        manifest = merge_shot_parts(Path(compose_only_parts_dir), frames_dir, spec)
+        print(
+            f"[freewheel_demo] Merged {manifest['total_frames']} frames across {len(manifest['shots'])} shots "
+            f"(cpu_total={manifest['elapsed_sec']}s, wall_max={manifest['wall_elapsed_sec']}s, "
+            f"avg={manifest['avg_sec_per_frame']}s/f, ticks={len(manifest['tick_timestamps_sec'])})",
+            flush=True,
+        )
+    else:
+        print(
+            f"[freewheel_demo] Rendering PRIVATE Hindi Short: engine={spec.engine} preset={spec.preset} "
+            f"{spec.width}x{spec.height}@{spec.fps}fps ({spec.total_duration_sec}s, {spec.total_frames} frames, "
+            f"res_scale={resolution_scale_override or 'preset'}, render_step={render_step_override or 1})",
+            flush=True,
+        )
+        frames_dir, manifest = run_blender_job(
+            spec,
+            work_dir=out_dir / "blender_work",
+            cache_dir=cache_dir,
+            timeout_sec=timeout_sec,
+            allow_when_disabled=True,
+            resolution_scale_override=resolution_scale_override,
+            render_step_override=render_step_override,
+        )
 
     narration_path: Optional[Path] = None
     if try_tts:
-        narration_path = asyncio.run(_try_synthesize_hindi_tts(out_dir / "narration_hi.mp3"))
+        raw_tts = asyncio.run(_try_synthesize_hindi_tts(out_dir / "narration_hi.mp3"))
+        if raw_tts is not None:
+            narration_path = _fit_narration_duration(raw_tts, max_sec=34.8)
 
     mp4_path = out_dir / "freewheel_hindi_demo_private.mp4"
+    comp_work = out_dir / "comp_work"
     composite_and_mux(
         spec=spec,
         frames_dir=frames_dir,
         manifest=manifest,
         output_mp4=mp4_path,
-        work_dir=out_dir / "comp_work",
+        work_dir=comp_work,
         narration_audio=narration_path,
-        crf=19,
+        crf=20,
     )
 
     qa_report = run_qa_gate(
@@ -420,7 +539,10 @@ def build_demo(
         expected_duration_range=(34.0, 41.0),
         report_path=out_dir / "qa_report.json",
         contact_sheet_path=out_dir / "contact_sheet.png",
+        bgm_wav_path=comp_work / "audio" / "bgm.wav",
+        max_size_mb=45.0,
     )
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[freewheel_demo] MP4 ready: {mp4_path}", flush=True)
     print(f"[freewheel_demo] Contact sheet: {out_dir / 'contact_sheet.png'}", flush=True)
     print(f"[freewheel_demo] QA overall_passed={qa_report['overall_passed']} | summary={qa_report['summary']}", flush=True)
@@ -430,11 +552,13 @@ def build_demo(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build private Hindi freewheel Blender 3D demo Short")
     parser.add_argument("--out", default="/tmp/freewheel_hindi_demo", help="Output directory")
-    parser.add_argument("--preset", choices=("preview", "draft", "production"), default="draft")
+    parser.add_argument("--preset", choices=("standard", "cinematic", "preview", "draft", "production"), default="standard")
     parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--samples", type=int, default=None)
     parser.add_argument("--res-scale", type=float, default=None)
     parser.add_argument("--render-step", type=int, default=None)
+    parser.add_argument("--shot-id", default=None, help="Render a single shot_id for parallel CI matrix jobs")
+    parser.add_argument("--compose-only-parts-dir", default=None, help="Merge shot artifacts and compose final MP4")
     parser.add_argument("--timeout", type=float, default=1800.0)
     parser.add_argument("--cache-dir", default=None)
     parser.add_argument("--no-tts", action="store_true")
@@ -450,6 +574,8 @@ def main() -> int:
         timeout_sec=args.timeout,
         cache_dir=Path(args.cache_dir) if args.cache_dir else None,
         try_tts=not args.no_tts,
+        shot_id=args.shot_id,
+        compose_only_parts_dir=Path(args.compose_only_parts_dir) if args.compose_only_parts_dir else None,
     )
     return 0 if report["overall_passed"] else 1
 

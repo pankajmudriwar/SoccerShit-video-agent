@@ -279,6 +279,8 @@ class TestCacheManifestAndTimeout(unittest.TestCase):
 
     def test_devanagari_overlay_renders_non_empty(self):
         spec = build_freewheel_hindi_spec()
+        self.assertEqual(spec.preset, "standard")
+        self.assertEqual(spec.engine, "BLENDER_WORKBENCH")
         shot = spec.shots[1]
         meta = {
             "anchor_times": [10.0, 15.0],
@@ -297,6 +299,25 @@ class TestCacheManifestAndTimeout(unittest.TestCase):
         self.assertEqual(ov.mode, "RGBA")
         alpha_extrema = ov.getchannel("A").getextrema()
         self.assertEqual(alpha_extrema, (0, 255))
+
+    def test_standard_and_cinematic_presets_and_bgm_rms(self):
+        from worker.blender3d.compositor import measure_wav_rms_dbfs, synthesize_warm_ambient_bed
+        from worker.blender3d.schemas import RENDER_PRESETS
+
+        std = build_freewheel_hindi_spec(preset="standard")
+        self.assertEqual(std.engine, "BLENDER_WORKBENCH")
+        self.assertEqual(RENDER_PRESETS["standard"]["resolution_scale"], 1.0)
+        self.assertEqual(RENDER_PRESETS["standard"]["render_step"], 1)
+        self.assertEqual(RENDER_PRESETS["standard"]["aa_samples"], "8")
+
+        cin = build_freewheel_hindi_spec(preset="cinematic")
+        self.assertEqual(cin.engine, "CYCLES")
+        self.assertGreater(RENDER_PRESETS["cinematic"]["per_frame_timeout_sec"], 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            bgm = synthesize_warm_ambient_bed(Path(td) / "bgm.wav", duration_sec=4.0, gain_db=std.bgm_volume_db)
+            rms = measure_wav_rms_dbfs(bgm)
+            self.assertGreater(rms, -45.0)
 
 
 if __name__ == "__main__":
