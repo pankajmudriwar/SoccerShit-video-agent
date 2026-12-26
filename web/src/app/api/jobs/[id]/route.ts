@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { reapStaleJob } from "@/lib/staleJobReaper";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import type { VideoJob } from "@/lib/types";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -12,7 +14,8 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     if (error || !data) {
       return NextResponse.json({ error: error?.message || "Job not found" }, { status: 404 });
     }
-    return NextResponse.json({ job: data });
+    const job = await reapStaleJob(sb, data as VideoJob);
+    return NextResponse.json({ job });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to fetch job" },

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import type { PublishMode, RenderStyle, SourceType } from "@/lib/types";
+import { reapStaleJobs } from "@/lib/staleJobReaper";
+import type { PublishMode, RenderStyle, SourceType, VideoJob } from "@/lib/types";
 
 const ALLOWED_EXTS = new Set([".txt", ".md", ".pdf", ".docx"]);
 const VALID_RENDER_STYLES = new Set<RenderStyle>(["auto", "swiss_studio", "cinematic_flux"]);
@@ -17,7 +18,8 @@ export async function GET() {
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
-    return NextResponse.json({ jobs: data || [] });
+    const jobs = await reapStaleJobs(sb, (data || []) as VideoJob[]);
+    return NextResponse.json({ jobs });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to fetch jobs" },
