@@ -303,7 +303,7 @@ export const PropsSchema = z.object({
         chapter: z.string(),
         seed: z.number().int(),
         camera: z.enum(["orbit", "push", "drift", "snap", "crane"]),
-        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe"]),
+        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe", "cut", "none"]),
         cue: z.number().min(0).max(1),
         start: z.number(),
         duration: z.number().positive(),

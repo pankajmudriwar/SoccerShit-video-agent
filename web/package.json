@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/jobDispatch.test.ts"
+    "test": "tsx --test src/lib/jobDispatch.test.ts src/lib/staleJobReaper.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",

@@ -41,6 +41,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'publish-wp')
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    outputs:
+      job_id: ${{ steps.params.outputs.job_id }}
 
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -313,3 +315,126 @@ jobs:
           python -u -m worker.main \
             --job-id "$GUIDE_JOB_ID" \
             --action "publish-wp"
+
+  finalize_failure:
+    needs: [execute-job]
+    if: >-
+      always() &&
+      (needs.execute-job.result == 'failure' || needs.execute-job.result == 'cancelled') &&
+      needs.execute-job.outputs.job_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      CLEANUP_JOB_ID: ${{ needs.execute-job.outputs.job_id }}
+      EXEC_RESULT: ${{ needs.execute-job.result }}
+      GH_RUN_ID: ${{ github.run_id }}
+      GH_REPO: ${{ github.repository }}
+      GH_SERVER_URL: ${{ github.server_url }}
+      GH_TOKEN: ${{ secrets.GITHUB_PAT || github.token }}
+    steps:
+      - name: Mark Orphaned Short Job Failed or Cancelled
+        shell: bash
+        run: |
+          python - << 'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          from datetime import datetime, timezone
+
+          job_id = (os.environ.get("CLEANUP_JOB_ID") or "").strip()
+          sb_url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+          sb_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+          exec_result = (os.environ.get("EXEC_RESULT") or "").strip().lower()
+          run_id = (os.environ.get("GH_RUN_ID") or "").strip()
+          repo = (os.environ.get("GH_REPO") or "").strip()
+          srv = (os.environ.get("GH_SERVER_URL") or "https://github.com").strip().rstrip("/")
+          gh_tok = (os.environ.get("GH_TOKEN") or "").strip()
+          run_url = f"{srv}/{repo}/actions/runs/{run_id}" if (repo and run_id) else ""
+
+          if not job_id or not sb_url or not sb_key:
+              print("[Finalizer] Missing job_id or Supabase env; skipping.")
+              raise SystemExit(0)
+
+          headers = {
+              "apikey": sb_key,
+              "Authorization": f"Bearer {sb_key}",
+              "Content-Type": "application/json",
+              "Prefer": "return=minimal",
+          }
+
+          failed_step = ""
+          if gh_tok and repo and run_id:
+              try:
+                  gh_req = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs?per_page=20",
+                      headers={
+                          "Accept": "application/vnd.github+json",
+                          "Authorization": f"Bearer {gh_tok}",
+                          "User-Agent": "reelshort-finalizer",
+                      },
+                  )
+                  with urllib.request.urlopen(gh_req, timeout=10) as gh_resp:
+                      jdata = json.loads(gh_resp.read().decode("utf-8") or "{}")
+                      for j in jdata.get("jobs") or []:
+                          if j.get("name") == "execute-job":
+                              for stp in j.get("steps") or []:
+                                  if stp.get("conclusion") in ("failure", "timed_out", "cancelled"):
+                                      failed_step = f"execute-job / {stp.get('name')} ({stp.get('conclusion')})"
+                                      break
+                              break
+              except Exception:
+                  pass
+
+          try:
+              req = urllib.request.Request(
+                  f"{sb_url}/rest/v1/video_jobs?id=eq.{job_id}&select=status,current_step_log",
+                  headers=headers,
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  rows = json.loads(resp.read().decode("utf-8") or "[]")
+              if not rows:
+                  raise SystemExit(0)
+
+              cur_status = (rows[0].get("status") or "").strip().lower()
+              if cur_status in ("awaiting_review", "published", "failed", "cancelled"):
+                  print(f"[Finalizer] Job {job_id} already terminal ('{cur_status}'); untouched.")
+                  raise SystemExit(0)
+
+              ctx = failed_step or "execute-job"
+              url_suffix = f" | Run: {run_url}" if run_url else ""
+              target_status = "cancelled" if exec_result == "cancelled" else "failed"
+              prefix = "Workflow cancelled" if target_status == "cancelled" else "Render runner failed/timed out"
+              msg = f"{prefix} at [{ctx}]{url_suffix}"[:480]
+              payload = {"status": target_status, "error_message": msg, "current_step_log": msg}
+              if target_status == "cancelled":
+                  payload["cancelled_at"] = datetime.now(timezone.utc).isoformat()
+
+              def _patch(body_dict):
+                  patch_req = urllib.request.Request(
+                      f"{sb_url}/rest/v1/video_jobs?id=eq.{job_id}&status=eq.{cur_status}",
+                      data=json.dumps(body_dict).encode("utf-8"),
+                      headers=headers,
+                      method="PATCH",
+                  )
+                  with urllib.request.urlopen(patch_req, timeout=15):
+                      pass
+
+              try:
+                  _patch(payload)
+              except urllib.error.HTTPError as he:
+                  if he.code in (400, 404) and "cancelled_at" in payload:
+                      payload.pop("cancelled_at", None)
+                      _patch(payload)
+                  else:
+                      raise
+
+              print(f"[Finalizer] Marked stuck job {job_id} as '{target_status}' (was '{cur_status}'): {msg}")
+          except SystemExit:
+              raise
+          except Exception as exc:
+              print(f"[Finalizer] Warning: failed to update Supabase ({exc}).")
+          PY
+

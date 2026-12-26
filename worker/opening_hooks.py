@@ -470,7 +470,11 @@ def prepare_opening_shot(
     shot["hookBeats"] = [round(c["at"] / max(0.1, duration), 3) for c in scene["cues"][1:]]
     shot["hookFocus"] = [c["phrase"] for c in scene["cues"]]
     shot["headline"] = scene["headline"]
-    shot["labels"] = [scene["phrases"][0][:22], scene["object"], scene["kind"]]
+    shot["labels"] = [
+        str(scene["phrases"][0] or "").strip()[:14].strip(),
+        str(scene["object"] or "").strip()[:14].strip(),
+        str(scene["kind"] or "").strip()[:14].strip(),
+    ]
     shot["spoken"] = spoken
     if source:
         shot["sourceText"] = source

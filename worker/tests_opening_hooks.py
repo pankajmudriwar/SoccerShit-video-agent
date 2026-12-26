@@ -326,6 +326,22 @@ class OpeningHookTests(unittest.TestCase):
         self.assertEqual(shot["transition"], "cut")
         self.assertTrue(shot["hookBeats"])
         self.assertTrue(shot["hookFocus"])
+        self.assertTrue(all(len(lbl) <= 14 for lbl in shot["labels"]), shot["labels"])
+
+    def test_prepare_opening_shot_clamps_long_labels(self):
+        board = {
+            "scenes": [{"spoken_text": "Stop upgrading your production database cluster right now before backups."}],
+            "motion_plan": {"layout": ["type/poster"], "transitions": ["wipe"], "shots": [{
+                "component": "type/poster", "labels": ["A", "B", "C"],
+                "headline": "Stop upgrading now",
+                "transition": "wipe", "start": 0, "duration": 4.5,
+            }]},
+        }
+        prepare_opening_board(board)
+        shot = board["motion_plan"]["shots"][0]
+        self.assertEqual(shot["transition"], "cut")
+        self.assertEqual(len(shot["labels"]), 3)
+        self.assertTrue(all(len(lbl) <= 14 for lbl in shot["labels"]), shot["labels"])
 
 
 class OpeningDirectorPromptTests(unittest.TestCase):
