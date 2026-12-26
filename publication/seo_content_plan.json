@@ -1,0 +1,89 @@
+{
+  "site": "https://www.fetchup.xyz",
+  "schema_version": "1.0",
+  "generated_at": "2026-12-26",
+  "youtube_video_verification": {
+    "LPiW8tW2vN8": {
+      "oembed_status": 200,
+      "title": "How an AI Agent Can Refund $50 Twice (and How to Stop It)",
+      "author_name": "OpenStack Daily",
+      "author_url": "https://www.youtube.com/@openstackdaily",
+      "aspect": "landscape (200x113 oEmbed)",
+      "article_hint_upload_date": "2026-12-19",
+      "verified_exact_published_at": null,
+      "note": "YouTube watch page redirected to Google robot-verification/HTTP 429 from automation sandbox; confirm exact snippet.publishedAt in YouTube Studio before adding time offset to VideoObject.uploadDate."
+    },
+    "GlYq7ub1xSY": {
+      "oembed_status": 200,
+      "title": "1,000 Log Lines, 1 Failed Payment. Can You Spot the Clue? #Shorts",
+      "author_name": "OpenStack Daily",
+      "post_id": 2680,
+      "action": "preserve_working_link"
+    },
+    "Yinh9zFijwo": {
+      "oembed_status": 404,
+      "post_id": 2644,
+      "action": "needs_owner_confirmation_before_removal_or_replacement"
+    },
+    "Q-c7lwc2G6U": {
+      "oembed_status": 404,
+      "post_id": 2661,
+      "action": "needs_owner_confirmation_before_removal_or_replacement"
+    }
+  },
+  "urls": [
+    {"wp_type": "page", "wp_id": 776, "path": "/", "surerank_title_no_brand": "FetchUp | Technology News, AI & Innovation", "target_title": "FetchUp | Technology News, AI & Innovation", "target_description": "Independent guides to AI agents, cloud infrastructure, Kubernetes, local LLMs, debugging, and modern web development—written clearly for engineers.", "expected_h1": "FetchUp: Practical Guides to AI, Cloud & Software Engineering"},
+    {"wp_type": "page", "wp_id": 1578, "path": "/about/", "surerank_title_no_brand": "About", "target_title": "About | FetchUp", "target_description": "Learn how FetchUp covers software engineering, AI agents, and cloud infrastructure, plus our editorial standards, independence policy, and corrections.", "expected_h1": "About"},
+    {"wp_type": "page", "wp_id": 1582, "path": "/contact/", "surerank_title_no_brand": "Contact", "target_title": "Contact | FetchUp", "target_description": "Contact FetchUp at admin@fetchup.xyz for technical corrections, reader feedback, software and AI news tips, or business and advertising inquiries.", "expected_h1": "Contact"},
+    {"wp_type": "category", "wp_id": 9, "path": "/category/technology/", "surerank_title_no_brand": "Technology", "target_title": "Technology | FetchUp", "target_description": "Browse all FetchUp technology guides covering AI agents, idempotency, local Ollama bots, Kubernetes logs, security scanners, Astro, and Git workflows.", "expected_h1": "Technology"},
+    {"wp_type": "page", "wp_id": 2706, "path": "/watch-ai-agent-refund-idempotency/", "surerank_title_no_brand": "Prevent Duplicate AI Refunds: Watch the 6-Minute Demo", "target_title": "Prevent Duplicate AI Refunds: Watch the 6-Minute Demo | FetchUp", "target_description": "Watch a 6-minute sandbox demo of how payment timeouts trigger double AI refunds and how idempotency keys stop retries from charging twice.", "expected_h1": "Prevent Duplicate AI Refunds: Watch the 6-Minute Demo"},
+    {"wp_type": "post", "wp_id": 2639, "path": "/build-ai-swarm-agentjam-guide/", "surerank_title_no_brand": "Build an AI Swarm with AgentJam", "target_title": "Build an AI Swarm with AgentJam | FetchUp", "target_description": "Learn how AgentJam connects specialized AI agents via MCP and SDKs to delegate tasks, collaborate across sandboxes, and move past single-agent loops.", "alt_text": "Illustration of connected AI agents collaborating in a swarm"},
+    {"wp_type": "post", "wp_id": 2644, "path": "/vigilo-setup-guide-features-use-cases/", "surerank_title_no_brand": "Vigilo: Complete Setup Guide, Features & Use Cases", "target_title": "Vigilo: Complete Setup Guide, Features & Use Cases | FetchUp", "target_description": "Set up CERT-EU's open-source Vigilo scanner to audit attack surfaces, spot shadow IT, check CI/CD releases, and support security compliance workflows.", "alt_text": "Illustration representing Vigilo infrastructure security scanning"},
+    {"wp_type": "post", "wp_id": 2661, "path": "/meta-code-proof-the-end-of-software-bugs-setup-guide-features-use-cases/", "surerank_title_no_brand": "Meta Code Proof: Setup & Use Cases", "target_title": "Meta Code Proof: Setup & Use Cases | FetchUp", "target_description": "Understand how Meta Code Proof applies AI-assisted formal verification to catch logic bugs, integrate with code checks, and complement human audits.", "alt_text": "Illustration representing formal code verification checks"},
+    {"wp_type": "post", "wp_id": 2667, "path": "/build-a-local-ai-telegram-bot-no-api-fees-private-setup-guide-features-use-cases/", "surerank_title_no_brand": "Build a Private Local AI Telegram Bot", "target_title": "Build a Private Local AI Telegram Bot | FetchUp", "target_description": "Build a private Telegram AI bot powered locally by Ollama with zero API fees. Covers architecture, context sizing, setup steps, and hardware needs.", "alt_text": "Illustration of a private local AI Telegram bot running on Ollama"},
+    {"wp_type": "post", "wp_id": 2678, "path": "/astro-setup-guide-features-use-cases/", "surerank_title_no_brand": "Astro: Complete Setup Guide, Features & Use Cases", "target_title": "Astro: Complete Setup Guide, Features & Use Cases | FetchUp", "target_description": "Learn how Astro's islands architecture ships less JavaScript for faster Core Web Vitals, with setup steps, framework comparisons, and real use cases.", "alt_text": "Illustration representing Astro static-first islands architecture"},
+    {"wp_type": "post", "wp_id": 2680, "path": "/context-mode-debugging-checkout-logs/", "surerank_title_no_brand": "Debug Long Logs with Context Mode", "target_title": "Debug Long Logs with Context Mode | FetchUp", "target_description": "See how Context Mode narrows a 1,000-line checkout failure log to the key signal—plus a local example, follow-up prompt, and secret-redaction tips.", "alt_text": "Illustration of narrowing checkout logs to root-cause lines"},
+    {"wp_type": "post", "wp_id": 2683, "path": "/how-an-ai-agent-can-refund-50-twice-and-how-to-stop-it-setup-guide-features-use-cases/", "surerank_title_no_brand": "Prevent Duplicate AI Refunds with Idempotency", "target_title": "Prevent Duplicate AI Refunds with Idempotency | FetchUp", "target_description": "See how a payment timeout causes an AI support agent to refund $50 twice, and stop retries safely with idempotency keys and StripeClient testing.", "alt_text": "Illustration of idempotency keys preventing duplicate AI refunds"},
+    {"wp_type": "post", "wp_id": 2684, "path": "/find-missing-kubernetes-logs-after-a-crash-setup-guide-features-use-cases/", "surerank_title_no_brand": "Find Missing Kubernetes Logs After a Crash", "target_title": "Find Missing Kubernetes Logs After a Crash | FetchUp", "target_description": "Recover vanished Kubernetes container logs after a pod crash using kubectl logs --previous, and compare persistent logging options for production.", "alt_text": "Illustration of Kubernetes container pods and crash log recovery"},
+    {"wp_type": "post", "wp_id": 2704, "path": "/git-stash-untracked-files/", "surerank_title_no_brand": "Why git stash leaves new files behind", "target_title": "Why git stash leaves new files behind | FetchUp", "target_description": "Learn why git stash skips new untracked files, how git stash push -u saves them safely, and how to inspect and restore with apply before dropping.", "alt_text": "Illustration representing Git stash snapshots of tracked and untracked files"}
+  ],
+  "preserve": {
+    "delete_legacy_taxonomies": false,
+    "nginx_changes_in_this_pr": false,
+    "keep_decorative_logo_alt_empty": true,
+    "keep_surecookie_react_deps": true,
+    "keep_adsense_client": "ca-pub-3962228097046772",
+    "keep_bauval_until_owner_confirms": true,
+    "keep_email_contact": "admin@fetchup.xyz",
+    "keep_permalinks": true
+  },
+  "minimal_content_repairs": {
+    "2639": [
+      {"id": "remove_dangling_pipe", "description": "Remove leading ' | ' separator left after hiding @openstackdaily anchor inside fetchup-youtube-callout."}
+    ],
+    "2680": [
+      {"id": "fix_dangling_sentence", "description": "Fix dangling '...and more short walkthroughs on .' after @openstackdaily anchor removal."}
+    ],
+    "2683": [
+      {"id": "fix_resourcedossier_leak", "description": "Replace 'The ResourceDossier recommends' with 'The Stripe documentation recommends'."},
+      {"id": "normalize_lpiw_shorts_to_watch", "description": "Normalize https://www.youtube.com/shorts/LPiW8tW2vN8 to https://www.youtube.com/watch?v=LPiW8tW2vN8 in DB content (and update inline JSON-LD contentUrl if present)."},
+      {"id": "link_watch_page", "description": "Add a single contextual link to https://www.fetchup.xyz/watch-ai-agent-refund-idempotency/ near the first video callout."}
+    ],
+    "2667": [
+      {"id": "remove_empty_callouts", "description": "Remove empty 'Watch the Visual Breakdown' callout divs with zero anchor links."}
+    ],
+    "2678": [
+      {"id": "remove_empty_callouts", "description": "Remove empty 'Watch the Visual Breakdown' callout divs with zero anchor links."}
+    ],
+    "2684": [
+      {"id": "remove_empty_callouts", "description": "Remove empty 'Watch the Visual Breakdown' callout divs with zero anchor links."}
+    ],
+    "2644": [
+      {"id": "flag_duplicate_faq", "description": "Dry-run reports exact diff/merge proposal for duplicate FAQ H2 sections 07 and 09 (plus dead YouTube ID Yinh9zFijwo); do not auto-delete without approval."}
+    ],
+    "2661": [
+      {"id": "flag_duplicate_h2_triplets", "description": "Dry-run reports exact duplicate H2 triplets 08-10 vs 11-13 (plus dead YouTube ID Q-c7lwc2G6U); do not auto-delete without approval."}
+    ]
+  },
+  "category_9_proposed_description": "Practical guides on AI agents, cloud infrastructure, Kubernetes debugging, local LLMs, software verification, security tooling, and modern web engineering."
+}

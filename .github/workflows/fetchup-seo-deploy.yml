@@ -1,0 +1,161 @@
+name: FetchUp SEO Dry-Run & Deploy
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode (dry_run is strictly read-only)"
+        type: choice
+        options: [dry_run, apply, rollback]
+        default: dry_run
+      confirm_apply:
+        description: "Type APPLY_FETCHUP_SEO to allow production writes in apply mode"
+        type: string
+        default: ""
+      apply_content:
+        description: "Apply minimal safe content repairs (2639, 2667, 2678, 2680, 2683, 2684)"
+        type: boolean
+        default: false
+      notify_indexnow:
+        description: "Submit ONLY changed canonical URLs via IndexNow after QA passes"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fetchup-seo-deploy
+  cancel-in-progress: false
+
+jobs:
+  fetchup_seo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          extensions: tokenizer, json
+
+      - name: Install Python dependencies
+        run: |
+          pip install requests
+          if [ "${{ inputs.mode }}" = "apply" ]; then
+            pip install playwright
+            playwright install --with-deps chromium
+          fi
+
+      - name: Run FetchUp SEO script
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          WP_TLS_INSECURE: ${{ secrets.WP_TLS_INSECURE }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CONFIRM_APPLY: ${{ inputs.confirm_apply }}
+          INPUT_APPLY_CONTENT: ${{ inputs.apply_content }}
+          INPUT_NOTIFY_INDEXNOW: ${{ inputs.notify_indexnow }}
+        run: |
+          ARGS=(--mode "${INPUT_MODE}" --out-dir seo_out)
+          if [ -n "${INPUT_CONFIRM_APPLY}" ]; then
+            ARGS+=(--confirm-apply "${INPUT_CONFIRM_APPLY}")
+          fi
+          if [ "${INPUT_APPLY_CONTENT}" = "true" ]; then
+            ARGS+=(--apply-content)
+          fi
+          if [ "${INPUT_NOTIFY_INDEXNOW}" = "true" ]; then
+            ARGS+=(--notify-indexnow)
+          fi
+          python publication/seo_deploy.py "${ARGS[@]}"
+
+      - name: Desktop & mobile Playwright QA (apply mode)
+        id: playwright_qa
+        if: inputs.mode == 'apply'
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+
+          plan = json.loads(Path("publication/seo_content_plan.json").read_text())
+          failures = []
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              for label, vp in [("desktop", {"width": 1280, "height": 800}), ("mobile", {"width": 390, "height": 844})]:
+                  ctx = browser.new_context(viewport=vp)
+                  page = ctx.new_page()
+                  for item in plan["urls"]:
+                      url = "https://www.fetchup.xyz" + item["path"]
+                      resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                      page.wait_for_timeout(1200)
+                      status = resp.status if resp else 0
+                      info = page.evaluate("""() => ({
+                          h1Count: document.querySelectorAll('h1').length,
+                          overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+                          title: document.title,
+                          descCount: document.querySelectorAll('meta[name="description"]').length,
+                          hasSureCookie: !!document.body.innerHTML.toLowerCase().includes('surecookie'),
+                          missingAlt: [...document.querySelectorAll('img')].filter(i => !i.hasAttribute('alt')).length
+                      })""")
+                      if status != 200:
+                          failures.append(f"{label} {item['path']}: HTTP {status}")
+                      if info["h1Count"] != 1:
+                          failures.append(f"{label} {item['path']}: H1={info['h1Count']}")
+                      if info["overflow"]:
+                          failures.append(f"{label} {item['path']}: horizontal overflow")
+                      if info["descCount"] != 1:
+                          failures.append(f"{label} {item['path']}: descCount={info['descCount']}")
+                      if info["title"].count("| FetchUp") > 1:
+                          failures.append(f"{label} {item['path']}: double brand in title")
+                      if info["missingAlt"] != 0:
+                          failures.append(f"{label} {item['path']}: missingAlt={info['missingAlt']}")
+                      if not info["hasSureCookie"]:
+                          failures.append(f"{label} {item['path']}: SureCookie missing")
+                  ctx.close()
+              browser.close()
+          if failures:
+              raise SystemExit("Playwright QA FAILED:\n" + "\n".join(failures))
+          print("Playwright desktop + mobile QA PASSED on all 14 URLs.")
+          PY
+
+      - name: Auto-rollback if Playwright QA failed
+        if: failure() && inputs.mode == 'apply' && steps.playwright_qa.outcome == 'failure'
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          WP_TLS_INSECURE: ${{ secrets.WP_TLS_INSECURE }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -f seo_out/fetchup_backup.json.enc ]; then
+            python publication/seo_deploy.py --mode rollback --backup-file seo_out/fetchup_backup.json.enc
+          fi
+
+      - name: Upload sanitized dry-run reports & diffs (no secrets or plaintext backups)
+        if: inputs.mode == 'dry_run' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fetchup-seo-dry-run-sanitized
+          retention-days: 7
+          path: |
+            seo_out/dry_run_report.md
+            seo_out/snippet_diff.patch
+            seo_out/content_diff.patch
+            seo_out/rollback_plan.md
+
+      - name: Upload AES-256 encrypted backup (apply mode only)
+        if: inputs.mode == 'apply' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fetchup-seo-encrypted-backup
+          retention-days: 14
+          path: seo_out/fetchup_backup.json.enc
