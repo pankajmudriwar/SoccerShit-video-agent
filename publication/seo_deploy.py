@@ -178,6 +178,14 @@ def propose_minimal_content_patch(post_id: int, raw: str) -> tuple[str, list[str
             updated = new_val
             notes.append(f"Replaced {n} leaked 'ResourceDossier' internal phrase(s).")
         new_val, n = re.subn(
+            r',\s*"contentUrl"\s*:\s*"https://www\.youtube\.com/[^"]*"',
+            "",
+            updated,
+        )
+        if n:
+            updated = new_val
+            notes.append(f"Omitted {n} non-direct YouTube contentUrl field(s) from inline VideoObject (kept embedUrl).")
+        new_val, n = re.subn(
             r"https://www\.youtube\.com/shorts/LPiW8tW2vN8",
             "https://www.youtube.com/watch?v=LPiW8tW2vN8",
             updated,
@@ -228,7 +236,21 @@ def inspect_public_page(root: str, path: str, verify: bool) -> dict[str, Any]:
     missing_alt = sum(1 for im in imgs if not re.search(r"\balt\s*=", im, re.I))
     empty_alt = sum(1 for im in imgs if re.search(r'\balt\s*=\s*["\']\s*["\']', im, re.I))
     nonempty_alt = len(imgs) - missing_alt - empty_alt
-    has_video_schema = "VideoObject" in html
+    lds = re.findall(r'<script[^>]+ld\+json[^>]*>(.*?)</script>', html, re.I | re.S)
+    video_objs = []
+    for ld in lds:
+        try:
+            obj = json.loads(ld)
+            nodes = obj.get("@graph", [obj]) if isinstance(obj, dict) else []
+            for n in nodes:
+                if isinstance(n, dict) and n.get("@type") == "VideoObject":
+                    video_objs.append(n)
+        except Exception:
+            pass
+    has_video_schema = len(video_objs) > 0
+    video_embed_ok = any(v.get("embedUrl") == "https://www.youtube.com/embed/LPiW8tW2vN8" for v in video_objs)
+    video_has_content_url = any("contentUrl" in v for v in video_objs)
+    video_clip_count = sum(len(v.get("hasPart") or []) for v in video_objs)
     return {
         "url": url,
         "http": r.status_code,
@@ -249,6 +271,10 @@ def inspect_public_page(root: str, path: str, verify: bool) -> dict[str, Any]:
         "has_adsense": "ca-pub-3962228097046772" in html,
         "has_bauval": "bauval.org" in html,
         "has_video_schema": has_video_schema,
+        "video_obj_count": len(video_objs),
+        "video_embed_ok": video_embed_ok,
+        "video_has_content_url": video_has_content_url,
+        "video_clip_count": video_clip_count,
         "has_dangling_pipe": "<div> &nbsp;|&nbsp;" in html,
         "has_dangling_walkthrough": "short walkthroughs on ." in html,
         "has_resourcedossier_leak": "ResourceDossier" in html,
@@ -433,33 +459,61 @@ def run_dry_run(client: WPRestClient, plan: dict[str, Any], out_dir: Path, verif
     return 0
 
 
-def run_qa_gate(root: str, plan: dict[str, Any], verify: bool) -> tuple[bool, list[str]]:
-    """Run strict live HTTP + metadata + dependency checks across all 14 URLs after apply."""
+def run_qa_gate(root: str, plan: dict[str, Any], verify: bool, out_dir: Path | None = None) -> tuple[bool, list[str], list[dict[str, Any]]]:
+    """Run strict live HTTP + metadata + VideoObject + dependency checks across all 14 URLs after apply."""
+    import html as _html
+
     failures: list[str] = []
+    rows: list[dict[str, Any]] = []
     for item in plan["urls"]:
         info = inspect_public_page(root, item["path"], verify=verify)
+        rows.append(info)
         p = item["path"]
+        got_title = _html.unescape(info["title"]).strip()
+        got_desc = _html.unescape(info["desc"]).strip()
+        got_h1 = _html.unescape(info["h1"]).strip()
         if info["http"] != 200:
             failures.append(f"{p}: HTTP {info['http']}")
         if info["title_count"] != 1:
             failures.append(f"{p}: title count={info['title_count']}")
-        if info["title"].count("| FetchUp") > 1:
-            failures.append(f"{p}: double '| FetchUp' in title")
+        if got_title != item["target_title"]:
+            failures.append(f"{p}: title mismatch got={got_title!r} expected={item['target_title']!r}")
+        if got_title.count("FetchUp") != 1:
+            failures.append(f"{p}: brand count != 1 in title {got_title!r}")
         if info["desc_count"] != 1:
             failures.append(f"{p}: meta description count={info['desc_count']}")
+        if got_desc != item["target_description"]:
+            failures.append(f"{p}: desc mismatch got={got_desc!r} expected={item['target_description']!r}")
         if info["h1_count"] != 1:
             failures.append(f"{p}: H1 count={info['h1_count']}")
+        if p == "/" and got_h1 != item.get("expected_h1"):
+            failures.append(f"{p}: homepage H1 mismatch got={got_h1!r}")
         if info["img_missing_alt"] != 0:
             failures.append(f"{p}: {info['img_missing_alt']} img(s) missing alt attr")
+        if item.get("wp_type") == "post" and info["img_nonempty_alt"] < 1:
+            failures.append(f"{p}: expected >=1 informative img with descriptive alt")
         if not info["has_surecookie"]:
             failures.append(f"{p}: SureCookie missing")
+        if not info["has_react"]:
+            failures.append(f"{p}: React dependency missing")
         if not info["has_adsense"]:
             failures.append(f"{p}: AdSense tag missing")
         if not info["has_bauval"]:
             failures.append(f"{p}: bauval.org script missing")
-        if p == "/watch-ai-agent-refund-idempotency/" and not info["has_video_schema"]:
-            failures.append(f"{p}: VideoObject schema missing")
-    return (len(failures) == 0), failures
+        if info["has_dangling_pipe"] or info["has_dangling_walkthrough"] or info["has_resourcedossier_leak"]:
+            failures.append(f"{p}: lingering content defect pipe={info['has_dangling_pipe']} walk={info['has_dangling_walkthrough']} rd={info['has_resourcedossier_leak']}")
+        if p == "/watch-ai-agent-refund-idempotency/":
+            if info["video_obj_count"] != 1:
+                failures.append(f"{p}: expected 1 VideoObject, got {info['video_obj_count']}")
+            if not info["video_embed_ok"]:
+                failures.append(f"{p}: VideoObject missing expected YouTube embedUrl")
+            if info["video_has_content_url"]:
+                failures.append(f"{p}: VideoObject must omit non-direct contentUrl")
+            if info["video_clip_count"] != 6:
+                failures.append(f"{p}: expected 6 VideoObject Clips, got {info['video_clip_count']}")
+    if out_dir is not None:
+        (out_dir / "after_qa.json").write_text(redact_text(json.dumps(rows, ensure_ascii=False, indent=2)) + "\n", encoding="utf-8")
+    return (len(failures) == 0), failures, rows
 
 
 def run_apply(
@@ -470,6 +524,7 @@ def run_apply(
     apply_content: bool,
     notify_indexnow: bool,
     verify: bool,
+    write_changed_urls: bool = False,
 ) -> int:
     if confirm_apply != CONFIRM_PHRASE:
         print(f"REFUSING apply: pass --confirm-apply {CONFIRM_PHRASE}", file=sys.stderr)
@@ -497,7 +552,7 @@ def run_apply(
         return 1
     new_code, _ = compile_candidate_snippet(assets_expr)
 
-    # Encrypted private backup BEFORE any write.
+    # Encrypted private backup BEFORE any write (approved scope: Snippet 20 + Posts 2680 & 2683 ONLY).
     backup: dict[str, Any] = {
         "created_at": datetime.now(timezone.utc).isoformat(),
         "root": client.root,
@@ -506,7 +561,7 @@ def run_apply(
     }
     post_updates: dict[int, str] = {}
     if apply_content:
-        for pid_str in ("2639", "2667", "2678", "2680", "2683", "2684"):
+        for pid_str in ("2680", "2683"):
             pid = int(pid_str)
             pr = client.get(f"wp-json/wp/v2/posts/{pid}", params={"context": "edit"})
             if pr.status_code != 200:
@@ -514,13 +569,18 @@ def run_apply(
                 return 1
             raw = str((pr.json().get("content") or {}).get("raw") or "")
             backup["posts"][pid_str] = {"content_raw": raw}
-            proposed, _ = propose_minimal_content_patch(pid, raw)
+            proposed, notes = propose_minimal_content_patch(pid, raw)
             if proposed != raw:
                 post_updates[pid] = proposed
+                print(f"Prepared minimal patch for post {pid}: " + "; ".join(notes))
 
     enc_path = out_dir / "fetchup_backup.json.enc"
     encrypt_json(backup, enc_path, passphrase)
-    print(f"Encrypted private backup created: {enc_path.name} ({enc_path.stat().st_size} bytes)")
+    # Verify backup decrypts cleanly BEFORE touching production.
+    roundtrip = decrypt_json(enc_path, passphrase)
+    if int(roundtrip["snippet"]["id"]) != sid or len(roundtrip["snippet"]["code"]) != len(old_code):
+        raise RuntimeError("Encrypted backup round-trip verification failed — aborting safely!")
+    print(f"Encrypted private backup created & verified: {enc_path.name} ({enc_path.stat().st_size} bytes)")
 
     changed_urls: list[str] = []
     snippet_changed = normalize_for_diff(old_code) != normalize_for_diff(new_code)
@@ -541,7 +601,7 @@ def run_apply(
             if match:
                 changed_urls.append(f"{client.root}{match}")
 
-        ok, failures = run_qa_gate(client.root, plan, verify=verify)
+        ok, failures, _ = run_qa_gate(client.root, plan, verify=verify, out_dir=out_dir)
         if not ok:
             raise RuntimeError("Post-apply QA gate failed: " + " | ".join(failures))
     except Exception as exc:
@@ -555,12 +615,25 @@ def run_apply(
         return 1
 
     unique_changed = sorted(set(changed_urls))
+    if write_changed_urls:
+        (out_dir / "changed_urls.json").write_text(json.dumps(unique_changed, indent=2) + "\n", encoding="utf-8")
     if notify_indexnow and unique_changed:
-        for u in unique_changed:
-            ir = client.post("wp-json/indexnow/v_1.0.4/submitUrl", {"url": u})
-            print(f"IndexNow submit {u}: HTTP {ir.status_code}")
-    print(f"Apply + QA gate PASSED. Changed canonical URLs: {len(unique_changed)}")
+        run_indexnow(client, unique_changed)
+    print(f"Apply + HTTP QA gate PASSED. Changed canonical URLs: {len(unique_changed)}")
     return 0
+
+
+def run_indexnow(client: WPRestClient, urls: list[str]) -> int:
+    ok_all = True
+    for u in urls:
+        if not u.startswith(client.root + "/"):
+            print(f"SKIPPING non-canonical URL: {u}", file=sys.stderr)
+            continue
+        ir = client.post("wp-json/indexnow/v_1.0.4/submitUrl", {"url": u})
+        print(f"IndexNow submit {u}: HTTP {ir.status_code}")
+        if ir.status_code not in (200, 201, 202, 204):
+            ok_all = False
+    return 0 if ok_all else 1
 
 
 def run_rollback(client: WPRestClient, backup_file: Path) -> int:
@@ -580,11 +653,13 @@ def run_rollback(client: WPRestClient, backup_file: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["dry_run", "apply", "rollback"], default="dry_run")
+    parser.add_argument("--mode", choices=["dry_run", "apply", "rollback", "indexnow"], default="dry_run")
     parser.add_argument("--out-dir", default="seo_out")
     parser.add_argument("--confirm-apply", default="")
     parser.add_argument("--apply-content", action="store_true")
     parser.add_argument("--notify-indexnow", action="store_true")
+    parser.add_argument("--write-changed-urls", action="store_true")
+    parser.add_argument("--changed-urls-file", default="")
     parser.add_argument("--backup-file", default="")
     parser.add_argument("--force-tls-verify", action="store_true")
     args = parser.parse_args()
@@ -612,7 +687,14 @@ def main() -> int:
             apply_content=args.apply_content,
             notify_indexnow=args.notify_indexnow,
             verify=verify,
+            write_changed_urls=args.write_changed_urls,
         )
+    if args.mode == "indexnow":
+        if not args.changed_urls_file or not Path(args.changed_urls_file).exists():
+            print("ERROR: --changed-urls-file required for indexnow mode.", file=sys.stderr)
+            return 2
+        urls = json.loads(Path(args.changed_urls_file).read_text(encoding="utf-8"))
+        return run_indexnow(client, list(urls))
     if not args.backup_file:
         print("ERROR: --backup-file is required for rollback.", file=sys.stderr)
         return 2
