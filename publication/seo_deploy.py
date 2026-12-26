@@ -40,16 +40,17 @@ SECRET_PATTERNS = [
     (re.compile(r"AIza[0-9A-Za-z\-_]{30,}"), "[REDACTED_GOOGLE_KEY]"),
     (re.compile(r"sk-[A-Za-z0-9\-_]{20,}"), "[REDACTED_API_KEY]"),
     (re.compile(r"\b[0-9a-f]{32}\b"), "[REDACTED_HEX32]"),
+    (re.compile(r"\b(?!admin@fetchup\.xyz\b)[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
 ]
 
 
 def redact_text(text: str) -> str:
-    """Scrub likely secrets/tokens/keys before writing any log or artifact."""
+    """Scrub likely secrets/tokens/keys/private emails before writing any log or artifact."""
     out = text
     # Also redact exact runtime secret values if present in env.
     for env_key in ("WP_APP_PASSWORD", "WP_USERNAME", "BACKUP_PASSPHRASE"):
         val = os.environ.get(env_key, "")
-        if val and len(val) >= 4 and env_key != "WP_USERNAME":
+        if val and len(val) >= 4:
             out = out.replace(val, f"[REDACTED_{env_key}]")
     for pat, repl in SECRET_PATTERNS:
         out = pat.sub(repl, out)
@@ -316,8 +317,10 @@ def run_dry_run(client: WPRestClient, plan: dict[str, Any], out_dir: Path, verif
             active_snippet, all_related = summarize_snippet_match(snippets)
             report.append(f"  - Total snippets: `{len(snippets)}`; FetchUp-related: `{len(all_related)}`")
             for s in all_related:
+                is_active_ed = active_snippet is not None and s.get("id") == active_snippet.get("id")
+                label = str(s.get("name") or "") if is_active_ed else "[non-edition-snippet]"
                 report.append(
-                    f"  - Snippet ID `{s.get('id')}` | active=`{s.get('active')}` | scope=`{s.get('scope')}` | name=`{s.get('name')}` | bytes=`{len(str(s.get('code') or ''))}`"
+                    f"  - Snippet ID `{s.get('id')}` | active=`{s.get('active')}` | scope=`{s.get('scope')}` | name=`{label}` | bytes=`{len(str(s.get('code') or ''))}`"
                 )
     else:
         report.append("  - WARNING: Code Snippets REST endpoint unavailable or forbidden; snippet diff cannot run.")
@@ -583,6 +586,7 @@ def main() -> int:
     parser.add_argument("--apply-content", action="store_true")
     parser.add_argument("--notify-indexnow", action="store_true")
     parser.add_argument("--backup-file", default="")
+    parser.add_argument("--force-tls-verify", action="store_true")
     args = parser.parse_args()
 
     root = canonical_wp_root(os.environ.get("WP_URL", "https://www.fetchup.xyz"))
@@ -593,7 +597,7 @@ def main() -> int:
         return 2
 
     plan = json.loads(PLAN_PATH.read_text(encoding="utf-8"))
-    verify = tls_verify()
+    verify = True if args.force_tls_verify else tls_verify()
     client = WPRestClient(root, username, app_password, verify=verify)
     out_dir = Path(args.out_dir)
 
