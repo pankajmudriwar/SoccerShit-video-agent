@@ -45,15 +45,67 @@ function od_label(){
     if(is_archive())return wp_strip_all_tags(get_the_archive_title());
     return $names[get_post_field('post_name',get_queried_object_id())]??get_the_title(get_queried_object_id());
 }
-function od_title(){return is_front_page()?'FetchUp | Technology News, AI & Innovation':od_label().' | FetchUp';}
+function od_seo_titles(){
+    return [
+        2639=>'Build an AI Swarm with AgentJam',
+        2644=>'Vigilo: Complete Setup Guide, Features & Use Cases',
+        2661=>'Meta Code Proof: Setup & Use Cases',
+        2667=>'Build a Private Local AI Telegram Bot',
+        2678=>'Astro: Complete Setup Guide, Features & Use Cases',
+        2680=>'Debug Long Logs with Context Mode',
+        2683=>'Prevent Duplicate AI Refunds with Idempotency',
+        2684=>'Find Missing Kubernetes Logs After a Crash',
+        2704=>'Why git stash leaves new files behind',
+    ];
+}
+function od_alt_map(){
+    return [
+        2639=>'Illustration of connected AI agents collaborating in a swarm',
+        2644=>'Illustration representing Vigilo infrastructure security scanning',
+        2661=>'Illustration representing formal code verification checks',
+        2667=>'Illustration of a private local AI Telegram bot running on Ollama',
+        2678=>'Illustration representing Astro static-first islands architecture',
+        2680=>'Illustration of narrowing checkout logs to root-cause lines',
+        2683=>'Illustration of idempotency keys preventing duplicate AI refunds',
+        2684=>'Illustration of Kubernetes container pods and crash log recovery',
+        2704=>'Illustration representing Git stash snapshots of tracked and untracked files',
+    ];
+}
+function od_title(){
+    if(is_front_page())return 'FetchUp | Technology News, AI & Innovation';
+    if(is_single()){
+        $id=get_queried_object_id();
+        $seo=od_seo_titles()[$id]??od_label();
+        return $seo.' | FetchUp';
+    }
+    return od_label().' | FetchUp';
+}
 function od_description(){
-    if(is_single())return wp_strip_all_tags(od_info(get_queried_object())[2]);
-    $descriptions=['contact'=>'Send corrections, technical questions, news tips and business inquiries to FetchUp.',
-    'about'=>'How FetchUp covers software, AI and cloud computing, and how to request a correction.',
-    'privacy-policy-2'=>'How FetchUp uses cookies, advertising services, analytics and information you share.',
-    'terms-and-conditions'=>'Terms for reading, sharing and using material from FetchUp.',
-    'disclaimer'=>'Important limits on technology guidance, product coverage and commercial links at FetchUp.'];
-    return (is_page()?$descriptions[get_post_field('post_name',get_queried_object_id())]??null:null)??'Explore the latest technology news, artificial intelligence, software, gadgets, emerging innovations and practical technology guides on FetchUp.';
+    $post_descriptions=[
+        2639=>'Learn how AgentJam connects specialized AI agents via MCP and SDKs to delegate tasks, collaborate across sandboxes, and move past single-agent loops.',
+        2644=>'Set up CERT-EU\'s open-source Vigilo scanner to audit attack surfaces, spot shadow IT, check CI/CD releases, and support security compliance workflows.',
+        2661=>'Understand how Meta Code Proof applies AI-assisted formal verification to catch logic bugs, integrate with code checks, and complement human audits.',
+        2667=>'Build a private Telegram AI bot powered locally by Ollama with zero API fees. Covers architecture, context sizing, setup steps, and hardware needs.',
+        2678=>'Learn how Astro\'s islands architecture ships less JavaScript for faster Core Web Vitals, with setup steps, framework comparisons, and real use cases.',
+        2680=>'See how Context Mode narrows a 1,000-line checkout failure log to the key signal—plus a local example, follow-up prompt, and secret-redaction tips.',
+        2683=>'See how a payment timeout causes an AI support agent to refund $50 twice, and stop retries safely with idempotency keys and StripeClient testing.',
+        2684=>'Recover vanished Kubernetes container logs after a pod crash using kubectl logs --previous, and compare persistent logging options for production.',
+        2704=>'Learn why git stash skips new untracked files, how git stash push -u saves them safely, and how to inspect and restore with apply before dropping.',
+    ];
+    if(is_single()){
+        $id=get_queried_object_id();
+        return $post_descriptions[$id]??wp_strip_all_tags(od_info(get_queried_object())[2]);
+    }
+    if(is_category('technology')||is_home())return 'Browse all FetchUp technology guides covering AI agents, idempotency, local Ollama bots, Kubernetes logs, security scanners, Astro, and Git workflows.';
+    $descriptions=[
+        'contact'=>'Contact FetchUp at admin@fetchup.xyz for technical corrections, reader feedback, software and AI news tips, or business and advertising inquiries.',
+        'about'=>'Learn how FetchUp covers software engineering, AI agents, and cloud infrastructure, plus our editorial standards, independence policy, and corrections.',
+        'watch-ai-agent-refund-idempotency'=>'Watch a 6-minute sandbox demo of how payment timeouts trigger double AI refunds and how idempotency keys stop retries from charging twice.',
+        'privacy-policy-2'=>'How FetchUp uses cookies, advertising services, analytics and information you share.',
+        'terms-and-conditions'=>'Terms for reading, sharing and using material from FetchUp.',
+        'disclaimer'=>'Important limits on technology guidance, product coverage and commercial links at FetchUp.',
+    ];
+    return (is_page()?$descriptions[get_post_field('post_name',get_queried_object_id())]??null:null)??'Independent guides to AI agents, cloud infrastructure, Kubernetes, local LLMs, debugging, and modern web development—written clearly for engineers.';
 }
 function od_share(){
     $id=get_queried_object_id();
@@ -107,6 +159,32 @@ function od_graph(){
             ['@type'=>'ListItem','position'=>1,'name'=>'Home','item'=>$root],
             ['@type'=>'ListItem','position'=>2,'name'=>'Technology','item'=>od_archive()],
             ['@type'=>'ListItem','position'=>3,'name'=>od_label(),'item'=>$url]]];
+    }
+    if(is_page(2706)){
+        // Date-only value matches current live page; YouTube returned a bot-check/HTTP 429
+        // from automation, so confirm exact snippet.publishedAt in YouTube Studio before adding time.
+        $graph[]=[
+            '@type'=>'VideoObject',
+            '@id'=>$url.'#video',
+            'name'=>'How an AI Agent Can Refund $50 Twice (and How to Stop It)',
+            'description'=>'A six-minute animated sandbox scenario explaining duplicate AI refunds, lost acknowledgements, idempotency keys, and how to distinguish a retry from a separately approved return.',
+            'thumbnailUrl'=>['https://i.ytimg.com/vi/LPiW8tW2vN8/maxresdefault.jpg'],
+            'uploadDate'=>'2026-12-19',
+            'duration'=>'PT5M48S',
+            'embedUrl'=>'https://www.youtube.com/embed/LPiW8tW2vN8',
+            'sameAs'=>'https://www.youtube.com/watch?v=LPiW8tW2vN8',
+            'url'=>$url,
+            'publisher'=>$org,
+            'mainEntityOfPage'=>['@id'=>$url.'#webpage'],
+            'hasPart'=>[
+                ['@type'=>'Clip','name'=>'One return, two refunds?','startOffset'=>0,'endOffset'=>50,'url'=>'https://www.youtube.com/watch?v=LPiW8tW2vN8&t=0s'],
+                ['@type'=>'Clip','name'=>'Two paths to the same timeout','startOffset'=>50,'endOffset'=>102,'url'=>'https://www.youtube.com/watch?v=LPiW8tW2vN8&t=50s'],
+                ['@type'=>'Clip','name'=>'Why a second request can succeed','startOffset'=>102,'endOffset'=>161,'url'=>'https://www.youtube.com/watch?v=LPiW8tW2vN8&t=102s'],
+                ['@type'=>'Clip','name'=>'How idempotency works','startOffset'=>161,'endOffset'=>227,'url'=>'https://www.youtube.com/watch?v=LPiW8tW2vN8&t=161s'],
+                ['@type'=>'Clip','name'=>'When the same amount is a new return','startOffset'=>227,'endOffset'=>284,'url'=>'https://www.youtube.com/watch?v=LPiW8tW2vN8&t=227s'],
+                ['@type'=>'Clip','name'=>'The lost reply test','startOffset'=>284,'endOffset'=>348,'url'=>'https://www.youtube.com/watch?v=LPiW8tW2vN8&t=284s'],
+            ],
+        ];
     }
     if(od_social())$graph[0]['sameAs']=array_values(od_social());
     echo '<script type="application/ld+json">'.wp_json_encode(['@context'=>'https://schema.org','@graph'=>$graph],JSON_HEX_TAG|JSON_UNESCAPED_SLASHES).'</script>';
@@ -167,7 +245,14 @@ add_action('wp',static function(){
 },1);
 
 function od_hide_former_profile($html){
-    return preg_replace('~<a\b[^>]*href=["\x27]https?://(?:www\.)?youtube\.com/@openstackdaily/?["\x27][^>]*>.*?</a>~is','',$html);
+    $html=preg_replace('~<a\b[^>]*href=["\x27]https?://(?:www\.)?youtube\.com/@openstackdaily/?["\x27][^>]*>.*?</a>~is','',$html);
+    // Clean dangling leading separator left after removing the former handle anchor (e.g. post 2639).
+    $html=preg_replace('~<div>\s*(?:&nbsp;|\s)*\|\s*(?:&nbsp;|\s)*(<a\b)~i','<div>$1',$html);
+    // Avoid emitting duplicate inline VideoObject on page 2706 once unified in od_graph().
+    if(is_page(2706))$html=preg_replace('~<script\b[^>]*type=["\x27]application/ld\+json["\x27][^>]*>.*?</script>~is','',$html);
+    // Drop legacy callout boxes that became empty after removing the former handle link.
+    $html=preg_replace('~<div\b[^>]*class=["\x27][^"\x27]*fetchup-youtube-callout[^"\x27]*["\x27][^>]*>(?:(?!<a\b).)*?</div>\s*</div>~is','',$html);
+    return $html;
 }
 add_filter('the_content','od_hide_former_profile',98);
 add_filter('the_excerpt_rss','od_hide_former_profile',98);

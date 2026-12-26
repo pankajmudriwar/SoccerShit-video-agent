@@ -8,10 +8,11 @@ function od_art($p,$lead=false){
     if(!$art&&has_post_thumbnail($p)){
         echo get_the_post_thumbnail($p,'large',['loading'=>$lead?'eager':'lazy','fetchpriority'=>$lead?'high':'auto']);return;
     }
-    if($art)echo '<img width="800" height="480" alt="" src="'.od_visual($art.'.svg').'" '.($lead?'fetchpriority="high" loading="eager"':'loading="lazy"').'>';
+    $alt=function_exists('od_alt_map')?(od_alt_map()[$p->ID]??od_info($p)[1]):od_info($p)[1];
+    if($art)echo '<img width="800" height="480" alt="'.esc_attr($alt).'" src="'.od_visual($art.'.svg').'" '.($lead?'fetchpriority="high" loading="eager"':'loading="lazy"').'>';
 }
 function od_story($p,$shape='row'){
-    [$tag,$headline,$copy]=od_info($p);$h=$shape==='lead'?'h1':'h3'; ?>
+    [$tag,$headline,$copy]=od_info($p);$h=$shape==='lead'?'h2':'h3'; ?>
     <article class="od-story <?=esc_attr($shape)?>"><a href="<?=esc_url(get_permalink($p))?>">
     <?php od_art($p,$shape==='lead'); ?>
     <div><span class="od-tag"><?=esc_html($tag)?></span>
@@ -51,9 +52,11 @@ function od_list($items,$heading){
  $lead=array_shift($stories);$picks=[];
  foreach([2683,2680,2678] as $key)foreach($stories as $i=>$story)if($story->ID===$key){$picks[]=$story;unset($stories[$i]);}
  ?>
+ <h1 class="od-masthead">FetchUp: Practical Guides to AI, Cloud &amp; Software Engineering</h1>
  <div class="od-feature"><?php od_story($lead,'lead');if($picks):?>
  <section class="od-picks"><h2>Editor’s picks</h2><?php foreach($picks as $p)od_story($p,'pick');?></section><?php endif?></div>
- <?php od_list(array_slice($stories,0,3),'Latest technology');
+ <p class="od-demo-band">Featured walkthrough: <a href="<?=esc_url(home_url('/watch-ai-agent-refund-idempotency/'))?>">Prevent Duplicate AI Refunds — Watch the 6-Minute Demo</a></p>
+ <?php od_list(array_slice($stories,0,6),'Latest technology');
  else:?><h1>Technology</h1><p>There are no published guides available.</p><?php endif;
 elseif(is_single()):the_post();$article=get_post();?>
 <article class="od-reading"><a class="od-tag" href="<?=esc_url(od_archive())?>">Technology</a>
