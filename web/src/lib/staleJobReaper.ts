@@ -23,7 +23,7 @@ interface SupabaseLike {
       eq: (col: string, val: unknown) => {
         eq: (col2: string, val2: unknown) => {
           select: (cols: string) => {
-            maybeSingle: () => Promise<{ data: VideoJob | null; error: { message?: string } | null }>;
+            maybeSingle: () => PromiseLike<{ data: VideoJob | null; error: { message?: string } | null }>;
           };
         };
       };
