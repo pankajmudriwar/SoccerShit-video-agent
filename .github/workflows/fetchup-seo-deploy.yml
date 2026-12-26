@@ -1,18 +1,28 @@
-name: FetchUp SEO Dry-Run (Read-Only)
+name: FetchUp SEO Deploy (Approved)
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode (dry_run default)"
+        type: choice
+        options: [dry_run, apply]
+        default: dry_run
+      confirm_apply:
+        description: "Type APPLY_FETCHUP_SEO to execute approved Snippet 20 + Posts 2680/2683 deploy"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: fetchup-seo-dry-run
+  group: fetchup-seo-deploy
   cancel-in-progress: false
 
 jobs:
-  dry_run:
+  seo_deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,23 +38,152 @@ jobs:
           extensions: tokenizer, json
 
       - name: Install Python dependencies
-        run: pip install requests
+        run: |
+          pip install requests
+          if [ "${{ inputs.mode }}" = "apply" ]; then
+            pip install playwright
+            playwright install --with-deps chromium
+          fi
 
-      - name: Run strictly read-only dry run (TLS verification enforced)
+      - name: Run FetchUp SEO script (TLS enforced; IndexNow deferred until after Playwright QA)
         env:
           WP_URL: ${{ secrets.WP_URL }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
           WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
-        run: python publication/seo_deploy.py --mode dry_run --force-tls-verify --out-dir seo_out
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CONFIRM_APPLY: ${{ inputs.confirm_apply }}
+        run: |
+          if [ "${INPUT_MODE}" = "apply" ]; then
+            python publication/seo_deploy.py --mode apply --confirm-apply "${INPUT_CONFIRM_APPLY}" --apply-content --write-changed-urls --force-tls-verify --out-dir seo_out
+          else
+            python publication/seo_deploy.py --mode dry_run --force-tls-verify --out-dir seo_out
+          fi
 
-      - name: Upload sanitized dry-run artifact (1-day retention; delete after inspection)
+      - name: Desktop (1280x800) & Mobile (390x844) Playwright QA on all 14 URLs
+        id: playwright_qa
+        if: inputs.mode == 'apply'
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+
+          plan = json.loads(Path("publication/seo_content_plan.json").read_text())
+          results = []
+          failures = []
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              for label, vp in [("desktop", {"width": 1280, "height": 800}), ("mobile", {"width": 390, "height": 844})]:
+                  ctx = browser.new_context(viewport=vp)
+                  page = ctx.new_page()
+                  for item in plan["urls"]:
+                      url = "https://www.fetchup.xyz" + item["path"]
+                      resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                      page.wait_for_timeout(1500)
+                      status = resp.status if resp else 0
+                      info = page.evaluate("""() => {
+                          const imgs = [...document.querySelectorAll('img')];
+                          const h1s = [...document.querySelectorAll('h1')].map(el => el.innerText.trim());
+                          const logoImgs = [...document.querySelectorAll('.od-logo img')];
+                          const contentImgs = imgs.filter(i => !i.closest('.od-logo'));
+                          const lds = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent);
+                          const videos = [];
+                          for (const raw of lds) {
+                              try {
+                                  const obj = JSON.parse(raw);
+                                  const nodes = obj['@graph'] || [obj];
+                                  for (const n of nodes) if (n && n['@type'] === 'VideoObject') videos.push(n);
+                              } catch {}
+                          }
+                          return {
+                              title: document.title,
+                              descCount: document.querySelectorAll('meta[name="description"]').length,
+                              desc: document.querySelector('meta[name="description"]')?.content || '',
+                              canonical: document.querySelector('link[rel="canonical"]')?.href || '',
+                              h1Count: h1s.length,
+                              h1: h1s[0] || '',
+                              overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+                              missingAlt: imgs.filter(i => !i.hasAttribute('alt')).length,
+                              logoEmptyAlt: logoImgs.every(i => i.getAttribute('alt') === ''),
+                              contentNonEmptyAlt: contentImgs.filter(i => (i.getAttribute('alt') || '').trim().length > 0).length,
+                              hasSureCookie: document.body.innerHTML.toLowerCase().includes('surecookie'),
+                              sureCookieBannerText: document.body.innerText.includes('We Value Your Privacy'),
+                              hasAdSense: !!document.querySelector('script[src*="googlesyndication.com"]'),
+                              hasBauval: !!document.querySelector('script[src*="bauval.org"]'),
+                              videoCount: videos.length,
+                              videoEmbedOk: videos.some(v => v.embedUrl === 'https://www.youtube.com/embed/LPiW8tW2vN8'),
+                              videoHasContentUrl: videos.some(v => 'contentUrl' in v),
+                              videoClips: videos.reduce((a, v) => a + (Array.isArray(v.hasPart) ? v.hasPart.length : 0), 0),
+                          };
+                      }""")
+                      row = {"viewport": label, "path": item["path"], "status": status, **info}
+                      results.append(row)
+                      if status != 200:
+                          failures.append(f"{label} {item['path']}: HTTP {status}")
+                      if info["title"] != item["target_title"]:
+                          failures.append(f"{label} {item['path']}: title={info['title']!r}")
+                      if info["descCount"] != 1 or info["desc"] != item["target_description"]:
+                          failures.append(f"{label} {item['path']}: descCount={info['descCount']} desc={info['desc']!r}")
+                      if info["h1Count"] != 1:
+                          failures.append(f"{label} {item['path']}: H1={info['h1Count']}")
+                      if item["path"] == "/" and info["h1"] != item["expected_h1"]:
+                          failures.append(f"{label} /: H1={info['h1']!r}")
+                      if info["overflow"]:
+                          failures.append(f"{label} {item['path']}: horizontal overflow")
+                      if info["missingAlt"] != 0 or not info["logoEmptyAlt"]:
+                          failures.append(f"{label} {item['path']}: alt check failed missing={info['missingAlt']} logoEmpty={info['logoEmptyAlt']}")
+                      if item["wp_type"] == "post" and info["contentNonEmptyAlt"] < 1:
+                          failures.append(f"{label} {item['path']}: missing informative alt")
+                      if not info["hasSureCookie"] or not info["hasAdSense"] or not info["hasBauval"]:
+                          failures.append(f"{label} {item['path']}: dependency missing SC={info['hasSureCookie']} AdS={info['hasAdSense']} Bau={info['hasBauval']}")
+                      if item["path"] == "/watch-ai-agent-refund-idempotency/":
+                          if info["videoCount"] != 1 or not info["videoEmbedOk"] or info["videoHasContentUrl"] or info["videoClips"] != 6:
+                              failures.append(f"{label} {item['path']}: VideoObject check failed {info}")
+                  ctx.close()
+              browser.close()
+          Path("seo_out/playwright_qa.json").write_text(json.dumps(results, indent=2) + "\n")
+          if failures:
+              raise SystemExit("Playwright QA FAILED:\n" + "\n".join(failures))
+          print("Playwright desktop + mobile QA PASSED on all 14 URLs (28 checks).")
+          PY
+
+      - name: Auto-rollback if Playwright QA failed
+        if: failure() && inputs.mode == 'apply' && steps.playwright_qa.outcome == 'failure'
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -f seo_out/fetchup_backup.json.enc ]; then
+            python publication/seo_deploy.py --mode rollback --force-tls-verify --backup-file seo_out/fetchup_backup.json.enc
+          fi
+
+      - name: Submit ONLY changed canonical URLs to IndexNow (after QA passes)
+        if: success() && inputs.mode == 'apply'
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+        run: |
+          if [ -f seo_out/changed_urls.json ]; then
+            python publication/seo_deploy.py --mode indexnow --force-tls-verify --changed-urls-file seo_out/changed_urls.json
+          fi
+
+      - name: Upload temporary artifacts (1-day retention; download & delete immediately)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fetchup-seo-dry-run-sanitized
+          name: fetchup-seo-apply-results
           retention-days: 1
           path: |
+            seo_out/after_qa.json
+            seo_out/playwright_qa.json
+            seo_out/changed_urls.json
+            seo_out/fetchup_backup.json.enc
             seo_out/dry_run_report.md
             seo_out/snippet_diff.patch
             seo_out/content_diff.patch
             seo_out/rollback_plan.md
+          if-no-files-found: ignore
