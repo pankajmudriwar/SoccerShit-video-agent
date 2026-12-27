@@ -129,14 +129,15 @@ def finalize_longform_script(
     from worker.longform_illustrations import MIN_SCRIPT_WORDS, _word_count
 
     instructions = (instructions or "").strip()
+    fact_evidence = str(evidence_excerpt or "").strip() or str(source_text or "").strip()
     apply_opening_to_longform(storyboard, source_text, instructions)
     repair_repeated_chapters(storyboard, source_text)
     apply_opening_to_longform(storyboard, source_text, instructions)
-    repair_reviewed_narration(storyboard, evidence_excerpt)
+    repair_reviewed_narration(storyboard, fact_evidence)
     if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
         repair_repeated_chapters(storyboard, source_text)
         apply_opening_to_longform(storyboard, source_text, instructions)
-        repair_reviewed_narration(storyboard, evidence_excerpt)
+        repair_reviewed_narration(storyboard, fact_evidence)
         if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
             raise ValueError(
                 "Repeated narration after chapter repair. Review the script before synthesis."
@@ -234,13 +235,18 @@ def prepare_longform_job(
         (job.get("instructions") or "").strip(),
         evidence_excerpt,
     )
+    pf = (storyboard.get("meta") or {}).get("preflight") or {}
+    pf_crit = int(pf.get("preflight_critical_count", 0))
+    pf_minor = int(pf.get("preflight_minor_count", 0))
+    print(f"[LongformWorker:{job_id[:8]}] preflight_critical_count={pf_crit} preflight_minor_count={pf_minor}")
     script=' '.join(b['spoken_text'] for ch in storyboard['chapters'] for b in ch['beats'])
     words=_word_count(storyboard.get("chapters") or [])
     note=""
     if words < 800 or storyboard.get("repair_note"):
         note=f" Script is shorter than the 5-7 minute target ({words} words) because repeats or thin source material were removed without padding."
         storyboard["repair_note"]=note.strip()
-    update_job_status(sb,job_id,step_log=("Writing finished."+note)[:200], extra={'generated_script':script})
+    pf_tag = f" (preflight_critical_count={pf_crit}, preflight_minor_count={pf_minor})" if (pf_crit or pf_minor) else ""
+    update_job_status(sb,job_id,step_log=("Writing finished."+pf_tag+note)[:200], extra={'generated_script':script})
     companion.prepare(script)
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")

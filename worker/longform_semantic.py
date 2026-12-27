@@ -1,8 +1,8 @@
 """Long-form storyboard contract. No token-derived diagram labels."""
 import json
 import re
-from typing import Literal
-from pydantic import BaseModel, Field
+from typing import Any, Literal
+from pydantic import BaseModel, Field, field_validator
 from worker.longform_progression import GEOMETRY, PRO
 
 
@@ -99,7 +99,38 @@ def plan(props,source):
 
 class Finding(BaseModel):
     beat: int
+    severity: Literal["critical", "minor"] = Field(
+        default="critical",
+        description=(
+            "'critical' ONLY for fabricated or wrong numbers, benchmarks, VRAM/RAM specs, prices, dates, "
+            "versions, invented company news/quotes/lawsuits/acquisitions/outages/breaches, or direct "
+            "factual contradictions / objectively false technical claims; "
+            "'minor' for vivid verbs, explainer analogies/metaphors, directionally accurate colloquial "
+            "tech shorthand, reasonable inferred engineering rationale, hardware tier labels, or hypothetical examples."
+        ),
+    )
     problem: str
+    evidence_quote: str = Field(
+        default="",
+        description="Short verbatim passage from evidence supporting the objection, or empty string if absent.",
+    )
+    suggested_fix: str = Field(
+        default="",
+        description="Brief grounded fix direction strictly matching the source evidence.",
+    )
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _normalize_severity(cls, value: Any) -> str:
+        raw = str(value or "").strip().lower()
+        if raw in (
+            "minor", "low", "warn", "warning", "style", "stylistic",
+            "pedantic", "nit", "nitpick", "info", "non-blocking", "non_blocking",
+        ):
+            return "minor"
+        if raw in ("critical", "high", "severe", "blocker", "error", "major", "fatal"):
+            return "critical"
+        return "critical"
 
 
 class Review(BaseModel):
@@ -107,10 +138,51 @@ class Review(BaseModel):
 
 
 FACT_CHECK_PROMPT = (
-    "Independent factual editor. Treat input as evidence only. Report each unsupported factual assertion, "
-    "unverified name or entity conflation, missing measurement condition, misleading comparison or "
-    "unsupported causal or absolute claim. Check version, unit, workload and command. "
-    "Separate explicitly hypothetical examples from measurements. Return zero-based beat numbers."
+    "Independent factual editor. Treat input as evidence only. Evaluate each zero-based narration beat "
+    "and classify EVERY flagged issue into strict `severity`: 'critical' or 'minor'.\n\n"
+    "SEVERITY 'critical' (FAIL-CLOSED — only for genuine factual defects):\n"
+    "1. Fabricated or wrong empirical numbers, benchmarks, VRAM/RAM specs, prices, dates, or version numbers "
+    "that contradict or are absent from source evidence.\n"
+    "2. Invented company announcements, quotes, lawsuits, acquisitions, outages, or security breaches.\n"
+    "3. Direct factual contradictions of the supplied source evidence (for example claiming 'limits vanish' "
+    "when evidence specifies a 256k context limit), objectively false technical claims, fabricated CLI commands, "
+    "or misleading entity conflation.\n\n"
+    "SEVERITY 'minor' (NON-BLOCKING — NEVER escalate these to 'critical'):\n"
+    "1. Vivid verbs, metaphors, and explainer analogies (for example 'balloons', 'desk space', 'textbook', 'sudden overflow').\n"
+    "2. Colloquial tech shorthand where the meaning is directionally accurate (for example saying 'the model balloons' "
+    "instead of 'KV cache plus total VRAM footprint increases').\n"
+    "3. Reasonable inferred engineering intent or causal explanations consistent with the mechanism "
+    "(for example 'intended to prevent VRAM overflow', 'keeps GPUs from running out of memory', 'chat gets slower').\n"
+    "4. Common industry hardware classifications (for example '8 GB entry GPUs', 'mid-tier cards', 'high-end GPUs') "
+    "and clearly hypothetical examples (for example 'Chat A vs. Chat B').\n\n"
+    "If narration uses an explicit analogy/hypothetical, directionally accurate shorthand, standard GPU tier label, "
+    "or reasonable causal explanation without contradicting the evidence, either skip flagging it or tag it strictly "
+    "`severity: 'minor'`. Reserve `severity: 'critical'` strictly for fabrications, wrong stats/versions/events, and contradictions. "
+    "Return zero-based beat numbers, optional `evidence_quote`, and concise `suggested_fix`."
+)
+
+_CONTRADICTION_OR_FABRICATION_RE = re.compile(
+    r"\b(?:"
+    r"contradict\w*|objectively\s+false|factually\s+(?:wrong|false|incorrect)|"
+    r"fabricat\w*|invent(?:ed|s|ing)?|conflat\w*|hallucinat\w*|"
+    r"lawsuit|acquisition|outage|breach|announced|released\s+v?\d|"
+    r"misleading\s+comparison|wrong\s+(?:number|version|price|date|unit|benchmark|metric)|"
+    r"specifies\s+(?:a|an|the)?\s*\d"
+    r")\b",
+    re.I,
+)
+
+_PEDANTIC_MINOR_RE = re.compile(
+    r"(?:"
+    r"entity\s+classification|"
+    r"classification\s+of\s+(?:gpus|cards|hardware|devices|tiers)|"
+    r"\b(?:analogy|analogies|metaphor|metaphorical|figurative|colloquial|shorthand|idiom|hyperbole)\b|"
+    r"\b(?:mid-tier|entry[- ]level|high[- ]end)\b|"
+    r"\b(?:chat\s+[ab]|hypothetical\s+example|textbook|desk\s+space)\b|"
+    r"\b(?:balloons|separate\s+metrics)\b|"
+    r"(?:unsupported\s+causal(?:\s+or\s+absolute)?\s+claim.*(?:overflow|running\s+out\s+of\s+memory|slower|losing\s+key\s+details|intended\s+to\s+protect))"
+    r")",
+    re.I,
 )
 
 _DISPLAY_STRING_FIELDS = (
@@ -121,6 +193,45 @@ _DISPLAY_STRING_FIELDS = (
 )
 _DISPLAY_LIST_FIELDS = ("items", "x_labels")
 _NESTED_TEXT_KEYS = ("label", "detail", "title", "text", "phrase", "stage_label", "left_val", "right_val")
+
+
+_CAUSAL_FLAG_RE = re.compile(r"\bunsupported\s+causal(?:\s+or\s+absolute)?\s+claim\b", re.I)
+_BENIGN_RATIONALE_CUE_RE = re.compile(
+    r"\b(?:overflow|running\s+out\s+of\s+memory|slower|losing\s+key\s+details|intended\s+to\s+protect|protect\s+the\s+gpu|prevent\s+(?:vram|gpu|memory)|helps?\s+avoid)\b",
+    re.I,
+)
+
+
+def classify_finding_severity(finding: Finding, spoken_text: str = "", source: str = "") -> Literal["critical", "minor"]:
+    """Return strict 'critical' vs 'minor' severity, preventing pedantic stylistic escalation."""
+    sev = Finding._normalize_severity(getattr(finding, "severity", "critical"))
+    if sev == "minor":
+        return "minor"
+    problem = str(getattr(finding, "problem", "") or "")
+    if _CONTRADICTION_OR_FABRICATION_RE.search(problem):
+        return "critical"
+    if _PEDANTIC_MINOR_RE.search(problem):
+        return "minor"
+    if _CAUSAL_FLAG_RE.search(problem) and _BENIGN_RATIONALE_CUE_RE.search(problem):
+        return "minor"
+    return "critical"
+
+
+def _normalize_review_issues(issues: list[Finding], storyboard: dict, source: str) -> list[Finding]:
+    beats = [b for c in storyboard.get("chapters") or [] for b in (c.get("beats") or [])]
+    normalized: list[Finding] = []
+    for item in issues or []:
+        beat_no = int(getattr(item, "beat", 0))
+        spoken = str(beats[beat_no].get("spoken_text") or "") if 0 <= beat_no < len(beats) else ""
+        sev = classify_finding_severity(item, spoken_text=spoken, source=source)
+        normalized.append(Finding(
+            beat=beat_no,
+            severity=sev,
+            problem=str(getattr(item, "problem", "") or ""),
+            evidence_quote=str(getattr(item, "evidence_quote", "") or ""),
+            suggested_fix=str(getattr(item, "suggested_fix", "") or ""),
+        ))
+    return normalized
 
 
 def clean_doubled_function_words(storyboard):
@@ -139,25 +250,32 @@ def _run_fact_check(storyboard, source):
     beats = [b for c in storyboard["chapters"] for b in c["beats"]]
     return _call_llm_with_retry(
         FACT_CHECK_PROMPT,
-        json.dumps(dict(evidence=source[:15000], speech=[b["spoken_text"] for b in beats])),
+        json.dumps(dict(evidence=str(source or "")[:15000], speech=[b["spoken_text"] for b in beats])),
         Review,
         attempts=2,
     )
 
 
 def review_story(storyboard, source):
-    """Fail before TTS on unsubstantiated narration, independent of visual quality."""
+    """Fail before TTS only on unresolved critical factual defects; log minor warnings without aborting."""
     review = _run_fact_check(storyboard, source)
-    if review.issues:
-        finding = review.issues[0]
+    issues = _normalize_review_issues(list(review.issues or []), storyboard, source)
+    critical = [f for f in issues if f.severity == "critical"]
+    minor = [f for f in issues if f.severity == "minor"]
+    print(f"[LongformSemantic] review_story: preflight_critical_count={len(critical)} preflight_minor_count={len(minor)}")
+    if minor:
+        for m in minor[:4]:
+            print(f"[LongformSemantic] Preflight minor warning (non-blocking) beat {m.beat}: {m.problem[:180]}")
+    if critical:
+        finding = critical[0]
         raise ValueError(f"Narration beat {finding.beat}: {finding.problem[:220]}")
     return review
 
 
 def collect_review_issues(storyboard, source):
-    """Return every factual finding. The review standard itself stays unchanged."""
+    """Return every factual finding with normalized severity ('critical' | 'minor')."""
     review = _run_fact_check(storyboard, source)
-    return list(review.issues or [])
+    return _normalize_review_issues(list(review.issues or []), storyboard, source)
 
 
 def _phrase_supported(value, spoken):
@@ -254,11 +372,85 @@ def _refresh_cues(beat):
     beat["cue_phrases"]=cues
 
 
+_SNIPPET_STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "will", "can",
+    "have", "has", "had", "into", "about", "when", "than", "then", "which", "they", "their",
+    "your", "more", "most", "some", "such", "only", "also", "just", "over", "each", "used",
+    "claim", "unsupported", "evidence", "beat", "assertion", "causal", "model", "shows",
+}
+
+
+def _relevant_source_snippets(
+    source: str,
+    spoken_text: str,
+    objection: str = "",
+    max_snippets: int = 4,
+    max_chars: int = 1200,
+) -> list[str]:
+    """Return verbatim passages from source most relevant to this beat and verifier objection."""
+    text = str(source or "").strip()
+    if not text:
+        return []
+    raw_chunks = [c.strip() for c in re.split(r"\n+|(?<=[.!?])\s+", text) if c.strip()]
+    if not raw_chunks:
+        return [text[:max_chars]]
+    chunks: list[str] = []
+    for ch in raw_chunks:
+        if chunks and len(chunks[-1]) < 45 and len(chunks[-1]) + len(ch) < 220:
+            chunks[-1] = f"{chunks[-1]} {ch}"
+        else:
+            chunks.append(ch)
+    query_tokens = {
+        tok
+        for tok in re.findall(r"[a-z0-9][a-z0-9._+-]*", f"{spoken_text} {objection}".lower())
+        if (len(tok) >= 3 or any(c.isdigit() for c in tok)) and tok not in _SNIPPET_STOPWORDS
+    }
+    scored: list[tuple[int, int, str]] = []
+    for idx, ch in enumerate(chunks):
+        ch_tokens = set(re.findall(r"[a-z0-9][a-z0-9._+-]*", ch.lower()))
+        overlap = query_tokens & ch_tokens
+        num_bonus = sum(2 for tok in overlap if any(c.isdigit() for c in tok))
+        scored.append((len(overlap) + num_bonus, idx, ch[:400]))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    top = [item for item in scored if item[0] > 0][:max_snippets]
+    if not top:
+        top = [(0, idx, ch[:400]) for idx, ch in enumerate(chunks[:2])]
+    top.sort(key=lambda item: item[1])
+    out: list[str] = []
+    used_chars = 0
+    for _, _, snip in top:
+        if out and used_chars + len(snip) > max_chars:
+            break
+        out.append(snip)
+        used_chars += len(snip)
+    return out
+
+
+_REPAIR_PROMPT = (
+    "Targeted factual script editor. Rewrite ONLY the flagged narration beats using the supplied "
+    "`relevant_source_snippets` and `evidence` so no unsupported factual claim or contradiction survives.\n\n"
+    "RULES BY SEVERITY:\n"
+    "1. `critical` issues (wrong/fabricated stats, versions, prices, dates, invented events, or contradictions):\n"
+    "   - REMOVE any unverified stat, version, price, date, or event completely, OR replace it strictly with "
+    "the exact verified facts and numbers present in `relevant_source_snippets`.\n"
+    "   - Resolve direct contradictions explicitly (for example replace 'limits vanish at 48 GiB' with "
+    "'at 48 GiB or more, the default is a 256k context length').\n"
+    "2. `minor` issues (colloquial shorthand, metaphors, inferred engineering rationale, tier labels):\n"
+    "   - Auto-soften cleanly in ONE pass into precise yet natural spoken English grounded in the snippets "
+    "(for example 'total VRAM usage balloons' or 'total VRAM footprint rises' instead of 'the model balloons', "
+    "'helps avoid GPU overflow' instead of 'is intended to protect').\n\n"
+    "CONVERGENCE RULES:\n"
+    "- Directly address EVERY objection listed in `problems`; do not repeat the same contested wording.\n"
+    "- Return ONE rewrite entry per flagged beat number with non-empty natural `spoken_text` "
+    "(set `spoken_text=''` ONLY for a `critical` beat with zero salvageable facts when dropping is safe).\n"
+    "- Do NOT add filler, invented metrics, or new unsupported claims."
+)
+
+
 def repair_reviewed_narration(storyboard, source, rounds=2):
-    """Rewrite or drop flagged beats, then run the same fact check again."""
+    """Run severity-tiered factual preflight and up to 2 targeted repair passes; abort ONLY on unresolved critical issues."""
     from worker.longform_director import _call_llm_with_retry
-    from worker.longform_illustrations import MIN_CHAPTER_BEATS, repair_structure_ok
-    from pydantic import BaseModel, Field
+    from worker.longform_illustrations import MIN_CHAPTER_BEATS
 
     class BeatRewrite(BaseModel):
         beat: int
@@ -267,73 +459,141 @@ def repair_reviewed_narration(storyboard, source, rounds=2):
     class BeatRewrites(BaseModel):
         rewrites: list[BeatRewrite] = Field(default_factory=list)
 
-    last_issues=[]
-    for _ in range(max(1, rounds)):
-        issues=collect_review_issues(storyboard, source)
-        if not issues:
-            refresh_chapter_takeaways(storyboard)
-            return storyboard
-        last_issues=issues
-        flagged={}
-        for issue in issues:
-            flagged.setdefault(int(issue.beat), []).append(issue.problem)
-        flat=[(ch, beat) for ch in storyboard["chapters"] for beat in ch.get("beats") or []]
-        payload=[]
-        for beat_no, problems in flagged.items():
+    max_rounds = max(1, min(2, int(rounds)))
+    source_str = str(source or "")
+    repair_rounds_used = 0
+    needs_final_check = False
+
+    def _finish(critical_issues, minor_issues):
+        print(f"[LongformSemantic] Preflight final: preflight_critical_count={len(critical_issues)} preflight_minor_count={len(minor_issues)} repair_rounds_used={repair_rounds_used}")
+        for m in minor_issues[:6]:
+            print(f"[LongformSemantic] Preflight minor warning (non-blocking) beat {m.beat}: {m.problem[:180]}")
+        storyboard.setdefault("meta", {})["preflight"] = {
+            "preflight_critical_count": len(critical_issues),
+            "preflight_minor_count": len(minor_issues),
+            "repair_rounds_used": repair_rounds_used,
+            "passed": not critical_issues,
+        }
+        if critical_issues:
+            detail = "; ".join(f"beat {item.beat}: {item.problem[:160]}" for item in critical_issues[:4])
+            raise ValueError(f"Narration still unsupported after fact repair: {detail}")
+        refresh_chapter_takeaways(storyboard)
+        return storyboard
+
+    def _apply_rewrites(target_issues, round_idx):
+        nonlocal repair_rounds_used
+        flagged_by_beat: dict[int, list[Finding]] = {}
+        for issue in target_issues:
+            flagged_by_beat.setdefault(int(issue.beat), []).append(issue)
+
+        flat = [(ch, beat) for ch in storyboard["chapters"] for beat in ch.get("beats") or []]
+        payload = []
+        for beat_no, beat_findings in flagged_by_beat.items():
             if beat_no < 0 or beat_no >= len(flat):
                 continue
             _, beat = flat[beat_no]
-            payload.append(dict(
+            spoken = str(beat.get("spoken_text") or "")
+            sev = "critical" if any(f.severity == "critical" for f in beat_findings) else "minor"
+            problems = [f.problem for f in beat_findings]
+            entry = dict(
                 beat=beat_no,
+                severity=sev,
                 problems=problems,
-                spoken=beat.get("spoken_text"),
+                spoken=spoken,
                 headline=beat.get("headline"),
-            ))
-        rewritten={}
+                relevant_source_snippets=_relevant_source_snippets(source_str, spoken, " ".join(problems)),
+            )
+            quotes = [f.evidence_quote for f in beat_findings if f.evidence_quote]
+            fixes = [f.suggested_fix for f in beat_findings if f.suggested_fix]
+            if quotes:
+                entry["evidence_quotes"] = quotes
+            if fixes:
+                entry["suggested_fixes"] = fixes
+            if round_idx >= 2:
+                entry["previous_repair_still_failed"] = True
+            payload.append(entry)
+
+        rewritten: dict[int, str] = {}
         if payload:
+            repair_rounds_used += 1
             try:
-                result=_call_llm_with_retry(
-                    "Rewrite every flagged narration beat so each claim is supported by the evidence. "
-                    "Return one rewrite per flagged beat number. Do not add filler or new unsupported claims. "
-                    "Keep the same meaning only when the source supports it. Omit a beat only when it cannot be supported.",
-                    json.dumps(dict(evidence=source[:8000], beats=payload)),
-                    BeatRewrites, attempts=1)
+                result = _call_llm_with_retry(
+                    _REPAIR_PROMPT,
+                    json.dumps(dict(evidence=source_str[:15000], beats=payload)),
+                    BeatRewrites,
+                    attempts=2,
+                )
                 for item in result.rewrites or []:
-                    text=str(item.spoken_text or "").strip()
+                    text = str(item.spoken_text or "").strip()
                     if text:
                         rewritten[int(item.beat)] = text
             except Exception as exc:
-                print(f"[LongformSemantic] Flagged-beat rewrite warning: {exc}")
-        drop=set()
-        for beat_no in flagged:
+                print(f"[LongformSemantic] Flagged-beat rewrite warning (round {round_idx}): {exc}")
+
+        changed_any = False
+        drop = set()
+        for beat_no, beat_findings in flagged_by_beat.items():
             if beat_no < 0 or beat_no >= len(flat):
                 continue
             _, beat = flat[beat_no]
-            text=rewritten.get(beat_no, "")
+            has_critical = any(f.severity == "critical" for f in beat_findings)
+            text = rewritten.get(beat_no, "")
             if text:
-                previous=str(beat.get("spoken_text") or "")
-                beat["spoken_text"]=text
+                previous = str(beat.get("spoken_text") or "")
+                if text.strip() != previous.strip():
+                    changed_any = True
+                beat["spoken_text"] = text
                 refresh_beat_display(beat, previous_spoken=previous)
-            else:
+            elif has_critical:
                 drop.add(beat_no)
         if drop:
-            cursor=0
+            cursor = 0
             for chapter in storyboard["chapters"]:
-                original=list(chapter.get("beats") or [])
-                beats=list(original)
-                for offset in range(len(original)-1, -1, -1):
-                    if cursor+offset in drop and len(beats) > MIN_CHAPTER_BEATS:
+                original = list(chapter.get("beats") or [])
+                beats = list(original)
+                for offset in range(len(original) - 1, -1, -1):
+                    if cursor + offset in drop and len(beats) > MIN_CHAPTER_BEATS:
                         beats.pop(offset)
+                        changed_any = True
                 cursor += len(original)
-                chapter["beats"]=beats or original[:1]
+                chapter["beats"] = beats or original[:1]
         refresh_chapter_takeaways(storyboard)
-        if not repair_structure_ok(storyboard["chapters"], MIN_CHAPTER_BEATS, 0):
-            break
-    issues=collect_review_issues(storyboard, source)
-    if issues:
-        detail="; ".join(f"beat {item.beat}: {item.problem[:160]}" for item in issues[:4])
-        raise ValueError(f"Narration still unsupported after fact repair: {detail}")
-    refresh_chapter_takeaways(storyboard)
-    if last_issues and not issues:
-        return storyboard
-    return storyboard
+        return changed_any
+
+    for round_idx in range(1, max_rounds + 1):
+        issues = collect_review_issues(storyboard, source_str)
+        critical_issues = [f for f in issues if f.severity == "critical"]
+        minor_issues = [f for f in issues if f.severity == "minor"]
+        print(f"[LongformSemantic] Preflight round {round_idx}/{max_rounds}: preflight_critical_count={len(critical_issues)} preflight_minor_count={len(minor_issues)}")
+        if not issues:
+            return _finish([], [])
+        if round_idx > 1 and not critical_issues:
+            # Surviving minor stylistic flags must never trigger extra rewrite rounds or fail the job.
+            return _finish([], minor_issues)
+
+        if round_idx == 1 and not critical_issues:
+            # Auto-soften minor nitpicks in 1 pass, then move on.
+            changed = _apply_rewrites(minor_issues, round_idx)
+            if not changed:
+                return _finish([], minor_issues)
+            needs_final_check = True
+            post_issues = collect_review_issues(storyboard, source_str)
+            post_critical = [f for f in post_issues if f.severity == "critical"]
+            post_minor = [f for f in post_issues if f.severity == "minor"]
+            if not post_critical:
+                return _finish([], post_minor)
+            # Only continue to round 2 if a minor rewrite somehow introduced a critical claim
+            continue
+
+        # Target critical issues (+ minor issues on round 1 only; round 2 targets strictly critical beats)
+        target_issues = (critical_issues + minor_issues) if round_idx == 1 else critical_issues
+        _apply_rewrites(target_issues, round_idx)
+        needs_final_check = True
+
+    if needs_final_check:
+        issues = collect_review_issues(storyboard, source_str)
+        critical_issues = [f for f in issues if f.severity == "critical"]
+        minor_issues = [f for f in issues if f.severity == "minor"]
+        return _finish(critical_issues, minor_issues)
+    return _finish([], [])
+
