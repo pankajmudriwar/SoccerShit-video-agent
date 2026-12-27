@@ -1,0 +1,134 @@
+name: FetchUp Editorial Apply (Approved)
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_apply:
+        description: "Type APPLY_FETCHUP_EDITORIAL to apply approved editorial/title/bio updates"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fetchup-editorial-apply
+  cancel-in-progress: false
+
+jobs:
+  editorial_apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install requests playwright
+          playwright install --with-deps chromium
+
+      - name: Apply approved editorial updates (TLS enforced, encrypted backup first)
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          INPUT_CONFIRM: ${{ inputs.confirm_apply }}
+        run: python publication/editorial_update.py --mode apply --confirm-apply "${INPUT_CONFIRM}" --out-dir editorial_out
+
+      - name: Desktop (1280x800) & Mobile (390x844) Playwright QA on changed posts + homepage
+        id: playwright_qa
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+
+          urls = json.loads(Path("editorial_out/changed_urls.json").read_text())
+          check_urls = sorted(set(urls + ["https://www.fetchup.xyz/", "https://www.fetchup.xyz/author/pankaj/"]))
+          results = []
+          failures = []
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              for label, vp in [("desktop", {"width": 1280, "height": 800}), ("mobile", {"width": 390, "height": 844})]:
+                  ctx = browser.new_context(viewport=vp)
+                  page = ctx.new_page()
+                  for url in check_urls:
+                      resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                      page.wait_for_timeout(1400)
+                      status = resp.status if resp else 0
+                      info = page.evaluate("""() => {
+                          const h1s = [...document.querySelectorAll('h1')].map(e => e.innerText.trim());
+                          const h2s = [...document.querySelectorAll('h2')].map(e => e.innerText.trim());
+                          const imgs = [...document.querySelectorAll('img')];
+                          return {
+                              title: document.title,
+                              descCount: document.querySelectorAll('meta[name="description"]').length,
+                              h1Count: h1s.length,
+                              h1: h1s[0] || '',
+                              h2Count: h2s.length,
+                              overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+                              missingAlt: imgs.filter(i => !i.hasAttribute('alt')).length,
+                              sureCookieBanner: document.body.innerText.includes('We Value Your Privacy'),
+                              hasAdSense: !!document.querySelector('script[src*="googlesyndication.com"]'),
+                              hasBauval: !!document.querySelector('script[src*="bauval.org"]'),
+                          };
+                      }""")
+                      results.append({"viewport": label, "url": url, "status": status, **info})
+                      if status != 200:
+                          failures.append(f"{label} {url}: HTTP {status}")
+                      if info["h1Count"] != 1:
+                          failures.append(f"{label} {url}: H1={info['h1Count']}")
+                      if info["overflow"]:
+                          failures.append(f"{label} {url}: horizontal overflow")
+                      if info["missingAlt"] != 0:
+                          failures.append(f"{label} {url}: missingAlt={info['missingAlt']}")
+                      if info["descCount"] != 1:
+                          failures.append(f"{label} {url}: descCount={info['descCount']}")
+                      if not info["sureCookieBanner"] or not info["hasAdSense"] or not info["hasBauval"]:
+                          failures.append(f"{label} {url}: SC/AdS/Bauval failed")
+                  ctx.close()
+              browser.close()
+          Path("editorial_out/playwright_qa.json").write_text(json.dumps(results, indent=2) + "\n")
+          if failures:
+              raise SystemExit("Playwright QA FAILED:\n" + "\n".join(failures))
+          print(f"Playwright desktop + mobile QA PASSED on {len(check_urls)} URLs ({len(results)} checks).")
+          PY
+
+      - name: Auto-rollback if Playwright QA failed
+        if: failure() && steps.playwright_qa.outcome == 'failure'
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -f editorial_out/fetchup_editorial_backup.json.enc ]; then
+            python publication/editorial_update.py --mode rollback --backup-file editorial_out/fetchup_editorial_backup.json.enc
+          fi
+
+      - name: Submit ONLY changed post URLs to IndexNow (after QA passes)
+        if: success()
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+        run: python publication/editorial_update.py --mode indexnow --changed-urls-file editorial_out/changed_urls.json
+
+      - name: Upload temporary artifacts (1-day retention; delete immediately after download)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fetchup-editorial-results
+          retention-days: 1
+          path: |
+            editorial_out/editorial_qa.json
+            editorial_out/playwright_qa.json
+            editorial_out/changed_urls.json
+            editorial_out/fetchup_editorial_backup.json.enc
+          if-no-files-found: ignore
