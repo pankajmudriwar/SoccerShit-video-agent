@@ -317,6 +317,8 @@ def call_with_fallback(
     sampling_params: Optional[Dict[str, Any]] = None,
     sleep_fn: Optional[Callable[[float], None]] = None,
     thinking_level: Optional[str] = None,
+    hold_lite_for_strong: bool = False,
+    strong_wait_budget_sec: Optional[float] = None,
 ) -> Any:
     """
     Execute a Gemini API call using role-based multi-pool cascade with up to 3 jittered backoff rounds
@@ -349,9 +351,43 @@ def call_with_fallback(
     errors: List[str] = []
     _TRANSIENT_REASONS = {"503_transient", "500_transient", "429_rate_or_quota"}
     last_tried_model = primary
+    try:
+        wait_budget = float(
+            strong_wait_budget_sec
+            if strong_wait_budget_sec is not None
+            else os.getenv("LLM_STRONG_WAIT_BUDGET_SEC", str(TRANSIENT_COOLDOWN_SEC))
+        )
+    except Exception:
+        wait_budget = TRANSIENT_COOLDOWN_SEC
+    waited_for_strong = 0.0
+
+    def _is_lite(model_name: str) -> bool:
+        return "lite" in (model_name or "").lower()
+
+    def _strong_models() -> List[str]:
+        return [m for m in cascade if not _is_lite(m) and m not in _UNAVAILABLE_MODELS]
 
     for round_idx in range(max_rounds):
         now = time.monotonic()
+        if hold_lite_for_strong:
+            strong = _strong_models()
+            cooling = [m for m in strong if _COOLDOWN_MODELS.get(m, 0.0) > now]
+            ready_strong = [m for m in strong if m not in cooling]
+            if strong and not ready_strong and cooling and waited_for_strong < wait_budget:
+                wake_at = min(_COOLDOWN_MODELS.get(m, now) for m in cooling)
+                wait_sec = min(max(0.0, wake_at - now), wait_budget - waited_for_strong)
+                if wait_sec > 0:
+                    print(
+                        f"[LLMRouter:{role}] Holding lite fallback while stronger models cool down; "
+                        f"waiting {wait_sec:.1f}s."
+                    )
+                    _sleep(wait_sec)
+                    waited_for_strong += wait_sec
+                    now = time.monotonic()
+                    for model_name in cooling:
+                        if _COOLDOWN_MODELS.get(model_name, 0.0) <= now or waited_for_strong > 0:
+                            _COOLDOWN_MODELS.pop(model_name, None)
+                            _CONSECUTIVE_TRANSIENT_FAILS.pop(model_name, None)
         available: List[str] = []
         for m in cascade:
             if m in _UNAVAILABLE_MODELS:
@@ -359,6 +395,17 @@ def call_with_fallback(
             if round_idx == 0 and _COOLDOWN_MODELS.get(m, 0.0) > now:
                 continue
             available.append(m)
+        if hold_lite_for_strong:
+            strong_available = [m for m in available if not _is_lite(m)]
+            if strong_available:
+                available = strong_available
+            elif _strong_models() and waited_for_strong < wait_budget:
+                # Strong models exist but are still cooling after the wait budget slice; retry them later.
+                cooling_left = [
+                    m for m in _strong_models() if _COOLDOWN_MODELS.get(m, 0.0) > time.monotonic()
+                ]
+                if cooling_left:
+                    available = [m for m in cascade if m not in _UNAVAILABLE_MODELS and not _is_lite(m)] or available
         if not available:
             available = [m for m in cascade if m not in _UNAVAILABLE_MODELS] or list(cascade)
 

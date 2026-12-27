@@ -39,6 +39,43 @@ FOCUS_SKIP = {
     "don't", "dont", "not", "are", "was", "were", "have", "has", "had", "will", "can",
     "hit", "onto", "into", "about", "then", "than", "they", "them", "their",
 }
+OPENING_HEADLINE_MAX = 43
+OPENING_LABEL_MAX = 14
+_HEADLINE_TAIL_SKIP = {
+    "a", "an", "the", "and", "but", "or", "for", "so", "yet", "from", "to", "of",
+    "in", "on", "at", "by", "with", "into", "over", "if", "when", "while", "because",
+    "until", "than",
+}
+
+
+def clamp_opening_headline(text: str, max_len: int = OPENING_HEADLINE_MAX) -> str:
+    """Choose a short opening headline at a word boundary. Never cut a word or leave a fragment."""
+    cleaned = _clean(text).strip(" \"'`")
+    if not cleaned:
+        return "Watch this"
+    clause = re.split(r"[.!?](?:\s|$)|(?:\s+[:;—-]\s+)", cleaned, 1)[0].strip(" ,;:—-")
+    source = clause if clause and len(clause) <= max_len else cleaned
+    words = source.split()
+    kept: List[str] = []
+    for word in words:
+        candidate = " ".join(kept + [word])
+        if len(candidate) > max_len:
+            break
+        kept.append(word)
+    while kept and kept[-1].lower().strip(".,:;!?") in _HEADLINE_TAIL_SKIP:
+        kept.pop()
+    headline = " ".join(kept).strip(" ,;:—-")
+    if headline:
+        return headline
+    for word in words:
+        token = word.strip(".,:;!?\"'")
+        if token and len(token) <= max_len:
+            return token
+    return "Watch this"
+
+
+def clamp_opening_label(text: str, max_len: int = OPENING_LABEL_MAX) -> str:
+    return clamp_opening_headline(text, max_len=max_len)[:max_len] if text else ""
 
 
 def _clean(text: str) -> str:
@@ -384,10 +421,11 @@ def build_opening_scene(
     phrases = [c["phrase"] for c in cues]
     before_label = grounded_phrase(["paid software", "paid editor", "paid"], spoken, source)
     after_label = grounded_phrase(["free tool", "free editor", "free"], spoken, source)
+    short_headline = clamp_opening_headline(headline)
     scene = {
         "kind": kind,
         "object": obj,
-        "headline": headline,
+        "headline": short_headline,
         "product": product,
         "cues": cues,
         "phrases": phrases,
@@ -466,15 +504,17 @@ def prepare_opening_shot(
         if maybe and not maybe.startswith("http"):
             source = maybe
     scene = build_opening_scene(spoken, source, words, duration, start)
+    scene["headline"] = clamp_opening_headline(scene.get("headline") or spoken)
     shot["openingScene"] = scene
     shot["hookBeats"] = [round(c["at"] / max(0.1, duration), 3) for c in scene["cues"][1:]]
     shot["hookFocus"] = [c["phrase"] for c in scene["cues"]]
     shot["headline"] = scene["headline"]
     shot["labels"] = [
-        str(scene["phrases"][0] or "").strip()[:14].strip(),
-        str(scene["object"] or "").strip()[:14].strip(),
-        str(scene["kind"] or "").strip()[:14].strip(),
+        clamp_opening_label(scene["phrases"][0] if scene.get("phrases") else ""),
+        clamp_opening_label(scene.get("object") or ""),
+        clamp_opening_label(scene.get("kind") or ""),
     ]
+    shot["labels"] = [label or fallback for label, fallback in zip(shot["labels"], ("Hook", "files", "neutral"))]
     shot["spoken"] = spoken
     if source:
         shot["sourceText"] = source
@@ -512,7 +552,9 @@ def prepare_opening_board(
     if scenes:
         scenes[0]["transition_type"] = "cut"
         if shots and shots[0].get("openingScene"):
-            scenes[0]["headline"] = shots[0]["openingScene"]["headline"]
+            scenes[0]["headline"] = clamp_opening_headline(shots[0]["openingScene"]["headline"])
+            shots[0]["headline"] = scenes[0]["headline"]
+            shots[0]["openingScene"]["headline"] = scenes[0]["headline"]
     return board
 
 

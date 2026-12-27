@@ -343,6 +343,135 @@ class OpeningHookTests(unittest.TestCase):
         self.assertEqual(len(shot["labels"]), 3)
         self.assertTrue(all(len(lbl) <= 14 for lbl in shot["labels"]), shot["labels"])
 
+    def test_long_opening_sentence_is_clamped_for_remotion_props(self):
+        from worker.compile_micro_beats import compile_micro_beats
+
+        spoken = (
+            "Stop upgrading your production database cluster right now before backups fail "
+            "and the restore window closes on the only remaining copy."
+        )
+        self.assertGreater(len(spoken), 43)
+        board = {
+            "title": "Backup window",
+            "source_text": spoken,
+            "scenes": [{"spoken_text": spoken, "headline": spoken}],
+            "chapters": [{
+                "chapter_index": 1,
+                "chapter_title": "Open",
+                "start_sec": 0.0,
+                "end_sec": 8.0,
+                "beats": [
+                    {
+                        "archetype": "editorial_headline_hook",
+                        "headline": spoken,
+                        "spoken_text": spoken,
+                        "start_sec": 0.0,
+                        "end_sec": 4.0,
+                    },
+                    {
+                        "archetype": "mechanism_flow",
+                        "headline": "Restore window",
+                        "spoken_text": "The restore window closes on the only remaining copy.",
+                        "start_sec": 4.0,
+                        "end_sec": 8.0,
+                    },
+                ],
+            }],
+            "total_duration_sec": 8.0,
+            "motion_plan": {
+                "layout": ["type/poster", "type/strip"],
+                "transitions": ["wipe", "wipe"],
+                "shots": [
+                    {
+                        "component": "type/poster",
+                        "labels": ["A", "B", "C"],
+                        "headline": spoken,
+                        "chapter": "Open",
+                        "seed": 1,
+                        "camera": "push",
+                        "transition": "wipe",
+                        "cue": 0.2,
+                        "start": 0,
+                        "duration": 4.0,
+                        "code": "",
+                        "source": "",
+                        "metrics": [],
+                    },
+                    {
+                        "component": "type/strip",
+                        "labels": ["One", "Two", "Three"],
+                        "headline": "Restore window",
+                        "chapter": "Open",
+                        "seed": 2,
+                        "camera": "drift",
+                        "transition": "wipe",
+                        "cue": 0.4,
+                        "start": 4.0,
+                        "duration": 4.0,
+                        "code": "",
+                        "source": "",
+                        "metrics": [],
+                    },
+                ],
+            },
+        }
+        words = [{"word": w, "w": w, "start": i * 0.25, "end": i * 0.25 + 0.2} for i, w in enumerate(spoken.split())]
+        prepare_opening_board(board, words, source=spoken)
+        shot = board["motion_plan"]["shots"][0]
+        scene = shot["openingScene"]
+        self.assertLessEqual(len(shot["headline"]), 43)
+        self.assertLessEqual(len(scene["headline"]), 43)
+        self.assertLessEqual(len(board["scenes"][0]["headline"]), 43)
+        self.assertTrue(all(len(lbl) <= 14 for lbl in shot["labels"]), shot["labels"])
+        for headline in (shot["headline"], scene["headline"], board["scenes"][0]["headline"]):
+            self.assertFalse(headline.endswith((" upgradin", " productio", " databas")))
+            self.assertNotIn("…", headline)
+            self.assertTrue(all(word in spoken for word in headline.split()), headline)
+            self.assertLess(len(headline.split()), len(spoken.split()))
+
+        props = compile_micro_beats(board, words=words, fps=24, finale_hold_sec=0)
+        props["motion"] = board["motion_plan"]["shots"]
+        script = r"""
+import { buildSync } from "esbuild";
+import { createRequire } from "node:module";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+const dir = mkdtempSync(resolve(".schema-"));
+try {
+  const file = resolve(dir, "check.cjs");
+  buildSync({
+    stdin: { contents: "export { PropsSchema } from './src/types';", resolveDir: process.cwd() },
+    packages: "external",
+    platform: "node",
+    bundle: true,
+    outfile: file,
+  });
+  const { PropsSchema } = createRequire(import.meta.url)(file);
+  const props = JSON.parse(readFileSync(0, "utf8"));
+  const parsed = PropsSchema.parse(props);
+  if (parsed.motion[0].headline.length > 43) throw new Error("headline exceeded 43");
+  if ((props.motion[0].openingScene || {}).headline.length > 43) throw new Error("openingScene headline exceeded 43");
+  if (parsed.motion[0].labels.some((label) => label.length > 14)) throw new Error("label exceeded 14");
+  console.log("ok");
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
+"""
+        checker = ROOT / "remotion" / "scripts" / "_check_opening_props.mjs"
+        checker.write_text(script, encoding="utf-8")
+        try:
+            completed = __import__("subprocess").run(
+                ["node", str(checker)],
+                input=json.dumps(props),
+                text=True,
+                capture_output=True,
+                cwd=str(ROOT / "remotion"),
+            )
+        finally:
+            checker.unlink(missing_ok=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+        self.assertIn("ok", completed.stdout)
+
 
 class OpeningDirectorPromptTests(unittest.TestCase):
     def test_pass1_applies_exact_opening_without_live_model(self):

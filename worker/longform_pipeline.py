@@ -124,7 +124,7 @@ def finalize_longform_script(
     Spoken text may change after a passing fact check only if the same check runs again.
     """
     from worker.opening_hooks import apply_opening_to_longform
-    from worker.longform_semantic import repair_reviewed_narration
+    from worker.longform_semantic import combine_fact_evidence, repair_reviewed_narration
     from worker.longform_director import repair_repeated_chapters
     from worker.longform_illustrations import MIN_SCRIPT_WORDS, _word_count
 
@@ -132,11 +132,15 @@ def finalize_longform_script(
     apply_opening_to_longform(storyboard, source_text, instructions)
     repair_repeated_chapters(storyboard, source_text)
     apply_opening_to_longform(storyboard, source_text, instructions)
-    repair_reviewed_narration(storyboard, evidence_excerpt)
+    beats = [b for ch in storyboard.get("chapters") or [] for b in ch.get("beats") or []]
+    evidence = combine_fact_evidence(source_text, evidence_excerpt, beats)
+    repair_reviewed_narration(storyboard, evidence)
     if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
         repair_repeated_chapters(storyboard, source_text)
         apply_opening_to_longform(storyboard, source_text, instructions)
-        repair_reviewed_narration(storyboard, evidence_excerpt)
+        beats = [b for ch in storyboard.get("chapters") or [] for b in ch.get("beats") or []]
+        evidence = combine_fact_evidence(source_text, evidence_excerpt, beats)
+        repair_reviewed_narration(storyboard, evidence)
         if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
             raise ValueError(
                 "Repeated narration after chapter repair. Review the script before synthesis."

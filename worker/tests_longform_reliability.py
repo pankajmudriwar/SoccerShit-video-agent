@@ -292,7 +292,7 @@ class Reliability(unittest.TestCase):
             Review(issues=[]),
         ]
 
-        def fake_llm(system, user, schema, attempts=2):
+        def fake_llm(system, user, schema, attempts=2, **_kwargs):
             name = getattr(schema, "__name__", "")
             if name == "Review":
                 return reviews.pop(0)
@@ -424,7 +424,7 @@ class Reliability(unittest.TestCase):
 
         reviews = {"n": 0}
 
-        def fake_llm(system, user, schema, attempts=2):
+        def fake_llm(system, user, schema, attempts=2, **_kwargs):
             name = getattr(schema, "__name__", "")
             if name == "Review":
                 reviews["n"] += 1
@@ -588,7 +588,7 @@ class Reliability(unittest.TestCase):
             Review(issues=[]),
         ]
 
-        def fake_llm(system, user, schema, attempts=2):
+        def fake_llm(system, user, schema, attempts=2, **_kwargs):
             name = getattr(schema, "__name__", "")
             if name == "Review":
                 return reviews.pop(0)
@@ -614,7 +614,7 @@ class Reliability(unittest.TestCase):
         story = {"chapters": [{"beats": [{"spoken_text": "Read the the journal before the upgrade."}]}]}
         seen = {}
 
-        def fake_llm(system, user, schema, attempts=2):
+        def fake_llm(system, user, schema, attempts=2, **_kwargs):
             seen["speech"] = json.loads(user)["speech"]
             return Review(issues=[])
 
@@ -622,6 +622,319 @@ class Reliability(unittest.TestCase):
             collect_review_issues(story, "Read the journal before the upgrade.")
         self.assertEqual(story["chapters"][0]["beats"][0]["spoken_text"], "Read the journal before the upgrade.")
         self.assertEqual(seen["speech"], ["Read the journal before the upgrade."])
+
+    def test_compile_falls_back_when_refresh_trims_isometric_stack(self):
+        from worker.compile_micro_beats import compile_micro_beats, validate_micro_beats
+        from worker.longform_progression import validate_geometry
+        from worker.longform_semantic import refresh_beat_display
+
+        beat = {
+            "archetype": "isometric_stack",
+            "variant": "layers",
+            "headline": "VRAM budget",
+            "spoken_text": "The card still lists VRAM and GiB after the rewrite.",
+            "items": ["VRAM", "GiB", "Ollama context window limit"],
+            "start_sec": 4.0,
+            "end_sec": 8.0,
+            "cue_phrases": [
+                {"phrase": "VRAM", "target_index": 0},
+                {"phrase": "GiB", "target_index": 1},
+            ],
+        }
+        refresh_beat_display(beat, previous_spoken="Ollama context window limit uses VRAM and GiB.")
+        self.assertEqual(beat["items"], ["VRAM", "GiB"])
+        with self.assertRaisesRegex(ValueError, r"isometric_stack\.items=.*expected 3"):
+            validate_geometry(dict(beat, headline="VRAM budget"))
+
+        storyboard = {
+            "title": "VRAM limits",
+            "chapters": [{
+                "chapter_index": 1,
+                "chapter_title": "Memory",
+                "start_sec": 0.0,
+                "end_sec": 8.0,
+                "beats": [
+                    {
+                        "archetype": "editorial_headline_hook",
+                        "headline": "VRAM budget",
+                        "spoken_text": "Local models stall when VRAM fills up.",
+                        "start_sec": 0.0,
+                        "end_sec": 4.0,
+                    },
+                    beat,
+                ],
+            }],
+            "total_duration_sec": 8.0,
+        }
+        words = [
+            {"w": "Local", "start": 0.05, "end": 0.3},
+            {"w": "models", "start": 0.4, "end": 0.8},
+            {"w": "stall", "start": 1.6, "end": 2.0},
+            {"w": "when", "start": 2.1, "end": 2.4},
+            {"w": "VRAM", "start": 2.5, "end": 2.9},
+            {"w": "fills.", "start": 3.0, "end": 3.6},
+            {"w": "The", "start": 4.1, "end": 4.3},
+            {"w": "card", "start": 4.4, "end": 4.7},
+            {"w": "lists", "start": 4.8, "end": 5.2},
+            {"w": "VRAM", "start": 5.3, "end": 5.7},
+            {"w": "and", "start": 5.8, "end": 6.0},
+            {"w": "GiB.", "start": 6.1, "end": 6.6},
+        ]
+        props = compile_micro_beats(storyboard, words=words, fps=24, finale_hold_sec=0)
+        validate_micro_beats(props)
+        stack = props["scenes"][1]
+        if stack["archetype"] == "isometric_stack":
+            self.assertGreaterEqual(len(stack.get("items") or []), 3)
+            validate_geometry(stack)
+        else:
+            self.assertEqual(stack["archetype"], "story_metaphor_stage")
+            self.assertTrue(stack.get("fallback_swapped") or stack.get("svg_markup"))
+        self.assertTrue(all(len(str(item)) <= 24 for item in (stack.get("items") or [])))
+
+        broken_track = dict(storyboard)
+        broken_track["chapters"] = [dict(storyboard["chapters"][0])]
+        broken_track["chapters"][0]["beats"] = [
+            storyboard["chapters"][0]["beats"][0],
+            {
+                "archetype": "parallel_track",
+                "headline": "Track times",
+                "spoken_text": "Two tracks cannot stand in for a three-track comparison.",
+                "unit": "milliseconds per token on this laptop",
+                "tracks": [
+                    {"label": "Chat A", "segments": [1.2]},
+                    {"label": "Chat B", "segments": [1.8]},
+                ],
+                "start_sec": 4.0,
+                "end_sec": 8.0,
+            },
+        ]
+        repaired = compile_micro_beats(broken_track, words=words, fps=24, finale_hold_sec=0)
+        validate_micro_beats(repaired)
+        scene = repaired["scenes"][1]
+        if scene["archetype"] == "parallel_track":
+            self.assertGreaterEqual(len(scene.get("tracks") or []), 3)
+            self.assertTrue(all(len(str(t.get("label") or "")) <= 24 for t in scene["tracks"]))
+            self.assertLessEqual(len(str(scene.get("unit") or "")), 24)
+        else:
+            self.assertEqual(scene["archetype"], "story_metaphor_stage")
+
+    def test_fact_repair_uses_source_passages_and_survives_run_52042782633(self):
+        from worker.longform_illustrations import MIN_CHAPTER_BEATS
+        from worker.longform_pipeline import finalize_longform_script
+        from worker.longform_semantic import Finding, Review, combine_fact_evidence, repair_reviewed_narration
+
+        source = (
+            "A short context window can drop earlier turns. "
+            "Chat A and Chat B were not measured on the same prompt set. "
+            "The notes compare textbook pages with leftover desk space only as an illustration. "
+            "Operators still need the full source passage before claiming a slowdown."
+        )
+        tiny_excerpt = "Desk notes."
+        story = {"chapters": [{"chapter_title": "Open", "beats": [
+            self._long_beat(
+                "The chat gets slower because the model always forgets earlier turns. "
+                "The first note asks whether a slowdown claim is actually in the source passage tonight.",
+                "Slow chat",
+            ),
+            self._long_beat(
+                "Chat A is faster than Chat B on every prompt in the comparison. "
+                "The second note asks whether that ranking was measured on one shared prompt set.",
+                "Chat A vs B",
+            ),
+            self._long_beat(
+                "Operators still need the full source passage before claiming a slowdown. "
+                "The third note keeps the documentary from inventing a missing measurement condition.",
+                "Need source",
+            ),
+            self._long_beat(
+                "The source says Chat A and Chat B were not measured on the same prompt set. "
+                "The fourth note keeps that unmatched comparison visible without adding a winner.",
+                "Unmatched test",
+            ),
+            self._long_beat(
+                "A short window always loses the key details from the conversation. "
+                "The fifth note asks whether that absolute loss claim appears in the source notes.",
+                "Short window",
+            ),
+            self._long_beat(
+                "Think of the context window like a textbook on a desk: only a few pages stay in view. "
+                "The sixth note labels that picture as an illustration rather than a new measurement. "
+                "Keep every remaining sentence distinct so the chapter still clears the documentary word floor "
+                "after unsupported claims are rewritten from the source notes about context windows, unmatched "
+                "prompt sets, and the labelled textbook illustration on the desk.",
+                "Desk analogy",
+            ),
+        ]}]}
+        pads = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot")
+        for idx, beat in enumerate(story["chapters"][0]["beats"]):
+            beat["spoken_text"] += (
+                f" Extra source-backed padding for beat {pads[idx]} keeps this documentary above the "
+                f"word floor while the fact checker reviews Chat A, Chat B, and the "
+                f"short context window without inventing a new measurement for chapter note {pads[idx]}."
+            )
+        evidence = combine_fact_evidence(source, tiny_excerpt, story["chapters"][0]["beats"])
+        self.assertIn("short context window", evidence)
+        self.assertIn("Chat A and Chat B", evidence)
+        self.assertGreater(len(evidence), len(tiny_excerpt))
+
+        seen_evidence = []
+        reviews = [
+            Review(issues=[
+                Finding(beat=0, problem="Unsupported causal or absolute claim regarding chat getting slower."),
+                Finding(beat=1, problem="Unsupported factual assertion comparing Chat A and Chat B."),
+                Finding(beat=4, problem="Unsupported causal claim about a short window losing key details."),
+                Finding(beat=5, problem="Unsupported factual assertion using the textbook and desk space analogy."),
+            ]),
+            Review(issues=[]),
+        ]
+
+        def fake_llm(system, user, schema, attempts=2, **_kwargs):
+            payload = json.loads(user)
+            if payload.get("evidence"):
+                seen_evidence.append(payload["evidence"])
+            name = getattr(schema, "__name__", "")
+            if name == "Review":
+                return reviews.pop(0) if reviews else Review(issues=[])
+            if name == "BeatRewrites":
+                return schema(rewrites=[
+                    {"beat": 0, "spoken_text": (
+                        "A short context window can drop earlier turns, according to the source notes. "
+                        "Rewrite zero keeps that drop claim tied to the window rather than a blanket slowdown. "
+                        "The rewritten opening still cites the same source passage about earlier turns leaving the window."
+                    )},
+                    {"beat": 1, "spoken_text": (
+                        "Chat A and Chat B were not measured on the same prompt set. "
+                        "Rewrite one refuses to rank either chat without a shared measurement. "
+                        "The rewritten comparison stays inside the unmatched prompt-set note from the source."
+                    )},
+                    {"beat": 4, "spoken_text": (
+                        "A short context window can drop earlier turns. "
+                        "Rewrite four keeps the window limit without claiming every key detail always disappears. "
+                        "The rewritten window note stays with the source sentence about dropped earlier turns."
+                    )},
+                ])
+            raise AssertionError(name)
+
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=fake_llm):
+            finalize_longform_script(story, source, "", tiny_excerpt)
+
+        self.assertTrue(any("short context window" in blob for blob in seen_evidence))
+        spoken = [beat["spoken_text"] for beat in story["chapters"][0]["beats"]]
+        self.assertGreaterEqual(len(spoken), MIN_CHAPTER_BEATS)
+        self.assertTrue(any("textbook on a desk" in line for line in spoken))
+        self.assertFalse(any("always forgets earlier turns" in line for line in spoken))
+        self.assertFalse(any("faster than Chat B on every prompt" in line for line in spoken))
+
+        drop_story = {"chapters": [{"chapter_title": "Open", "beats": [
+            self._long_beat("The chat gets slower because the model always forgets earlier turns.", "Slow chat"),
+            self._long_beat("Chat A is faster than Chat B on every prompt in the comparison.", "Chat A vs B"),
+            self._long_beat("Operators still need the full source passage before claiming a slowdown.", "Need source"),
+            self._long_beat("The source says Chat A and Chat B were not measured on the same prompt set.", "Unmatched test"),
+            self._long_beat("A short window always loses the key details from the conversation.", "Short window"),
+            self._long_beat(
+                "Think of the context window like a textbook on a desk: only a few pages stay in view.",
+                "Desk analogy",
+            ),
+        ]}]}
+        drop_reviews = [
+            Review(issues=[
+                Finding(beat=0, problem="Unsupported causal or absolute claim regarding chat getting slower."),
+                Finding(beat=1, problem="Unsupported factual assertion comparing Chat A and Chat B."),
+                Finding(beat=4, problem="Unsupported causal claim about a short window losing key details."),
+                Finding(beat=5, problem="Unsupported factual assertion using the textbook and desk space analogy."),
+            ]),
+            Review(issues=[]),
+        ]
+
+        def drop_llm(system, user, schema, attempts=2, **_kwargs):
+            name = getattr(schema, "__name__", "")
+            if name == "Review":
+                return drop_reviews.pop(0) if drop_reviews else Review(issues=[])
+            if name == "BeatRewrites":
+                return schema(rewrites=[])
+            raise AssertionError(name)
+
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=drop_llm):
+            repair_reviewed_narration(drop_story, evidence)
+        self.assertGreaterEqual(len(drop_story["chapters"][0]["beats"]), MIN_CHAPTER_BEATS)
+        drop_spoken = " ".join(beat["spoken_text"] for beat in drop_story["chapters"][0]["beats"])
+        self.assertIn("textbook on a desk", drop_spoken)
+        self.assertNotIn("always forgets earlier turns", drop_spoken)
+
+        invented = {"chapters": [{"chapter_title": "Open", "beats": [
+            self._long_beat("Chat A is 12 times faster than Chat B in every published test.", "Invented speed"),
+            self._long_beat("Operators still need the full source passage before claiming a slowdown.", "Need source"),
+            self._long_beat("The source says Chat A and Chat B were not measured on the same prompt set.", "Unmatched test"),
+        ]}]}
+        still_wrong = [
+            Review(issues=[Finding(beat=0, problem="Unsupported factual assertion comparing Chat A and Chat B.")]),
+            Review(issues=[Finding(beat=0, problem="Unsupported factual assertion comparing Chat A and Chat B.")]),
+            Review(issues=[Finding(beat=0, problem="Unsupported factual assertion comparing Chat A and Chat B.")]),
+        ]
+
+        def strict_llm(system, user, schema, attempts=2, **_kwargs):
+            name = getattr(schema, "__name__", "")
+            if name == "Review":
+                speech = json.loads(user).get("speech") or []
+                if speech and "12 times faster" in speech[0]:
+                    return still_wrong.pop(0) if still_wrong else Review(issues=[
+                        Finding(beat=0, problem="Unsupported factual assertion comparing Chat A and Chat B.")
+                    ])
+                return Review(issues=[])
+            if name == "BeatRewrites":
+                return schema(rewrites=[{
+                    "beat": 0,
+                    "spoken_text": "Chat A is 12 times faster than Chat B in every published test.",
+                }])
+            raise AssertionError(name)
+
+        with patch("worker.longform_director._call_llm_with_retry", side_effect=strict_llm):
+            repair_reviewed_narration(invented, source)
+        self.assertNotIn("12 times faster", invented["chapters"][0]["beats"][0]["spoken_text"])
+
+    def test_fact_repair_waits_for_strong_model_instead_of_lite(self):
+        from worker.llm_router import (
+            _COOLDOWN_MODELS,
+            call_with_fallback,
+            reset_router_state,
+        )
+
+        reset_router_state()
+        calls = []
+        waits = []
+
+        def fake_create(**kwargs):
+            model = kwargs["model"]
+            calls.append(model)
+            if model != "gemini-4-hydrogen":
+                raise AssertionError(f"lite or weaker model ran during fact repair: {model}")
+            result = MagicMock()
+            result.output_text = '{"issues":[]}'
+            return result
+
+        client = MagicMock()
+        client.interactions.create.side_effect = fake_create
+        _COOLDOWN_MODELS["gemini-4-hydrogen"] = __import__("time").monotonic() + 30
+        _COOLDOWN_MODELS["gemini-3.8-flash"] = __import__("time").monotonic() + 30
+        _COOLDOWN_MODELS["gemini-3.6-flash"] = __import__("time").monotonic() + 30
+        _COOLDOWN_MODELS["gemini-3-flash-preview"] = __import__("time").monotonic() + 30
+
+        from worker.longform_semantic import Review
+        with patch.dict("os.environ", {"LLM_MAX_503_ROUNDS": "1", "LLM_BACKOFF_SCALE": "0"}):
+            out = call_with_fallback(
+                "story_writer",
+                "sys",
+                "usr",
+                schema_cls=Review,
+                client=client,
+                sleep_fn=lambda sec: waits.append(sec),
+                hold_lite_for_strong=True,
+                strong_wait_budget_sec=30,
+            )
+        self.assertEqual(out.issues, [])
+        self.assertTrue(waits)
+        self.assertEqual(calls[0], "gemini-4-hydrogen")
+        self.assertNotIn("gemini-3.5-flash-lite", calls)
 
 
 if __name__ == "__main__":

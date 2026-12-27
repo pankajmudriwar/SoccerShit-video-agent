@@ -311,18 +311,38 @@ def validate_and_repair_scene_visuals(
                 except Exception as rep_exc:
                     warnings.append(f"scene_repair_failed_{attempt + 1}: {str(rep_exc)[:140]}")
 
-            # Identify scene index if mentioned in exception, else sanitize non-core visuals across scenes
+            # Identify scene index if mentioned in exception, else repair or swap the offending graphic.
             m = re.search(r"Scene\s+(\d+)", err_msg, re.IGNORECASE)
             scenes = props.get("scenes") or []
-            if m:
-                s_idx = max(0, min(len(scenes) - 1, int(m.group(1))))
-                scenes[s_idx] = build_full_canvas_scene_fallback(scenes[s_idx], s_idx)
-                warnings.append(f"swapped_scene_{s_idx}_to_full_canvas: {err_msg}")
-            else:
-                for idx, sc in enumerate(scenes):
-                    if "visual" in sc or sc.get("archetype") in ("waffle_grid", "icon_array_analogy", "parallel_track", "isometric_stack"):
-                        scenes[idx] = build_full_canvas_scene_fallback(sc, idx)
-                warnings.append(f"swapped_incompatible_visuals_to_full_canvas: {err_msg}")
+            from worker.longform_progression import repair_scene_contract, scene_contract_error
+
+            def _swap(idx: int) -> None:
+                scenes[idx] = build_full_canvas_scene_fallback(scenes[idx], idx)
+
+            repaired_any = False
+            for idx, sc in enumerate(scenes):
+                if scene_contract_error(sc) is None:
+                    continue
+                if repair_scene_contract(sc) and scene_contract_error(sc) is None:
+                    warnings.append(f"repaired_scene_{idx}_geometry: {err_msg}")
+                    repaired_any = True
+                else:
+                    _swap(idx)
+                    warnings.append(f"swapped_scene_{idx}_to_full_canvas: {err_msg}")
+                    repaired_any = True
+            if not repaired_any:
+                if m:
+                    s_idx = max(0, min(len(scenes) - 1, int(m.group(1))))
+                    _swap(s_idx)
+                    warnings.append(f"swapped_scene_{s_idx}_to_full_canvas: {err_msg}")
+                else:
+                    for idx, sc in enumerate(scenes):
+                        if "visual" in sc or sc.get("archetype") in (
+                            "waffle_grid", "icon_array_analogy", "parallel_track", "isometric_stack",
+                            "radial_map", "ranked_pillars", "live_code_tdd", "scrubbing_timeline_ruler",
+                        ):
+                            _swap(idx)
+                    warnings.append(f"swapped_incompatible_visuals_to_full_canvas: {err_msg}")
 
             # Re-verify core timeline contract still passes after swap
             validate_fn(props)

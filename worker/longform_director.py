@@ -514,6 +514,7 @@ def _call_llm_with_retry(
     user_input: str,
     schema_cls: Any,
     attempts: int = 2,
+    prefer_strong: bool = False,
 ) -> Any:
     last_exc: Optional[Exception] = None
     budget = max(1, attempts)
@@ -527,6 +528,7 @@ def _call_llm_with_retry(
                 user_input=user_input,
                 schema_cls=schema_cls,
                 timeout_sec=55.0,
+                hold_lite_for_strong=prefer_strong,
             )
             if res is not None:
                 return res

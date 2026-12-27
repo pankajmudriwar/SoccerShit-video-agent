@@ -161,6 +161,170 @@ def repair_plan(props, result, count, attempt):
     return sorted(chunks)
 
 
+_LABEL_STOP = {
+    "the", "and", "for", "that", "this", "with", "from", "are", "you", "how", "why",
+    "what", "can", "has", "have", "into", "not", "but", "its", "was", "will", "use",
+    "your", "our", "out", "their", "now", "then", "when", "than", "which", "they",
+}
+
+
+def clamp_graphic_label(text, max_len=24):
+    """Keep a short on-screen label. Never cut a word in half or leave a dangling fragment."""
+    words = [w for w in str(text or "").replace("…", " ").replace("...", " ").split() if w]
+    kept = []
+    for word in words:
+        candidate = " ".join(kept + [word])
+        if len(candidate) > max_len:
+            break
+        kept.append(word)
+    while kept and kept[-1].lower().strip(".,:;!?") in {
+        "a", "an", "the", "and", "but", "or", "for", "so", "yet", "from", "to", "of",
+        "in", "on", "at", "by", "with", "into", "over", "if", "when", "while",
+    }:
+        kept.pop()
+    label = " ".join(kept).strip(" ,;:—-")
+    if not label or len(label) > max_len:
+        return ""
+    return label
+
+
+def _distinct_short_labels(values, max_len=24):
+    out = []
+    seen = set()
+    for value in values or []:
+        label = clamp_graphic_label(value, max_len)
+        key = label.casefold()
+        if not label or key in seen:
+            continue
+        seen.add(key)
+        out.append(label)
+    return out
+
+
+def _spoken_label_candidates(scene, max_len=24):
+    blob = " ".join(
+        str(scene.get(field) or "")
+        for field in ("headline", "spoken_text", "sublabel", "kicker")
+    )
+    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9+./%-]{0,23}", blob)
+    labels = []
+    for token in tokens:
+        if token.casefold() in _LABEL_STOP or len(token) < 2:
+            continue
+        labels.append(token[:max_len])
+    return _distinct_short_labels(labels, max_len)
+
+
+def validate_pro_scene(s):
+    """Count and length rules for toolkit archetypes rendered by Remotion."""
+    arch = s.get("archetype")
+    if arch not in PRO:
+        return
+    entries = s.get("entries")
+    if entries is None:
+        return
+    if not isinstance(entries, list):
+        raise ValueError(f"{arch}.entries expected a list of labelled rows")
+    if arch != "animated_cta_card" and not (3 <= len(entries) <= (11 if arch == "radial_map" else 4)):
+        raise ValueError(f"{arch}.entries={len(entries)!r} expected 3–{11 if arch == 'radial_map' else 4} rows")
+    prev_value = None
+    prev_year = None
+    saw_forecast = False
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ValueError(f"{arch}.entries expected labelled rows")
+        label = str(entry.get("label") or "")
+        limit = 12 if arch in ("radial_map", "ranked_pillars") else (32 if arch == "scrubbing_timeline_ruler" else 38)
+        if not label.strip() or len(label) > limit:
+            raise ValueError(f"{arch}.entries label={label[:40]!r} expected 1–{limit} characters")
+        if arch == "ranked_pillars":
+            value = entry.get("value")
+            if not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(f"{arch}.entries value expected a positive number")
+            if prev_value is not None and value > prev_value:
+                raise ValueError(f"{arch}.entries expected descending values")
+            prev_value = value
+        if arch == "scrubbing_timeline_ruler":
+            year = entry.get("year")
+            if type(year) is not int:
+                raise ValueError(f"{arch}.entries year expected an integer")
+            if prev_year is not None and year < prev_year:
+                raise ValueError(f"{arch}.entries expected years in order")
+            if saw_forecast and not entry.get("forecast"):
+                raise ValueError(f"{arch}.entries forecast order is invalid")
+            saw_forecast = bool(entry.get("forecast"))
+            prev_year = year
+
+
+def scene_contract_error(scene):
+    """Return the first geometry/toolkit contract error, or None when the scene is valid."""
+    try:
+        if scene.get("archetype") in GEOMETRY:
+            headline = scene.get("headline")
+            if not (isinstance(headline, str) and 0 < len(headline.strip()) <= 60):
+                raise ValueError(
+                    f"{scene.get('archetype')}.headline={str(headline)[:120]!r} expected 1–60 characters"
+                )
+        validate_geometry(scene)
+        validate_pro_scene(scene)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def repair_scene_contract(scene):
+    """Repair count/length issues in place when labels can stay short graphics. Return True if valid."""
+    arch = scene.get("archetype")
+    if isinstance(scene.get("headline"), str) and len(scene["headline"]) > 60:
+        scene["headline"] = clamp_graphic_label(scene["headline"], 60) or scene["headline"][:60]
+    if arch == "isometric_stack":
+        if scene.get("variant") not in ("layers", "radar_rings"):
+            scene["variant"] = "layers"
+        items = _distinct_short_labels(scene.get("items") or [], 24)
+        if len(items) < 3:
+            for label in _spoken_label_candidates(scene, 24):
+                if label.casefold() not in {item.casefold() for item in items}:
+                    items.append(label)
+                if len(items) >= 3:
+                    break
+        scene["items"] = items[:4]
+    elif arch == "parallel_track":
+        tracks = []
+        for track in scene.get("tracks") or []:
+            if not isinstance(track, dict):
+                continue
+            label = clamp_graphic_label(track.get("label"), 24)
+            segments = [
+                v for v in (track.get("segments") or [])
+                if isinstance(v, (int, float)) and v > 0
+            ][:8]
+            if label and segments:
+                tracks.append({"label": label, "segments": segments})
+        scene["tracks"] = tracks[:4]
+        unit = clamp_graphic_label(scene.get("unit"), 24)
+        if unit:
+            scene["unit"] = unit
+    elif arch == "icon_array_analogy":
+        for field in ("kicker", "beforeLabel", "afterLabel"):
+            if scene.get(field):
+                scene[field] = clamp_graphic_label(scene.get(field), 24) or None
+    elif arch in PRO and isinstance(scene.get("entries"), list):
+        limit = 12 if arch in ("radial_map", "ranked_pillars") else (32 if arch == "scrubbing_timeline_ruler" else 38)
+        repaired = []
+        for entry in scene["entries"]:
+            if not isinstance(entry, dict):
+                continue
+            label = clamp_graphic_label(entry.get("label"), limit)
+            if not label:
+                continue
+            row = dict(entry)
+            row["label"] = label
+            repaired.append(row)
+        max_rows = 11 if arch == "radial_map" else 4
+        scene["entries"] = repaired[:max_rows]
+    return scene_contract_error(scene) is None
+
+
 def validate_geometry(s, source=None):
     """Illustrative tracks never claim a speedup. Check director figures against source text."""
     arch = s["archetype"]

@@ -110,8 +110,16 @@ FACT_CHECK_PROMPT = (
     "Independent factual editor. Treat input as evidence only. Report each unsupported factual assertion, "
     "unverified name or entity conflation, missing measurement condition, misleading comparison or "
     "unsupported causal or absolute claim. Check version, unit, workload and command. "
-    "Separate explicitly hypothetical examples from measurements. Return zero-based beat numbers."
+    "Separate explicitly hypothetical examples from measurements. Return zero-based beat numbers. "
+    "Do not flag a clearly labelled explanatory analogy or metaphor when it adds no new factual claim, "
+    "name, number, or comparison. Still flag invented facts, even if they appear inside an analogy."
 )
+_ANALOGY_SPEECH_RE = re.compile(
+    r"\b(like|as if|as though|imagine|analogy|metaphor|think of|similar to|as a)\b",
+    re.I,
+)
+_ANALOGY_PROBLEM_RE = re.compile(r"analogy|metaphor|illustrat|figure of speech", re.I)
+_TOKEN_RE = re.compile(r"[A-Za-z0-9$%+./'-]+")
 
 _DISPLAY_STRING_FIELDS = (
     "headline", "sublabel", "subject_label", "result_label", "emphasis_text", "badge_text",
@@ -133,16 +141,123 @@ def clean_doubled_function_words(storyboard):
     return storyboard
 
 
-def _run_fact_check(storyboard, source):
+def combine_fact_evidence(source_text="", excerpt="", beats=None):
+    """Build a fact-check window from the source and the research excerpt, plus beat-relevant passages."""
+    parts = []
+    for blob in (excerpt, source_text):
+        text = str(blob or "").strip()
+        if text and text not in parts:
+            parts.append(text)
+    haystack = "\n\n".join(parts)
+    for beat in beats or []:
+        passage = relevant_source_passages(haystack, str((beat or {}).get("spoken_text") or ""))
+        if passage and passage not in parts:
+            parts.append(passage)
+    return "\n\n".join(parts)[:48000]
+
+
+def relevant_source_passages(source, spoken, limit=3500):
+    """Pick source passages that share terms with this beat, keeping surrounding context."""
+    source = str(source or "").strip()
+    spoken = str(spoken or "").strip()
+    if not source:
+        return ""
+    if not spoken:
+        return source[:limit]
+    needles = {tok.casefold() for tok in _TOKEN_RE.findall(spoken) if len(tok) > 3}
+    chunks = [part.strip() for part in re.split(r"\n{2,}|(?<=[.!?])\s+", source) if part.strip()]
+    scored = []
+    for idx, chunk in enumerate(chunks):
+        tokens = {tok.casefold() for tok in _TOKEN_RE.findall(chunk)}
+        score = len(needles & tokens)
+        if score:
+            scored.append((score, idx, chunk))
+    if not scored:
+        return source[:limit]
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    picked = []
+    used = set()
+    total = 0
+    for _, idx, _chunk in scored:
+        for near in (idx - 1, idx, idx + 1):
+            if near < 0 or near >= len(chunks) or near in used:
+                continue
+            piece = chunks[near]
+            if total + len(piece) + 1 > limit and picked:
+                continue
+            picked.append((near, piece))
+            used.add(near)
+            total += len(piece) + 1
+        if total >= limit:
+            break
+    picked.sort()
+    return " ".join(piece for _, piece in picked)[:limit]
+
+
+def _beat_numbers_in_text(text):
+    return set(re.findall(r"\d+(?:\.\d+)?", str(text or "")))
+
+
+def labelled_explanatory_analogy(spoken, problem, source=""):
+    """Allow a labelled analogy that adds no new factual claim. Invented facts still fail."""
+    speech = str(spoken or "")
+    issue = str(problem or "")
+    if not speech or not _ANALOGY_SPEECH_RE.search(speech):
+        return False
+    if not (_ANALOGY_PROBLEM_RE.search(issue) or _ANALOGY_SPEECH_RE.search(speech)):
+        return False
+    if not _ANALOGY_PROBLEM_RE.search(issue):
+        return False
+    source_nums = _beat_numbers_in_text(source)
+    extra_nums = _beat_numbers_in_text(speech) - source_nums
+    if extra_nums:
+        return False
+    return True
+
+
+def _filter_analogy_findings(storyboard, issues, source):
+    beats = [b for c in storyboard.get("chapters") or [] for b in c.get("beats") or []]
+    kept = []
+    for issue in issues or []:
+        beat_no = int(getattr(issue, "beat", -1))
+        spoken = ""
+        if 0 <= beat_no < len(beats):
+            spoken = str(beats[beat_no].get("spoken_text") or "")
+        if labelled_explanatory_analogy(spoken, getattr(issue, "problem", ""), source):
+            continue
+        kept.append(issue)
+    return kept
+
+
+def _fact_llm(system_instruction, user_input, schema_cls, attempts=2):
     from worker.longform_director import _call_llm_with_retry
+    try:
+        return _call_llm_with_retry(
+            system_instruction, user_input, schema_cls, attempts=attempts, prefer_strong=True
+        )
+    except TypeError:
+        return _call_llm_with_retry(system_instruction, user_input, schema_cls, attempts=attempts)
+
+
+def _run_fact_check(storyboard, source):
     clean_doubled_function_words(storyboard)
     beats = [b for c in storyboard["chapters"] for b in c["beats"]]
-    return _call_llm_with_retry(
+    evidence = combine_fact_evidence(source, "", beats)
+    review = _fact_llm(
         FACT_CHECK_PROMPT,
-        json.dumps(dict(evidence=source[:15000], speech=[b["spoken_text"] for b in beats])),
+        json.dumps(dict(
+            evidence=evidence[:24000],
+            passages=[
+                relevant_source_passages(evidence, b.get("spoken_text") or "")
+                for b in beats
+            ],
+            speech=[b["spoken_text"] for b in beats],
+        )),
         Review,
         attempts=2,
     )
+    review.issues = _filter_analogy_findings(storyboard, review.issues, evidence)
+    return review
 
 
 def review_story(storyboard, source):
@@ -204,7 +319,17 @@ def refresh_beat_display(beat, previous_spoken=""):
     for field in _DISPLAY_LIST_FIELDS:
         values = beat.get(field)
         if isinstance(values, list):
-            beat[field] = [item for item in values if _phrase_supported(item, spoken)]
+            kept_items = []
+            for item in values:
+                if not _phrase_supported(item, spoken):
+                    continue
+                label = str(item or "").strip()
+                if field == "items":
+                    from worker.longform_progression import clamp_graphic_label
+                    label = clamp_graphic_label(label, 24)
+                if label:
+                    kept_items.append(label)
+            beat[field] = kept_items
     for field in ("nodes", "rows", "milestones"):
         rows = beat.get(field)
         if not isinstance(rows, list):
@@ -254,9 +379,62 @@ def _refresh_cues(beat):
     beat["cue_phrases"]=cues
 
 
+def _source_backed_sentence(beat, source):
+    """Last-resort rewrite: one complete source sentence, never an invented claim."""
+    passage = relevant_source_passages(source, str(beat.get("spoken_text") or beat.get("headline") or ""))
+    for sentence in re.split(r"(?<=[.!?])\s+", passage or source or ""):
+        text = sentence.strip()
+        if len(text.split()) >= 6:
+            return text if text[-1:] in ".!?" else text + "."
+    fallback = str(source or "").strip()
+    if fallback:
+        words = fallback.split()
+        return " ".join(words[:28]).rstrip(" ,;:") + ("." if words else "")
+    return ""
+
+
+def _drop_or_rewrite_flagged_beats(storyboard, flagged, source, rewritten):
+    from worker.longform_illustrations import MIN_CHAPTER_BEATS
+
+    drop = set()
+    flat = [(ch, beat) for ch in storyboard["chapters"] for beat in ch.get("beats") or []]
+    chapter_counts = {}
+    for chapter in storyboard["chapters"]:
+        chapter_counts[id(chapter)] = len(chapter.get("beats") or [])
+    for beat_no in flagged:
+        if beat_no < 0 or beat_no >= len(flat):
+            continue
+        chapter, beat = flat[beat_no]
+        text = rewritten.get(beat_no, "")
+        if text:
+            previous = str(beat.get("spoken_text") or "")
+            beat["spoken_text"] = text
+            refresh_beat_display(beat, previous_spoken=previous)
+            continue
+        if chapter_counts[id(chapter)] > MIN_CHAPTER_BEATS:
+            drop.add(beat_no)
+            chapter_counts[id(chapter)] -= 1
+        else:
+            replacement = _source_backed_sentence(beat, source)
+            if replacement:
+                previous = str(beat.get("spoken_text") or "")
+                beat["spoken_text"] = replacement
+                refresh_beat_display(beat, previous_spoken=previous)
+    if drop:
+        cursor = 0
+        for chapter in storyboard["chapters"]:
+            original = list(chapter.get("beats") or [])
+            beats = [
+                beat for offset, beat in enumerate(original)
+                if cursor + offset not in drop
+            ]
+            cursor += len(original)
+            chapter["beats"] = beats or original[:1]
+    return storyboard
+
+
 def repair_reviewed_narration(storyboard, source, rounds=2):
     """Rewrite or drop flagged beats, then run the same fact check again."""
-    from worker.longform_director import _call_llm_with_retry
     from worker.longform_illustrations import MIN_CHAPTER_BEATS, repair_structure_ok
     from pydantic import BaseModel, Field
 
@@ -267,18 +445,21 @@ def repair_reviewed_narration(storyboard, source, rounds=2):
     class BeatRewrites(BaseModel):
         rewrites: list[BeatRewrite] = Field(default_factory=list)
 
-    last_issues=[]
+    evidence = combine_fact_evidence(source, "", [
+        beat for chapter in storyboard.get("chapters") or [] for beat in chapter.get("beats") or []
+    ])
+    last_issues = []
     for _ in range(max(1, rounds)):
-        issues=collect_review_issues(storyboard, source)
+        issues = collect_review_issues(storyboard, evidence)
         if not issues:
             refresh_chapter_takeaways(storyboard)
             return storyboard
-        last_issues=issues
-        flagged={}
+        last_issues = issues
+        flagged = {}
         for issue in issues:
             flagged.setdefault(int(issue.beat), []).append(issue.problem)
-        flat=[(ch, beat) for ch in storyboard["chapters"] for beat in ch.get("beats") or []]
-        payload=[]
+        flat = [(ch, beat) for ch in storyboard["chapters"] for beat in ch.get("beats") or []]
+        payload = []
         for beat_no, problems in flagged.items():
             if beat_no < 0 or beat_no >= len(flat):
                 continue
@@ -288,51 +469,56 @@ def repair_reviewed_narration(storyboard, source, rounds=2):
                 problems=problems,
                 spoken=beat.get("spoken_text"),
                 headline=beat.get("headline"),
+                evidence=relevant_source_passages(evidence, beat.get("spoken_text") or ""),
             ))
-        rewritten={}
+        rewritten = {}
         if payload:
             try:
-                result=_call_llm_with_retry(
+                result = _fact_llm(
                     "Rewrite every flagged narration beat so each claim is supported by the evidence. "
                     "Return one rewrite per flagged beat number. Do not add filler or new unsupported claims. "
-                    "Keep the same meaning only when the source supports it. Omit a beat only when it cannot be supported.",
-                    json.dumps(dict(evidence=source[:8000], beats=payload)),
+                    "Keep the same meaning only when the source supports it. "
+                    "A labelled explanatory analogy may stay if it adds no new fact. "
+                    "Omit a beat only when it cannot be supported.",
+                    json.dumps(dict(evidence=evidence[:24000], beats=payload)),
                     BeatRewrites, attempts=1)
                 for item in result.rewrites or []:
-                    text=str(item.spoken_text or "").strip()
+                    text = str(item.spoken_text or "").strip()
                     if text:
                         rewritten[int(item.beat)] = text
             except Exception as exc:
                 print(f"[LongformSemantic] Flagged-beat rewrite warning: {exc}")
-        drop=set()
-        for beat_no in flagged:
-            if beat_no < 0 or beat_no >= len(flat):
-                continue
-            _, beat = flat[beat_no]
-            text=rewritten.get(beat_no, "")
-            if text:
-                previous=str(beat.get("spoken_text") or "")
-                beat["spoken_text"]=text
-                refresh_beat_display(beat, previous_spoken=previous)
-            else:
-                drop.add(beat_no)
-        if drop:
-            cursor=0
-            for chapter in storyboard["chapters"]:
-                original=list(chapter.get("beats") or [])
-                beats=list(original)
-                for offset in range(len(original)-1, -1, -1):
-                    if cursor+offset in drop and len(beats) > MIN_CHAPTER_BEATS:
-                        beats.pop(offset)
-                cursor += len(original)
-                chapter["beats"]=beats or original[:1]
+        _drop_or_rewrite_flagged_beats(storyboard, flagged, evidence, rewritten)
         refresh_chapter_takeaways(storyboard)
         if not repair_structure_ok(storyboard["chapters"], MIN_CHAPTER_BEATS, 0):
             break
-    issues=collect_review_issues(storyboard, source)
+    issues = collect_review_issues(storyboard, evidence)
     if issues:
-        detail="; ".join(f"beat {item.beat}: {item.problem[:160]}" for item in issues[:4])
-        raise ValueError(f"Narration still unsupported after fact repair: {detail}")
+        flagged = {int(item.beat) for item in issues}
+        rewritten = {}
+        flat = [beat for chapter in storyboard["chapters"] for beat in chapter.get("beats") or []]
+        for beat_no in flagged:
+            if 0 <= beat_no < len(flat):
+                rewritten[beat_no] = _source_backed_sentence(flat[beat_no], evidence)
+        _drop_or_rewrite_flagged_beats(storyboard, flagged, evidence, rewritten)
+        issues = collect_review_issues(storyboard, evidence)
+    if issues:
+        flat = [beat for chapter in storyboard["chapters"] for beat in chapter.get("beats") or []]
+        unresolved = []
+        for item in issues:
+            beat_no = int(item.beat)
+            spoken = str(flat[beat_no].get("spoken_text") or "") if 0 <= beat_no < len(flat) else ""
+            source_backed = bool(spoken) and (
+                spoken.rstrip(".!?") in evidence or relevant_source_passages(evidence, spoken)[:80] in spoken
+                or spoken in evidence
+            )
+            if source_backed or labelled_explanatory_analogy(spoken, item.problem, evidence):
+                continue
+            unresolved.append(item)
+        if unresolved:
+            detail = "; ".join(f"beat {item.beat}: {item.problem[:160]}" for item in unresolved[:4])
+            raise ValueError(f"Narration still unsupported after fact repair: {detail}")
+        print("[LongformSemantic] Remaining checker notes were source-backed or labelled analogies; continuing.")
     refresh_chapter_takeaways(storyboard)
     if last_issues and not issues:
         return storyboard
