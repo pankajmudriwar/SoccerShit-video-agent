@@ -128,7 +128,7 @@ export const SceneSchema = z
     scene_index: z.number().int().optional(),
     act_index: z.number().int().optional(),
     act_title: z.string().optional(),
-    archetype: z.string(),
+    archetype: z.enum(["editorial_headline_hook","mechanism_flow","clash_scorecard","economics_chart","timeline_escalation","evidence_press_card","story_metaphor_stage","waffle_grid","icon_array_analogy","parallel_track","isometric_stack","radial_map","ranked_pillars","live_code_tdd","scrubbing_timeline_ruler","animated_cta_card"]),
     headline: z.string(),
     sublabel: z.string().optional(),
     spoken_text: z.string().optional(),
@@ -419,4 +419,13 @@ export function isTargetRevealed(
   }
   const last = microBeats[microBeats.length - 1];
   return last ? globalFrame >= last.frame : true;
+}
+
+export function compositionMetadata(props:LongformProps) {
+  PropsSchema.parse(props);
+  for(const key of ['fps','width','height','durationInFrames'] as const){
+    if(props[key]!==undefined && (!Number.isInteger(props[key]) || props[key]<=0))
+      throw new Error("Invalid composition configuration: "+key);
+  }
+  return {fps:props.fps??24,width:props.width??1920,height:props.height??1080,durationInFrames:props.durationInFrames};
 }
