@@ -1,7 +1,7 @@
 import React from "react";
 import { Composition } from "remotion";
 import { InsiderForceLongform } from "./InsiderForceLongform";
-import { PropsSchema, type LongformProps } from "./types";
+import { compositionMetadata, PropsSchema, type LongformProps } from "./types";
 
 const DEFAULT_PROPS: LongformProps = {
   fps: 24,
@@ -105,15 +105,7 @@ export const RemotionRoot: React.FC = () => {
       width={DEFAULT_PROPS.width}
       height={DEFAULT_PROPS.height}
       durationInFrames={DEFAULT_PROPS.durationInFrames}
-      calculateMetadata={({ props }) => {
-        PropsSchema.parse(props);
-        return {
-          fps: props.fps || 24,
-          width: props.width || 1920,
-          height: props.height || 1080,
-          durationInFrames: Math.max(1, props.durationInFrames || 144),
-        };
-      }}
+      calculateMetadata={({ props }) => compositionMetadata(props)}
     />
   );
 };
