@@ -6,6 +6,8 @@ on:
 permissions:
   contents: read
   actions: read
+env:
+  PYTHONPATH: .:worker
 jobs:
   prepare:
     runs-on: ubuntu-latest
