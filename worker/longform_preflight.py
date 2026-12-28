@@ -29,6 +29,31 @@ def compact(text, limit, context=""):
     return text
 
 
+def safe_display(spoken, display, title):
+    candidate = compact(spoken,43,title)
+    if len(candidate.encode("utf-16-le"))<=86:
+        return candidate
+    if (display and len(display.encode("utf-16-le"))<=86
+            and display.casefold() in spoken.casefold()
+            and not re.search(r"\d", spoken)
+            and re.search(r"[.!?:;—]",spoken[len(display):len(display)+1])
+            and spoken.casefold().startswith(display.casefold())):
+        return display
+    # No safe mechanical edit. Preserve quantities, and use the existing editorial writer.
+    from pydantic import BaseModel, Field
+    from worker.longform_director import _call_llm_with_retry
+    class Heading(BaseModel):
+        text: str = Field(min_length=3,max_length=43)
+    answer=_call_llm_with_retry(
+        "Write one complete compact visual headline, not a fragment. Keep technical terms and every quantity with units, no invented numbers. Return only the title field text.",
+        json.dumps([title,spoken]),Heading,attempts=1).text.strip()
+    amounts=lambda x: re.findall(r"\d[\d,.]*\s*(?:[KMGT]i?B|ms|s|%|tokens)?",x)
+    if (amounts(answer)!=amounts(spoken) or answer.endswith(("...","…")) or
+            re.search(r"(?i)\b(?:and|with|of|the|for|to|from|placeholder|TBD)$",answer)):
+        raise ValueError("motion.0.headline: no evidence-safe heading within 43 characters")
+    return answer
+
+
 def preflight(path, opening_title=None):
     path = Path(path)
     for attempt in range(3):
