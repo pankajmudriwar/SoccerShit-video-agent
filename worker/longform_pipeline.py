@@ -177,9 +177,10 @@ def prepare_longform_job(
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled before prepare_longform_job.")
 
+    from worker.longform_preflight import preflight, compact
     fingerprint = job_fingerprint(job)
     if reusable_prep(out_dir, fingerprint):
-        props = json.loads((out_dir / "props.json").read_text(encoding="utf-8"))
+        props = preflight(out_dir / "props.json")
         storyboard = json.loads((out_dir / "storyboard.json").read_text(encoding="utf-8"))
         total_chunks = 1 if float(props.get("total_duration_sec") or 0.0) <= 90.0 else 6
         chunk_matrix = list(range(total_chunks))
@@ -277,6 +278,9 @@ def prepare_longform_job(
     from worker.opening_hooks import prepare_opening_board
     prepare_opening_board(storyboard, audio_out.get("words"))
     props['motion']=storyboard['motion_plan']['shots']
+    for shot in props["motion"]:
+        if len(shot["headline"]) > 43 and shot.get("code") != shot["headline"]:
+            shot["headline"] = compact(shot["headline"],43,storyboard.get("title",""))
     from worker.longform_toolkit import direct_toolkit
     from worker.companion import Companion
     evidence=Companion(sb,job).get("research.json") or {}
@@ -319,6 +323,8 @@ def prepare_longform_job(
     storyboard.setdefault('meta',{}).update(model_telemetry=get_model_telemetry(),render_started_at=time.time())
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
+    props = preflight(props_path)
+    storyboard["motion_plan"]["shots"] = props["motion"]
     (out_dir / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
     write_checkpoint(out_dir, fingerprint)
 
@@ -407,6 +413,8 @@ def stitch_qa_and_upload_longform_job(
         validate_micro_beats(props)
         attempts.append({"chunks":targets,"issues":motion_res["issues"]})
         props_path.write_text(json.dumps(props),encoding="utf-8")
+        from worker.longform_preflight import preflight
+        props = preflight(props_path)
         if (prep_dir/"evidence").is_dir():
             shutil.copytree(prep_dir/"evidence",ROOT_DIR/"remotion/public/evidence",dirs_exist_ok=True)
         for index in targets:
