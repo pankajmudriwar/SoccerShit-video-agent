@@ -1,0 +1,46 @@
+name: Stable Longform Smoke (temporary)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/activate-stable-longform.sh'
+      - '.github/workflows/stable-longform-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  split_screen_smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Activate last verified engine
+        run: bash scripts/activate-stable-longform.sh
+      - name: Install rendering dependencies
+        run: |
+          cd remotion
+          npm install
+          npm run typecheck
+      - name: Render synthetic split-screen preview privately
+        run: |
+          cat > /tmp/stable-fixture.json <<'JSON'
+          {"fps":24,"width":1920,"height":1080,"durationInFrames":96,"total_duration_sec":4,"title":"Git stash fixture","scenes":[{"scene_index":0,"act_index":1,"archetype":"mechanism_flow","headline":"New files stay in your tree","startFrame":0,"durationInFrames":48,"transitionOutFrames":0,"start_sec":0,"end_sec":2,"surface":"cream","micro_beats":[{"t_sec":0,"frame":0,"primitive":"reveal_element","target_index":0,"intensity":"punch","camera":{"x":0,"y":0,"scale":1}},{"t_sec":1,"frame":24,"primitive":"reveal_element","target_index":1,"intensity":"punch","camera":{"x":0,"y":0,"scale":1}}],"focusWords":["Git stash","Untracked files"]},{"scene_index":1,"act_index":1,"archetype":"mechanism_flow","headline":"Stash and restore","startFrame":48,"durationInFrames":48,"transitionOutFrames":0,"start_sec":2,"end_sec":4,"surface":"obsidian","micro_beats":[{"t_sec":2,"frame":48,"primitive":"reveal_element","target_index":0,"intensity":"punch","camera":{"x":0,"y":0,"scale":1}},{"t_sec":3,"frame":72,"primitive":"reveal_element","target_index":1,"intensity":"punch","camera":{"x":0,"y":0,"scale":1}}],"focusWords":["Git stash","Untracked files"]}],"motion":[{"component":"dev/tree","labels":["Tracked","Untracked","Stash"],"headline":"New files stay in your tree","chapter":"concept","seed":10,"camera":"drift","transition":"slide","cue":0.45,"start":0,"duration":2,"code":"","source":"","metrics":[]},{"component":"iso/chain","labels":["Working tree","Stash","Restore"],"headline":"Stash and restore","chapter":"concept","seed":11,"camera":"drift","transition":"slide","cue":0.45,"start":2,"duration":2,"code":"","source":"","metrics":[]}],"act_bounds":[[0,4]],"transition_windows":[],"caption_groups":[]}
+          JSON
+          node remotion/scripts/preflight.mjs /tmp/stable-fixture.json
+          mkdir -p /tmp/stable-preview
+          node remotion/scripts/render-chunk.mjs --props /tmp/stable-fixture.json --chunk-index 0 --total-chunks 2 --out /tmp/stable-preview/chunk_0.mp4
+          node remotion/scripts/render-chunk.mjs --props /tmp/stable-fixture.json --chunk-index 1 --total-chunks 2 --out /tmp/stable-preview/chunk_1.mp4
+          printf "file '%s'\n" /tmp/stable-preview/chunk_0.mp4 /tmp/stable-preview/chunk_1.mp4 >/tmp/stable-preview/concat.txt
+          ffmpeg -v error -f concat -safe 0 -i /tmp/stable-preview/concat.txt -c copy /tmp/stable-preview/final.mp4
+          ffprobe -v error -show_entries stream=width,height,codec_name,nb_frames -show_entries format=duration -of json /tmp/stable-preview/final.mp4
+          ffmpeg -v error -i /tmp/stable-preview/final.mp4 -f null -
+          python3 - <<'PY'
+          import subprocess,json
+          d=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json','/tmp/stable-preview/final.mp4']))
+          s=d['streams'][0]
+          assert (s['width'],s['height'],int(s['nb_frames']))==(1920,1080,96)
+          assert abs(float(d['format']['duration'])-4)<0.1
+          print('PASS: 1920x1080, 96 frames, all chunks rendered and decoded')
+          PY
