@@ -12,6 +12,7 @@ jobs:
     outputs:
       job_id: c9adbb48-9cd7-4403-b3d1-d44a97548a24
       action: render-longform
+      total_chunks: "6"
       chunk_matrix: '[0,1,2,3,4,5]'
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +38,13 @@ jobs:
           node-version: 22
       - run: cd remotion && npm install && npx tsc --noEmit && node scripts/test-geometry.mjs
       - run: |
+          python - <<'PY'
+          from worker.longform_preflight import compact
+          assert compact("  Rust    API  ",14)=="Rust API"
+          assert compact("Application programming interface",14)=="API"
+          assert compact("The hidden memory cost of a longer chat with local AI",43)=="Memory Cost of Longer Local AI Chats"
+          assert compact("1.27 ms",4)=="1.27 ms"
+          PY
           python -m worker.longform_preflight prep/props.json 'Why Longer Chats Consume More VRAM'
           node remotion/scripts/preflight.mjs prep/props.json --test
           export CHROME_EXECUTABLE_PATH=/usr/bin/google-chrome
@@ -63,7 +71,9 @@ jobs:
           sb=get_supabase_admin()
           job=sb.table("video_jobs").select("*").eq("id","c9adbb48-9cd7-4403-b3d1-d44a97548a24").single().execute().data
           c=Companion(sb,job)
-          if c.state.get("mode")!="manual": raise ValueError("Manual job required")
+          if c.state.get("mode")!="manual":
+              if c.state.get("url") or c.get("publication.json"): raise ValueError("Existing article requires reconciliation")
+              c.record("manual_review",mode="manual")
           source=requests.get("https://docs.ollama.com/context-length",timeout=30)
           source.raise_for_status()
           doc=BeautifulSoup(source.content,"html.parser")
