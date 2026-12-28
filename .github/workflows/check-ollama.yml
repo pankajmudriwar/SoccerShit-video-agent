@@ -1,0 +1,35 @@
+name: Isolated Ollama contract verification
+on:
+  push:
+    branches: [hotfix/longform-preflight-52105415854]
+    paths: [.github/workflows/check-ollama.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: cd remotion && npm install && npx tsc --noEmit && node scripts/test-geometry.mjs
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          pip install -r worker/requirements.txt
+          playwright install chromium
+          export PYTHONPATH=.:worker CHROME_EXECUTABLE_PATH=/usr/bin/google-chrome
+          git worktree add --detach /tmp/baseline f0649f52005b871804a6e1ad0a0977850a68a758
+          (cd /tmp/baseline && python -m unittest worker.tests_release_quality > /tmp/baseline.log 2>&1) || cat /tmp/baseline.log
+          python -m unittest worker.tests_release_quality >/tmp/current.log 2>&1 || cat /tmp/current.log
+          diff <(grep -E '^(FAIL|ERROR|AssertionError)' /tmp/baseline.log) <(grep -E '^(FAIL|ERROR|AssertionError)' /tmp/current.log)
+          python -m unittest worker.tests_longform_preflight
+          python -m unittest discover -s worker -p 'tests_longform*.py'
