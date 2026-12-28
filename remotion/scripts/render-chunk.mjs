@@ -1,3 +1,4 @@
+import {retryable} from "./render-retry.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,9 +96,7 @@ async function main() {
       lastErr = null;
       break;
     } catch (err) {
-      const reason = String(err?.name)+" "+String(err?.message || err);
-      if (/ZodError|invalid props|unsupported scene|required property|invalid enum|invalid composition|abort|cancel/i.test(reason)
-        || !/ECONNRESET|EAI_AGAIN|ETIMEDOUT|browser (?:has )?(?:disconnected|crashed)|target closed|socket hang up|EAGAIN/i.test(reason)) throw err;
+      if (!retryable(err,attempt)) throw err;
       lastErr = err;
       if (attempt < 2) {
         console.warn(`[render-chunk] Attempt ${attempt} transient failure on chunk ${chunkIndex}: ${err?.message || err}`);
