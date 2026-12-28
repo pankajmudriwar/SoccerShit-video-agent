@@ -29,7 +29,7 @@ def compact(text, limit, context=""):
     return text
 
 
-def preflight(path):
+def preflight(path, opening_title=None):
     path = Path(path)
     for attempt in range(3):
         run=subprocess.run(["node",str(SCRIPT),str(path)],capture_output=True,text=True,timeout=90)
@@ -53,6 +53,11 @@ def preflight(path):
                 for key in loc[:-1]:
                     obj=obj[key]
                 old=obj[loc[-1]]
+                if heading and loc[1]==0 and opening_title and obj.get("code")!=old:
+                    # Editorial override for a verified archive. The spoken hook and evidence stay intact.
+                    obj["headline"]=opening_title
+                    changed=True
+                    continue
                 if not isinstance(old,str) or (obj.get("code") and old==obj["code"]) or re.search(r'["“”'+'‘’'+r'\n]',old):
                     continue
                 new=compact(old,err["maximum"],data.get("title",""))
@@ -65,4 +70,4 @@ def preflight(path):
 
 
 if __name__=="__main__":
-    preflight(sys.argv[1])
+    preflight(sys.argv[1],sys.argv[2] if len(sys.argv)==3 else None)
