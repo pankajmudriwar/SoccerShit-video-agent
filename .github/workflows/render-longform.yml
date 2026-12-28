@@ -105,6 +105,21 @@ jobs:
           restore-keys: |
             longform-prep-${{ steps.params.outputs.job_id }}-${{ github.sha }}-
 
+      - uses: actions/setup-node@v4
+        if: steps.params.outputs.action == 'render-longform'
+        with:
+          node-version: "22"
+      - name: Install production schema dependencies
+        if: steps.params.outputs.action == 'render-longform'
+        run: |
+          cd remotion
+          if test -s ../longform_prep/package-lock.json; then
+            cp ../longform_prep/package-lock.json .
+            npm ci
+          else
+            npm install
+          fi
+
       - name: Prepare Micro-Beats, Master Audio & Thumbnail
         env:
           FETCHUP_SMART_AUTHORIZED: ${{ steps.release_policy.outputs.approved }}
@@ -115,6 +130,14 @@ jobs:
           python -u -m worker.longform_pipeline prepare \
             --job-id "${{ steps.params.outputs.job_id }}" \
             --out-dir longform_prep
+
+      - name: Seal validated props and dependency versions
+        if: steps.params.outputs.action == 'render-longform'
+        run: |
+          node remotion/scripts/preflight.mjs longform_prep/props.json
+          cp remotion/package-lock.json longform_prep/
+          cd longform_prep
+          sha256sum package-lock.json props.json > render.sha256
 
       - name: Upload Prepared Long-Form Assets
         if: steps.params.outputs.action == 'render-longform'
@@ -170,35 +193,18 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Cache Remotion dependencies & Chromium
-        uses: actions/cache@v4
-        with:
-          path: |
-            remotion/node_modules
-            ~/.cache/remotion
-            ~/.cache/ms-playwright
-          key: remotion-v4-${{ runner.os }}-${{ hashFiles('remotion/package.json') }}
-
-      - name: Ensure Remotion dependencies
-        working-directory: remotion
-        run: |
-          if [ ! -d node_modules/remotion ]; then
-            npm install
-          fi
-
-      - name: Restore Finished Chunks
-        uses: actions/cache@v4
-        with:
-          path: longform_chunks
-          key: longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}-${{ github.sha }}-${{ github.run_id }}
-          restore-keys: |
-            longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}-${{ github.sha }}-
-
       - name: Download Prepared Long-Form Assets
         uses: actions/download-artifact@v4
         with:
           name: longform-prep-${{ needs.prepare.outputs.job_id }}
           path: longform_prep
+
+      - name: Verify sealed input and reproduce dependencies
+        run: |
+          (cd longform_prep && sha256sum -c render.sha256)
+          cp longform_prep/package-lock.json remotion/
+          (cd remotion && npm ci)
+          node remotion/scripts/preflight.mjs longform_prep/props.json
 
       - name: Stage Evidence Screenshots into remotion/public
         shell: bash
@@ -229,13 +235,6 @@ jobs:
           name: longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}
           path: longform_chunks/chunk_${{ matrix.chunk_index }}.mp4
           retention-days: 1
-
-      - name: Cache Finished Chunk
-        if: success()
-        uses: actions/cache@v4
-        with:
-          path: longform_chunks/chunk_${{ matrix.chunk_index }}.mp4
-          key: longform-chunk-${{ needs.prepare.outputs.job_id }}-${{ matrix.chunk_index }}-${{ github.sha }}-${{ github.run_id }}
 
   stitch_and_upload:
     needs: [prepare, render_chunks]
@@ -272,27 +271,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r worker/requirements.txt
 
-      - name: Restore Remotion dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            remotion/node_modules
-            ~/.cache/remotion
-            ~/.cache/ms-playwright
-          key: remotion-v4-${{ runner.os }}-${{ hashFiles('remotion/package.json') }}
-
-      - name: Ensure Remotion dependencies
-        working-directory: remotion
-        run: |
-          if [ ! -d node_modules/remotion ]; then
-            npm install
-          fi
-
       - name: Download Prepared Assets
         uses: actions/download-artifact@v4
         with:
           name: longform-prep-${{ needs.prepare.outputs.job_id }}
           path: longform_prep
+
+      - name: Verify sealed input and reproduce dependencies
+        run: |
+          (cd longform_prep && sha256sum -c render.sha256)
+          cp longform_prep/package-lock.json remotion/
+          (cd remotion && npm ci)
+          node remotion/scripts/preflight.mjs longform_prep/props.json
 
       - name: Download All Chunks
         uses: actions/download-artifact@v4
