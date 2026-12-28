@@ -276,7 +276,13 @@ def prepare_longform_job(
     from worker.fetchup_motion import direct
     storyboard['motion_plan'],past=direct(sb,job,storyboard.get("title",""),props['scenes'])
     from worker.opening_hooks import prepare_opening_board
+    # The hook owns its full spoken sentence. Keep the compact title separately.
+    opening = storyboard["motion_plan"]["shots"][0]
+    display = opening["headline"]
     prepare_opening_board(storyboard, audio_out.get("words"))
+    if len(opening["headline"].encode("utf-16-le")) > 86:
+        from worker.longform_preflight import safe_display
+        opening["headline"] = safe_display(opening["headline"], display, storyboard.get("title",""))
     props['motion']=storyboard['motion_plan']['shots']
     for shot in props["motion"]:
         if len(shot["headline"]) > 43 and shot.get("code") != shot["headline"]:
