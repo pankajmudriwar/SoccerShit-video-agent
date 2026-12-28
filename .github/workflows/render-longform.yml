@@ -60,6 +60,10 @@ jobs:
           JOB_ID: ${{ github.event.client_payload.job_id || inputs.job_id || '' }}
           ACTION: ${{ github.event.action == 'scout_longform_trends' && 'scout-longform' || inputs.action || 'render-longform' }}
 
+      - name: Activate verified split-screen long-form engine
+        if: steps.params.outputs.action == 'render-longform'
+        run: bash scripts/activate-stable-longform.sh
+
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
@@ -96,15 +100,6 @@ jobs:
           TARGET_JOB: ${{ steps.params.outputs.job_id }}
         run: python -m worker.release_policy
 
-      - name: Restore Finished Prepare Assets
-        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != ''
-        uses: actions/cache@v4
-        with:
-          path: longform_prep
-          key: longform-prep-${{ steps.params.outputs.job_id }}-${{ github.sha }}-${{ github.run_id }}
-          restore-keys: |
-            longform-prep-${{ steps.params.outputs.job_id }}-${{ github.sha }}-
-
       - uses: actions/setup-node@v4
         if: steps.params.outputs.action == 'render-longform'
         with:
@@ -113,12 +108,7 @@ jobs:
         if: steps.params.outputs.action == 'render-longform'
         run: |
           cd remotion
-          if test -s ../longform_prep/package-lock.json; then
-            cp ../longform_prep/package-lock.json .
-            npm ci
-          else
-            npm install
-          fi
+          npm install
 
       - name: Prepare Micro-Beats, Master Audio & Thumbnail
         env:
@@ -137,7 +127,8 @@ jobs:
           node remotion/scripts/preflight.mjs longform_prep/props.json
           cp remotion/package-lock.json longform_prep/
           cd longform_prep
-          sha256sum package-lock.json props.json > render.sha256
+          printf '%s\n' c3487d0cf594329ade9f4b4071e45dc71cc109a3 > renderer-version.txt
+          sha256sum package-lock.json props.json renderer-version.txt > render.sha256
 
       - name: Upload Prepared Long-Form Assets
         if: steps.params.outputs.action == 'render-longform'
@@ -146,13 +137,6 @@ jobs:
           name: longform-prep-${{ steps.params.outputs.job_id }}
           path: longform_prep/
           retention-days: 1
-
-      - name: Cache Finished Prepare Assets
-        if: success() && steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != ''
-        uses: actions/cache@v4
-        with:
-          path: longform_prep
-          key: longform-prep-${{ steps.params.outputs.job_id }}-${{ github.sha }}-${{ github.run_id }}
 
       - name: Mark Job Failed on Prepare Error/Cancellation
         if: (failure() || cancelled()) && steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != ''
@@ -188,6 +172,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Activate verified split-screen long-form engine
+        run: bash scripts/activate-stable-longform.sh
+
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -202,6 +189,7 @@ jobs:
       - name: Verify sealed input and reproduce dependencies
         run: |
           (cd longform_prep && sha256sum -c render.sha256)
+          test "$(cat longform_prep/renderer-version.txt)" = c3487d0cf594329ade9f4b4071e45dc71cc109a3
           cp longform_prep/package-lock.json remotion/
           (cd remotion && npm ci)
           node remotion/scripts/preflight.mjs longform_prep/props.json
@@ -253,6 +241,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Activate verified split-screen long-form engine
+        run: bash scripts/activate-stable-longform.sh
+
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -280,6 +271,7 @@ jobs:
       - name: Verify sealed input and reproduce dependencies
         run: |
           (cd longform_prep && sha256sum -c render.sha256)
+          test "$(cat longform_prep/renderer-version.txt)" = c3487d0cf594329ade9f4b4071e45dc71cc109a3
           cp longform_prep/package-lock.json remotion/
           (cd remotion && npm ci)
           node remotion/scripts/preflight.mjs longform_prep/props.json
