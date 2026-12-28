@@ -28,3 +28,28 @@ jobs:
               if len(h)>43:
                   print(i,len(h),h==m.get('code'),h==p['scenes'][i]['headline'],h==(p['scenes'][i].get('visual') or {}).get('concept'))
           PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cd remotion && npm install && npx tsc --noEmit && node scripts/test-geometry.mjs
+      - run: |
+          python -m worker.longform_preflight prep/props.json
+          node remotion/scripts/preflight.mjs prep/props.json --test
+          node remotion/scripts/render-chunk.mjs --props prep/props.json --chunk-index 0 --total-chunks 6 --out smoke.mp4
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: cd web && npm install && npx tsc --noEmit
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          pip install -r worker/requirements.txt
+          playwright install chromium
+          (cd remotion && npm install)
+          PYTHONPATH=.:worker CHROME_EXECUTABLE_PATH=/usr/bin/google-chrome python -m unittest discover -s worker -p 'tests_longform*.py'
