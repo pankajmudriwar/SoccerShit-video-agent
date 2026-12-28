@@ -1,0 +1,30 @@
+name: Isolated Ollama contract verification
+on:
+  push:
+    branches: [hotfix/longform-preflight-52105415854]
+    paths: [.github/workflows/check-ollama.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify original preparation checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/17975766882/zip > original.zip
+          echo '46362fbd6239c13ada68c119a5cf6d578dd6d9b4a4ba0aeea876e93a1753ae3a  original.zip' | sha256sum -c -
+          unzip -qo original.zip -d prep
+          python - <<'PY'
+          import json
+          p=json.load(open('prep/props.json'))
+          for i,m in enumerate(p['motion']):
+              h=m['headline']
+              if len(h)>43:
+                  print(i,len(h),h==m.get('code'),h==p['scenes'][i]['headline'],h==(p['scenes'][i].get('visual') or {}).get('concept'))
+          PY
