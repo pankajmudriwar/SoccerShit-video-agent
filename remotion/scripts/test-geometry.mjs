@@ -100,3 +100,9 @@ try {
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
+
+import {retryable} from "./render-retry.mjs";
+for(const name of ["ZodError","Invalid props","Unsupported scene","Invalid enum","AbortError","Missing required property"])
+  assert.equal(retryable({name,message:"target closed"},1),false);
+assert.equal(retryable(new Error("ECONNRESET"),1),true);
+assert.equal(retryable(new Error("ECONNRESET"),2),false);
