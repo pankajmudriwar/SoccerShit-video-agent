@@ -20,6 +20,7 @@ jobs:
         run: bash scripts/activate-stable-longform.sh
       - name: Install rendering dependencies
         run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
           cd remotion
           npm install
           npm run typecheck
