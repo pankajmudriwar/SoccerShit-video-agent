@@ -23,5 +23,8 @@ if(process.argv.includes('--test')){
  test(q=>q.scenes[0].archetype='unsupported');
  test(q=>q.scenes[0].micro_beats[0].intensity='broken');
  test(q=>Object.assign(q.scenes[0],{archetype:'icon_array_analogy',iconType:'chip',idleCount:41,totalCount:40}));
- for(const [key,n] of [['label',25],['detail',43]])test(q=>q.scenes.find(s=>s.visual).visual.rows[0][key]='x'.repeat(n));
+ const visual={kind:'takeaway',concept:'Context length',objective:'Explain memory usage',basis:'illustration',layout:'full',component:'mechanism_flow',narration:'Context consumes memory',quote:'',rows:[{label:'VRAM',detail:'Device memory'},{label:'RAM',detail:'Host memory'}]};
+ test(q=>q.scenes[0].visual=structuredClone(visual),true);
+ for(const [key,n] of [['label',25],['detail',43]])test(q=>{q.scenes[0].visual=structuredClone(visual);q.scenes[0].visual.rows[0][key]='x'.repeat(n)});
+ assert.equal(p.motion[0].headline,'Why Longer Chats Consume More VRAM');
 }
