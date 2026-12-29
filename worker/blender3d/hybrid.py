@@ -346,23 +346,46 @@ def encode_frames_to_muted_mp4(
     height: int = 1080,
     crf: int = 20,
 ) -> Path:
-    """Encode rendered PNG frame sequence into a strictly muted (`-an`) H.264 MP4 clip."""
+    """Encode rendered PNG frame sequence from `manifest['frame_files']` into a strictly muted (`-an`) CFR H.264 MP4 clip."""
     out_mp4 = Path(out_mp4).resolve()
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    frame_files = manifest.get("frame_files") or []
+    frame_files = sorted(manifest.get("frame_files") or [])
     if not frame_files:
         raise RuntimeError("No frame_files present in Blender manifest.")
-    pattern = str(Path(frames_dir) / "frame_%05d.png")
+    frames_root = Path(frames_dir).resolve()
+    frame_paths: List[Path] = []
+    for entry in frame_files:
+        cand = Path(entry)
+        if not cand.is_absolute():
+            cand = frames_root / cand
+        if not cand.is_file():
+            raise RuntimeError(f"Missing rendered frame referenced in manifest: {cand}")
+        frame_paths.append(cand.resolve())
+
+    frame_dur = 1.0 / float(max(1, fps))
+    concat_list = out_mp4.parent / f".{out_mp4.stem}_frames.txt"
+    lines: List[str] = []
+    for fp in frame_paths:
+        escaped = str(fp).replace("\\", "/").replace("'", "'\\''")
+        lines.append(f"file '{escaped}'")
+        lines.append(f"duration {frame_dur:.6f}")
+    # Repeat final frame per FFmpeg concat demuxer requirement so its full duration is honored.
+    last_escaped = str(frame_paths[-1]).replace("\\", "/").replace("'", "'\\''")
+    lines.append(f"file '{last_escaped}'")
+    concat_list.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
     cmd = [
         "ffmpeg",
         "-y",
-        "-framerate",
-        str(fps),
+        "-f",
+        "concat",
+        "-safe",
+        "0",
         "-i",
-        pattern,
+        str(concat_list),
         "-an",
         "-vf",
-        f"scale={width}:{height}:flags=lanczos",
+        f"scale={width}:{height}:flags=lanczos,setsar=1,fps={fps},format=yuv420p",
         "-c:v",
         "libx264",
         "-pix_fmt",
@@ -371,11 +394,20 @@ def encode_frames_to_muted_mp4(
         "medium",
         "-crf",
         str(crf),
+        "-fps_mode",
+        "cfr",
+        "-r",
+        str(fps),
+        "-video_track_timescale",
+        "12288",
         "-movflags",
         "+faststart",
         str(out_mp4),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    finally:
+        concat_list.unlink(missing_ok=True)
     if res.returncode != 0 or not out_mp4.is_file():
         raise RuntimeError(f"FFmpeg muted clip encode failed:\n{res.stderr[-1200:]}")
     return out_mp4

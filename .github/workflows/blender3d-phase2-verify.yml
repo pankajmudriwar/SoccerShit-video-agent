@@ -323,11 +323,11 @@ jobs:
               job_id="demo_b_hybrid_9x16",
               title="Why Freewheels Click When You Coast",
               narration="When you stop pedaling, spring-loaded pawls slip over the ratchet teeth and produce that unmistakable click.",
-              total_duration_sec=30.0,
+              total_duration_sec=24.0,
               style="dark_tech_studio",
               quality="preview",
           )
-          target_shot = spec.shots[1].shot_id
+          target_shot = spec.shots[0].shot_id
           frames_dir, manifest = run_blender_job(
               spec,
               out / "blender_work",
@@ -348,8 +348,8 @@ jobs:
               return float(raw.splitlines()[0])
 
           clip_dur = probe_stream_dur(clip_3d, "v:0")
-          seg1_dur = 9.6
-          seg3_dur = max(6.0, round(30.0 - seg1_dur - clip_dur, 3))
+          seg1_dur = round(max(6.0, (30.0 - clip_dur) / 2.0), 3)
+          seg3_dur = round(max(6.0, 30.0 - clip_dur - seg1_dur), 3)
           total_dur = round(seg1_dur + clip_dur + seg3_dur, 3)
 
           # Build clean motion-graphics cards in 1080x1920
