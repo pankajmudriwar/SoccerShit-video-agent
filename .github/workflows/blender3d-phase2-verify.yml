@@ -400,8 +400,11 @@ jobs:
               "-t", "30.0", "-movflags", "+faststart", str(final_mp4),
           ], check=True, capture_output=True)
 
+          dur_raw = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(final_mp4)], capture_output=True, text=True, check=True).stdout.strip()
+          mp4_dur = max(1.0, float(dur_raw))
           sheet = Image.new("RGB", (1080, 480))
-          for i, t in enumerate([3.0, 11.0, 17.0, 25.0]):
+          for i, frac in enumerate([0.10, 0.35, 0.62, 0.88]):
+              t = round(max(0.1, min(mp4_dur - 0.2, mp4_dur * frac)), 2)
               fr = out / f"b_{i}.png"
               subprocess.run(["ffmpeg", "-y", "-ss", str(t), "-i", str(final_mp4), "-frames:v", "1", "-vf", "scale=270:480", str(fr)], check=True, capture_output=True)
               sheet.paste(Image.open(fr).convert("RGB"), (i * 270, 0))
@@ -413,6 +416,7 @@ jobs:
           size_mb = final_mp4.stat().st_size / (1024 * 1024)
           report = {
               "demo": "demo_b_hybrid_9x16",
+              "duration_sec": round(mp4_dur, 2),
               "elapsed_sec": round(time.monotonic() - t0, 2),
               "size_mb": round(size_mb, 2),
               "integrated_lufs": lufs,
