@@ -36,6 +36,9 @@ class OneShotFixRegressionTests(unittest.TestCase):
                 if needle.lower() in text.lower():
                     hits.append(f"{path.relative_to(ROOT)}: {needle}")
         self.assertEqual(hits, [], f"Hardcoded placeholder/CTA strings found: {hits}")
+        pro_src = (ROOT / "remotion" / "src" / "scenes" / "Pro.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("if(!steps.length) return null;", pro_src)
+        self.assertIn("strokeDasharray", pro_src)
 
     def test_validate_geometry_normalizes_multiline_table_whitespace(self) -> None:
         source = (
