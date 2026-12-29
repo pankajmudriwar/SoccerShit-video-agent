@@ -225,7 +225,9 @@ def validate_geometry(s, source=None):
         if source is not None:
             require(all(item.casefold() in source.casefold() for item in items), "items", "names in source")
     if source is not None and values:
-        excerpt = s.get("geometry_evidence", "").strip()
-        require(len(excerpt) >= 10 and excerpt in source, "geometry_evidence", "verbatim source passage of at least 10 characters")
-        recorded = {float(x) for x in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", excerpt)}
+        raw_excerpt = s.get("geometry_evidence") or ""
+        norm_excerpt = re.sub(r"\s+", " ", raw_excerpt).strip()
+        norm_source = re.sub(r"\s+", " ", source).strip()
+        require(len(norm_excerpt) >= 10 and norm_excerpt in norm_source, "geometry_evidence", "verbatim source passage of at least 10 characters")
+        recorded = {float(x) for x in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", norm_excerpt)}
         require(all(x in recorded for x in values), "geometry_evidence", f"source containing all values {values}")

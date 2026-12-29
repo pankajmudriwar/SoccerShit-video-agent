@@ -47,7 +47,8 @@ export function ScrubbingTimelineRulerScene({s,p,c}:Props){
  <text fontSize="40" fill={c.accent}>{e.year}</text><text x="155" fontSize="34">{e.label}</text><text x="155" y="37" fontSize="24" fill={c.muted}>{e.forecast?'FORECAST':'HISTORY'}</text></g>)}</g>
 }
 export function AnimatedCtaCardScene({s,p,c}:Props){
- const steps=s.cta==='review'?['Revisit the example','Check the assumptions','Share your findings']:['Choose a small test','Compare the result','Tell us what changed'];
+ const steps=(s.entries||[]).slice(0,3).map((e)=>e.label).filter((label)=>Boolean(label&&label.trim()));
+ if(!steps.length) return null;
  return <g transform="translate(840 264)">{steps.map((label,i)=>{const t=limit(3*p-i);return <g key={i} transform={`translate(${(1-t)*90} ${i*180})`} opacity={t}>
  <circle r="33" cy="-17" fill="none" stroke={c.accent} strokeWidth="6" pathLength="1" strokeDasharray={`${t} 1`}/><text x="74" fontSize="56">{label}</text></g>})}</g>
 }

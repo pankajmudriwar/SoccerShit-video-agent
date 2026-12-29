@@ -257,8 +257,8 @@ def mix_longform_master_audio(
     bgm_tap_wav = work_dir / f"{out_wav_path.stem}_bgm_stem_check.wav"
     filter_parts.append(
         f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0,"
-        "alimiter=limit=0.89:level=0,"
-        "loudnorm=I=-14.0:TP=-1.5:LRA=9[master]"
+        "loudnorm=I=-14.0:TP=-2.0:LRA=9,"
+        "alimiter=limit=0.794:attack=5:release=50:level=0[master]"
     )
 
     subprocess.run(

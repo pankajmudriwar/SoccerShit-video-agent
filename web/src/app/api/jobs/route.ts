@@ -40,8 +40,20 @@ export async function POST(request: NextRequest) {
     let watermarkText = "";
     let renderStyle: RenderStyle = "auto";
     let articleMode="manual";
-    const {data:policyFile}=await sb.storage.from("fetchup-editorial").download("policy/smart.json");
-    const policy=policyFile?JSON.parse(await policyFile.text()):null;
+    let policy: { enabled?: boolean; validatedAt?: string | null } | null = null;
+    try {
+      const { data: policyFile, error: policyErr } = await sb.storage
+        .from("fetchup-editorial")
+        .download("policy/smart.json");
+      if (!policyErr && policyFile) {
+        const parsed = JSON.parse(await policyFile.text());
+        if (parsed && typeof parsed === "object") {
+          policy = parsed as { enabled?: boolean; validatedAt?: string | null };
+        }
+      }
+    } catch {
+      policy = null;
+    }
     const mode=(v:unknown)=>v==="draft_only"||v==="smart_auto"||v==="manual"?v:
       policy?.enabled===true&&policy?.validatedAt?"smart_auto":"manual";
     let publishMode: PublishMode = "review_before_upload";

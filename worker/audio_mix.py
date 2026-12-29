@@ -298,8 +298,8 @@ def mix_studio_audio(
     bgm_tap_wav = work_dir / f"{target_out.stem}_bgm_stem.wav"
     filter_parts.append(
         f"{''.join(mix_labels)}amix=inputs={n_mix}:duration=first:normalize=0,"
-        f"alimiter=limit=0.89:level=0,"
-        f"loudnorm=I=-14:TP=-1.5:LRA=9[master]"
+        f"loudnorm=I=-14.0:TP=-2.0:LRA=9,"
+        f"alimiter=limit=0.794:attack=5:release=50:level=0[master]"
     )
 
     cmd = [

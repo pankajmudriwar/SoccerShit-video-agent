@@ -201,7 +201,7 @@ export function paint(s, t, wide=false) {
  if(f==='dev'){
   const editor=(x,y,w,h,name)=>group(x,y,card(0,0,w,h)+rep(3,i=>circle(34+i*32,38,8,[a,b,ink][i]))+line(0,75,w,75,muted)+txt(w-29,50,name,26,b,'end',w-154,true));
   const code=s.code||A;
-  if(k==='terminal')put(editor(-370,-215,740,430,code===A?'CONCEPT':'INPUT')+txt(-326,-8,'› '+code.slice(0,Math.round(26*(opening?1:enter))),40,a,'start',576,true)+rect(288,-41,21,42,beat>.85?b:a)+txt(-323,96,'Preview only',33,b,'start',540,true));
+  if(k==='terminal'){const termNote=String(s.source||s.chapter||'').trim();put(editor(-370,-215,740,430,code===A?'CONCEPT':'INPUT')+txt(-326,-8,'› '+code.slice(0,Math.round(26*(opening?1:enter))),40,a,'start',576,true)+rect(288,-41,21,42,beat>.85?b:a)+(termNote?txt(-323,96,termNote,33,b,'start',540,true):''));}
   if(k==='tree')put(editor(-360,-310,720,620,'NAVIGATOR')+line(-275,-145,-275,188)+rep(3,i=>group(-273,i*145-116,line(0,0,75,0)+rect(76,-38,380,76,i===Math.floor(t*2.99)?a:muted,11)+txt(100,12,labels[i],36,i===Math.floor(t*2.99)?bg:ink,'start',335,true),0,inn(5*t-i*.55))));
   if(k==='request')put(editor(-340,-287,680,192,'REQUEST')+txt(0,-145,A,44,a)+flow(-130,-90,-130,100,beat)+flow(130,100,130,-90,t)+editor(-340,100,680,192,'RESPONSE')+txt(0,243,C,44));
   if(k==='diff')put(rep(2,i=>group(0,i*308-160,editor(-340,-112,680,224,i?'FOCUS':'CONTEXT')+txt(-297,49,(i?'+ ':'− ')+labels[i*2],47,i?a:'#fc9a93','start',585,true),0,i?.94+.06*beat:1)));

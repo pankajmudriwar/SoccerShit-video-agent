@@ -275,18 +275,27 @@ def prepare_longform_job(
     props, scene_warn_1 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=2)
     from worker.fetchup_motion import direct
     storyboard['motion_plan'],past=direct(sb,job,storyboard.get("title",""),props['scenes'])
-    from worker.opening_hooks import prepare_opening_board
+    from worker.opening_hooks import clamp_headline, prepare_opening_board
     # The hook owns its full spoken sentence. Keep the compact title separately.
     opening = storyboard["motion_plan"]["shots"][0]
     display = opening["headline"]
     prepare_opening_board(storyboard, audio_out.get("words"))
-    if len(opening["headline"].encode("utf-16-le")) > 86:
+    full_opening_headline = str((opening.get("openingScene") or {}).get("headline") or opening["headline"])
+    if len(full_opening_headline.encode("utf-16-le")) > 86:
         from worker.longform_preflight import safe_display
-        opening["headline"] = safe_display(opening["headline"], display, storyboard.get("title",""))
+        try:
+            opening["headline"] = safe_display(full_opening_headline, display, storyboard.get("title",""))
+        except Exception:
+            opening["headline"] = clamp_headline(opening["headline"], 43)
+    opening_headline = str(opening.get("headline") or "")
+    if len(opening_headline) > 43 or len(opening_headline.encode("utf-16-le")) > 86:
+        opening["headline"] = clamp_headline(opening_headline, 43)
     props['motion']=storyboard['motion_plan']['shots']
     for shot in props["motion"]:
-        if len(shot["headline"]) > 43 and shot.get("code") != shot["headline"]:
-            shot["headline"] = compact(shot["headline"],43,storyboard.get("title",""))
+        headline = str(shot.get("headline") or "")
+        if len(headline) > 43 or len(headline.encode("utf-16-le")) > 86:
+            compacted = compact(headline, 43, storyboard.get("title",""))
+            shot["headline"] = clamp_headline(compacted, 43)
     from worker.longform_toolkit import direct_toolkit
     from worker.companion import Companion
     evidence=Companion(sb,job).get("research.json") or {}

@@ -597,6 +597,8 @@ def compile_micro_beats(
             sc["readingHoldFrames"]=min(round(.65*resolved_fps),(sc["durationInFrames"]-sc["transitionOutFrames"])//4)
         direct_scene(sc, resolved_fps, clean_words)
 
+    _fallback_invalid_geometry_scenes(scenes, resolved_fps, clean_words)
+
     # Collect audio dynamic cue timestamps
     act5_start = act_bounds[4][0] if len(act_bounds) >= 5 else round(total_dur_sec * 0.68, 3)
     act3_start = act_bounds[2][0] if len(act_bounds) >= 3 else round(total_dur_sec * 0.34, 3)
@@ -628,6 +630,35 @@ def compile_micro_beats(
         props["caption_groups"][-1]["end_sec"]=total_dur_sec
     validate_micro_beats(props)
     return props
+
+
+def _fallback_invalid_geometry_scenes(
+    scenes: List[Dict[str, Any]],
+    fps: int,
+    words: Sequence[Dict[str, Any]],
+) -> None:
+    """Keep compile from aborting on one broken geometry scene by swapping to story_metaphor_stage."""
+    from worker.longform_resilience import build_full_canvas_scene_fallback
+
+    timeline_keys = (
+        "startFrame", "durationInFrames", "transitionOutFrames", "start_sec", "end_sec",
+        "scene_index", "act_index", "act_title", "stinger", "is_final_beat", "micro_beats",
+    )
+    for idx, scene in enumerate(scenes):
+        try:
+            validate_geometry(scene)
+        except ValueError as exc:
+            print(
+                f"[CompileMicroBeats] Scene {idx} failed {scene.get('archetype')} geometry ({str(exc)[:140]}); "
+                "swapping to story_metaphor_stage."
+            )
+            fallback = build_full_canvas_scene_fallback(scene, idx)
+            for key in timeline_keys:
+                if key in scene:
+                    fallback[key] = scene[key]
+            fallback["purpose"] = "explain"
+            scenes[idx] = fallback
+            direct_scene(fallback, fps, words)
 
 
 def validate_micro_beats(props: Dict[str, Any]) -> None:

@@ -239,7 +239,7 @@ def repair_repeated_chapters(
     # Bounded lexical fallback after LLM retries: trim duplicated trailing clause on second occurrence
     seen_clauses: set[str] = set()
     for ch in chapters:
-        act_title = str(ch.get("chapter_title") or "the mechanism").strip()
+        act_title = str(ch.get("chapter_title") or "").strip()
         for beat in ch.get("beats") or []:
             sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", str(beat.get("spoken_text") or "")) if s.strip()]
             unique_sents: List[str] = []
@@ -251,7 +251,7 @@ def repair_repeated_chapters(
                 unique_sents.append(s)
             if not unique_sents:
                 headline = str(beat.get("headline") or act_title).strip()
-                unique_sents = [f"Inside {headline}, the underlying constraint forces teams to redesign how this layer behaves."]
+                unique_sents = [headline] if headline else sents
             beat["spoken_text"] = " ".join(unique_sents)
 
     return storyboard

@@ -449,6 +449,29 @@ def opening_hook_beats(duration: float, words: Optional[Sequence[Dict[str, Any]]
     return times, focus
 
 
+def clamp_headline(text: str, limit: int = 43) -> str:
+    """Clamp a display headline cleanly to <= limit chars and UTF-16 code units."""
+    clean = _clean(text)
+
+    def _fits(s: str) -> bool:
+        return len(s) <= limit and len(s.encode("utf-16-le")) <= limit * 2
+
+    if _fits(clean):
+        return clean
+    candidate = clean
+    while candidate and not _fits(candidate):
+        if " " in candidate:
+            candidate = candidate.rsplit(" ", 1)[0].rstrip(" ,;:-—–")
+        else:
+            candidate = candidate[:-1].rstrip()
+    if candidate:
+        return candidate
+    out = clean[:limit]
+    while out and not _fits(out):
+        out = out[:-1]
+    return out.rstrip()
+
+
 def prepare_opening_shot(
     shot: Dict[str, Any],
     words: Optional[Sequence[Dict[str, Any]]] = None,
@@ -469,7 +492,7 @@ def prepare_opening_shot(
     shot["openingScene"] = scene
     shot["hookBeats"] = [round(c["at"] / max(0.1, duration), 3) for c in scene["cues"][1:]]
     shot["hookFocus"] = [c["phrase"] for c in scene["cues"]]
-    shot["headline"] = scene["headline"]
+    shot["headline"] = clamp_headline(scene["headline"], 43)
     shot["labels"] = [
         str(scene["phrases"][0] or "").strip()[:14].strip(),
         str(scene["object"] or "").strip()[:14].strip(),
@@ -512,7 +535,9 @@ def prepare_opening_board(
     if scenes:
         scenes[0]["transition_type"] = "cut"
         if shots and shots[0].get("openingScene"):
-            scenes[0]["headline"] = shots[0]["openingScene"]["headline"]
+            full_headline = shots[0]["openingScene"].get("headline")
+            if full_headline:
+                scenes[0]["headline"] = full_headline
     return board
 
 

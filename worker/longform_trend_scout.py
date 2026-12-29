@@ -378,6 +378,11 @@ def scout_longform_trends(
                 brief = dict(row.get("raw_brief") or {})
                 brief["longform_scout"] = result
                 sb.table("yt_strategy_runs").update({"raw_brief": brief}).eq("id", row["id"]).execute()
+            else:
+                sb.table("yt_strategy_runs").insert({
+                    "summary_diagnosis": "Initial long-form trend scout run.",
+                    "raw_brief": {"longform_scout": result},
+                }).execute()
         except Exception as db_exc:
             raise RuntimeError("Could not save long-form recommendations") from db_exc
 
