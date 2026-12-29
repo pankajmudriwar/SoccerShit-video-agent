@@ -972,8 +972,11 @@ def run_visual_qa(
                 scene_counter_series: Dict[str, List[Tuple[float, float, str]]] = {}
 
                 for cp_idx, check_t in enumerate(times):
-                    is_opening_cp = (cp_idx == 0)
-                    is_opening_head_cp = (cp_idx == 1) if has_split_head_cp else (cp_idx == 0)
+                    # Opening-frame checks belong to the first scene only. Later scenes
+                    # may still be wiping in at their own first checkpoint.
+                    is_first_scene = w is windows[0]
+                    is_opening_cp = is_first_scene and cp_idx == 0
+                    is_opening_head_cp = is_first_scene and ((cp_idx == 1) if has_split_head_cp else (cp_idx == 0))
                     is_diff_shot = (not has_split_head_cp) or (cp_idx in (0, 2, 3))
                     is_final_cp = (cp_idx == len(times) - 1)
                     page.evaluate(
