@@ -323,11 +323,11 @@ jobs:
               job_id="demo_b_hybrid_9x16",
               title="Why Freewheels Click When You Coast",
               narration="When you stop pedaling, spring-loaded pawls slip over the ratchet teeth and produce that unmistakable click.",
-              total_duration_sec=12.0,
+              total_duration_sec=30.0,
               style="dark_tech_studio",
               quality="preview",
           )
-          target_shot = spec.shots[0].shot_id
+          target_shot = spec.shots[1].shot_id
           frames_dir, manifest = run_blender_job(
               spec,
               out / "blender_work",
@@ -339,7 +339,20 @@ jobs:
           clip_3d = out / "cutaway_9x16_muted.mp4"
           encode_frames_to_muted_mp4(frames_dir, manifest, clip_3d, fps=spec.fps, width=1080, height=1920)
 
-          # Build clean 18s motion-graphics graphic segments (hook card + takeaway card) in 1080x1920
+          def probe_stream_dur(path: Path, sel: str) -> float:
+              raw = subprocess.run(
+                  ["ffprobe", "-v", "error", "-select_streams", sel,
+                   "-show_entries", "stream=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+                  capture_output=True, text=True, check=True,
+              ).stdout.strip()
+              return float(raw.splitlines()[0])
+
+          clip_dur = probe_stream_dur(clip_3d, "v:0")
+          seg1_dur = 9.6
+          seg3_dur = max(6.0, round(30.0 - seg1_dur - clip_dur, 3))
+          total_dur = round(seg1_dur + clip_dur + seg3_dur, 3)
+
+          # Build clean motion-graphics cards in 1080x1920
           def make_card(path, eyebrow, headline, sub, bg=(15, 23, 42), accent=(56, 189, 248)):
               im = Image.new("RGB", (1080, 1920), bg)
               dr = ImageDraw.Draw(im)
@@ -358,12 +371,24 @@ jobs:
           make_card(out / "hook.png", "MECHANISM IN 30 SECONDS", "Why Freewheels\nClick When\nYou Coast", "Two tiny angled pawls solve\nboth lock and release.")
           make_card(out / "outro.png", "KEY TAKEAWAY", "Forward:\nFull Torque\n\nReverse:\nZero Drag", "Illustrative hybrid 3D + motion\ngraphics preview render.", bg=(17, 24, 39), accent=(52, 211, 153))
 
-          subprocess.run(["ffmpeg", "-y", "-loop", "1", "-t", "8.0", "-i", str(out / "hook.png"), "-r", "24", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out / "seg1.mp4")], check=True, capture_output=True)
-          subprocess.run(["ffmpeg", "-y", "-loop", "1", "-t", "10.0", "-i", str(out / "outro.png"), "-r", "24", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out / "seg3.mp4")], check=True, capture_output=True)
-          concat = out / "concat.txt"
-          concat.write_text(f"file '{(out / 'seg1.mp4').resolve()}'\nfile '{clip_3d.resolve()}'\nfile '{(out / 'seg3.mp4').resolve()}'\n")
+          norm = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
           silent_mp4 = out / "silent_30s.mp4"
-          subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "24", "-an", str(silent_mp4)], check=True, capture_output=True)
+          subprocess.run([
+              "ffmpeg", "-y",
+              "-loop", "1", "-t", f"{seg1_dur:.3f}", "-i", str(out / "hook.png"),
+              "-i", str(clip_3d),
+              "-loop", "1", "-t", f"{seg3_dur:.3f}", "-i", str(out / "outro.png"),
+              "-filter_complex",
+              f"[0:v]{norm},setpts=PTS-STARTPTS[v0];"
+              f"[1:v]{norm},setpts=PTS-STARTPTS[v1];"
+              f"[2:v]{norm},setpts=PTS-STARTPTS[v2];"
+              "[v0][v1][v2]concat=n=3:v=1:a=0[vout]",
+              "-map", "[vout]",
+              "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "20",
+              "-fps_mode", "cfr", "-r", "24", "-video_track_timescale", "12288", "-an",
+              str(silent_mp4),
+          ], check=True, capture_output=True)
+          silent_v_dur = probe_stream_dur(silent_mp4, "v:0")
 
           vo_path = out / "vo.wav"
           vo_text = "Why does a bicycle freewheel click the moment you stop pedaling? Inside the hub, spring-loaded angled pawls sit against a toothed ring. Pedal forward and they wedge tight to lock full torque to the wheel. Stop pedaling and the teeth push each pawl down and let it snap back up, creating that rapid mechanical click with zero drag."
@@ -381,32 +406,38 @@ jobs:
               subprocess.run(["espeak-ng", "-s", "155", "-w", str(vo_path), vo_text], check=True)
           vo_mp3 = vo_path
           bgm_wav = out / "bgm_lvl.wav"
-          subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=196:duration=30.0:sample_rate=48000", "-af", "volume=0.5,lowpass=f=650", "-ar", "48000", "-ac", "2", str(bgm_wav)], check=True, capture_output=True)
+          subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=frequency=196:duration={silent_v_dur:.3f}:sample_rate=48000", "-af", "volume=0.5,lowpass=f=650", "-ar", "48000", "-ac", "2", str(bgm_wav)], check=True, capture_output=True)
           bgm_gain_db = level_wav_to_rms_dbfs(bgm_wav, target_rms_dbfs=-24.0)
           master_wav = out / "master.wav"
           subprocess.run([
               "ffmpeg", "-y", "-i", str(vo_mp3), "-i", str(bgm_wav),
               "-filter_complex",
-              f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad[v];"
-              f"[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration=30.0[b];"
-              f"[v][b]amix=inputs=2:duration=first:normalize=0,atrim=duration=30.0,{AUDIO_MASTER_FILTER}[m]",
+              f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={silent_v_dur:.3f},atrim=duration={silent_v_dur:.3f}[v];"
+              f"[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={silent_v_dur:.3f}[b];"
+              f"[v][b]amix=inputs=2:duration=first:normalize=0,atrim=duration={silent_v_dur:.3f},{AUDIO_MASTER_FILTER}[m]",
               "-map", "[m]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav),
           ], check=True, capture_output=True)
 
           final_mp4 = out / "demo_b_hybrid_9x16.mp4"
           subprocess.run([
               "ffmpeg", "-y", "-i", str(silent_mp4), "-i", str(master_wav),
-              "-c:v", "copy", "-af", AAC_ENCODE_AF, "-c:a", "aac", "-b:a", "128k",
-              "-t", "30.0", "-movflags", "+faststart", str(final_mp4),
+              "-map", "0:v:0", "-map", "1:a:0",
+              "-c:v", "copy", "-video_track_timescale", "12288",
+              "-af", AAC_ENCODE_AF, "-c:a", "aac", "-b:a", "128k",
+              "-t", f"{silent_v_dur:.4f}", "-movflags", "+faststart", str(final_mp4),
           ], check=True, capture_output=True)
 
-          dur_raw = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(final_mp4)], capture_output=True, text=True, check=True).stdout.strip()
-          mp4_dur = max(1.0, float(dur_raw))
+          video_dur = probe_stream_dur(final_mp4, "v:0")
+          audio_dur = probe_stream_dur(final_mp4, "a:0")
+          av_delta = abs(video_dur - audio_dur)
+          assert av_delta <= 0.5, f"Demo B A/V duration mismatch: video={video_dur:.3f}s audio={audio_dur:.3f}s (delta={av_delta:.3f}s)"
+
           sheet = Image.new("RGB", (1080, 480))
-          for i, frac in enumerate([0.10, 0.35, 0.62, 0.88]):
-              t = round(max(0.1, min(mp4_dur - 0.2, mp4_dur * frac)), 2)
+          for i, frac in enumerate([0.10, 0.38, 0.62, 0.88]):
+              t = round(max(0.1, min(video_dur - 0.25, video_dur * frac)), 2)
               fr = out / f"b_{i}.png"
               subprocess.run(["ffmpeg", "-y", "-ss", str(t), "-i", str(final_mp4), "-frames:v", "1", "-vf", "scale=270:480", str(fr)], check=True, capture_output=True)
+              assert fr.is_file(), f"Missing contact sheet frame {fr} at t={t}s (video_dur={video_dur:.3f}s)"
               sheet.paste(Image.open(fr).convert("RGB"), (i * 270, 0))
           sheet.save(out / "contact_sheet.png")
 
@@ -416,14 +447,18 @@ jobs:
           size_mb = final_mp4.stat().st_size / (1024 * 1024)
           report = {
               "demo": "demo_b_hybrid_9x16",
-              "duration_sec": round(mp4_dur, 2),
+              "clip_3d_sec": round(clip_dur, 3),
+              "video_duration_sec": round(video_dur, 3),
+              "audio_duration_sec": round(audio_dur, 3),
+              "av_delta_sec": round(av_delta, 3),
+              "duration_sec": round(video_dur, 2),
               "elapsed_sec": round(time.monotonic() - t0, 2),
               "size_mb": round(size_mb, 2),
               "integrated_lufs": lufs,
               "true_peak_dbfs": tp,
               "bgm_rms_dbfs": round(measure_wav_rms_dbfs(bgm_wav), 2),
               "bgm_gain_db": round(bgm_gain_db, 2),
-              "pass": tp <= -1.0 and size_mb <= 45.0,
+              "pass": tp <= -1.0 and size_mb <= 45.0 and av_delta <= 0.5,
           }
           (out / "qa_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
           print(json.dumps(report, indent=2))

@@ -255,8 +255,8 @@ def _mux_hybrid_short(
         "-i",
         str(master_pre),
         "-filter_complex",
-        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p[bg];"
-        "[bg][1:v]overlay=0:0:shortest=1[vout]",
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=24,format=yuv420p[bg];"
+        "[bg][1:v]overlay=0:0:shortest=1,setsar=1,fps=24,format=yuv420p[vout]",
         "-map",
         "[vout]",
         "-map",
@@ -269,6 +269,12 @@ def _mux_hybrid_short(
         "medium",
         "-crf",
         "20",
+        "-fps_mode",
+        "cfr",
+        "-r",
+        "24",
+        "-video_track_timescale",
+        "12288",
         "-af",
         AAC_ENCODE_AF,
         "-c:a",
@@ -287,10 +293,42 @@ def _mux_hybrid_short(
     if mux_res.returncode != 0 or not out_mp4.is_file():
         raise RuntimeError(f"Hybrid short mux failed:\n{mux_res.stderr[-1200:]}")
 
+    v_dur = _probe_stream_duration(out_mp4, "v:0")
+    a_dur = _probe_stream_duration(out_mp4, "a:0")
+    if v_dur is not None and a_dur is not None and abs(v_dur - a_dur) > 0.5:
+        raise RuntimeError(
+            f"Hybrid short A/V duration mismatch: video={v_dur:.3f}s audio={a_dur:.3f}s (delta={abs(v_dur - a_dur):.3f}s > 0.5s)"
+        )
+
     size_mb = out_mp4.stat().st_size / (1024.0 * 1024.0)
     if size_mb > MAX_OUTPUT_SIZE_MB:
         raise RuntimeError(f"Hybrid short size {size_mb:.2f} MB exceeds {MAX_OUTPUT_SIZE_MB:.1f} MB limit.")
     return out_mp4
+
+
+def _probe_stream_duration(media_path: Path, stream_selector: str) -> Optional[float]:
+    """Return stream duration in seconds via ffprobe (`v:0` or `a:0`), or None if unavailable."""
+    res = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-select_streams", stream_selector,
+            "-show_entries", "stream=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(media_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if res.returncode != 0:
+        return None
+    raw = (res.stdout or "").strip()
+    if not raw or raw.upper() == "N/A":
+        return None
+    try:
+        return float(raw.splitlines()[0])
+    except ValueError:
+        return None
 
 
 def _default_upload(sb: Any, job_id: str, mp4_path: Path, thumb_path: Optional[Path]) -> Tuple[str, str, Optional[str]]:
