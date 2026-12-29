@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { reapStaleJobs } from "@/lib/staleJobReaper";
+import { resolveBlenderJobConfig } from "@/lib/blender3d";
 import type { PublishMode, RenderStyle, SourceType, VideoJob } from "@/lib/types";
 
 const ALLOWED_EXTS = new Set([".txt", ".md", ".pdf", ".docx"]);
@@ -63,6 +64,10 @@ export async function POST(request: NextRequest) {
     let formatMode: "short_9x16" | "long_16x9" = "short_9x16";
     let targetDurationMin: number | undefined;
     let longformPitch: Record<string, unknown> | undefined;
+    let rawRenderMode: unknown;
+    let rawBlenderStyle: unknown;
+    let rawBlenderQuality: unknown;
+    let rawBlenderMax3dSec: unknown;
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -82,6 +87,10 @@ export async function POST(request: NextRequest) {
           ? "long_16x9"
           : "short_9x16";
       const rawDur = Number(formData.get("target_duration_min"));
+      rawRenderMode = formData.get("render_mode");
+      rawBlenderStyle = formData.get("blender_style");
+      rawBlenderQuality = formData.get("blender_quality");
+      rawBlenderMax3dSec = formData.get("blender_max_3d_sec");
       if (Number.isFinite(rawDur) && rawDur >= 2 && rawDur <= 15) {
         targetDurationMin = Math.round(rawDur);
       }
@@ -145,6 +154,10 @@ export async function POST(request: NextRequest) {
         format_mode?: string;
         target_duration_min?: number;
         longform_pitch?: Record<string, unknown>;
+        render_mode?: unknown;
+        blender_style?: unknown;
+        blender_quality?: unknown;
+        blender_max_3d_sec?: unknown;
       };
       sourceType = body.source_type === "file" ? "file" : "text";
       rawText = body.raw_text?.trim() || null;
@@ -158,6 +171,10 @@ export async function POST(request: NextRequest) {
       if (typeof body.target_duration_min === "number" && body.target_duration_min >= 2 && body.target_duration_min <= 15) {
         targetDurationMin = Math.round(body.target_duration_min);
       }
+      rawRenderMode = body.render_mode;
+      rawBlenderStyle = body.blender_style;
+      rawBlenderQuality = body.blender_quality;
+      rawBlenderMax3dSec = body.blender_max_3d_sec;
       if (body.longform_pitch && typeof body.longform_pitch === "object") {
         longformPitch = body.longform_pitch;
       }
@@ -181,6 +198,17 @@ export async function POST(request: NextRequest) {
       renderStyle = "cinematic_flux";
     }
 
+    const blenderResolved = resolveBlenderJobConfig({
+      render_mode: rawRenderMode,
+      blender_style: rawBlenderStyle,
+      blender_quality: rawBlenderQuality,
+      blender_max_3d_sec: rawBlenderMax3dSec,
+      format_mode: formatMode,
+    });
+    if (!blenderResolved.ok) {
+      return NextResponse.json({ error: blenderResolved.error }, { status: blenderResolved.status });
+    }
+
     const basePayload = {
       source_type: sourceType,
       raw_text: rawText,
@@ -198,6 +226,10 @@ export async function POST(request: NextRequest) {
           video_canvas: videoCanvas,
           voice_preset: voicePreset,
           format_mode: formatMode,
+          render_mode: blenderResolved.config.render_mode,
+          blender_style: blenderResolved.config.blender_style,
+          blender_quality: blenderResolved.config.blender_quality,
+          blender_max_3d_sec: blenderResolved.config.blender_max_3d_sec,
           ...(formatMode === "long_16x9"
             ? {
                 target_duration_min: Math.min(7, Math.max(5, targetDurationMin || 6)),

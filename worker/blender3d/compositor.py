@@ -38,6 +38,15 @@ LATIN_FALLBACK_REG = [
 ]
 
 SR = 48000
+RESTING_BGM_TARGET_DBFS = -24.0
+AUDIO_MASTER_FILTER = "loudnorm=I=-14.0:TP=-2.0:LRA=9,alimiter=limit=0.794:attack=5:release=50:level=0"
+AAC_ENCODE_AF = "apad,alimiter=limit=0.84:attack=5:release=50:level=0"
+MAX_OUTPUT_SIZE_MB = 45.0
+
+try:
+    from worker.sfx_synth import measure_wav_rms_dbfs as _shared_measure_wav_rms_dbfs
+except Exception:
+    _shared_measure_wav_rms_dbfs = None
 
 
 def resolve_font(size: int, bold: bool = True, latin: bool = False) -> ImageFont.FreeTypeFont:
@@ -302,7 +311,13 @@ def render_overlay_frame(
 
 
 def measure_wav_rms_dbfs(wav_path: Path) -> float:
-    """Compute stereo RMS level in dBFS for a 16-bit PCM WAV file."""
+    """Compute stereo RMS level in dBFS for a 16-bit PCM WAV file.
+
+    Reuses `worker.sfx_synth.measure_wav_rms_dbfs` when available, with a pure-stdlib
+    fallback so the module stays self-contained in minimal environments.
+    """
+    if _shared_measure_wav_rms_dbfs is not None:
+        return float(_shared_measure_wav_rms_dbfs(wav_path))
     with wave.open(str(wav_path), "rb") as wf:
         raw = wf.readframes(wf.getnframes())
     n = len(raw) // 2
@@ -311,6 +326,31 @@ def measure_wav_rms_dbfs(wav_path: Path) -> float:
     samples = struct.unpack(f"<{n}h", raw)
     mean_sq = sum((s / 32768.0) ** 2 for s in samples) / float(n)
     return round(20.0 * math.log10(max(math.sqrt(mean_sq), 1e-9)), 2)
+
+
+def level_wav_to_rms_dbfs(
+    wav_path: Path,
+    target_rms_dbfs: float = RESTING_BGM_TARGET_DBFS,
+    peak_ceiling: float = 0.95,
+) -> float:
+    """Scale a 16-bit PCM WAV file in place so its RMS sits at `target_rms_dbfs`."""
+    cur_rms = measure_wav_rms_dbfs(wav_path)
+    if cur_rms <= -100.0:
+        return cur_rms
+    gain_lin = 10.0 ** ((target_rms_dbfs - cur_rms) / 20.0)
+    with wave.open(str(wav_path), "rb") as wf:
+        params = wf.getparams()
+        raw = wf.readframes(wf.getnframes())
+    n = len(raw) // 2
+    if n <= 0:
+        return cur_rms
+    samples = struct.unpack(f"<{n}h", raw)
+    ceiling_i16 = int(round(max(0.1, min(0.99, peak_ceiling)) * 32767.0))
+    scaled = [max(-ceiling_i16, min(ceiling_i16, int(round(s * gain_lin)))) for s in samples]
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setparams(params)
+        wf.writeframes(struct.pack(f"<{n}h", *scaled))
+    return measure_wav_rms_dbfs(wav_path)
 
 
 def _write_stereo_wav(path: Path, left: List[float], right: List[float], sr: int = SR) -> Path:
@@ -567,52 +607,84 @@ def composite_and_mux(
         merged = Image.alpha_composite(base, ov).convert("RGB")
         merged.save(comp_dir / f"comp_{g_idx:05d}.png", compress_level=2)
 
-    # Audio layers: SFX (always) + warm ambient bed (optional) + voiceover narration (optional)
+    # Audio layers: SFX (always) + warm ambient bed leveled to -24.0 dBFS (optional) + voiceover narration (optional)
     audio_dir = work_dir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
     sfx_wav = synthesize_sfx_track(audio_dir / "sfx.wav", duration_sec, manifest.get("sfx_events") or [])
-    inputs = ["-framerate", str(spec.fps), "-i", str(comp_dir / "comp_%05d.png")]
+    a_inputs: List[str] = []
     audio_labels: List[str] = []
     fc_parts: List[str] = []
-    next_idx = 1
+    next_idx = 0
 
-    inputs.extend(["-i", str(sfx_wav)])
+    a_inputs.extend(["-i", str(sfx_wav)])
     fc_parts.append(f"[{next_idx}:a]aresample=48000,volume=1.0[sfx]")
     audio_labels.append("[sfx]")
     next_idx += 1
 
     if spec.bgm_enabled:
-        bgm_wav = synthesize_warm_ambient_bed(audio_dir / "bgm.wav", duration_sec, gain_db=spec.bgm_volume_db)
-        inputs.extend(["-i", str(bgm_wav)])
+        bgm_wav = synthesize_warm_ambient_bed(
+            audio_dir / "bgm.wav",
+            duration_sec,
+            gain_db=RESTING_BGM_TARGET_DBFS,
+        )
+        level_wav_to_rms_dbfs(bgm_wav, target_rms_dbfs=RESTING_BGM_TARGET_DBFS)
+        a_inputs.extend(["-i", str(bgm_wav)])
         fc_parts.append(f"[{next_idx}:a]aresample=48000,volume=1.0[bgm]")
         audio_labels.append("[bgm]")
         next_idx += 1
 
-    if narration_audio is not None and Path(narration_audio).is_file():
-        inputs.extend(["-i", str(narration_audio)])
+    has_narration = narration_audio is not None and Path(narration_audio).is_file()
+    if has_narration:
+        a_inputs.extend(["-i", str(narration_audio)])
         fc_parts.append(f"[{next_idx}:a]aresample=48000,apad=whole_dur={duration_sec:.3f},volume=1.25[vo]")
         audio_labels.append("[vo]")
         next_idx += 1
 
-    # Also apply gentle temporal-spatial denoise to the 3D render stream ONLY (keeping overlays razor sharp!)
     amix_in = "".join(audio_labels)
-    if narration_audio is not None and Path(narration_audio).is_file() and spec.bgm_enabled:
-        fc_parts = [p.replace("volume=1.0[bgm]", "volume=0.35[bgm]") for p in fc_parts]
+    if has_narration and spec.bgm_enabled:
+        # Gentle duck during narration while keeping BGM stem audible above -45 dBFS
+        fc_parts = [p.replace("volume=1.0[bgm]", "volume=0.70[bgm]") for p in fc_parts]
     fc_parts.append(
         f"{amix_in}amix=inputs={len(audio_labels)}:duration=first:normalize=0,"
-        f"loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+        f"{AUDIO_MASTER_FILTER}[aout]"
     )
+
+    master_pre_wav = audio_dir / "master_pre.wav"
+    mix_cmd = [
+        "ffmpeg",
+        "-y",
+        *a_inputs,
+        "-filter_complex",
+        ";".join(fc_parts),
+        "-map",
+        "[aout]",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        "-t",
+        f"{duration_sec:.4f}",
+        str(master_pre_wav),
+    ]
+    mix_res = subprocess.run(mix_cmd, capture_output=True, text=True, timeout=180)
+    if mix_res.returncode != 0:
+        raise RuntimeError(f"FFmpeg audio master mix failed:\n{mix_res.stderr[-1500:]}")
 
     cmd = [
         "ffmpeg",
         "-y",
-        *inputs,
-        "-filter_complex",
-        ";".join(fc_parts),
+        "-framerate",
+        str(spec.fps),
+        "-i",
+        str(comp_dir / "comp_%05d.png"),
+        "-i",
+        str(master_pre_wav),
         "-map",
         "0:v:0",
         "-map",
-        "[aout]",
+        "1:a:0",
         "-c:v",
         "libx264",
         "-pix_fmt",
@@ -621,6 +693,8 @@ def composite_and_mux(
         "medium",
         "-crf",
         str(crf),
+        "-af",
+        AAC_ENCODE_AF,
         "-c:a",
         "aac",
         "-b:a",
@@ -636,4 +710,10 @@ def composite_and_mux(
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     if res.returncode != 0:
         raise RuntimeError(f"FFmpeg mux failed:\n{res.stderr[-1500:]}")
+
+    size_mb = output_mp4.stat().st_size / (1024.0 * 1024.0) if output_mp4.exists() else 0.0
+    if size_mb > MAX_OUTPUT_SIZE_MB:
+        raise RuntimeError(
+            f"Rendered MP4 size {size_mb:.2f} MB exceeds {MAX_OUTPUT_SIZE_MB:.1f} MB upload limit."
+        )
     return output_mp4

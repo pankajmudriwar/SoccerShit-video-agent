@@ -14,6 +14,7 @@ import {
   Download,
 } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
+import { Blender3DJobPanel } from "@/components/Blender3DControls";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import type { VideoJob } from "@/lib/types";
 import {
@@ -558,6 +559,9 @@ export default function JobDetailPage({
           </section>
         );
       })()}
+
+      {/* Blender 3D Pipeline Telemetry & Per-Shot Retry */}
+      <Blender3DJobPanel job={job} onJobUpdated={setJob} />
 
       {/* Video Preview (16:9 Long-Form OR 9:16 Vertical Shorts) */}
       {job.video_public_url && (

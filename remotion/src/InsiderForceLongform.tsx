@@ -24,6 +24,7 @@ import { PressEvidenceScene } from "./scenes/PressEvidenceScene";
 import { EconomicsChartScene } from "./scenes/EconomicsChartScene";
 import { TimelineEscalationScene } from "./scenes/TimelineEscalationScene";
 import { StoryMetaphorScene } from "./scenes/StoryMetaphorScene";
+import { BlenderHybridScene } from "./scenes/BlenderHybridScene";
 
 const SceneRouter: React.FC<{ scene: SceneProps }> = ({ scene }) => {
   switch (scene.archetype) {
@@ -220,7 +221,9 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
                 durationInFrames={scene.durationInFrames}
               >
                 <PaperCanvas surface={scene.surface} background={props.themePreset?resolveTheme(props.themePreset,scene).background:undefined}>
-                  {Object.hasOwn(library,scene.archetype)?<Pro s={scene} theme={props.themePreset}/>:geometric(scene) ? (
+                  {scene.blenderClip ? (
+                    <BlenderHybridScene scene={scene} theme={props.themePreset} />
+                  ) : Object.hasOwn(library,scene.archetype)?<Pro s={scene} theme={props.themePreset}/>:geometric(scene) ? (
                     <Geometry scene={scene} theme={props.themePreset}/>
                   ) : shot ? (
                     <Shot s={scene} shot={shot} theme={props.themePreset}/>
