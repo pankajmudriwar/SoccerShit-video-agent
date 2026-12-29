@@ -4,11 +4,22 @@ import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 from worker.longform_progression import GEOMETRY, PRO
+from worker.longform_preflight import compact_word_boundary
 
 
 class Detail(BaseModel):
     label: str = Field(min_length=1,max_length=24)
     detail: str = Field(min_length=1,max_length=42)
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def _clamp_label(cls, value: Any) -> Any:
+        return compact_word_boundary(value, 24) if isinstance(value, str) else value
+
+    @field_validator("detail", mode="before")
+    @classmethod
+    def _clamp_detail(cls, value: Any) -> Any:
+        return compact_word_boundary(value, 42) if isinstance(value, str) else value
 
 
 class Visual(BaseModel):
@@ -18,6 +29,11 @@ class Visual(BaseModel):
     basis: Literal["source","illustration","hypothesis"]
     quote: str
     rows: list[Detail] = Field(min_length=2,max_length=4)
+
+    @field_validator("concept", mode="before")
+    @classmethod
+    def _clamp_concept(cls, value: Any) -> Any:
+        return compact_word_boundary(value, 46) if isinstance(value, str) else value
 
 
 class Batch(BaseModel):

@@ -18,14 +18,16 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import get_args, Any, Dict, List, Literal, Optional, Tuple
 
-from pydantic import create_model, BaseModel, Field, StrictInt, StrictBool, model_validator
+from pydantic import create_model, BaseModel, Field, StrictInt, StrictBool, field_validator, model_validator
 
 try:
     from worker.llm_router import call_with_fallback
     from worker.director_agent import extract_word_timestamps, synthesize_and_clean_audio
+    from worker.longform_preflight import compact_word_boundary
 except ImportError:
     from llm_router import call_with_fallback
     from director_agent import extract_word_timestamps, synthesize_and_clean_audio
+    from longform_preflight import compact_word_boundary
 
 
 ArchetypeV5 = Literal[
@@ -233,6 +235,11 @@ class FocusBoxSchema(BaseModel):
 class DurationTrack(BaseModel):
     label: str = Field(min_length=1,max_length=24)
     segments: List[float] = Field(min_length=1,max_length=8)
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def _clamp_label(cls, value: Any) -> Any:
+        return compact_word_boundary(value, 24) if isinstance(value, str) else value
 
 
 class StackFields(BaseModel):
@@ -534,7 +541,9 @@ def _call_llm_with_retry(
             last_exc = exc
             print(f"[LongformDirector] LLM attempt {attempt}/{budget} failed ({schema_cls.__name__}): {type(exc).__name__}: {exc}")
             low = str(exc).lower()
-            if budget < 3 and any(token in low for token in ("429", "503", "quota", "unavailable", "overloaded")):
+            if "gemini quota is used up" in low:
+                break
+            if attempts >= 2 and budget < 3 and any(token in low for token in ("503", "unavailable", "overloaded")):
                 budget = 3
     raise RuntimeError(f"Long-form LLM generation failed for {schema_cls.__name__}: {last_exc}") from last_exc
 
