@@ -108,7 +108,7 @@ jobs:
           node-version: "22"
 
       - name: Install minimal Python test dependencies
-        run: python3 -m pip install --disable-pip-version-check pillow
+        run: python3 -m pip install --disable-pip-version-check pillow pydantic
 
       - name: Compile worker and scripts with SyntaxWarning as error
         run: python3 -W error::SyntaxWarning -m compileall -q worker scripts
@@ -118,7 +118,8 @@ jobs:
           PYTHONPATH=. python3 -m unittest -v \
             tests/test_dom_audit_js.py \
             worker/tests_one_shot_fixes.py \
-            worker/tests_longform_preflight.py
+            worker/tests_longform_preflight.py \
+            worker/tests_llm_router_heading.py
 
       - name: Verify no workflow contains a schedule trigger
         run: |

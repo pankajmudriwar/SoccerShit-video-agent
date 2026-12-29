@@ -11,6 +11,7 @@ import json
 import os
 import random
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Type, TypeVar
@@ -128,8 +129,10 @@ ROLE_CASCADES_FREE: Dict[str, List[str]] = {
     "image_gen": [],
 }
 
+_STATE_LOCK = threading.RLock()
 _UNAVAILABLE_MODELS: Set[str] = set()
 _COOLDOWN_MODELS: Dict[str, float] = {}
+_COOLDOWN_REASONS: Dict[str, str] = {}
 _CONSECUTIVE_TRANSIENT_FAILS: Dict[str, int] = {}
 TRANSIENT_CIRCUIT_THRESHOLD = 2
 TRANSIENT_COOLDOWN_SEC = 180.0
@@ -142,12 +145,14 @@ _TELEMETRY: Dict[str, Any] = {
 
 def reset_router_state() -> None:
     """Reset process-level model cache & telemetry (for new job or unit tests)."""
-    _UNAVAILABLE_MODELS.clear()
-    _COOLDOWN_MODELS.clear()
-    _CONSECUTIVE_TRANSIENT_FAILS.clear()
-    _TELEMETRY["primary_model"] = ""
-    _TELEMETRY["models_used"] = []
-    _TELEMETRY["fallback_events"] = []
+    with _STATE_LOCK:
+        _UNAVAILABLE_MODELS.clear()
+        _COOLDOWN_MODELS.clear()
+        _COOLDOWN_REASONS.clear()
+        _CONSECUTIVE_TRANSIENT_FAILS.clear()
+        _TELEMETRY["primary_model"] = ""
+        _TELEMETRY["models_used"] = []
+        _TELEMETRY["fallback_events"] = []
 
 
 def get_model_telemetry() -> Dict[str, Any]:
@@ -352,15 +357,23 @@ def call_with_fallback(
 
     for round_idx in range(max_rounds):
         now = time.monotonic()
-        available: List[str] = []
-        for m in cascade:
-            if m in _UNAVAILABLE_MODELS:
-                continue
-            if round_idx == 0 and _COOLDOWN_MODELS.get(m, 0.0) > now:
-                continue
-            available.append(m)
+        with _STATE_LOCK:
+            available: List[str] = []
+            cooling_notes: List[str] = []
+            for m in cascade:
+                if m in _UNAVAILABLE_MODELS:
+                    continue
+                until = _COOLDOWN_MODELS.get(m, 0.0)
+                if until > now:
+                    c_reason = _COOLDOWN_REASONS.get(m, "transient")
+                    cooling_notes.append(f"{m}: {c_reason} (cooldown {int(max(1.0, until - now))}s)")
+                    continue
+                available.append(m)
         if not available:
-            available = [m for m in cascade if m not in _UNAVAILABLE_MODELS] or list(cascade)
+            if cooling_notes:
+                errors.extend(cooling_notes)
+                print(f"[LLMRouter:{role}] All models in active cooldown; failing fast ({'; '.join(cooling_notes[-3:])}).")
+            break
 
         round_reasons: List[str] = []
 
@@ -379,8 +392,10 @@ def call_with_fallback(
                             tools=[types.Tool(google_search=types.GoogleSearch())],
                         ),
                     )
-                    _CONSECUTIVE_TRANSIENT_FAILS.pop(model, None)
-                    _COOLDOWN_MODELS.pop(model, None)
+                    with _STATE_LOCK:
+                        _CONSECUTIVE_TRANSIENT_FAILS.pop(model, None)
+                        _COOLDOWN_MODELS.pop(model, None)
+                        _COOLDOWN_REASONS.pop(model, None)
                     _record_success(model, primary)
                     return resp
 
@@ -431,8 +446,10 @@ def call_with_fallback(
                     )
                     raw_text = _strip_json_fences(getattr(resp, "text", "") or "")
 
-                _CONSECUTIVE_TRANSIENT_FAILS.pop(model, None)
-                _COOLDOWN_MODELS.pop(model, None)
+                with _STATE_LOCK:
+                    _CONSECUTIVE_TRANSIENT_FAILS.pop(model, None)
+                    _COOLDOWN_MODELS.pop(model, None)
+                    _COOLDOWN_REASONS.pop(model, None)
                 _record_success(model, primary)
                 if schema_cls is not None:
                     return schema_cls.model_validate_json(raw_text)
@@ -447,22 +464,33 @@ def call_with_fallback(
                 reason = _classify_error_reason(exc)
                 errors.append(f"{model}: {reason} ({str(exc)[:100]})")
                 round_reasons.append(reason)
-                if reason in ("403_permission_denied", "404_not_found"):
-                    _UNAVAILABLE_MODELS.add(model)
-                elif reason in ("503_transient", "429_rate_or_quota"):
-                    cnt = _CONSECUTIVE_TRANSIENT_FAILS.get(model, 0) + 1
-                    _CONSECUTIVE_TRANSIENT_FAILS[model] = cnt
-                    if cnt >= TRANSIENT_CIRCUIT_THRESHOLD:
-                        _COOLDOWN_MODELS[model] = time.monotonic() + TRANSIENT_COOLDOWN_SEC
-                        print(f"[LLMRouter:{role}] Circuit breaker: {model} hit {cnt}x {reason}; cooling down {int(TRANSIENT_COOLDOWN_SEC)}s.")
+                with _STATE_LOCK:
+                    if reason in ("403_permission_denied", "404_not_found"):
+                        _UNAVAILABLE_MODELS.add(model)
+                    elif reason in ("503_transient", "429_rate_or_quota"):
+                        cnt = _CONSECUTIVE_TRANSIENT_FAILS.get(model, 0) + 1
+                        _CONSECUTIVE_TRANSIENT_FAILS[model] = cnt
+                        if cnt >= TRANSIENT_CIRCUIT_THRESHOLD:
+                            _COOLDOWN_MODELS[model] = time.monotonic() + TRANSIENT_COOLDOWN_SEC
+                            _COOLDOWN_REASONS[model] = reason
+                            print(f"[LLMRouter:{role}] Circuit breaker: {model} hit {cnt}x {reason}; cooling down {int(TRANSIENT_COOLDOWN_SEC)}s.")
                 _record_fallback(model, next_model, reason)
                 print(f"[LLMRouter:{role}] {model} -> {next_model} ({reason})")
                 if reason == "503_transient" and idx + 1 < len(available):
                     _sleep(random.uniform(0.8, 1.8))
                 continue
 
-        # Retry another round only if all failures in this round were transient (503/500/429)
-        if round_idx < max_rounds - 1 and round_reasons and all(r in _TRANSIENT_REASONS for r in round_reasons):
+        # Fail fast if every attempted model hit 429 quota/rate exhaustion or all models are now cooling down
+        if round_reasons and all(r == "429_rate_or_quota" for r in round_reasons):
+            break
+        now_after = time.monotonic()
+        with _STATE_LOCK:
+            still_ready = any(
+                m not in _UNAVAILABLE_MODELS and _COOLDOWN_MODELS.get(m, 0.0) <= now_after
+                for m in cascade
+            )
+        # Retry another round only if all failures in this round were transient (503/500/429) and healthy models remain
+        if still_ready and round_idx < max_rounds - 1 and round_reasons and all(r in _TRANSIENT_REASONS for r in round_reasons):
             wait_sec = random.uniform(6.0, 10.0) if round_idx == 0 else random.uniform(16.0, 24.0)
             print(f"[LLMRouter:{role}] All models hit transient capacity; backoff round {round_idx + 2}/{max_rounds} in {wait_sec * backoff_scale:.1f}s...")
             _sleep(wait_sec)
