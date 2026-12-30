@@ -301,14 +301,21 @@ def check_scene_panels(video, props):
     groups = []
     fps = props["fps"]
     for i, scene in enumerate(props["scenes"]):
+        visual = scene.get("visual")
+        if not visual:
+            continue
         start = scene["startFrame"]
-        end = start + scene["durationInFrames"] - scene["transitionOutFrames"]
-        lo = start + (props["scenes"][i-1]["transitionOutFrames"] if i else 0)
-        frames = {min(end-1,lo+round(.35*fps)),end-1}
-        frames.update(b["frame"]-1 for b in scene["micro_beats"][1:] if lo < b["frame"] < end)
+        end = start + scene["durationInFrames"] - scene.get("transitionOutFrames", 0)
+        lo = start + (props["scenes"][i - 1].get("transitionOutFrames", 0) if i else 0)
+        frames = {min(end - 1, lo + round(.35 * fps)), end - 1}
+        frames.update(b["frame"] - 1 for b in scene.get("micro_beats", [])[1:] if lo < b["frame"] < end)
         for f in sorted(frames):
-            groups.append((f/fps,dict(id=i,seconds=round(f/fps,3),visual=scene["visual"],
-                                       native={k:scene[k] for k in ("items","entries","tracks","totalCount","idleCount","cta") if k in scene})))
+            if f < 0:
+                continue
+            groups.append((f / fps, dict(id=i, seconds=round(f / fps, 3), visual=visual,
+                                         native={k: scene[k] for k in ("items", "entries", "tracks", "totalCount", "idleCount", "cta") if k in scene})))
+    if not groups:
+        return {"pass": True, "issues": [], "planned_samples": 0}
     issues=[]
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)
