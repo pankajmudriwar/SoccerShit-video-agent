@@ -174,6 +174,42 @@ console.log('STRIP_OK');
         self.assertLessEqual(len(hook_out), 60)
         self.assertNotIn("to impr", hook_out)
 
+    def test_motion_gate_skips_short_transition_only_scene(self) -> None:
+        from PIL import Image, ImageDraw
+        from worker.longform_motion import analyse
+
+        def _make_frame(offset: int) -> Image.Image:
+            im = Image.new("RGB", (640, 290), (15, 23, 42))
+            draw = ImageDraw.Draw(im)
+            draw.rectangle((40 + offset, 60, 240 + offset, 220), fill=(99, 210, 255))
+            return im
+
+        # Scene 1 spans frames 24..48; scene 0's transitionOutFrames=24 marks all scene 1 samples as transition.
+        props = {
+            "fps": 24,
+            "durationInFrames": 48,
+            "scenes": [
+                {
+                    "startFrame": 0,
+                    "durationInFrames": 24,
+                    "transitionOutFrames": 24,
+                    "micro_beats": [{"frame": 0, "target_index": 0}],
+                },
+                {
+                    "startFrame": 24,
+                    "durationInFrames": 24,
+                    "transitionOutFrames": 0,
+                    "micro_beats": [{"frame": 24, "target_index": 0}],
+                },
+            ],
+        }
+        frames = [_make_frame(i * 35) for i in range(9)]  # t = 0.0 .. 2.0s (48f)
+        res = analyse(frames, props=props, step=0.25)
+        self.assertFalse(
+            any("scene 1 target 0" in i for i in res["issues"]),
+            f"Unexpected false positive on transition-only scene 1: {res['issues']}",
+        )
+
     def test_aac_mux_true_peak_stays_below_minus_1_dbfs(self) -> None:
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             self.skipTest("ffmpeg/ffprobe not installed in this environment")

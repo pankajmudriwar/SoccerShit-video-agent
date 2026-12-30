@@ -197,7 +197,7 @@ def analyse(frames, props=None, step=0.25, interval=2, nominal=1.5):
             )
             if (
                 len(part) >= 2 and not count and not all(r["reading"] for r in part)
-            ) or not any(r["active"] for r in group):
+            ) or (group and not any(r["active"] for r in group)):
                 issues.append(
                     f"REPAIR REQUIRED scene {j} target {b['target_index']} at frame {b['frame']} missing progression"
                 )
