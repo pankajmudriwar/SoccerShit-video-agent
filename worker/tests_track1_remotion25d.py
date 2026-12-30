@@ -196,6 +196,103 @@ for (const wide of [false, true]) {
         )
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
+    def test_check_scene_panels_handles_mixed_visual_and_non_visual_scenes(self) -> None:
+        import importlib
+        import json
+        import sys
+        import types
+        from unittest.mock import patch
+
+        from PIL import Image
+
+        stub_added = False
+        if "requests" not in sys.modules:
+            try:
+                importlib.import_module("requests")
+            except ImportError:
+                sys.modules["requests"] = types.ModuleType("requests")
+                stub_added = True
+        try:
+            longform_qa = importlib.import_module("worker.longform_qa")
+            visual_payload = {
+                "kind": "architecture",
+                "concept": "Context Memory Cost",
+                "objective": "Show memory growth",
+                "layout": "full",
+                "basis": "illustration",
+                "narration": "Context grows memory.",
+                "component": "mechanism_flow",
+                "quote": "",
+                "rows": [
+                    {"label": "VRAM", "detail": "GPU memory"},
+                    {"label": "RAM", "detail": "Host memory"},
+                ],
+            }
+            mixed_props = {
+                "fps": 24,
+                "scenes": [
+                    {
+                        "scene_index": 0,
+                        "archetype": "editorial_headline_hook",
+                        "startFrame": 0,
+                        "durationInFrames": 72,
+                        "transitionOutFrames": 8,
+                        "micro_beats": [{"frame": 0}, {"frame": 36}],
+                        "visual": visual_payload,
+                    },
+                    {
+                        "scene_index": 1,
+                        "archetype": "mechanism_flow",
+                        "startFrame": 64,
+                        "durationInFrames": 72,
+                        # Intentionally omits visual, transitionOutFrames, micro_beats
+                    },
+                    {
+                        "scene_index": 2,
+                        "archetype": "clash_scorecard",
+                        "startFrame": 136,
+                        "durationInFrames": 48,
+                        "transitionOutFrames": 0,
+                        "micro_beats": [{"frame": 136}, {"frame": 160}],
+                    },
+                    {
+                        "scene_index": 3,
+                        "archetype": "isometric_stack",
+                        "startFrame": 184,
+                        "durationInFrames": 60,
+                        "visual": visual_payload,
+                        "items": ["VRAM", "KV", "Weights"],
+                    },
+                ],
+            }
+            captured_passages = []
+
+            def fake_vision(_path, passages=None):
+                captured_passages.extend(passages or [])
+                return {"pass": True, "issues": []}
+
+            dummy_img = Image.new("RGB", (480, 270), "#ffffff")
+            with (
+                patch.object(longform_qa, "_extract_frame_image", return_value=dummy_img),
+                patch.object(longform_qa, "run_gemini_vision_qa", side_effect=fake_vision),
+            ):
+                res = longform_qa.check_scene_panels(Path("dummy.mp4"), mixed_props)
+                self.assertTrue(res["pass"])
+                self.assertEqual(res["issues"], [])
+                self.assertEqual(res["planned_samples"], 5)
+                sampled_ids = {json.loads(p)["id"] for p in captured_passages}
+                self.assertEqual(sampled_ids, {0, 3})
+
+                no_visual_props = {
+                    "fps": 24,
+                    "scenes": [mixed_props["scenes"][1], mixed_props["scenes"][2]],
+                }
+                empty_res = longform_qa.check_scene_panels(Path("dummy.mp4"), no_visual_props)
+                self.assertEqual(empty_res, {"pass": True, "issues": [], "planned_samples": 0})
+        finally:
+            if stub_added:
+                sys.modules.pop("requests", None)
+
 
 if __name__ == "__main__":
     unittest.main()
