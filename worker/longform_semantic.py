@@ -306,7 +306,7 @@ def _phrase_supported(value, spoken):
 def _headline_from_spoken(spoken):
     words = str(spoken or "").split()
     headline = " ".join(words[:10]).strip(" ,;:")
-    return headline[:60]
+    return compact_word_boundary(headline, 60)
 
 
 def _scrub_svg(markup, spoken, rejected_bits):

@@ -178,7 +178,7 @@ export function paint(s, t, wide=false) {
   if(k==='poster')put(group(0,-39,shadow(-340,-200,680,400,0,0),opening?-4:-7*enter)+group(0,-55,rect(-340,-200,680,400,a)+txt(0,40,A,162,bg,'middle',620),opening?-4:-7*enter)+word(2,0,295,74));
   if(k==='hinge')put(line(-330,0,330,0,a,10)+word(0,0,-48,140,8*(1-enter))+word(2,0,158,140,-14*(1-beat)));
   if(k==='dial')put(group(0,0,ring(338,50),t*92)+circle(0,0,256,'none',ink,6)+word(1,0,32,115)+group(0,0,dot(0,-256),t*285));
-  if(k==='strip')put(rep(3,i=>group((i%2?1:-1)*(opening?0:1-ease(4*t-i*.4))*460,(i-1)*201,shadow(-370,-85,740,170,0,12)+rect(-370,-85,740,170,i===1?a:ink)+txt(0,36,labels[i],127,bg,'middle',700),i===1?-6:4)));
+  if(k==='strip'){const sw=wide?640:740,sh=wide?160:170,sx=wide?80:460,fs=wide?110:127,tm=wide?560:700;put(rep(3,i=>group((i%2?1:-1)*(opening?0:1-ease(4*t-i*.4))*sx,(i-1)*(wide?194:201),shadow(-sw/2,-sh/2,sw,sh,0,12)+rect(-sw/2,-sh/2,sw,sh,i===1?a:ink)+txt(0,wide?33:36,labels[i],fs,bg,'middle',tm),i===1?-6:4)));}
  }
  if(f==='iso'){
   const cube=(x,y,z,v,i)=>group(x,y+(opening?0:80*(1-ease(5*t-i*.55))),path('M-112 96L0 156L112 96L0 42Z','none',0,'rgba(0,0,0,0.34)')+path('M-112 0L0 55L112 0V83L0 143L-112 83Z',a,3,'#124e62')+path('M0 55V143M0 55L112 0V83L0 143Z',a,2,'#163149')+path('M-112 0L0 -58L112 0L0 55Z',a,4,'#287881')+txt(0,10,v,32,ink,'middle',165),0,z);

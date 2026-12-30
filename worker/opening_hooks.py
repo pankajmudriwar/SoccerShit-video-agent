@@ -165,7 +165,7 @@ def apply_opening_to_longform(storyboard: Dict[str, Any], source_text: str = "",
     if reason != "kept" and opening:
         beat["spoken_text"] = replace_first_sentence(spoken, opening)
         if reason == "exact" or is_weak_opening(str(beat.get("headline") or "")):
-            beat["headline"] = opening[:60]
+            beat["headline"] = clamp_headline(opening, 60)
     if source_text:
         storyboard["source_text"] = source_text
     return storyboard
