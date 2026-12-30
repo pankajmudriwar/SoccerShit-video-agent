@@ -111,6 +111,13 @@ class OneShotFixRegressionTests(unittest.TestCase):
         stitch_src = (ROOT / "remotion" / "scripts" / "stitch-chunks.mjs").read_text(encoding="utf-8")
         self.assertIn("apad,alimiter=limit=0.84:attack=5:release=50:level=0", stitch_src)
 
+    def test_fetchup_wide_progress_bar_and_poster_clearance(self) -> None:
+        fetchup_src = (ROOT / "remotion" / "src" / "fetchup.js").read_text(encoding="utf-8")
+        self.assertNotIn("wide?908:1480", fetchup_src)
+        self.assertIn("rect(wide?0:91,wide?0:1480,wide?W:802,5,muted)", fetchup_src)
+        self.assertIn("group(0,-55,rect(-340,-200,680,400,a)", fetchup_src)
+        self.assertIn("+word(2,0,295,74)", fetchup_src)
+
     def test_aac_mux_true_peak_stays_below_minus_1_dbfs(self) -> None:
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             self.skipTest("ffmpeg/ffprobe not installed in this environment")
