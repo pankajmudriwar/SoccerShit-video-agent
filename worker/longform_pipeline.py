@@ -373,6 +373,21 @@ def prepare_longform_job(
             if b3d_res.get("warnings"):
                 b3d_meta["blender3d_warnings"] = list(b3d_res["warnings"])
 
+    if os.getenv("CLIP_LIBRARY_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+        try:
+            from worker.clip_library_matcher import attach_cached_3d_clips
+            clip_res = attach_cached_3d_clips(
+                props=props,
+                out_dir=out_dir,
+                remotion_public_dir=ROOT_DIR / "remotion" / "public",
+            )
+            if clip_res.get("attached"):
+                storyboard.setdefault("meta", {})["clip_library_shots"] = clip_res["attached"]
+            if clip_res.get("warnings"):
+                storyboard.setdefault("meta", {})["clip_library_warnings"] = clip_res["warnings"][:12]
+        except Exception as clip_exc:
+            print(f"[LongformWorker:{job_id[:8]}] Clip library matcher warning (leaving props untouched): {str(clip_exc)[:200]}")
+
     import time
     from worker.llm_router import get_model_telemetry
     storyboard.setdefault('meta',{}).update(model_telemetry=get_model_telemetry(),render_started_at=time.time())
@@ -472,6 +487,8 @@ def stitch_qa_and_upload_longform_job(
         props = preflight(props_path)
         if (prep_dir/"evidence").is_dir():
             shutil.copytree(prep_dir/"evidence",ROOT_DIR/"remotion/public/evidence",dirs_exist_ok=True)
+        if (prep_dir/"clips").is_dir():
+            shutil.copytree(prep_dir/"clips",ROOT_DIR/"remotion/public/clips",dirs_exist_ok=True)
         for index in targets:
             temp=chunks_dir/f"replacement-{index}.mp4"
             subprocess.run(["node",str(stitch_script.with_name("render-chunk.mjs")),
@@ -649,6 +666,10 @@ def run_longform_end_to_end(sb: Any, job_id: str, work_dir: Path) -> Dict[str, A
     b3d_dst = ROOT_DIR / "remotion" / "public" / "blender3d"
     if b3d_src.exists():
         shutil.copytree(b3d_src, b3d_dst, dirs_exist_ok=True)
+    clips_src = prep_dir / "clips"
+    clips_dst = ROOT_DIR / "remotion" / "public" / "clips"
+    if clips_src.exists():
+        shutil.copytree(clips_src, clips_dst, dirs_exist_ok=True)
 
     render_script = ROOT_DIR / "remotion" / "scripts" / "render-chunk.mjs"
     total_chunks = int(prep["total_chunks"])

@@ -1,6 +1,7 @@
 import React from "react";
 import {
   AbsoluteFill,
+  Loop,
   OffthreadVideo,
   staticFile,
   useVideoConfig,
@@ -20,6 +21,8 @@ export const BlenderHybridScene: React.FC<{
 
   const c = resolveTheme(theme, scene);
   const startFrom = Math.max(0, Math.round((clip.startSec ?? 0) * fps));
+  // OffthreadVideo does not natively loop; wrap in Remotion <Loop> for seamless 4s clip playback.
+  const clipFrames = Math.max(1, Math.round((clip.durationSec || 4) * fps));
   const chapterLabel = (scene.act_title || scene.kicker || "3D Cutaway").trim();
   const captionSafe = clip.captionSafe !== false;
 
@@ -34,16 +37,19 @@ export const BlenderHybridScene: React.FC<{
       }}
     >
       {/* Strictly muted so Remotion never double-mixes clip audio with master narration/BGM */}
-      <OffthreadVideo
-        muted
-        src={staticFile(clip.src)}
-        startFrom={startFrom}
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-        }}
-      />
+      <Loop durationInFrames={clipFrames}>
+        <OffthreadVideo
+          muted
+          transparent={false}
+          src={staticFile(clip.src)}
+          startFrom={startFrom}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+          }}
+        />
+      </Loop>
 
       {/* Top gradient scrim for chapter badge & headline legibility */}
       <AbsoluteFill
