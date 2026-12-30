@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-resolution="portrait" data-theme-id="{{ THEME_ID }}" data-display-font="{{ DISPLAY_FONT }}" data-body-font="{{ BODY_FONT }}">
+<html lang="en" data-resolution="portrait" data-theme-id="{{ THEME_ID }}" data-display-font="{{ DISPLAY_FONT }}" data-body-font="{{ BODY_FONT }}" data-shorts-motion="{{ SHORTS_MOTION_MODE }}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1080, height=1920" />
@@ -929,6 +929,78 @@
         align-items: center;
         justify-content: center;
         gap: 18px;
+      }
+
+      /* =========================================================================
+       * SHORTS_MOTION_V2 — Software-Chromium-Safe 2.5D Depth & Kinetic Polish
+       * Strictly scoped under data-shorts-motion="v2" for instant rollback.
+       * Zero preserve-3d wrapping backdrop-filter or mix-blend-mode layers.
+       * ========================================================================= */
+      html[data-shorts-motion="v2"] .top-progress-bar {
+        height: 6px;
+        border-radius: 999px;
+        overflow: visible;
+      }
+
+      html[data-shorts-motion="v2"] #progress-fill {
+        position: relative;
+        box-shadow: 0 0 10px rgba(255, 255, 255, 0.28);
+      }
+
+      html[data-shorts-motion="v2"] #progress-fill::after {
+        content: "";
+        position: absolute;
+        right: -3px;
+        top: 50%;
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        transform: translateY(-50%);
+        box-shadow: 0 0 8px rgba(255, 255, 255, 0.85);
+      }
+
+      html[data-shorts-motion="v2"] .swiss-card,
+      html[data-shorts-motion="v2"] .swiss-checklist-row,
+      html[data-shorts-motion="v2"] .swiss-showcase-card,
+      html[data-shorts-motion="v2"] .swiss-macos-frame,
+      html[data-shorts-motion="v2"] .if-card,
+      html[data-shorts-motion="v2"] .bespoke-glass-card {
+        backface-visibility: hidden;
+        box-shadow: 0 26px 64px rgba(15, 23, 42, 0.13), 0 8px 20px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+      }
+
+      html[data-shorts-motion="v2"] #captions-master-container {
+        height: 148px;
+      }
+
+      html[data-shorts-motion="v2"] .caption-pill {
+        padding: 18px 36px 22px 36px;
+        line-height: 1.24;
+      }
+
+      html[data-shorts-motion="v2"] .cap-word {
+        display: inline-block;
+        margin: 0 7px;
+        padding: 2px 2px 4px 2px;
+        transform-origin: center 72%;
+        will-change: transform, opacity;
+      }
+
+      html[data-shorts-motion="v2"] .if-caption-line {
+        padding-bottom: 18px;
+        line-height: 1.22;
+      }
+
+      html[data-shorts-motion="v2"] .if-caption-line span {
+        display: inline-block;
+        padding-bottom: 3px;
+        transform-origin: center 72%;
+      }
+
+      html[data-shorts-motion="v2"] .swiss-kword {
+        padding-bottom: 4px;
+        transform-origin: center 72%;
       }
     </style>
   </head>
