@@ -354,6 +354,11 @@ class TestAssetsWorkflowAndSceneContract(unittest.TestCase):
         self.assertNotIn("BLENDER3D_ENABLED: 'true'", lf_wf)
         self.assertIn("longform_prep/clips", lf_wf)
 
+    def test_longform_pipeline_stages_clips_for_repair_rerenders(self):
+        lp_text = (REPO_ROOT / "worker" / "longform_pipeline.py").read_text(encoding="utf-8")
+        self.assertIn('if (prep_dir/"clips").is_dir():', lp_text)
+        self.assertIn('shutil.copytree(prep_dir/"clips",ROOT_DIR/"remotion/public/clips",dirs_exist_ok=True)', lp_text)
+
     def test_colab_notebook_is_valid_json(self):
         nb_path = REPO_ROOT / "notebooks" / "render_3d_clip_library_colab.ipynb"
         nb = json.loads(nb_path.read_text(encoding="utf-8"))

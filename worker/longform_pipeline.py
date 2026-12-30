@@ -487,6 +487,8 @@ def stitch_qa_and_upload_longform_job(
         props = preflight(props_path)
         if (prep_dir/"evidence").is_dir():
             shutil.copytree(prep_dir/"evidence",ROOT_DIR/"remotion/public/evidence",dirs_exist_ok=True)
+        if (prep_dir/"clips").is_dir():
+            shutil.copytree(prep_dir/"clips",ROOT_DIR/"remotion/public/clips",dirs_exist_ok=True)
         for index in targets:
             temp=chunks_dir/f"replacement-{index}.mp4"
             subprocess.run(["node",str(stitch_script.with_name("render-chunk.mjs")),
