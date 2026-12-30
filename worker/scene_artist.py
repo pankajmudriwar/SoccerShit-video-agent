@@ -859,14 +859,23 @@ def _wrap_full_stage_html(
         </div>"""
 
 
-def _wrap_gsap_safety(sid: str, camera_preset: str, raw_gsap: str) -> str:
+def _is_shorts_motion_v2_enabled() -> bool:
+    return os.getenv("SHORTS_MOTION_V2", "true").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _wrap_gsap_safety(sid: str, camera_preset: str, raw_gsap: str, beat_idx: Optional[int] = None) -> str:
     """
     Drive aggressive full-bleed background camera (`crash_zoom_in`, `ken_burns_pan`, `tilted_pullback`, `split_image_slide`),
     keep frame 1 visible cleanly by `st + 0.12s`, and execute overlay micro-beats.
     """
+    if _is_shorts_motion_v2_enabled():
+        idx_num = beat_idx if beat_idx is not None else int(re.sub(r"\D+", "", sid) or "1")
+        cam_call = f'HFMotion.addBeatCamera(tl, "#{sid}-camera", st, en, {max(0, idx_num - 1)});'
+    else:
+        cam_call = f'HFMotion.addCameraPush(tl, "#{sid}-camera", st, en, 1.045);'
     return f"""
     HFMotion.addCinematicCamera(tl, "#{sid}-bg", st, en, "{camera_preset}");
-    HFMotion.addCameraPush(tl, "#{sid}-camera", st, en, 1.045);
+    {cam_call}
     tl.set("#{sid}-camera", {{ autoAlpha: 1 }}, st);
     try {{
 {raw_gsap.strip()}
@@ -2210,7 +2219,11 @@ def generate_swiss_storyboard(
     rejection_reasons: List[str] = []
     scene_timings: Dict[str, float] = {}
     pacing_sec = float(os.getenv("LLM_SCENE_PACING_SEC", "1.0"))
-    swiss_transitions = ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
+    swiss_transitions = (
+        ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "fade_zoom", "iris_wipe"]
+        if _is_shorts_motion_v2_enabled()
+        else ["whip_pan_left", "zoom_punch_cut", "whip_pan_up", "iris_wipe"]
+    )
     surface_cycle = ("primary", "elevated_white")
 
     import atexit as _atexit
