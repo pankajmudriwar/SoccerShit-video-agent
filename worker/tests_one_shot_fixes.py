@@ -36,6 +36,9 @@ class OneShotFixRegressionTests(unittest.TestCase):
                 if needle.lower() in text.lower():
                     hits.append(f"{path.relative_to(ROOT)}: {needle}")
         self.assertEqual(hits, [], f"Hardcoded placeholder/CTA strings found: {hits}")
+        pro_src = (ROOT / "remotion" / "src" / "scenes" / "Pro.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("if(!steps.length) return null;", pro_src)
+        self.assertIn("strokeDasharray", pro_src)
 
     def test_validate_geometry_normalizes_multiline_table_whitespace(self) -> None:
         source = (
@@ -107,6 +110,13 @@ class OneShotFixRegressionTests(unittest.TestCase):
 
         stitch_src = (ROOT / "remotion" / "scripts" / "stitch-chunks.mjs").read_text(encoding="utf-8")
         self.assertIn("apad,alimiter=limit=0.84:attack=5:release=50:level=0", stitch_src)
+
+    def test_fetchup_wide_progress_bar_and_poster_clearance(self) -> None:
+        fetchup_src = (ROOT / "remotion" / "src" / "fetchup.js").read_text(encoding="utf-8")
+        self.assertNotIn("wide?908:1480", fetchup_src)
+        self.assertIn("rect(wide?0:91,wide?0:1480,wide?W:802,5,muted)", fetchup_src)
+        self.assertIn("group(0,-55,rect(-340,-200,680,400,a)", fetchup_src)
+        self.assertIn("+word(2,0,295,74)", fetchup_src)
 
     def test_aac_mux_true_peak_stays_below_minus_1_dbfs(self) -> None:
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):

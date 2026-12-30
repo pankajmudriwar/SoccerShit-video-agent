@@ -48,7 +48,19 @@ export function ScrubbingTimelineRulerScene({s,p,c}:Props){
 }
 export function AnimatedCtaCardScene({s,p,c}:Props){
  const steps=(s.entries||[]).slice(0,3).map((e)=>e.label).filter((label)=>Boolean(label&&label.trim()));
- if(!steps.length) return null;
+ if(!steps.length){
+  return <g transform="translate(840 264)">{[0,1,2].map((i)=>{
+   const t=limit(3*p-i);
+   const barW=Math.max(40,680*t);
+   return <g key={i} transform={`translate(${(1-t)*72} ${i*180})`} opacity={0.18+0.82*t}>
+    <circle r="33" cy="-17" fill="none" stroke={c.border} strokeWidth="6"/>
+    <circle r="33" cy="-17" fill="none" stroke={c.accent} strokeWidth="6" pathLength="1" strokeDasharray={`${t} 1`}/>
+    <rect x="74" y="-34" width="680" height="34" rx="17" fill={c.muted} opacity={0.22}/>
+    <rect x="74" y="-34" width={barW} height="34" rx="17" fill={i===0?c.accent:c.ink} opacity={i===0?0.95:0.75}/>
+    <circle cx={74+barW} cy="-17" r={8+4*Math.sin(t*Math.PI)} fill={c.accent}/>
+   </g>;
+  })}</g>;
+ }
  return <g transform="translate(840 264)">{steps.map((label,i)=>{const t=limit(3*p-i);return <g key={i} transform={`translate(${(1-t)*90} ${i*180})`} opacity={t}>
  <circle r="33" cy="-17" fill="none" stroke={c.accent} strokeWidth="6" pathLength="1" strokeDasharray={`${t} 1`}/><text x="74" fontSize="56">{label}</text></g>})}</g>
 }

@@ -1,0 +1,140 @@
+name: PR Verify
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  remotion-and-js:
+    name: Remotion TypeScript & JS Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Remotion deps and typecheck
+        working-directory: remotion
+        # remotion/package-lock.json is not committed in git, so fall back to npm install when absent.
+        run: |
+          if test -s package-lock.json; then
+            npm ci
+          else
+            npm install
+          fi
+          npx tsc --noEmit
+
+      - name: Syntax-check Remotion scripts and fetchup module
+        run: |
+          node --check remotion/scripts/*.mjs
+          node --input-type=module --check < remotion/src/fetchup.js
+
+      - name: Assert no hardcoded placeholder or generic CTA strings in remotion/src
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+
+          banned = (
+              "Preview only",
+              "Revisit the example",
+              "Check the assumptions",
+              "Share your findings",
+              "Choose a small test",
+              "Compare the result",
+              "Tell us what changed",
+          )
+          src_dir = Path("remotion/src")
+          hits = []
+          for path in sorted(src_dir.rglob("*")):
+              if path.suffix not in {".ts", ".tsx", ".js", ".jsx"}:
+                  continue
+              text = path.read_text(encoding="utf-8")
+              for needle in banned:
+                  if needle.lower() in text.lower():
+                      hits.append(f"{path}: {needle}")
+          if hits:
+              print("Hardcoded placeholder/CTA strings found:", *hits, sep="\n  - ", file=sys.stderr)
+              sys.exit(1)
+          print("No hardcoded placeholder or generic CTA strings found in remotion/src.")
+          PY
+
+  web-typecheck-and-tests:
+    name: Web Typecheck & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web deps, typecheck, and run tests
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+  python-and-workflow-hygiene:
+    name: Python & Workflow Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install minimal Python test dependencies
+        run: python3 -m pip install --disable-pip-version-check pillow pydantic
+
+      - name: Compile worker and scripts with SyntaxWarning as error
+        run: python3 -W error::SyntaxWarning -m compileall -q worker scripts
+
+      - name: Run Python regression test suites
+        run: |
+          PYTHONPATH=. python3 -m unittest -v \
+            tests/test_dom_audit_js.py \
+            worker/tests_one_shot_fixes.py \
+            worker/tests_longform_preflight.py \
+            worker/tests_llm_router_heading.py
+
+      - name: Verify no workflow contains a schedule trigger
+        run: |
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          bad = []
+          for wf in sorted(Path(".github/workflows").glob("*.yml")):
+              text = wf.read_text(encoding="utf-8")
+              if re.search(r"^\s*schedule\s*:", text, re.M):
+                  bad.append(str(wf))
+          if bad:
+              print("Disallowed schedule: trigger found in:", *bad, sep="\n  - ", file=sys.stderr)
+              sys.exit(1)
+          print("No schedule: triggers found across .github/workflows/*.yml.")
+          PY

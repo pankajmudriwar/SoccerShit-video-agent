@@ -29,6 +29,49 @@ def compact(text, limit, context=""):
     return text
 
 
+def compact_word_boundary(text, limit, context="", strip_trailing_stopwords=True):
+    """Compact text cleanly to <= limit chars and UTF-16 code units on a word boundary."""
+    if not isinstance(text, str):
+        return text
+    clean = compact(text, limit, context)
+    fits = lambda s: len(s) <= limit and len(s.encode("utf-16-le")) <= limit * 2
+    if fits(clean):
+        return clean
+    candidate = " ".join(clean.split())
+    try:
+        from worker.opening_hooks import clamp_headline
+        candidate = clamp_headline(candidate, limit)
+    except Exception:
+        while candidate and not fits(candidate):
+            if " " in candidate:
+                candidate = candidate.rsplit(" ", 1)[0].rstrip(" ,;:-—–")
+            else:
+                candidate = candidate[:-1].rstrip()
+    if strip_trailing_stopwords and " " in candidate:
+        words = candidate.split()
+        stop = {"and", "with", "of", "the", "for", "to", "from", "in", "on", "by", "a", "an", "or"}
+        while len(words) > 1 and words[-1].lower().rstrip(".,;:—–-") in stop:
+            words.pop()
+        candidate = " ".join(words).rstrip(" ,;:-—–")
+    return candidate or clean[:limit].rstrip()
+
+
+try:
+    from pydantic import BaseModel, Field, field_validator
+
+    class Heading(BaseModel):
+        text: str = Field(min_length=3, max_length=43)
+
+        @field_validator("text", mode="before")
+        @classmethod
+        def _clamp_text(cls, value):
+            if isinstance(value, str):
+                return compact_word_boundary(value, 43)
+            return value
+except ImportError:
+    Heading = None  # type: ignore[assignment]
+
+
 def safe_display(spoken, display, title):
     candidate = compact(spoken,43,title)
     if len(candidate.encode("utf-16-le"))<=86:
@@ -40,10 +83,7 @@ def safe_display(spoken, display, title):
             and spoken.casefold().startswith(display.casefold())):
         return display
     # No safe mechanical edit. Preserve quantities, and use the existing editorial writer.
-    from pydantic import BaseModel, Field
     from worker.longform_director import _call_llm_with_retry
-    class Heading(BaseModel):
-        text: str = Field(min_length=3,max_length=43)
     answer=_call_llm_with_retry(
         "Write one complete compact visual headline, not a fragment. Keep technical terms and every quantity with units, no invented numbers. Return only the title field text.",
         json.dumps([title,spoken]),Heading,attempts=1).text.strip()
