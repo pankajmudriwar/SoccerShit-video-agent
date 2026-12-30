@@ -45,6 +45,7 @@ jobs:
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
       GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
       LOGO_CACHE_DIR: ~/.cache/reelshort-logos
+      CLIP_LIBRARY_ENABLED: ${{ vars.CLIP_LIBRARY_ENABLED || 'false' }}
 
     steps:
       - name: Checkout repository
@@ -196,6 +197,10 @@ jobs:
           if [ -d longform_prep/evidence ]; then
             mkdir -p remotion/public/evidence
             cp -r longform_prep/evidence/* remotion/public/evidence/ || true
+          fi
+          if [ -d longform_prep/clips ]; then
+            mkdir -p remotion/public/clips
+            cp -r longform_prep/clips/* remotion/public/clips/ || true
           fi
 
       - name: Render Transition-Safe Remotion Chunk ${{ matrix.chunk_index }}

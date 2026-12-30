@@ -1,0 +1,295 @@
+name: Build 3D Tech Clip Library
+
+on:
+  workflow_dispatch:
+    inputs:
+      clips:
+        description: "Comma-separated clip IDs to build, or 'all' for all 8 clips"
+        required: false
+        default: "all"
+        type: string
+      release_tag:
+        description: "GitHub Release tag to publish clips and manifest under"
+        required: false
+        default: "tech-3d-clips-v1"
+        type: string
+      engine:
+        description: "Blender render engine (workbench = fast CPU studio, cycles = slow CPU path-traced)"
+        required: false
+        default: "workbench"
+        type: choice
+        options:
+          - workbench
+          - cycles
+      res_scale:
+        description: "Render resolution scale before final 1920x1080 encode (0.5..1.0)"
+        required: false
+        default: "1.0"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-3d-clip-library-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: "4.2.16"
+  BLENDER_SERIES: "4.2"
+  BLENDER_ARCHIVE: "blender-4.2.16-linux-x64.tar.xz"
+  BLENDER_URL: "https://download.blender.org/release/Blender4.2/blender-4.2.16-linux-x64.tar.xz"
+
+jobs:
+  prep_and_test:
+    name: Validate Specs & Warm Blender LTS Cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      clip_matrix: ${{ steps.select_clips.outputs.clip_matrix }}
+      release_tag: ${{ steps.select_clips.outputs.release_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal Python deps & run clip library unit tests
+        run: |
+          python3 -m pip install --upgrade pip --disable-pip-version-check
+          python3 -m pip install --disable-pip-version-check pydantic pillow
+          python3 -W error::SyntaxWarning -m compileall -q worker/clip_library_matcher.py worker/blender3d/assets/tech_library.py worker/blender3d/tests/test_clip_library.py
+          PYTHONPATH=. python3 -m unittest -v worker/blender3d/tests/test_clip_library.py
+
+      - name: Resolve clip matrix
+        id: select_clips
+        shell: bash
+        env:
+          REQUESTED_CLIPS: ${{ inputs.clips || 'all' }}
+          REQUESTED_TAG: ${{ inputs.release_tag || 'tech-3d-clips-v1' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          from worker.blender3d.assets.tech_library import CLIP_IDS
+
+          raw = (os.environ.get("REQUESTED_CLIPS") or "all").strip()
+          if raw.lower() == "all":
+              chosen = list(CLIP_IDS)
+          else:
+              chosen = [c.strip() for c in raw.split(",") if c.strip()]
+              bad = [c for c in chosen if c not in CLIP_IDS]
+              if bad:
+                  print(f"Unknown clip IDs: {bad}; valid: {list(CLIP_IDS)}", file=sys.stderr)
+                  raise SystemExit(1)
+          if not chosen:
+              print("No clips selected", file=sys.stderr)
+              raise SystemExit(1)
+
+          tag = (os.environ.get("REQUESTED_TAG") or "tech-3d-clips-v1").strip()
+          if not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", tag):
+              print(f"Invalid release tag: {tag!r}", file=sys.stderr)
+              raise SystemExit(1)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"clip_matrix={json.dumps(chosen)}\n")
+              fh.write(f"release_tag={tag}\n")
+          print("Selected clips:", chosen, "tag:", tag)
+          PY
+
+      - name: Cache pinned Blender ${{ env.BLENDER_VERSION }} LTS tarball
+        id: blender_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/blender-cache/${{ env.BLENDER_ARCHIVE }}
+          key: blender-linux-x64-${{ env.BLENDER_VERSION }}
+
+      - name: Download Blender ${{ env.BLENDER_VERSION }} LTS tarball on cache miss
+        if: steps.blender_cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${{ runner.temp }}/blender-cache"
+          curl -fSL --retry 3 --retry-delay 5 -o "${{ runner.temp }}/blender-cache/${{ env.BLENDER_ARCHIVE }}" "${{ env.BLENDER_URL }}"
+          ls -lh "${{ runner.temp }}/blender-cache/${{ env.BLENDER_ARCHIVE }}"
+
+  render_clips:
+    name: Render ${{ matrix.clip_id }}
+    needs: [prep_and_test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        clip_id: ${{ fromJson(needs.prep_and_test.outputs.clip_matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore cached Blender ${{ env.BLENDER_VERSION }} LTS tarball
+        id: blender_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/blender-cache/${{ env.BLENDER_ARCHIVE }}
+          key: blender-linux-x64-${{ env.BLENDER_VERSION }}
+
+      - name: Download Blender tarball if cache unavailable
+        if: steps.blender_cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${{ runner.temp }}/blender-cache"
+          curl -fSL --retry 3 --retry-delay 5 -o "${{ runner.temp }}/blender-cache/${{ env.BLENDER_ARCHIVE }}" "${{ env.BLENDER_URL }}"
+
+      - name: Install runtime libs, FFmpeg, Xvfb & extract Blender ${{ env.BLENDER_VERSION }} LTS
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ffmpeg xvfb xauth xz-utils libgl1 libegl1 libgl1-mesa-dri libxrender1 \
+            libxi6 libxxf86vm1 libxfixes3 libxkbcommon0 libsm6 libice6
+          mkdir -p "${{ runner.temp }}/blender"
+          tar -xf "${{ runner.temp }}/blender-cache/${{ env.BLENDER_ARCHIVE }}" -C "${{ runner.temp }}/blender" --strip-components=1
+          echo "BLENDER_BIN=${{ runner.temp }}/blender/blender" >> "$GITHUB_ENV"
+          "${{ runner.temp }}/blender/blender" --version
+          python3 -m pip install --disable-pip-version-check pydantic
+
+      - name: Render seamless 4s clip (${{ matrix.clip_id }})
+        run: |
+          python3 -m worker.blender3d.assets.tech_library \
+            --clip-id "${{ matrix.clip_id }}" \
+            --out-dir clip_out \
+            --engine "${{ inputs.engine || 'workbench' }}" \
+            --res-scale "${{ inputs.res_scale || '1.0' }}" \
+            --crf 23
+
+      - name: Validate clip with ffprobe (muted, 24fps, 1920x1080, SAR 1:1, 96 frames, 50KB-15MB)
+        env:
+          CLIP_ID: ${{ matrix.clip_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          clip_id = os.environ["CLIP_ID"]
+          mp4 = Path("clip_out") / f"{clip_id}.mp4"
+          if not mp4.is_file():
+              raise SystemExit(f"Missing MP4: {mp4}")
+
+          size_bytes = mp4.stat().st_size
+          assert 50 * 1024 < size_bytes <= 15 * 1024 * 1024, f"Clip size out of bounds (50KB..15MB): {size_bytes}"
+
+          # Verify zero audio streams (strictly muted -an)
+          a_out = subprocess.check_output(
+              ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(mp4)],
+              text=True,
+          ).strip()
+          assert a_out == "", f"Expected muted video with no audio stream, got: {a_out!r}"
+
+          # Verify video stream geometry, SAR, fps, pix_fmt, frame count, and duration
+          v_raw = subprocess.check_output(
+              [
+                  "ffprobe", "-v", "error", "-select_streams", "v:0",
+                  "-count_frames",
+                  "-show_entries", "stream=codec_name,pix_fmt,width,height,sample_aspect_ratio,r_frame_rate,avg_frame_rate,nb_read_frames,duration",
+                  "-of", "json", str(mp4),
+              ],
+              text=True,
+          )
+          stream = json.loads(v_raw)["streams"][0]
+          print(json.dumps({"clip_id": clip_id, "size_bytes": size_bytes, "stream": stream}, indent=2))
+          assert int(stream["width"]) == 1920 and int(stream["height"]) == 1080, f"Bad resolution: {stream}"
+          assert stream.get("sample_aspect_ratio") == "1:1", f"Bad SAR: {stream.get('sample_aspect_ratio')}"
+          assert stream.get("r_frame_rate") == "24/1", f"Bad r_frame_rate: {stream.get('r_frame_rate')}"
+          assert stream.get("avg_frame_rate") == "24/1", f"Bad avg_frame_rate: {stream.get('avg_frame_rate')}"
+          assert stream.get("pix_fmt") == "yuv420p", f"Bad pix_fmt: {stream.get('pix_fmt')}"
+          nb_frames = int(stream.get("nb_read_frames") or 0)
+          assert nb_frames == 96, f"Expected 96 frames, got {nb_frames}"
+          dur = float(stream.get("duration") or 0.0)
+          assert 3.98 <= dur <= 4.02, f"Expected ~4.0s duration, got {dur}"
+          print(f"[OK] {clip_id}: {size_bytes / 1024:.1f} KB, 1920x1080 SAR 1:1, 96f @ 24fps, {dur:.3f}s, muted")
+          PY
+
+      - name: Upload clip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-3d-${{ matrix.clip_id }}
+          path: |
+            clip_out/${{ matrix.clip_id }}.mp4
+            clip_out/${{ matrix.clip_id }}.json
+          retention-days: 3
+
+  publish_release:
+    name: Build Manifest & Publish Release
+    needs: [prep_and_test, render_clips]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download all rendered clip artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: clip-3d-*
+          merge-multiple: true
+          path: release_assets
+
+      - name: Build clip_library_manifest.json and verify SHA256s
+        env:
+          RELEASE_TAG: ${{ needs.prep_and_test.outputs.release_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -lh release_assets
+          python3 -m worker.blender3d.assets.tech_library \
+            --manifest \
+            --out-dir release_assets \
+            --release-tag "$RELEASE_TAG" \
+            --repo "$REPO" \
+            --base-url "https://github.com/${REPO}/releases/download/${RELEASE_TAG}"
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          from worker.blender3d.assets.tech_library import CLIP_IDS
+
+          root = Path("release_assets")
+          manifest = json.loads((root / "clip_library_manifest.json").read_text(encoding="utf-8"))
+          assert manifest["clip_count"] == len(CLIP_IDS), f"Expected {len(CLIP_IDS)} clips, got {manifest['clip_count']}"
+          seen = set()
+          for entry in manifest["clips"]:
+              cid = entry["clip_id"]
+              seen.add(cid)
+              mp4 = root / f"{cid}.mp4"
+              assert mp4.is_file(), f"Missing {mp4}"
+              digest = hashlib.sha256(mp4.read_bytes()).hexdigest()
+              assert digest == entry["sha256"], f"SHA256 mismatch for {cid}"
+              assert entry["frame_count"] == 96
+              assert entry["size_bytes"] == mp4.stat().st_size
+          assert seen == set(CLIP_IDS), f"Missing clip IDs: {set(CLIP_IDS) - seen}"
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Create or update GitHub Release ${{ needs.prep_and_test.outputs.release_tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prep_and_test.outputs.release_tag }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --title "Cached 3D Tech Cutaway Clip Library ($RELEASE_TAG)" \
+              --notes "Automated procedural looping 3D cutaway clips (96f @ 24fps, 1920x1080, yuv420p, muted) + clip_library_manifest.json. Do not commit raw MP4s into Git."
+          fi
+          gh release upload "$RELEASE_TAG" \
+            release_assets/*.mp4 \
+            release_assets/clip_library_manifest.json \
+            --clobber
+          gh release view "$RELEASE_TAG"
