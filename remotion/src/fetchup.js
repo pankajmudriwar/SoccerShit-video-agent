@@ -172,7 +172,7 @@ export function paint(s, t, wide=false) {
  if(f==='type'){
   const word=(i,x,y,sz,rot=0)=>group(x,y+(opening?0:90*(1-ease(5*t-i*.55))),txt(0,0,String(labels[i]||'').toUpperCase(),sz,i===1?a:ink),rot,opening?1:.83+.17*ease(6*t-i*.6));
   if(k==='stack')put(rep(3,i=>word(i,0,(i-1)*205+42,190)));
-  if(k==='poster')put(group(0,0,rect(-355,-250,710,500,a)+txt(0,40,A,169,bg,'middle',650),opening?-4:-7*enter)+word(2,0,292,78));
+  if(k==='poster')put(group(0,-55,rect(-340,-200,680,400,a)+txt(0,40,A,162,bg,'middle',620),opening?-4:-7*enter)+word(2,0,295,74));
   if(k==='hinge')put(line(-330,0,330,0,a,10)+word(0,0,-48,140,8*(1-enter))+word(2,0,158,140,-14*(1-beat)));
   if(k==='dial')put(group(0,0,ring(338,50),t*92)+circle(0,0,256,'none',ink,6)+word(1,0,32,115)+group(0,0,dot(0,-256),t*285));
   if(k==='strip')put(rep(3,i=>group((i%2?1:-1)*(opening?0:1-ease(4*t-i*.4))*460,(i-1)*201,rect(-370,-85,740,170,i===1?a:ink)+txt(0,36,labels[i],127,bg,'middle',700),i===1?-6:4)));
@@ -227,7 +227,7 @@ export function paint(s, t, wide=false) {
  const header=group(92,wide?374:f==='product'?1090:f==='documentary'?1040:f==='type'?292:347,txt(0,-104,section,31,a,'start',750,true)+[heads.slice(0,split),heads.slice(split)].map((part,i)=>group(0,i*110+(opening?0:22*(1-enter)),txt(0,0,part.join(' '),103,ink,'start',wide?780:830),0,1,opening?1:ease(7*t+.3-i*.28))).join(''));
  const l=enter,clip=opening||s.transition==='cut'||s.transition==='none'?rect(0,0,W,H,'white'):s.transition==='iris'?circle(W/2,H/2,1300*l,'white','none'):s.transition==='shutter'?rect(0,H*(1-l)/2,W,H*l,'white'):s.transition==='wipe'?rect(0,0,W*l,H,'white'):rect(0,0,W,H,'white');
  const accent=f==='dev'?rep(12,i=>line(95+62*i,535,119+62*i,535,i/12<t?a:muted,6)):f==='documentary'?line(91,907,883,907,ink,6):f==='iso'?rep(9,i=>line(98+i*86,560,98+i*86,586,muted,4)):'';
- const stage=rect(0,0,W,H,bg)+(wide?'':accent)+(s.credit?txt(92,wide?870:1560,s.credit,26,b,'start',790):'')+group(92,wide?110:118,rect(0,-35,49,49,a,13)+path('M12 -1L24 -18L36 -1M24 -18V6',bg,5)+txt(72,4,'FetchUp',44,ink,'start'))+'<g class="motion-headline">'+header+'</g>'+scene+rect(91,wide?908:1480,wide?1738:802,5,muted)+rect(91,wide?908:1480,(wide?1738:802)*t,5,a);
+ const stage=rect(0,0,W,H,bg)+(wide?'':accent)+(s.credit?txt(92,wide?870:1560,s.credit,26,b,'start',790):'')+group(92,wide?110:118,rect(0,-35,49,49,a,13)+path('M12 -1L24 -18L36 -1M24 -18V6',bg,5)+txt(72,4,'FetchUp',44,ink,'start'))+'<g class="motion-headline">'+header+'</g>'+scene+rect(wide?0:91,wide?0:1480,wide?W:802,5,muted)+rect(wide?0:91,wide?0:1480,(wide?W:802)*t,5,a);
  const slideX=opening||s.transition!=='slide'?0:dir*310*(1-enter), zoom=opening||s.transition!=='zoom'?1:.87+.13*enter;
  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" width="100%" height="100%"><defs><linearGradient id="glass" x2="1" y2="1"><stop stop-color="#243956"/><stop offset="1" stop-color="#0d192a"/></linearGradient><linearGradient id="metal"><stop stop-color="#929da9"/><stop offset=".43" stop-color="#e6e9ff"/><stop offset=".64" stop-color="#6c79a9"/><stop offset="1" stop-color="#ded7fa"/></linearGradient><linearGradient id="fade"><stop stop-color="'+a+'" stop-opacity=".6"/><stop offset="1" stop-color="'+a+'" stop-opacity=".03"/></linearGradient><radialGradient id="halo"><stop stop-color="#6960cf"/><stop offset="1" stop-color="'+bg+'"/></radialGradient><clipPath id="reveal">'+clip+'</clipPath></defs>'+rect(0,0,W,H,bg)+'<g clip-path="url(#reveal)">'+group(slideX,0,stage,0,zoom)+'</g></svg>';
 }
