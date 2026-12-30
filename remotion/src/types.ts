@@ -96,6 +96,15 @@ export const SceneSchema = z
       rows:z.array(z.object({label:z.string().min(1).max(24),detail:z.string().min(1).max(42)})).min(2).max(4)
     }).optional(),
     contrastInvert:z.boolean().optional(),
+    blenderClip: z
+      .object({
+        src: z.string(),
+        startSec: z.number().nonnegative().optional(),
+        durationSec: z.number().positive(),
+        captionSafe: z.boolean().optional(),
+        simplifiedBadge: z.string().optional(),
+      })
+      .optional(),
     cta:z.enum(['review','try']).optional(),
     entries:z.array(z.object({label:z.string().trim().min(1).max(38),value:z.number().finite().positive().optional(),year:z.number().int().min(1000).max(9999).optional(),forecast:z.boolean().optional()})).optional(),
     surface: z.enum(["cream", "obsidian"]).optional(),

@@ -3,7 +3,22 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, Music, Sparkles, Upload } from "lucide-react";
-import type { FormatMode, PublishMode, RenderStyle, SourceType } from "@/lib/types";
+import type {
+  BlenderQuality,
+  BlenderStyle,
+  FormatMode,
+  PublishMode,
+  RenderMode,
+  RenderStyle,
+  SourceType,
+} from "@/lib/types";
+import { Blender3DCreatePanel } from "@/components/Blender3DControls";
+import {
+  DEFAULT_BLENDER_MAX_3D_SEC,
+  DEFAULT_BLENDER_QUALITY,
+  DEFAULT_BLENDER_STYLE,
+  DEFAULT_RENDER_MODE,
+} from "@/lib/blender3d";
 import {
   DEFAULT_BGM_OPTIONS,
   DEFAULT_BGM_PRESET,
@@ -28,6 +43,10 @@ export default function CreatePage() {
   const [voicePreset, setVoicePreset] = useState(DEFAULT_VOICE_PRESET);
   const [videoCanvas, setVideoCanvas] = useState<VideoCanvasOption>(DEFAULT_VIDEO_CANVAS);
   const [formatMode, setFormatMode] = useState<FormatMode>("short_9x16");
+  const [renderMode, setRenderMode] = useState<RenderMode>(DEFAULT_RENDER_MODE);
+  const [blenderStyle, setBlenderStyle] = useState<BlenderStyle>(DEFAULT_BLENDER_STYLE);
+  const [blenderQuality, setBlenderQuality] = useState<BlenderQuality>(DEFAULT_BLENDER_QUALITY);
+  const [blenderMax3dSec, setBlenderMax3dSec] = useState<number>(DEFAULT_BLENDER_MAX_3D_SEC);
   const [articleMode,setArticleMode]=useState("manual");
   const [smart,setSmart]=useState(false);
   useEffect(()=>{fetch("/api/article-policy",{cache:"no-store"}).then(r=>r.json()).then(p=>{
@@ -82,6 +101,12 @@ export default function CreatePage() {
       formData.set("voice_preset", voicePreset);
       formData.set("video_canvas", videoCanvas);
       formData.set("format_mode", formatMode);
+      if (process.env.NEXT_PUBLIC_BLENDER3D_ENABLED === "true") {
+        formData.set("render_mode", renderMode);
+        formData.set("blender_style", blenderStyle);
+        formData.set("blender_quality", blenderQuality);
+        formData.set("blender_max_3d_sec", String(blenderMax3dSec));
+      }
       formData.set("article_mode",articleMode);
       formData.set("publish_mode", publishMode);
 
@@ -349,7 +374,12 @@ export default function CreatePage() {
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => setFormatMode(opt.value)}
+                  onClick={() => {
+                    setFormatMode(opt.value);
+                    if (opt.value === "long_16x9" && renderMode === "full_3d") {
+                      setRenderMode("hybrid");
+                    }
+                  }}
                   aria-pressed={formatMode === opt.value}
                   className={`flex min-h-[48px] flex-col items-center justify-center rounded-2xl border px-2 py-1.5 text-center transition ${
                     formatMode === opt.value
@@ -363,6 +393,19 @@ export default function CreatePage() {
               ))}
             </div>
           </fieldset>
+
+          {/* Optional Feature-Flagged Blender 3D Engine */}
+          <Blender3DCreatePanel
+            formatMode={formatMode}
+            renderMode={renderMode}
+            blenderStyle={blenderStyle}
+            blenderQuality={blenderQuality}
+            blenderMax3dSec={blenderMax3dSec}
+            onRenderModeChange={setRenderMode}
+            onBlenderStyleChange={setBlenderStyle}
+            onBlenderQualityChange={setBlenderQuality}
+            onBlenderMax3dSecChange={setBlenderMax3dSec}
+          />
 
           {/* Background Music & Optional Video Canvas */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

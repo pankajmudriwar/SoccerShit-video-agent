@@ -4,6 +4,26 @@ export type FormatMode = "short_9x16" | "long_16x9";
 
 export type RenderStyle = "auto" | "swiss_studio" | "cinematic_flux";
 
+export type RenderMode = "motion_graphics" | "hybrid" | "full_3d";
+
+export type BlenderStyle =
+  | "warm_explainer"
+  | "industrial_workshop"
+  | "dark_tech_studio"
+  | "clean_lab";
+
+export type BlenderQuality = "preview" | "standard" | "cinematic";
+
+export interface BlenderShotStatus {
+  shot_id: string;
+  status: string;
+  fallback_used?: boolean;
+  error?: string | null;
+  contact_thumb_url?: string | null;
+  spec_hash?: string | null;
+  duration_sec?: number | null;
+}
+
 export type PublishMode =
   | "review_before_upload"
   | "auto_unlisted"

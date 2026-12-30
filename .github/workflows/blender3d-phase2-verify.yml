@@ -1,0 +1,476 @@
+name: Blender 3D Phase 2 Verify & Private Demos
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender3d-phase2-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify_matrix:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feat/blender3d-phase2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg & Python test deps
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg fonts-noto-core libraqm0
+          pip install --upgrade pip
+          pip install pydantic Pillow edge-tts
+
+      - name: Remotion Typecheck & Hybrid Props Preflight
+        run: |
+          cd remotion
+          if test -s package-lock.json; then npm ci; else npm install; fi
+          npx tsc --noEmit
+          cd ..
+          node --check remotion/scripts/stitch-chunks.mjs
+          python3 - << 'PY'
+          import json
+          from pathlib import Path
+          props = {
+              "fps": 24,
+              "width": 1920,
+              "height": 1080,
+              "durationInFrames": 336,
+              "total_duration_sec": 14.0,
+              "scenes": [{
+                  "scene_index": 0,
+                  "act_index": 1,
+                  "act_title": "Hybrid Demo",
+                  "archetype": "mechanism_flow",
+                  "headline": "Ratchet engagement mechanics",
+                  "startFrame": 0,
+                  "durationInFrames": 336,
+                  "transitionOutFrames": 0,
+                  "start_sec": 0.0,
+                  "end_sec": 14.0,
+                  "micro_beats": [{
+                      "t_sec": 0.0, "frame": 0, "primitive": "reveal_element",
+                      "target_index": 0, "intensity": "punch",
+                      "camera": {"x": 0, "y": 0, "scale": 1.0}, "sfx": None
+                  }],
+                  "blenderClip": {
+                      "src": "blender3d/demo_a.mp4",
+                      "startSec": 0.0,
+                      "durationSec": 14.0,
+                      "captionSafe": True,
+                      "simplifiedBadge": "Illustrative cutaway"
+                  }
+              }],
+              "caption_groups": []
+          }
+          Path("/tmp/hybrid_props.json").write_text(json.dumps(props), encoding="utf-8")
+          PY
+          node remotion/scripts/preflight.mjs /tmp/hybrid_props.json
+
+      - name: Web Typecheck, Tests & Dual Feature-Flag Builds
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          NEXT_PUBLIC_BLENDER3D_ENABLED=false npm run build
+          NEXT_PUBLIC_BLENDER3D_ENABLED=true npm run build
+
+      - name: Python Regression & Blender Phase 2 Unit Tests (incl. FFmpeg AAC True-Peak)
+        run: |
+          PYTHONPATH=. python3 -W error::SyntaxWarning -m compileall -q worker/blender3d
+          PYTHONPATH=. python3 -m unittest -v \
+            worker.tests_one_shot_fixes \
+            worker.tests_longform_preflight \
+            worker.blender3d.tests.test_blender3d \
+            worker.blender3d.tests.test_phase2_hybrid
+
+      - name: Verify Zero schedule Triggers
+        run: |
+          if grep -rnE '^\s*schedule\s*:' .github/workflows/; then
+            echo "Found forbidden schedule trigger" >&2
+            exit 1
+          fi
+
+  demo_a_hybrid_16x9:
+    needs: [verify_matrix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Blender, Xvfb, FFmpeg & Deps
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            blender ffmpeg fonts-noto-core libraqm0 xvfb xauth libgl1 libegl1 libgl1-mesa-dri espeak-ng
+          pip install --upgrade pip
+          pip install pydantic Pillow edge-tts
+          cd remotion
+          if test -s package-lock.json; then npm ci; else npm install; fi
+
+      - name: Render Real 12s Blender 3D Cutaway + Remotion Hybrid 16x9 Chunk
+        run: |
+          python3 - << 'PY'
+          import json, re, shutil, subprocess, time
+          from pathlib import Path
+          from PIL import Image
+          from worker.blender3d.demos.freewheel_hindi_short import build_freewheel_hindi_spec
+          from worker.blender3d.render_worker import run_blender_job
+          from worker.blender3d.compositor import AUDIO_MASTER_FILTER, level_wav_to_rms_dbfs
+          from worker.blender3d.hybrid import encode_frames_to_muted_mp4
+          from worker.sfx_synth import measure_wav_rms_dbfs
+
+          t0 = time.monotonic()
+          out = Path("demo_a_out")
+          out.mkdir(parents=True, exist_ok=True)
+          public_b3d = Path("remotion/public/blender3d")
+          public_b3d.mkdir(parents=True, exist_ok=True)
+
+          base = build_freewheel_hindi_spec(preset="standard")
+          shot = base.shots[1].model_copy(update={
+              "shot_id": "cutaway_pawl",
+              "duration_sec": 12.0,
+              "callouts": [],
+              "title_badge": "Ratchet Cutaway",
+          })
+          spec = base.model_copy(update={
+              "job_id": "demo_a_hybrid_16x9",
+              "title": "How Ratchet Pawls Lock and Release",
+              "language": "en",
+              "aspect": "16:9",
+              "width": 1920,
+              "height": 1080,
+              "fps": 24,
+              "preset": "standard",
+              "shots": [shot],
+              "captions": [],
+              "audio_cues": [],
+          })
+          frames_dir, manifest = run_blender_job(
+              spec,
+              out / "blender_work",
+              timeout_sec=900,
+              allow_when_disabled=True,
+              resolution_scale_override=0.5,
+              shot_id="cutaway_pawl",
+          )
+          clip_path = public_b3d / "demo_a.mp4"
+          encode_frames_to_muted_mp4(frames_dir, manifest, clip_path, fps=24, width=1920, height=1080)
+
+          vo_path = out / "vo.wav"
+          vo_text = "Inside a bicycle freewheel, angled pawls catch the outer ratchet teeth when you pedal forward, then glide freely the instant you coast."
+          tts_ok = False
+          for voice in ("en-US-GuyNeural", "en-US-AriaNeural"):
+              try:
+                  subprocess.run(["edge-tts", "--voice", voice, "--text", vo_text, "--write-media", str(out / "vo.mp3")], check=True, timeout=30)
+                  subprocess.run(["ffmpeg", "-y", "-i", str(out / "vo.mp3"), "-ar", "48000", "-ac", "2", str(vo_path)], check=True, capture_output=True)
+                  tts_ok = vo_path.exists() and vo_path.stat().st_size > 1000
+                  if tts_ok:
+                      break
+              except Exception as exc:
+                  print(f"[TTS] edge-tts {voice} fallback: {exc}")
+          if not tts_ok:
+              subprocess.run(["espeak-ng", "-s", "155", "-w", str(vo_path), vo_text], check=True)
+          vo_mp3 = vo_path
+          bgm_wav = out / "bgm_lvl.wav"
+          subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i",
+                          "sine=frequency=220:duration=12.0:sample_rate=48000",
+                          "-af", "volume=0.5,lowpass=f=700", "-ar", "48000", "-ac", "2", str(bgm_wav)], check=True, capture_output=True)
+          bgm_gain_db = level_wav_to_rms_dbfs(bgm_wav, target_rms_dbfs=-24.0)
+          master_wav = out / "master.wav"
+          subprocess.run([
+              "ffmpeg", "-y", "-i", str(vo_mp3), "-i", str(bgm_wav),
+              "-filter_complex",
+              f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad[v];"
+              f"[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration=12.0[b];"
+              f"[v][b]amix=inputs=2:duration=first:normalize=0,atrim=duration=12.0,{AUDIO_MASTER_FILTER}[m]",
+              "-map", "[m]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav),
+          ], check=True, capture_output=True)
+
+          words_txt = "Inside a bicycle freewheel, angled pawls catch ratchet teeth when you pedal forward, then glide smoothly as you coast.".split()
+          step = 11.2 / len(words_txt)
+          caption_groups = []
+          for i in range(0, len(words_txt), 5):
+              chunk = words_txt[i:i+5]
+              caption_groups.append({
+                  "start_sec": round(i * step, 3),
+                  "end_sec": round((i + len(chunk)) * step, 3),
+                  "words": [{"w": w, "start": round((i+j)*step, 3), "end": round((i+j+0.9)*step, 3)} for j, w in enumerate(chunk)],
+              })
+
+          props = {
+              "fps": 24, "width": 1920, "height": 1080, "durationInFrames": 288, "total_duration_sec": 12.0,
+              "scenes": [{
+                  "scene_index": 0, "act_index": 1, "act_title": "Freewheel Mechanics",
+                  "archetype": "mechanism_flow", "headline": "How Ratchet Pawls Lock Torque",
+                  "startFrame": 0, "durationInFrames": 288, "transitionOutFrames": 0,
+                  "start_sec": 0.0, "end_sec": 12.0,
+                  "micro_beats": [
+                      {"t_sec": 0.0, "frame": 0, "primitive": "reveal_element", "target_index": 0, "intensity": "punch", "camera": {"x": 0, "y": 0, "scale": 1.0}, "sfx": None},
+                      {"t_sec": 5.0, "frame": 120, "primitive": "stat_pop", "target_index": 1, "intensity": "punch", "camera": {"x": 0, "y": 0, "scale": 1.05}, "sfx": None},
+                  ],
+                  "blenderClip": {
+                      "src": "blender3d/demo_a.mp4", "startSec": 0.0, "durationSec": 12.0,
+                      "captionSafe": True, "simplifiedBadge": "Illustrative 3D model"
+                  }
+              }],
+              "caption_groups": caption_groups,
+          }
+          props_path = out / "props.json"
+          props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
+          subprocess.run(["node", "remotion/scripts/preflight.mjs", str(props_path)], check=True)
+          chunk_mp4 = out / "chunk_0.mp4"
+          subprocess.run(["node", "remotion/scripts/render-chunk.mjs", "--props", str(props_path), "--chunk-index", "0", "--total-chunks", "1", "--out", str(chunk_mp4)], check=True)
+          final_mp4 = out / "demo_a_hybrid_16x9.mp4"
+          subprocess.run(["node", "remotion/scripts/stitch-chunks.mjs", "--props", str(props_path), "--chunks", str(chunk_mp4), "--audio", str(master_wav), "--out", str(final_mp4)], check=True)
+
+          sheet = Image.new("RGB", (1920, 270))
+          for i, t in enumerate([1.0, 4.0, 7.5, 10.5]):
+              fr = out / f"f_{i}.png"
+              subprocess.run(["ffmpeg", "-y", "-ss", str(t), "-i", str(final_mp4), "-frames:v", "1", "-vf", "scale=480:270", str(fr)], check=True, capture_output=True)
+              sheet.paste(Image.open(fr).convert("RGB"), (i * 480, 0))
+          sheet.save(out / "contact_sheet.png")
+
+          meter = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(final_mp4), "-map", "0:a:0", "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True, check=True)
+          lufs = float(re.findall(r"I:\s+(-?[0-9.]+) LUFS", meter.stderr)[-1])
+          tp = float(re.findall(r"Peak:\s+(-?[0-9.]+) dBFS", meter.stderr)[-1])
+          size_mb = final_mp4.stat().st_size / (1024 * 1024)
+          report = {
+              "demo": "demo_a_hybrid_16x9",
+              "elapsed_sec": round(time.monotonic() - t0, 2),
+              "size_mb": round(size_mb, 2),
+              "integrated_lufs": lufs,
+              "true_peak_dbfs": tp,
+              "bgm_rms_dbfs": round(measure_wav_rms_dbfs(bgm_wav), 2),
+              "bgm_gain_db": round(bgm_gain_db, 2),
+              "pass": tp <= -1.0 and size_mb <= 45.0,
+          }
+          (out / "qa_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps(report, indent=2))
+          assert report["pass"], f"Demo A QA failed: {report}"
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase2-demo-a-hybrid-16x9
+          path: |
+            demo_a_out/demo_a_hybrid_16x9.mp4
+            demo_a_out/contact_sheet.png
+            demo_a_out/qa_report.json
+          retention-days: 3
+
+  demo_b_hybrid_9x16:
+    needs: [verify_matrix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Blender, Xvfb, FFmpeg & Deps
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            blender ffmpeg fonts-noto-core libraqm0 xvfb xauth libgl1 libegl1 libgl1-mesa-dri espeak-ng
+          pip install --upgrade pip
+          pip install pydantic Pillow edge-tts
+
+      - name: Render Real 30s Hybrid 9x16 English Tech Short
+        run: |
+          python3 - << 'PY'
+          import json, re, subprocess, time
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+          from worker.blender3d.shorts_hybrid import build_shorts_3d_spec
+          from worker.blender3d.render_worker import run_blender_job
+          from worker.blender3d.compositor import AUDIO_MASTER_FILTER, AAC_ENCODE_AF, level_wav_to_rms_dbfs
+          from worker.blender3d.hybrid import encode_frames_to_muted_mp4
+          from worker.sfx_synth import measure_wav_rms_dbfs
+
+          t0 = time.monotonic()
+          out = Path("demo_b_out")
+          out.mkdir(parents=True, exist_ok=True)
+
+          spec = build_shorts_3d_spec(
+              job_id="demo_b_hybrid_9x16",
+              title="Why Freewheels Click When You Coast",
+              narration="When you stop pedaling, spring-loaded pawls slip over the ratchet teeth and produce that unmistakable click.",
+              total_duration_sec=24.0,
+              style="dark_tech_studio",
+              quality="preview",
+          )
+          target_shot = spec.shots[0].shot_id
+          frames_dir, manifest = run_blender_job(
+              spec,
+              out / "blender_work",
+              timeout_sec=900,
+              allow_when_disabled=True,
+              resolution_scale_override=0.5,
+              shot_id=target_shot,
+          )
+          clip_3d = out / "cutaway_9x16_muted.mp4"
+          encode_frames_to_muted_mp4(frames_dir, manifest, clip_3d, fps=spec.fps, width=1080, height=1920)
+
+          def probe_stream_dur(path: Path, sel: str) -> float:
+              raw = subprocess.run(
+                  ["ffprobe", "-v", "error", "-select_streams", sel,
+                   "-show_entries", "stream=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+                  capture_output=True, text=True, check=True,
+              ).stdout.strip()
+              return float(raw.splitlines()[0])
+
+          clip_dur = probe_stream_dur(clip_3d, "v:0")
+          seg1_dur = round(max(6.0, (30.0 - clip_dur) / 2.0), 3)
+          seg3_dur = round(max(6.0, 30.0 - clip_dur - seg1_dur), 3)
+          total_dur = round(seg1_dur + clip_dur + seg3_dur, 3)
+
+          # Build clean motion-graphics cards in 1080x1920
+          def make_card(path, eyebrow, headline, sub, bg=(15, 23, 42), accent=(56, 189, 248)):
+              im = Image.new("RGB", (1080, 1920), bg)
+              dr = ImageDraw.Draw(im)
+              try:
+                  f_sm = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 40)
+                  f_lg = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 84)
+                  f_md = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 46)
+              except Exception:
+                  f_sm = f_lg = f_md = ImageFont.load_default()
+              dr.rectangle([80, 560, 220, 574], fill=accent)
+              dr.text((80, 610), eyebrow, font=f_sm, fill=accent)
+              dr.text((80, 690), headline, font=f_lg, fill=(248, 250, 252))
+              dr.text((80, 1020), sub, font=f_md, fill=(203, 213, 225))
+              im.save(path)
+
+          make_card(out / "hook.png", "MECHANISM IN 30 SECONDS", "Why Freewheels\nClick When\nYou Coast", "Two tiny angled pawls solve\nboth lock and release.")
+          make_card(out / "outro.png", "KEY TAKEAWAY", "Forward:\nFull Torque\n\nReverse:\nZero Drag", "Illustrative hybrid 3D + motion\ngraphics preview render.", bg=(17, 24, 39), accent=(52, 211, 153))
+
+          norm = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
+          silent_mp4 = out / "silent_30s.mp4"
+          subprocess.run([
+              "ffmpeg", "-y",
+              "-loop", "1", "-t", f"{seg1_dur:.3f}", "-i", str(out / "hook.png"),
+              "-i", str(clip_3d),
+              "-loop", "1", "-t", f"{seg3_dur:.3f}", "-i", str(out / "outro.png"),
+              "-filter_complex",
+              f"[0:v]{norm},setpts=PTS-STARTPTS[v0];"
+              f"[1:v]{norm},setpts=PTS-STARTPTS[v1];"
+              f"[2:v]{norm},setpts=PTS-STARTPTS[v2];"
+              "[v0][v1][v2]concat=n=3:v=1:a=0[vout]",
+              "-map", "[vout]",
+              "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "20",
+              "-fps_mode", "cfr", "-r", "24", "-video_track_timescale", "12288", "-an",
+              str(silent_mp4),
+          ], check=True, capture_output=True)
+          silent_v_dur = probe_stream_dur(silent_mp4, "v:0")
+
+          vo_path = out / "vo.wav"
+          vo_text = "Why does a bicycle freewheel click the moment you stop pedaling? Inside the hub, spring-loaded angled pawls sit against a toothed ring. Pedal forward and they wedge tight to lock full torque to the wheel. Stop pedaling and the teeth push each pawl down and let it snap back up, creating that rapid mechanical click with zero drag."
+          tts_ok = False
+          for voice in ("en-US-GuyNeural", "en-US-AriaNeural"):
+              try:
+                  subprocess.run(["edge-tts", "--voice", voice, "--text", vo_text, "--write-media", str(out / "vo.mp3")], check=True, timeout=30)
+                  subprocess.run(["ffmpeg", "-y", "-i", str(out / "vo.mp3"), "-ar", "48000", "-ac", "2", str(vo_path)], check=True, capture_output=True)
+                  tts_ok = vo_path.exists() and vo_path.stat().st_size > 1000
+                  if tts_ok:
+                      break
+              except Exception as exc:
+                  print(f"[TTS] edge-tts {voice} fallback: {exc}")
+          if not tts_ok:
+              subprocess.run(["espeak-ng", "-s", "155", "-w", str(vo_path), vo_text], check=True)
+          vo_mp3 = vo_path
+          bgm_wav = out / "bgm_lvl.wav"
+          subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=frequency=196:duration={silent_v_dur:.3f}:sample_rate=48000", "-af", "volume=0.5,lowpass=f=650", "-ar", "48000", "-ac", "2", str(bgm_wav)], check=True, capture_output=True)
+          bgm_gain_db = level_wav_to_rms_dbfs(bgm_wav, target_rms_dbfs=-24.0)
+          master_wav = out / "master.wav"
+          subprocess.run([
+              "ffmpeg", "-y", "-i", str(vo_mp3), "-i", str(bgm_wav),
+              "-filter_complex",
+              f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={silent_v_dur:.3f},atrim=duration={silent_v_dur:.3f}[v];"
+              f"[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={silent_v_dur:.3f}[b];"
+              f"[v][b]amix=inputs=2:duration=first:normalize=0,atrim=duration={silent_v_dur:.3f},{AUDIO_MASTER_FILTER}[m]",
+              "-map", "[m]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav),
+          ], check=True, capture_output=True)
+
+          final_mp4 = out / "demo_b_hybrid_9x16.mp4"
+          subprocess.run([
+              "ffmpeg", "-y", "-i", str(silent_mp4), "-i", str(master_wav),
+              "-map", "0:v:0", "-map", "1:a:0",
+              "-c:v", "copy", "-video_track_timescale", "12288",
+              "-af", AAC_ENCODE_AF, "-c:a", "aac", "-b:a", "128k",
+              "-t", f"{silent_v_dur:.4f}", "-movflags", "+faststart", str(final_mp4),
+          ], check=True, capture_output=True)
+
+          video_dur = probe_stream_dur(final_mp4, "v:0")
+          audio_dur = probe_stream_dur(final_mp4, "a:0")
+          av_delta = abs(video_dur - audio_dur)
+          assert av_delta <= 0.5, f"Demo B A/V duration mismatch: video={video_dur:.3f}s audio={audio_dur:.3f}s (delta={av_delta:.3f}s)"
+
+          sheet = Image.new("RGB", (1080, 480))
+          for i, frac in enumerate([0.10, 0.38, 0.62, 0.88]):
+              t = round(max(0.1, min(video_dur - 0.25, video_dur * frac)), 2)
+              fr = out / f"b_{i}.png"
+              subprocess.run(["ffmpeg", "-y", "-ss", str(t), "-i", str(final_mp4), "-frames:v", "1", "-vf", "scale=270:480", str(fr)], check=True, capture_output=True)
+              assert fr.is_file(), f"Missing contact sheet frame {fr} at t={t}s (video_dur={video_dur:.3f}s)"
+              sheet.paste(Image.open(fr).convert("RGB"), (i * 270, 0))
+          sheet.save(out / "contact_sheet.png")
+
+          meter = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(final_mp4), "-map", "0:a:0", "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True, check=True)
+          lufs = float(re.findall(r"I:\s+(-?[0-9.]+) LUFS", meter.stderr)[-1])
+          tp = float(re.findall(r"Peak:\s+(-?[0-9.]+) dBFS", meter.stderr)[-1])
+          size_mb = final_mp4.stat().st_size / (1024 * 1024)
+          report = {
+              "demo": "demo_b_hybrid_9x16",
+              "clip_3d_sec": round(clip_dur, 3),
+              "video_duration_sec": round(video_dur, 3),
+              "audio_duration_sec": round(audio_dur, 3),
+              "av_delta_sec": round(av_delta, 3),
+              "duration_sec": round(video_dur, 2),
+              "elapsed_sec": round(time.monotonic() - t0, 2),
+              "size_mb": round(size_mb, 2),
+              "integrated_lufs": lufs,
+              "true_peak_dbfs": tp,
+              "bgm_rms_dbfs": round(measure_wav_rms_dbfs(bgm_wav), 2),
+              "bgm_gain_db": round(bgm_gain_db, 2),
+              "pass": tp <= -1.0 and size_mb <= 45.0 and av_delta <= 0.5,
+          }
+          (out / "qa_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps(report, indent=2))
+          assert report["pass"], f"Demo B QA failed: {report}"
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase2-demo-b-hybrid-9x16
+          path: |
+            demo_b_out/demo_b_hybrid_9x16.mp4
+            demo_b_out/contact_sheet.png
+            demo_b_out/qa_report.json
+          retention-days: 3

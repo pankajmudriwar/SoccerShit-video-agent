@@ -109,6 +109,29 @@ def process_render_job(job_id: str) -> None:
             process_longform_render_job(job_id)
             return
 
+        if os.getenv("BLENDER3D_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+            from worker.blender3d.hybrid import resolve_blender_mode
+            _b3d_mode, _b3d_style, _b3d_quality, _b3d_max_sec = resolve_blender_mode(
+                {
+                    **job_meta_pre,
+                    "format_mode": format_mode,
+                    "render_mode": job.get("render_mode") or job_meta_pre.get("render_mode"),
+                }
+            )
+            if _b3d_mode in ("hybrid", "full_3d"):
+                stage = f"blender3d_{_b3d_mode}"
+                from worker.blender3d.shorts_hybrid import run_shorts_blender_job
+                run_shorts_blender_job(
+                    sb=sb,
+                    job=job,
+                    work_dir=work_dir,
+                    render_mode=_b3d_mode,
+                    style=_b3d_style,
+                    quality=_b3d_quality,
+                    max_3d_sec=_b3d_max_sec,
+                )
+                return
+
         watermark = get_channel_watermark(job.get("watermark_text"))
         instructions = (job.get("instructions") or "").strip()
         render_style = (job.get("render_style") or os.getenv("JOB_RENDER_STYLE") or "auto").strip()

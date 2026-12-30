@@ -214,6 +214,16 @@ def prepare_longform_job(
     except Exception:
         target_duration_min = 6
 
+    if os.getenv("BLENDER3D_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+        from worker.blender3d.hybrid import resolve_blender_mode
+        resolve_blender_mode(
+            {
+                **job_meta,
+                "format_mode": str(job.get("format_mode") or job_meta.get("format_mode") or "long_16x9"),
+                "render_mode": job.get("render_mode") or job_meta.get("render_mode"),
+            }
+        )
+
     update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...")
     source_text = ingest_job_source(sb, job, work_dir)
     genai_client = get_genai_client()
@@ -332,6 +342,36 @@ def prepare_longform_job(
         job_id=job_id,
     )
     props["audio_meta"] = audio_meta
+
+    if os.getenv("BLENDER3D_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+        from worker.blender3d.hybrid import resolve_blender_mode, stage_hybrid_longform_clips
+        _b3d_mode, _b3d_style, _b3d_quality, _b3d_max_sec = resolve_blender_mode(
+            {
+                **job_meta,
+                "format_mode": str(job.get("format_mode") or job_meta.get("format_mode") or "long_16x9"),
+                "render_mode": job.get("render_mode") or job_meta.get("render_mode"),
+            }
+        )
+        if _b3d_mode == "hybrid":
+            b3d_res = stage_hybrid_longform_clips(
+                job_id=job_id,
+                props=props,
+                out_dir=out_dir,
+                remotion_public_dir=ROOT_DIR / "remotion" / "public",
+                style=_b3d_style,
+                quality=_b3d_quality,
+                max_3d_sec=_b3d_max_sec,
+                retry_3d_shot_id=job_meta.get("retry_3d_shot_id"),
+                cache_dir=ROOT_DIR / ".temp" / "blender3d_cache",
+            )
+            b3d_meta = storyboard.setdefault("meta", {})
+            b3d_meta["render_mode"] = "hybrid"
+            b3d_meta["blender_style"] = _b3d_style
+            b3d_meta["blender_quality"] = _b3d_quality
+            b3d_meta["blender_max_3d_sec"] = _b3d_max_sec
+            b3d_meta["blender3d_shots"] = b3d_res.get("clips") or []
+            if b3d_res.get("warnings"):
+                b3d_meta["blender3d_warnings"] = list(b3d_res["warnings"])
 
     import time
     from worker.llm_router import get_model_telemetry
@@ -605,6 +645,10 @@ def run_longform_end_to_end(sb: Any, job_id: str, work_dir: Path) -> Dict[str, A
     ev_dst = ROOT_DIR / "remotion" / "public" / "evidence"
     if ev_src.exists():
         shutil.copytree(ev_src, ev_dst, dirs_exist_ok=True)
+    b3d_src = prep_dir / "blender3d"
+    b3d_dst = ROOT_DIR / "remotion" / "public" / "blender3d"
+    if b3d_src.exists():
+        shutil.copytree(b3d_src, b3d_dst, dirs_exist_ok=True)
 
     render_script = ROOT_DIR / "remotion" / "scripts" / "render-chunk.mjs"
     total_chunks = int(prep["total_chunks"])
