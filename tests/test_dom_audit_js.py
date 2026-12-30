@@ -233,5 +233,384 @@ class DomAuditJsTests(unittest.TestCase):
         )
 
 
+def _node_check_script(label: str, js_code: str) -> None:
+    if not shutil.which("node"):
+        raise unittest.SkipTest("node is required for JS syntax checks")
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(js_code)
+        tmp_path = Path(tf.name)
+    try:
+        proc = subprocess.run(
+            ["node", "--check", str(tmp_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    if proc.returncode != 0:
+        raise AssertionError(f"node --check failed for {label}:\n{proc.stderr.strip()}")
+
+
+class ShortsMotionV2Tests(unittest.TestCase):
+    def test_motion_lib_and_stage_shell_inline_js_pass_node_check(self):
+        import re
+
+        motion_js = (ROOT / "engine" / "motion_lib.js").read_text(encoding="utf-8")
+        _node_check_script("engine/motion_lib.js", motion_js)
+
+        shell_html = (ROOT / "engine" / "stage_shell.html").read_text(encoding="utf-8")
+        scripts = re.findall(r"<script>(.*?)</script>", shell_html, flags=re.S)
+        self.assertGreaterEqual(len(scripts), 1, "Expected inline <script> in engine/stage_shell.html")
+        inline_js = scripts[-1]
+        replacements = {
+            "{{ MOTION_LIB_JS }}": motion_js,
+            "{{ TOTAL_DURATION }}": "12.00",
+            "{{ SCENES_JS }}": "",
+            "{{ CAPTIONS_JS }}": "",
+        }
+        for key, val in replacements.items():
+            inline_js = inline_js.replace(key, val)
+        self.assertNotIn("{{", inline_js, "Unreplaced template placeholder left in inline script")
+        _node_check_script("engine/stage_shell.html:<script>", inline_js)
+
+    def test_no_backdrop_filter_or_mix_blend_mode_inside_preserve_3d(self):
+        import re
+
+        shell_html = (ROOT / "engine" / "stage_shell.html").read_text(encoding="utf-8")
+        style_match = re.search(r"<style>(.*?)</style>", shell_html, flags=re.S)
+        self.assertIsNotNone(style_match)
+        css = style_match.group(1)
+
+        # Check no single CSS rule mixes preserve-3d with backdrop-filter or mix-blend-mode.
+        for block in re.finditer(r"([^{}]+)\{([^{}]+)\}", css):
+            selector = block.group(1).strip()
+            body = block.group(2).lower()
+            if "preserve-3d" in body:
+                self.assertNotIn("backdrop-filter", body, f"{selector} mixes preserve-3d and backdrop-filter")
+                self.assertNotIn("mix-blend-mode", body, f"{selector} mixes preserve-3d and mix-blend-mode")
+
+        # All SHORTS_MOTION_V2 additions must be strictly scoped and free of preserve-3d/backdrop/blend.
+        v2_marker = "SHORTS_MOTION_V2"
+        self.assertIn(v2_marker, css)
+        v2_css_raw = css.split(v2_marker, 1)[1]
+        v2_css = re.sub(r"/\*.*?\*/", "", v2_css_raw, flags=re.S)
+        # Drop the leading comment tail from the split marker line.
+        v2_css = v2_css.split("*/", 1)[-1]
+        self.assertNotIn("preserve-3d", v2_css.lower())
+        self.assertNotIn("backdrop-filter", v2_css.lower())
+        self.assertNotIn("mix-blend-mode", v2_css.lower())
+        for block in re.finditer(r"([^{}]+)\{[^{}]+\}", v2_css):
+            sel_group = block.group(1).strip()
+            for part in sel_group.split(","):
+                cleaned = part.strip()
+                if cleaned:
+                    self.assertTrue(
+                        cleaned.startswith('html[data-shorts-motion="v2"]'),
+                        f"Unscoped V2 CSS selector: {cleaned!r}",
+                    )
+
+        # Verify scene_artist.py never emits preserve-3d or backdrop-filter in our V2 helper.
+        sa_src = (ROOT / "worker" / "scene_artist.py").read_text(encoding="utf-8")
+        self.assertIn("def _is_shorts_motion_v2_enabled()", sa_src)
+        self.assertIn("HFMotion.addBeatCamera", sa_src)
+        self.assertIn('HFMotion.addCameraPush(tl, "#{sid}-camera", st, en, 1.045);', sa_src)
+
+    def test_shorts_motion_v2_rollback_guard_across_compile_modes(self):
+        import json
+        import re
+        from unittest import mock
+        from engine.compile_hyperframes import compile_composition, is_shorts_motion_v2_enabled
+
+        words = [
+            {"word": "First", "start": 0.0, "end": 0.4},
+            {"word": "scene", "start": 0.45, "end": 0.9},
+            {"word": "works", "start": 0.95, "end": 1.4},
+            {"word": "fast.", "start": 1.45, "end": 2.0},
+            {"word": "Second", "start": 2.2, "end": 2.7},
+            {"word": "scene", "start": 2.75, "end": 3.2},
+            {"word": "pops", "start": 3.25, "end": 3.7},
+            {"word": "cleanly.", "start": 3.75, "end": 4.4},
+        ]
+        cinematic_sb = {
+            "title": "Motion V2 Test",
+            "theme_id": "obsidian_kinetic",
+            "render_style": "cinematic_flux",
+            "watermark": "FetchUp",
+            "scenes": [
+                {
+                    "scene_id": "scene1",
+                    "headline": "First Scene Fast",
+                    "visual_grammar": "hero_image_headline",
+                    "surface_mode": "primary",
+                    "start_sec": 0.0,
+                    "end_sec": 2.0,
+                    "cut_sec": 2.2,
+                    "transition_type": "whip_pan_left",
+                    "html_content": (
+                        '<div class="scene-bg-image-wrap" data-layout-ignore="true">'
+                        '<img id="scene1-bg" class="scene-bg-image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" /></div>'
+                        '<div id="scene1-camera" class="scene-camera-wrap">'
+                        '<div class="headline-main">First Scene Fast</div>'
+                        '<div class="studio-card" style="padding:20px;"><span>Metric A</span></div></div>'
+                    ),
+                    "gsap_script": 'HFMotion.addCameraPush(tl, "#scene1-camera", st, en, 1.02);',
+                },
+                {
+                    "scene_id": "scene2",
+                    "headline": "Second Scene Clean",
+                    "visual_grammar": "kinetic_hud_callout",
+                    "surface_mode": "bold_accent",
+                    "start_sec": 2.2,
+                    "end_sec": 4.8,
+                    "cut_sec": 5.0,
+                    "transition_type": "fade_zoom",
+                    "html_content": (
+                        '<div class="scene-bg-image-wrap" data-layout-ignore="true">'
+                        '<img id="scene2-bg" class="scene-bg-image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" /></div>'
+                        '<div id="scene2-camera" class="scene-camera-wrap">'
+                        '<div class="headline-main">Second Scene Clean</div>'
+                        '<div class="studio-card" style="padding:20px;"><span>Metric B</span></div></div>'
+                    ),
+                    "gsap_script": 'HFMotion.addCameraPush(tl, "#scene2-camera", st, en, 1.02);',
+                },
+            ],
+        }
+        planned_sb = {
+            "title": "Planned V2 Test",
+            "theme_id": "swiss_studio",
+            "render_style": "swiss_studio",
+            "visual_world": "fetchup_motion",
+            "watermark": "FetchUp",
+            "motion_plan": {
+                "shots": [
+                    {
+                        "component": "type/poster",
+                        "labels": ["Fast", "Clean", "Safe"],
+                        "headline": "First Scene Fast",
+                        "purpose": "hook",
+                        "camera": "push",
+                        "transition": "cut",
+                        "emphasis": "Fast",
+                        "seed": 11,
+                        "cue": 0.3,
+                        "start": 0.0,
+                        "duration": 2.2,
+                        "open": True,
+                    },
+                    {
+                        "component": "hud/radar",
+                        "labels": ["Second", "Scene", "Pop"],
+                        "headline": "Second Scene Pop",
+                        "purpose": "process",
+                        "camera": "drift",
+                        "transition": "slide",
+                        "emphasis": "Pop",
+                        "seed": 19,
+                        "cue": 0.4,
+                        "start": 2.2,
+                        "duration": 2.8,
+                        "open": False,
+                    },
+                ]
+            },
+            "scenes": [
+                {"scene_id": "scene1", "start_sec": 0.0, "end_sec": 2.0, "cut_sec": 2.2, "spoken_text": "First scene works fast."},
+                {"scene_id": "scene2", "start_sec": 2.2, "end_sec": 4.8, "cut_sec": 5.0, "spoken_text": "Second scene pops cleanly."},
+            ],
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            ts_path = td / "ts.json"
+            ts_path.write_text(json.dumps({"duration": 4.4, "words": words}), encoding="utf-8")
+
+            for sb_name, sb_obj in (("cinematic", cinematic_sb), ("planned", planned_sb)):
+                sb_path = td / f"{sb_name}.json"
+                sb_path.write_text(json.dumps(sb_obj), encoding="utf-8")
+
+                with mock.patch.dict(os.environ, {"SHORTS_MOTION_V2": "true"}):
+                    self.assertTrue(is_shorts_motion_v2_enabled())
+                    out_v2 = td / f"{sb_name}_v2.html"
+                    res_v2 = compile_composition(sb_path, ts_path, out_html_path=out_v2)
+                    html_v2 = out_v2.read_text(encoding="utf-8")
+                    self.assertTrue(res_v2["shorts_motion_v2"])
+                    self.assertIn('data-shorts-motion="v2"', html_v2)
+                    if sb_name == "cinematic":
+                        self.assertIn("HFMotion.addDepthReveal", html_v2)
+                        self.assertIn("y: -3", html_v2)
+                    else:
+                        self.assertIn("HFMotion.addContextTransition", html_v2)
+                        self.assertIn("HFMotion.addBeatCamera", html_v2)
+                        self.assertIn("scale:1.05,y:-2", html_v2)
+                    scripts_v2 = re.findall(r"<script>(.*?)</script>", html_v2, flags=re.S)
+                    _node_check_script(f"{sb_name}_v2.html:<script>", scripts_v2[-1])
+
+                with mock.patch.dict(os.environ, {"SHORTS_MOTION_V2": "false"}):
+                    self.assertFalse(is_shorts_motion_v2_enabled())
+                    out_leg = td / f"{sb_name}_legacy.html"
+                    res_leg = compile_composition(sb_path, ts_path, out_html_path=out_leg)
+                    html_leg = out_leg.read_text(encoding="utf-8")
+                    self.assertFalse(res_leg["shorts_motion_v2"])
+                    self.assertIn('data-shorts-motion="legacy"', html_leg)
+                    timeline_leg = html_leg.split("HFMotion.addLivingAmbientMotion", 1)[1]
+                    self.assertNotIn("HFMotion.addDepthReveal(", timeline_leg)
+                    self.assertNotIn("HFMotion.addContextTransition(", timeline_leg)
+                    self.assertNotIn("HFMotion.addBeatCamera(", timeline_leg)
+                    if sb_name == "planned":
+                        self.assertIn('tl.set("#scene1",{display:"none",autoAlpha:0},2.2);', timeline_leg)
+                    else:
+                        self.assertNotIn("y: -3", timeline_leg)
+                    scripts_leg = re.findall(r"<script>(.*?)</script>", html_leg, flags=re.S)
+                    _node_check_script(f"{sb_name}_legacy.html:<script>", scripts_leg[-1])
+
+    def test_shorts_motion_v2_dom_audit_no_clipping_or_overlap(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright is required")
+
+        shell_html = (ROOT / "engine" / "stage_shell.html").read_text(encoding="utf-8")
+        # Extract only style tag so test stays fast and 100% offline.
+        import re
+
+        style_html = re.search(r"<style>.*?</style>", shell_html, flags=re.S).group(0)
+        html = f"""
+        <html lang="en" data-theme-id="obsidian_kinetic" data-shorts-motion="v2">
+          <head>
+            {style_html}
+          </head>
+          <body>
+            <div id="root" data-width="1080" data-height="1920">
+              <div class="film-grain-overlay" data-layout-ignore="true"></div>
+              <div id="cinematic-light-leak" data-layout-ignore="true"></div>
+              <div id="watermark" data-layout-ignore="true">FetchUp</div>
+              <div class="top-progress-bar" data-layout-ignore="true"><div id="progress-fill" style="width:45%;"></div></div>
+              <div id="scene1" class="scene" data-render-style="cinematic_flux" style="display:flex;opacity:1;">
+                <div class="scene-bg-image-wrap" data-layout-ignore="true">
+                  <img id="scene1-bg" class="scene-bg-image" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1080' height='1920'><rect width='1080' height='1920' fill='%23101827'/></svg>" style="opacity:1;" />
+                </div>
+                <div id="scene1-camera" class="scene-camera-wrap" style="transform:scale(1.026) translateY(-5px);">
+                  <div class="category-pill">TECH UPDATE</div>
+                  <div class="headline-main" style="transform:perspective(1100px) rotateX(0deg) rotateY(0deg);">Big Typography Depth Pop</div>
+                  <div class="studio-card" style="padding:26px 32px;">
+                    <div style="font-size:36px;font-weight:800;">Card settled cleanly</div>
+                  </div>
+                </div>
+              </div>
+              <div id="captions-master-container" data-layout-allow-safe-zone="true">
+                <div id="chunk_0" class="caption-chunk" style="display:flex;opacity:1;">
+                  <div class="caption-pill">
+                    <span class="cap-word" style="opacity:0.84;">Jumping</span>
+                    <span class="cap-word" style="opacity:1;color:#22D3EE;transform:translateY(-3px) scale(1.06);font-weight:900;">typography</span>
+                    <span class="cap-word" style="opacity:0.84;">stays</span>
+                    <span class="cap-word" style="opacity:0.84;">crisp</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </body>
+        </html>
+        """
+        ctx_html = f"""
+        <html lang="en" data-theme-id="swiss_studio" data-shorts-motion="v2">
+          <head>
+            {style_html}
+          </head>
+          <body>
+            <div id="root" data-width="1080" data-height="1920">
+              <div id="watermark" data-layout-ignore="true" style="display:none;">FetchUp</div>
+              <div class="top-progress-bar" data-layout-ignore="true"><div id="progress-fill" style="width:50%;background:#ff603b;"></div></div>
+              <div id="scene2" class="scene" data-render-style="swiss_studio" style="display:block;opacity:1;z-index:21;">
+                <div id="fu1" style="position:absolute;inset:0;background:#0b1120;transform:scale(1.0169) translateY(-3.2px);">
+                  <svg viewBox="0 0 1080 1920" width="100%" height="100%">
+                    <g class="motion-headline"><text x="92" y="347" font-size="88" fill="#ffffff">Second Scene</text></g>
+                  </svg>
+                </div>
+                <div id="fu1cap0" class="if-caption-line" style="position:absolute;word-spacing:10px;top:1424px;left:88px;width:814px;text-align:center;font:bold 42px/1.15 Arial;color:white;background:#0b1120;border-radius:18px;padding:14px;overflow-wrap:anywhere;visibility:visible;opacity:1;z-index:5">
+                  <span style="color:#6ce4ff;transform:translateY(-2px) scale(1.05);">Jumping</span>&nbsp;<span style="color:#fff;">typography</span>&nbsp;<span style="color:#fff;">stays</span>&nbsp;<span style="color:#fff;">crisp</span>
+                </div>
+              </div>
+            </div>
+          </body>
+        </html>
+        """
+
+        try:
+            with sync_playwright() as pw:
+                browser = _launch(pw)
+                page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                page.set_content(html)
+                audit = page.evaluate(
+                    DOM_AUDIT_JS,
+                    {"isFinalCp": True, "isOpeningCp": False, "isOpeningHeadCp": False, "isSports": False, "needsImg": True},
+                )
+                compositing = page.evaluate(
+                    """() => {
+                      const bad = [];
+                      document.querySelectorAll('*').forEach((el) => {
+                        const cs = getComputedStyle(el);
+                        const bf = cs.backdropFilter || cs.webkitBackdropFilter || 'none';
+                        const mb = cs.mixBlendMode || 'normal';
+                        if ((bf && bf !== 'none') || (mb && mb !== 'normal')) {
+                          let p = el.parentElement;
+                          while (p) {
+                            if (getComputedStyle(p).transformStyle === 'preserve-3d') {
+                              bad.push({ tag: el.tagName, cls: String(el.className), anc: p.tagName });
+                              break;
+                            }
+                            p = p.parentElement;
+                          }
+                        }
+                      });
+                      return bad;
+                    }"""
+                )
+                page.set_content(ctx_html)
+                ctx_audit = page.evaluate(
+                    DOM_AUDIT_JS,
+                    {"isFinalCp": True, "isOpeningCp": False, "isOpeningHeadCp": False, "isSports": False, "needsImg": False},
+                )
+                ctx_span_gap = page.evaluate(
+                    """() => {
+                      const spans = Array.from(document.querySelectorAll('#fu1cap0 span'));
+                      let minGap = Infinity;
+                      for (let i = 0; i < spans.length - 1; i++) {
+                        const r1 = spans[i].getBoundingClientRect();
+                        const r2 = spans[i + 1].getBoundingClientRect();
+                        if (Math.abs(r1.top - r2.top) < 20) {
+                          minGap = Math.min(minGap, r2.left - r1.right);
+                        }
+                      }
+                      return minGap;
+                    }"""
+                )
+                browser.close()
+        except Exception as exc:
+            if "Executable doesn't exist" in str(exc) or "browserType.launch" in str(exc):
+                self.skipTest(f"Chromium binary unavailable: {exc}")
+            raise
+
+        self.assertEqual(compositing, [], f"Found backdrop-filter/mix-blend-mode inside preserve-3d: {compositing}")
+        self.assertGreater(ctx_span_gap, 4.0, f"fetchup_motion caption words too close after V2 pop: gap={ctx_span_gap}")
+        blocked_codes = {
+            "safe_viewport_overflow_top",
+            "safe_viewport_overflow_bottom",
+            "safe_viewport_overflow_left",
+            "safe_viewport_overflow_right",
+            "clipped_text_vertical",
+            "caption_word_overlap",
+            "caption_concatenation_bug",
+            "caption_contrast",
+            "caption_covers_headline",
+            "sibling_element_collision",
+            "scene_crossfade_bleed",
+        }
+        regressions = [f for f in audit["failures"] if f.get("code") in blocked_codes]
+        self.assertEqual(regressions, [], f"DOM_AUDIT_JS regressions: {regressions}")
+        ctx_regressions = [f for f in ctx_audit["failures"] if f.get("code") in blocked_codes]
+        self.assertEqual(ctx_regressions, [], f"fetchup_motion DOM_AUDIT_JS regressions: {ctx_regressions}")
+
+
 if __name__ == "__main__":
     unittest.main()

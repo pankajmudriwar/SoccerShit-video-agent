@@ -291,6 +291,9 @@ def compile_qa_and_render(
     for mk in ("bgm_preset", "voice_preset", "video_canvas"):
         if active_job_meta.get(mk) and not sb_meta.get(mk):
             sb_meta[mk] = active_job_meta[mk]
+    shorts_motion_v2 = os.getenv("SHORTS_MOTION_V2", "true").strip().lower() in {"1", "true", "yes", "on"}
+    sb_meta["shorts_motion_v2"] = shorts_motion_v2
+    print(f"[RenderPipeline] SHORTS_MOTION_V2={'enabled' if shorts_motion_v2 else 'disabled (legacy)'}")
     from worker.fetchup_motion import direct,stage,inspect_frames
     previous_plan=sb_dict.get("motion_plan") or {}
     import time as motion_clock

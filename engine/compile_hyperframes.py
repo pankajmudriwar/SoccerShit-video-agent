@@ -29,6 +29,27 @@ def _norm_token(text: str) -> str:
     return re.sub(r"[^a-z0-9$%]+", "", text.lower())
 
 
+def is_shorts_motion_v2_enabled() -> bool:
+    return os.getenv("SHORTS_MOTION_V2", "true").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _upgrade_context_caption_pops(raw_gsap: str) -> str:
+    """Add subtle descender-safe kinetic emphasis pops to active fetchup_motion caption words."""
+    pattern = re.compile(
+        r'tl\.set\("#(fu\d+w\d+)",\{color:"#6ce4ff"\},([0-9.]+)\);'
+        r'tl\.set\("#\1",\{color:"#fff"\},([0-9.]+)\);'
+    )
+
+    def _repl(match: re.Match[str]) -> str:
+        wid, t_on, t_off = match.group(1), match.group(2), match.group(3)
+        return (
+            f'tl.to("#{wid}",{{color:"#6ce4ff",scale:1.05,y:-2,duration:0.08,ease:"back.out(2)"}},{t_on});'
+            f'tl.to("#{wid}",{{color:"#fff",scale:1.0,y:0,duration:0.08,ease:"power2.out"}},{t_off});'
+        )
+
+    return pattern.sub(_repl, raw_gsap)
+
+
 def clean_whisper_words(ts_data: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Extract cleaned word-level timestamps from timestamps.json."""
     raw: List[Dict[str, Any]] = []
@@ -196,6 +217,7 @@ def build_captions(
     total_duration: float,
     windows: List[Dict[str, Any]],
     theme: VisualTheme,
+    motion_v2: Optional[bool] = None,
 ) -> Tuple[str, str]:
     """
     Generate phrase-aware 3-5 word high-contrast captions (breaking naturally on clauses/punctuation
@@ -239,6 +261,7 @@ def build_captions(
         else:
             chunks.append(curr)
 
+    use_v2 = is_shorts_motion_v2_enabled() if motion_v2 is None else bool(motion_v2)
     html_parts: List[str] = []
     js_parts: List[str] = []
     for k, c in enumerate(chunks):
@@ -266,19 +289,32 @@ def build_captions(
             f'<div class="caption-pill" {pill_style}>{spans}</div></div>'
         )
         js_parts.append(f'  tl.set("#chunk_{k}", {{ display: "flex" }}, {max(0, s - 0.01):.2f});')
-        js_parts.append(f'  tl.fromTo("#chunk_{k}", {{ autoAlpha: 0, y: 12, scale: 0.96 }}, {{ autoAlpha: 1, y: 0, scale: 1.0, duration: 0.09, ease: "power2.out" }}, {s:.2f});')
+        if use_v2:
+            js_parts.append(f'  tl.fromTo("#chunk_{k}", {{ autoAlpha: 0, y: 16, scale: 0.94 }}, {{ autoAlpha: 1, y: 0, scale: 1.0, duration: 0.11, ease: "back.out(1.4)" }}, {s:.2f});')
+        else:
+            js_parts.append(f'  tl.fromTo("#chunk_{k}", {{ autoAlpha: 0, y: 12, scale: 0.96 }}, {{ autoAlpha: 1, y: 0, scale: 1.0, duration: 0.09, ease: "power2.out" }}, {s:.2f});')
 
         for wi, w in enumerate(c):
             ws = max(s, round(w["start"], 2))
             # Spring scale pop + highlight color (margin + space preserves crisp inter-word gaps)
-            js_parts.append(
-                f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_highlight}", opacity: 1, scale: 1.06, fontWeight: "900", duration: 0.06, ease: "back.out(2)" }}, {ws:.2f});'
-            )
+            if use_v2:
+                js_parts.append(
+                    f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_highlight}", opacity: 1, scale: 1.06, y: -3, fontWeight: "900", duration: 0.08, ease: "back.out(2.1)" }}, {ws:.2f});'
+                )
+            else:
+                js_parts.append(
+                    f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_highlight}", opacity: 1, scale: 1.06, fontWeight: "900", duration: 0.06, ease: "back.out(2)" }}, {ws:.2f});'
+                )
             if wi < len(c) - 1:
                 nws = max(ws + 0.06, round(c[wi + 1]["start"], 2))
-                js_parts.append(
-                    f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_text}", opacity: 0.84, scale: 1.0, fontWeight: "800", duration: 0.06 }}, {nws:.2f});'
-                )
+                if use_v2:
+                    js_parts.append(
+                        f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_text}", opacity: 0.84, scale: 1.0, y: 0, fontWeight: "800", duration: 0.07, ease: "power2.out" }}, {nws:.2f});'
+                    )
+                else:
+                    js_parts.append(
+                        f'  tl.to("#w_{k}_{wi}", {{ color: "{mc.caption_text}", opacity: 0.84, scale: 1.0, fontWeight: "800", duration: 0.06 }}, {nws:.2f});'
+                    )
         if k < len(chunks) - 1:
             js_parts.append(f'  tl.to("#chunk_{k}", {{ autoAlpha: 0, y: -6, duration: 0.05, ease: "power2.in" }}, {max(s + 0.05, e - 0.05):.2f});')
             js_parts.append(f'  tl.set("#chunk_{k}", {{ display: "none" }}, {e:.2f});')
@@ -333,11 +369,12 @@ def compile_composition(
     for w in windows:
         w["render_style"] = "swiss_studio" if is_swiss else "cinematic_flux"
 
+    motion_v2 = is_shorts_motion_v2_enabled()
     if is_swiss:
         # In-frame word-synced kinetic typography replaces the separate bottom caption pill bar
         captions_html, captions_js = "", ""
     else:
-        captions_html, captions_js = build_captions(words, total_duration, windows, theme)
+        captions_html, captions_js = build_captions(words, total_duration, windows, theme, motion_v2=motion_v2)
 
     scenes_html: List[str] = []
     scenes_js: List[str] = []
@@ -447,10 +484,16 @@ def compile_composition(
     const __if_c4 = {c4:.2f};
     tl.set(["#{sid}", "#{sid} .scene-bg-image"], {{ autoAlpha: 1, opacity: 1 }}, __if_start);
 {wrapped_gsap}
-    tl.fromTo(["#{sid} .headline-main", ".{sid}-pill", ".{sid}-head"], {{ y: 16 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.22, ease: "power3.out" }}, __if_start + 0.02);
+    {f'HFMotion.addDepthReveal(tl, ["#{sid} .headline-main", ".{sid}-pill", ".{sid}-head"], __if_start + 0.02, {{ duration: 0.24, y: 16, rotX: 6, rotY: {3.5 if i % 2 == 0 else -3.5}, fromAlpha: 1 }});' if motion_v2 else f'tl.fromTo(["#{sid} .headline-main", ".{sid}-pill", ".{sid}-head"], {{ y: 16 }}, {{ y: 0, autoAlpha: 1, opacity: 1, duration: 0.22, ease: "power3.out" }}, __if_start + 0.02);'}
   }}"""
 
         if context_mode:
+            ctx_gsap = _upgrade_context_caption_pops(raw_gsap) if (planned and motion_v2) else raw_gsap
+            ctx_cam = (
+                f'HFMotion.addBeatCamera(tl, "#fu{i}", st, en, {i}, 0.65);'
+                if (planned and motion_v2 and i > 0)
+                else ""
+            )
             # Open the incoming page above the outgoing art, then remove the latter.
             sc_js = f"""
   {{
@@ -459,13 +502,19 @@ def compile_composition(
     element.style.display="block";
     element.style.zIndex={20+i};
     tl.set(element, {{autoAlpha:1}}, st);
-    {raw_gsap}
+    {ctx_gsap}
+    {ctx_cam}
     element.style.display="none";
     tl.set(element, {{display:"block"}},st);
   }}"""
             if i and planned:
                 prev=windows[i-1]["id"]
-                sc_js+=f'tl.set("#{prev}",{{display:"none",autoAlpha:0}},{st});'
+                if motion_v2:
+                    ctx_trans = ("whip_slide", "slide_up", "fade_zoom", "iris_soft")[(i - 1) % 4]
+                    ctx_dir = 1 if i % 2 else -1
+                    sc_js+=f'HFMotion.addContextTransition(tl, "#{prev}", "#{sid}", {st}, "{ctx_trans}", {ctx_dir});'
+                else:
+                    sc_js+=f'tl.set("#{prev}",{{display:"none",autoAlpha:0}},{st});'
             elif i:
                 prev = windows[i-1]["id"]
                 sc_js += f"""
@@ -518,6 +567,7 @@ def compile_composition(
     full_html = (
         shell_template
         .replace("{{ THEME_ID }}", html.escape(theme.id))
+        .replace("{{ SHORTS_MOTION_MODE }}", "v2" if motion_v2 else "legacy")
         .replace("{{ DISPLAY_FONT }}", html.escape(theme.typography.display_font))
         .replace("{{ BODY_FONT }}", html.escape(theme.typography.body_font))
         .replace("{{ TITLE }}", html.escape(title))
@@ -545,6 +595,7 @@ def compile_composition(
         "ok": True,
         "render_style": "swiss_studio" if is_swiss else "cinematic_flux",
         "theme_id": theme.id,
+        "shorts_motion_v2": motion_v2,
         "theme_name": theme.name,
         "output": str(out_html_path),
         "duration": total_duration,
