@@ -172,7 +172,7 @@ def verify_published(c,post,review):
     c.put("verification.json",dict(at=now(),http=200,category=policy["category_id"],canonical=post["link"],
         indexable=True,sitemap=True,mobile=result,links="passed",revision=c.state["revision"]))
 
-def run(verification=False):
+def run(verification=False,retry=False):
     sb=get_supabase_admin();bucket=storage(sb)
     policy=load(bucket,POLICY)
     if not policy or not policy.get("enabled") or (not verification and not policy.get("scheduler_active")):
@@ -190,7 +190,11 @@ def run(verification=False):
     key=local.date().isoformat()+"-"+slot
     lock="articles/slots/"+key+".json"
     if load(bucket,lock):
-        print("Slot already attempted. Review the private record; no duplicate run.");return
+        prior=load(bucket,"articles/summaries/"+key+".json")
+        if not retry or not prior or prior.get("job_id") or prior.get("state")!="held":
+            raise Hold("Slot already attempted. Inspect private state; no duplicate run.")
+        # At most one explicit retry, only before any article/job was created.
+        lock="articles/slots/"+key+"-retry-2.json"
     save(bucket,lock,{"started_at":now(),"run":os.getenv("GITHUB_RUN_ID")},new=True)
     c=None
     stage="topic_selection"
@@ -198,7 +202,7 @@ def run(verification=False):
         files=bucket.list("articles/topics",{"limit":1000})
         if len(files)>=1000: raise Hold("Private topic inventory incomplete.")
         history=[load(bucket,"articles/topics/"+f["name"]) for f in files if f.get("name","").endswith(".json")]
-        topic=choose(posts,history).model_dump()
+        topic=load(bucket,"articles/selected/"+key+".json") or choose(posts,history).model_dump()
         reject_title(topic["title"],posts+[{"title":t["title"]} for t in history])
         if any(t.get("search_intent","").casefold()==topic["search_intent"].casefold() for t in history):
             raise Hold("Search intent already queued privately.")
@@ -235,4 +239,6 @@ def run(verification=False):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--verification",action="store_true")
-    run(parser.parse_args().verification)
+    parser.add_argument("--retry",action="store_true")
+    args=parser.parse_args()
+    run(args.verification,args.retry)
