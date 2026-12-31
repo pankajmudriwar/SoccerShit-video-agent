@@ -62,20 +62,40 @@ def local_shot(beat, previous, log_demo):
     for pattern, params in (rules if log_demo else []) + generic:
         if re.search(pattern, text) and (params[0] == 'command' or params[0] != previous):
             return make(*params)
-    terms = beat['expected_keywords'] or beat['text'].split()
-    a, b = terms[0][:16], terms[-1][:16]
+    def _compact_wb(val: str, limit: int) -> str:
+        clean = " ".join(str(val or "").split())
+        if len(clean) <= limit:
+            return clean
+        out = []
+        for w in clean.split():
+            if len(" ".join(out + [w])) > limit:
+                break
+            out.append(w)
+        return " ".join(out).rstrip(" ,:;-") if out else clean[:limit].rstrip()
+
+    stop = {'the','and','for','with','this','that','from','your','into','have','will','are','was','but','not','can','how','why','what'}
+    clean_terms = [
+        _compact_wb(t.strip('.,!?;:'), 16)
+        for t in (beat['expected_keywords'] or beat['text'].split())
+        if t.strip('.,!?;:').lower() not in stop and len(t.strip('.,!?;:')) >= 2
+    ]
+    a = clean_terms[0] if clean_terms else _compact_wb(beat['text'], 16)
+    b = clean_terms[-1] if len(clean_terms) > 1 else a
     # Prefer a spoken clause over unrelated first and last keywords.
-    clause = re.split(r'[,.?!]', beat['text'])[0].split()
-    while len(clause)>2 and len(' '.join(clause))>29:
+    clause = [w.strip(',;') for w in re.split(r'[,.?!]', beat['text'])[0].split() if w.strip(',;')]
+    while len(clause) > 2 and len(' '.join(clause)) > 29:
         clause.pop()
-    split = min(range(1,len(clause)), key=lambda k: abs(len(' '.join(clause[:k])) - len(' '.join(clause[k:]))), default=0)
+    split = min(range(1, len(clause)), key=lambda k: abs(len(' '.join(clause[:k])) - len(' '.join(clause[k:]))), default=0)
     top, bottom = (' '.join(clause[:split]), ' '.join(clause[split:])) if split else ('Focus on', a)
+    top_clean = _compact_wb(top, 18) or _compact_wb(a, 18)
+    bottom_clean = _compact_wb(bottom, 18) or _compact_wb(b, 18)
+    trigger = next((w['w'].strip('.,?!') for w in beat['words'] if w['w'].strip('.,?!').lower() == b.lower()), b)
     for pattern, kind in [(r'auth|token|password','access'),(r'index|database|sql|storage','store'),
                           (r'search|find|query','scan'),(r'cpu|gpu|processor','chip'),
                           (r'network|send|transfer','flow'),(r'file|document','file'),
                           (r'logs?|trace','logs'),(r'vs|before|after','compare'),('', 'steps'),('', 'compare')]:
         if re.search(pattern, text) and kind != previous:
-            return make(kind, top[:18], bottom[:18], 'Field notes', a, b, b)
+            return make(kind, top_clean, bottom_clean, 'Field notes', a, b, trigger)
 
 
 def acceptable(candidate, beat, previous):

@@ -612,5 +612,63 @@ class ShortsMotionV2Tests(unittest.TestCase):
         self.assertEqual(ctx_regressions, [], f"fetchup_motion DOM_AUDIT_JS regressions: {ctx_regressions}")
 
 
+    def test_dom_audit_js_detects_overlapping_cards_and_passes_clean_stack(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright is required")
+
+        clean_html = """
+        <html data-theme-id="swiss_studio">
+          <body style="margin:0;width:1080px;height:1920px;">
+            <div id="watermark">FetchUp</div>
+            <div id="scene1" class="scene" data-render-style="swiss_studio" style="position:absolute;inset:0;opacity:1;">
+              <div style="position:absolute;top:260px;left:80px;width:820px;display: flex;flex-direction:column;gap:24px;">
+                <div class="swiss-card" style="padding:28px;height:120px;">Card One</div>
+                <div class="swiss-card" style="padding:28px;height:120px;">Card Two</div>
+              </div>
+            </div>
+          </body>
+        </html>
+        """
+        overlap_html = """
+        <html data-theme-id="swiss_studio">
+          <body style="margin:0;width:1080px;height:1920px;">
+            <div id="watermark">FetchUp</div>
+            <div id="scene1" class="scene" data-render-style="swiss_studio" style="position:absolute;inset:0;opacity:1;">
+              <div style="position:absolute;top:260px;left:80px;width:820px;display: flex;flex-direction:column;">
+                <div class="swiss-card" style="padding:28px;height:160px;">Card One</div>
+                <div class="swiss-card" style="padding:28px;height:160px;margin-top:-60px;">Card Two</div>
+              </div>
+            </div>
+          </body>
+        </html>
+        """
+        opts = {
+            "isFinalCp": False,
+            "isOpeningCp": False,
+            "isOpeningHeadCp": False,
+            "isSports": False,
+            "needsImg": False,
+        }
+        with sync_playwright() as pw:
+            browser = _launch(pw)
+            page = browser.new_page(viewport={"width": 1080, "height": 1920})
+            page.set_content(clean_html)
+            clean_res = page.evaluate(DOM_AUDIT_JS, opts)
+            page.set_content(overlap_html)
+            overlap_res = page.evaluate(DOM_AUDIT_JS, opts)
+            browser.close()
+
+        self.assertFalse(
+            any(f.get("code") == "sibling_element_collision" for f in clean_res["failures"]),
+            clean_res["failures"],
+        )
+        self.assertTrue(
+            any(f.get("code") == "sibling_element_collision" for f in overlap_res["failures"]),
+            overlap_res["failures"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

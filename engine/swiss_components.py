@@ -83,6 +83,22 @@ BANNED_PLACEHOLDER_PATTERNS = (
     "key step 0",
     "stack ready",
     "workflow overview",
+    "preview only",
+    "placeholder",
+    "lorem ipsum",
+    "sample text",
+    "open-source/repo",
+    "github.com/open-source",
+    "github.com/open-stack",
+    "benchmark.local",
+    "mail.agent.local",
+    "security.local",
+    "0ms cost",
+    "0ms fee",
+    "instant ping",
+    "88% zapier",
+    "1200ms vs 45ms",
+    "4.2s -> 0.04s",
 )
 
 # 5 Rotating High-Craft Visual DNA Skin Packs
@@ -320,13 +336,13 @@ class SwissWindowSpec(BaseModel):
 class SwissPhoneCardSpec(BaseModel):
     title: str = Field(..., description="Short 2-3 word app screen title")
     badge: str = Field(default="ACTIVE", description="Short status pill e.g. LOCAL, LIVE, READY")
-    metric: str = Field(default="99.8%", description="Crisp metric or sub-label")
+    metric: str = Field(default="", description="Crisp verified metric or qualitative sub-label")
     icon: str = Field(default="zap")
     accent: str = Field(default="#2563EB")
 
 
 class SwissPhonesSpec(BaseModel):
-    labels: List[str] = Field(default_factory=lambda: ["Local Model", "Alert Bot", "Data Store"])
+    labels: List[str] = Field(default_factory=list)
     phone_cards: List[SwissPhoneCardSpec] = Field(default_factory=list)
     image_prompt: str = Field(default="")
 
@@ -345,52 +361,52 @@ class SwissNodeSpec(BaseModel):
 
 
 class SwissTerminalSpec(BaseModel):
-    command: str = Field(default="docker compose up -d")
-    output_line: str = Field(default="Container healthy on port 5678")
-    status_badge: str = Field(default="LIVE")
+    command: str = Field(default="")
+    output_line: str = Field(default="")
+    status_badge: str = Field(default="CLI")
 
 
 class SwissChatSpec(BaseModel):
-    user_prompt: str = Field(default="Summarize urgent support tickets")
-    tool_pill: str = Field(default="Postgres Query + Slack Bot")
-    agent_reply: str = Field(default="Done: 4 priority threads posted to #ops")
+    user_prompt: str = Field(default="")
+    tool_pill: str = Field(default="")
+    agent_reply: str = Field(default="")
 
 
 class SwissBentoSpec(BaseModel):
-    gauge_pct: int = Field(default=92, ge=10, le=100)
-    gauge_label: str = Field(default="Local Speed")
-    kpi_value: str = Field(default="0ms Fee")
-    kpi_label: str = Field(default="Self-Hosted")
-    trend_bars: List[int] = Field(default_factory=lambda: [28, 44, 62, 81, 96])
+    gauge_pct: int = Field(default=0, ge=0, le=100)
+    gauge_label: str = Field(default="")
+    kpi_value: str = Field(default="")
+    kpi_label: str = Field(default="")
+    trend_bars: List[int] = Field(default_factory=list)
 
 
 class SwissNotificationItem(BaseModel):
-    app: str = Field(default="Runner")
-    message: str = Field(default="Task completed locally")
+    app: str = Field(default="Update")
+    message: str = Field(default="")
     time_label: str = Field(default="now")
     icon: str = Field(default="zap")
 
 
 class SwissSpotlightSpec(BaseModel):
-    query: str = Field(default="self-host workflow")
-    results: List[str] = Field(default_factory=lambda: ["Launch Docker Stack", "Connect Local Model", "Run Private Flows"])
+    query: str = Field(default="")
+    results: List[str] = Field(default_factory=list)
 
 
 class SwissBenchmarkSpec(BaseModel):
-    metric_title: str = Field(default="Annual Automation Cost")
-    old_label: str = Field(default="Cloud SaaS")
-    old_value: str = Field(default="$1,200")
-    old_pct: int = Field(default=94, ge=10, le=100)
-    new_label: str = Field(default="Self-Hosted")
-    new_value: str = Field(default="$0")
-    new_pct: int = Field(default=12, ge=5, le=100)
+    metric_title: str = Field(default="")
+    old_label: str = Field(default="")
+    old_value: str = Field(default="")
+    old_pct: int = Field(default=0, ge=0, le=100)
+    new_label: str = Field(default="")
+    new_value: str = Field(default="")
+    new_pct: int = Field(default=0, ge=0, le=100)
 
 
 class SwissDebatePollSpec(BaseModel):
-    question: str = Field(default="Which side wins?")
+    question: str = Field(default="Which tradeoff fits your setup?")
     option_a: str = Field(default="A: Option A")
     option_b: str = Field(default="B: Option B")
-    comment_cta: str = Field(default="Comment A or B")
+    comment_cta: str = Field(default="Compare Options")
 
 
 class Swiss3DCtaSpec(BaseModel):
@@ -398,7 +414,7 @@ class Swiss3DCtaSpec(BaseModel):
     book_subtitle: str = Field(default="2026 SUMMARY")
     inside_heading: str = Field(default="Key Highlights")
     inside_points: List[str] = Field(default_factory=list)
-    cta_pill: str = Field(default="Comment A or B")
+    cta_pill: str = Field(default="Key Takeaway")
     icon: str = Field(default="book")
 
 
@@ -491,10 +507,53 @@ def _token_overlap(a: str, b: str) -> float:
     return len(ta & tb) / min(len(ta), len(tb))
 
 
+def compact_word_boundary(text: str, max_chars: int = 36) -> str:
+    """Clamp text cleanly on word boundaries (never slice mid-word)."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip(" ,:;—-")
+    if len(clean) <= max_chars:
+        return clean
+    out: List[str] = []
+    cur = 0
+    for w in clean.split():
+        proj = cur + len(w) + (1 if out else 0)
+        if proj > max_chars:
+            break
+        out.append(w)
+        cur = proj
+    return " ".join(out).rstrip(" ,:;—-") if out else clean.split()[0][:max_chars].rstrip()
+
+
+def _numeric_tokens(txt: str) -> List[str]:
+    return [t.lower().replace(",", "") for t in re.findall(r"\d+(?:[.,]\d+)?", str(txt or ""))]
+
+
+def _has_verified_numeric_value(val_str: str, spoken_text: str) -> bool:
+    """True only when every numeric token in val_str appears verbatim in spoken_text."""
+    if not val_str or _contains_banned_placeholder(val_str):
+        return False
+    nums = _numeric_tokens(val_str)
+    if not nums:
+        return False
+    spoken_nums = set(_numeric_tokens(spoken_text))
+    return all(n in spoken_nums for n in nums)
+
+
+def _has_real_diff_lines(lines: List[str]) -> bool:
+    """True only when supplied lines look like real before/after code, config, or CLI lines."""
+    clean = [str(x or "").strip() for x in (lines or []) if str(x or "").strip()]
+    has_minus = any(ln.startswith("- ") for ln in clean)
+    has_plus = any(ln.startswith("+ ") for ln in clean)
+    if not (has_minus and has_plus):
+        return False
+    return not any(_contains_banned_placeholder(ln) for ln in clean)
+
+
 def _contains_banned_placeholder(txt: str) -> bool:
     low = (txt or "").strip().lower()
     if not low:
         return False
+    if re.search(r"\b(?:tbd|todo)\b", low):
+        return True
     return any(b in low for b in BANNED_PLACEHOLDER_PATTERNS)
 
 
@@ -898,7 +957,7 @@ def _render_hub_spoke_intro(
         js_lines.append(
             f'    HFMotion.blurReveal(tl, "#{sat_id}", {pop_t:.2f}, {{ duration: 0.28, y: 14, blur: 7, sceneStart: st }});'
         )
-    hub_pill_text = plan.headline.strip()[:28] if len(plan.headline.split()) <= 4 else (plan.kicker or "CORE STACK")
+    hub_pill_text = compact_word_boundary(plan.headline, 28) if len(plan.headline.split()) <= 4 else (plan.kicker or "CORE STACK")
     body_html = f"""
     <div class="swiss-hub-stage" style="position: relative; width: 940px; height: 720px; align-self: center; transform: scale(0.82); transform-origin: center center; color: var(--swiss-ink, #111114);">
       <div class="swiss-halo-patch" style="left: {cx - 230}px; top: {cy - 230}px;"></div>
@@ -1233,7 +1292,7 @@ def _render_native_macos_mockup(
     clicks: List[float] = [c2, c3]
 
     if mtype == "inbox_triage":
-        url_label = "mail.agent.local/queue"
+        url_label = compact_word_boundary(wd.window_title or "Workflow Queue", 36)
         rows = [
             ("Urgent Client Renewal", "Draft Ready", "#DCFCE7", "#15803D"),
             ("Vendor Quote Review", "Booked 2 PM", "#DBEAFE", "#1D4ED8"),
@@ -1266,31 +1325,33 @@ def _render_native_macos_mockup(
         ]
         return url_label, inner, "\n".join(js), clicks
 
-    if mtype == "github_pr_diff":
-        url_label = "github.com/open-stack/pull/142"
+    if mtype == "github_pr_diff" and _has_real_diff_lines(wd.mock_metrics or []):
+        url_label = compact_word_boundary(wd.window_title or "Code Diff", 38)
+        diff_lines = [ln.strip() for ln in (wd.mock_metrics or []) if ln.strip().startswith(("- ", "+ "))][:4]
+        diff_html = "".join(
+            (
+                f'<div id="{sid}-diff-{di}" style="padding:14px 18px;border-radius:12px;'
+                f'background:{"rgba(248,113,113,0.14)" if ln.startswith("- ") else "rgba(74,222,128,0.14)"};'
+                f'border-left:4px solid {"#F87171" if ln.startswith("- ") else "#4ADE80"};font-size:20px;">'
+                f'{html.escape(ln)}</div>'
+            )
+            for di, ln in enumerate(diff_lines, start=1)
+        )
         inner = f"""
         <div style="padding:30px;display:flex;flex-direction:column;gap:16px;height:100%;background:#0F172A;color:#F8FAFC;font-family:'JetBrains Mono',monospace;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:24px;font-weight:800;">PR #142 • Live Patch</span>
-            <span style="font-size:20px;font-weight:800;color:#4ADE80;">+14 <span style="color:#F87171;">-3</span></span>
+            <span style="font-size:24px;font-weight:800;">{html.escape(compact_word_boundary(wd.mock_heading or "Verified Diff", 34))}</span>
           </div>
-          <div id="{sid}-diff-1" style="padding:14px 18px;border-radius:12px;background:rgba(248,113,113,0.14);border-left:4px solid #F87171;font-size:20px;">- cloudClient.payPerTask()</div>
-          <div id="{sid}-diff-2" style="padding:14px 18px;border-radius:12px;background:rgba(74,222,128,0.14);border-left:4px solid #4ADE80;font-size:20px;">+ await localRunner.execute()</div>
-          <div id="{sid}-diff-3" style="padding:14px 18px;border-radius:12px;background:rgba(74,222,128,0.14);border-left:4px solid #4ADE80;font-size:20px;">+ assert(checks.passed === true)</div>
-          <div id="{sid}-pr-pass" style="margin-top:auto;display:flex;gap:14px;align-items:center;">
-            <span style="background:#16A34A;color:#FFFFFF;padding:12px 24px;border-radius:999px;font-size:22px;font-weight:800;">Tests Passed ✓</span>
-            <span style="background:#7C3AED;color:#FFFFFF;padding:12px 24px;border-radius:999px;font-size:22px;font-weight:800;">Ready to Merge</span>
-          </div>
+          {diff_html}
         </div>"""
+        diff_ids = ", ".join(f"#{sid}-diff-{di}" for di in range(1, len(diff_lines) + 1))
         js = [
-            f'    tl.fromTo("#{sid}-diff-1, #{sid}-diff-2, #{sid}-diff-3", {{ x: -20, autoAlpha: 0 }}, {{ x: 0, autoAlpha: 1, stagger: 0.16, duration: 0.24, ease: "power2.out" }}, st + 0.10);',
-            f'    tl.set("#{sid}-pr-pass", {{ autoAlpha: 0, y: 18 }}, st);',
-            f'    tl.fromTo("#{sid}-pr-pass", {{ autoAlpha: 0, y: 18, scale: 0.9 }}, {{ autoAlpha: 1, y: 0, scale: 1.0, duration: 0.30, ease: "back.out(1.6)" }}, {c3:.2f});',
+            f'    tl.fromTo("{diff_ids}", {{ x: -20, autoAlpha: 0 }}, {{ x: 0, autoAlpha: 1, stagger: 0.16, duration: 0.24, ease: "power2.out" }}, st + 0.10);',
         ]
         return url_label, inner, "\n".join(js), clicks
 
     if mtype == "approval_modal":
-        url_label = "security.local/confirm-action"
+        url_label = compact_word_boundary(wd.window_title or "Approval Check", 36)
         inner = f"""
         <div style="padding:36px;display:flex;align-items:center;justify-content:center;height:100%;background:linear-gradient(160deg,#F8FAFC,#EEF2FF);">
           <div id="{sid}-modal-box" style="width:760px;background:#FFFFFF;border-radius:26px;padding:34px;border:1px solid rgba(17,17,20,0.10);box-shadow:0 24px 60px rgba(0,0,0,0.10);display:flex;flex-direction:column;gap:22px;">
@@ -1354,7 +1415,7 @@ def _render_macos_app_window_demo(
     span = max(1.0, en - st)
 
     if chosen_img:
-        display_url = html.escape((wd.url or wd.window_title or "github.com/open-source").replace("https://", "")[:46])
+        display_url = html.escape(compact_word_boundary((wd.url or wd.window_title or plan.brand_domain or "Source View").replace("https://", ""), 46))
         viewport_inner = (
             f'<img id="{sid}-win-scroll" src="./assets/{html.escape(chosen_img)}" alt="" '
             f'style="width: 100%; height: auto; min-height: 100%; object-fit: cover; display: block; will-change: transform;" />'
@@ -1404,11 +1465,15 @@ def _render_multi_phone_showcase(
 ) -> Tuple[str, str, List[float]]:
     """Render 3 distinct bespoke HTML mini-app screens across the 3 iPhones (NEVER duplicates 1 image 3x)."""
     ph = plan.phones or SwissPhonesSpec()
-    labels = (ph.labels + ["Local Model", "Alert Bot", "Postgres DB"])[:3]
+    topic_phrases = _extract_topic_phrases(beat.get("text", ""), beat.get("expected_keywords"), limit=3)
+    labels = [x for x in (ph.labels or []) if x and not _contains_banned_placeholder(x)]
+    while len(labels) < 3:
+        labels.append(topic_phrases[len(labels) % len(topic_phrases)])
+    labels = labels[:3]
     default_cards = [
-        SwissPhoneCardSpec(title=labels[0], badge="LOCAL AI", metric="0ms Cost", icon="cpu", accent="#2563EB"),
-        SwissPhoneCardSpec(title=labels[1], badge="LIVE BOT", metric="Instant Ping", icon="zap", accent="#10B981"),
-        SwissPhoneCardSpec(title=labels[2], badge="MEMORY DB", metric="Encrypted", icon="shield", accent="#7C3AED"),
+        SwissPhoneCardSpec(title=labels[0], badge="PART 1", metric="Overview", icon="cpu", accent="#2563EB"),
+        SwissPhoneCardSpec(title=labels[1], badge="PART 2", metric="Workflow", icon="zap", accent="#10B981"),
+        SwissPhoneCardSpec(title=labels[2], badge="PART 3", metric="Result", icon="shield", accent="#7C3AED"),
     ]
     cards = list(ph.phone_cards[:3])
     while len(cards) < 3:
@@ -1431,17 +1496,17 @@ def _render_multi_phone_showcase(
         screen_html = f"""
         <div style="width:100%;height:100%;background:linear-gradient(175deg,{bg_top},{bg_bot});padding:56px 22px 24px 22px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="background:{accent};color:#FFFFFF;padding:6px 12px;border-radius:999px;font-size:14px;font-weight:800;">{html.escape(card.badge[:14])}</span>
+            <span style="background:{accent};color:#FFFFFF;padding:6px 12px;border-radius:999px;font-size:14px;font-weight:800;">{html.escape(compact_word_boundary(card.badge, 14))}</span>
             <span style="width:10px;height:10px;border-radius:999px;background:#10B981;"></span>
           </div>
           <div style="display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">
             <div style="width:86px;height:86px;border-radius:24px;background:#FFFFFF;box-shadow:0 12px 28px rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:center;">
               {get_swiss_icon(card.icon or "zap", 46, accent)}
             </div>
-            <div style="font-size:25px;font-weight:900;color:#111114;line-height:1.15;">{html.escape(card.title[:22])}</div>
+            <div style="font-size:25px;font-weight:900;color:#111114;line-height:1.15;">{html.escape(compact_word_boundary(card.title, 22))}</div>
           </div>
           <div style="padding:14px 16px;border-radius:16px;background:#111114;color:#FFFFFF;font-size:18px;font-weight:800;text-align:center;">
-            {html.escape(card.metric[:18])}
+            {html.escape(compact_word_boundary(card.metric or "Detail", 18))}
           </div>
         </div>"""
         phones_html.append(
@@ -1530,7 +1595,7 @@ def _render_live_node_canvas(
             f'    <div style="width:54px;height:54px;border-radius:16px;background:var(--swiss-accent-soft,#DBEAFE);color:var(--swiss-accent,#2563EB);display:flex;align-items:center;justify-content:center;">'
             f'      {get_swiss_icon(node.icon or "zap", 32, "currentColor")}'
             f'    </div>'
-            f'    <span style="font-size:17px;font-weight:800;color:#10B981;">{html.escape(node.subtitle[:12])}</span>'
+            f'    <span style="font-size:17px;font-weight:800;color:#10B981;">{html.escape(compact_word_boundary(node.subtitle, 12))}</span>'
             f'  </div>'
             f'  <div style="font-size:28px;font-weight:900;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{html.escape(" ".join(node.title.split()[:3]))}</div>'
             f'</div>'
@@ -1625,38 +1690,76 @@ def _render_chat_agent_thread(
 
 
 def _render_bento_metric_grid(
-    sid: str, plan: SwissScenePlan, st: float, en: float, cues: Dict[str, float]
+    sid: str, plan: SwissScenePlan, st: float, en: float, cues: Dict[str, float], spoken_text: str = ""
 ) -> Tuple[str, str, List[float]]:
     bt = plan.bento or SwissBentoSpec()
-    circ = 289.0  # 2 * pi * 46
-    dash_end = round(circ * (1.0 - bt.gauge_pct / 100.0), 1)
     c2 = round(float(cues.get("c2", st + 0.35 * (en - st))), 2)
-    bars_html = "".join(
-        f'<div id="{sid}-bbar-{bi}" style="flex:1;height:{max(22, val)}%;border-radius:10px;background:var(--swiss-accent,#2563EB);"></div>'
-        for bi, val in enumerate((bt.trend_bars or [32, 50, 68, 84, 96])[:5])
-    )
-    body_html = f"""
+    has_gauge = bool(bt.gauge_pct > 0 and _has_verified_numeric_value(f"{bt.gauge_pct}%", spoken_text))
+    has_kpi = bool(bt.kpi_value and not _contains_banned_placeholder(bt.kpi_value))
+    if has_kpi and _numeric_tokens(bt.kpi_value):
+        has_kpi = _has_verified_numeric_value(bt.kpi_value, spoken_text)
+    verified_bars = [
+        v for v in (bt.trend_bars or [])[:5]
+        if isinstance(v, int) and 0 < v <= 100 and _has_verified_numeric_value(str(v), spoken_text)
+    ]
+    if not has_gauge and not verified_bars:
+        # Clean qualitative summary cards (NEVER fake gauge percentages or invented trend bars)
+        label_a = compact_word_boundary(bt.gauge_label or plan.headline or "Highlight", 24)
+        label_b = compact_word_boundary(bt.kpi_label or plan.kicker or "Detail", 24)
+        val_b = compact_word_boundary(bt.kpi_value, 20) if has_kpi else ""
+        body_html = f"""
     <div style="width:100%;max-width:780px;display:grid;grid-template-columns:1fr 1fr;gap:16px;">
-      <div id="{sid}-bt-1" class="swiss-card" style="padding:32px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;">
+      <div id="{sid}-bt-1" class="swiss-card" style="padding:36px 28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;">
+        <div style="font-size:32px;font-weight:900;color:var(--swiss-ink,#0F172A);line-height:1.15;">{html.escape(label_a)}</div>
+      </div>
+      <div id="{sid}-bt-2" class="swiss-card" style="padding:36px 28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;">
+        {f'<div style="font-size:48px;font-weight:900;color:#047857;letter-spacing:-0.03em;line-height:1.05;">{html.escape(val_b)}</div>' if val_b else ''}
+        <div style="font-size:26px;font-weight:800;color:var(--swiss-muted,#475569);">{html.escape(label_b)}</div>
+      </div>
+    </div>"""
+        js_lines = [
+            f'    tl.fromTo("#{sid}-bt-1, #{sid}-bt-2", {{ y: 24, scale: 0.94 }}, {{ y: 0, scale: 1.0, stagger: 0.12, duration: 0.30, ease: "back.out(1.4)" }}, st + 0.06);',
+        ]
+        return body_html, "\n".join(js_lines), [st + 0.18, c2]
+
+    circ = 289.0  # 2 * pi * 46
+    dash_end = round(circ * (1.0 - max(0, min(100, bt.gauge_pct)) / 100.0), 1)
+    bars_block = ""
+    if verified_bars:
+        bars_html = "".join(
+            f'<div id="{sid}-bbar-{bi}" style="flex:1;height:{max(22, val)}%;border-radius:10px;background:var(--swiss-accent,#2563EB);"></div>'
+            for bi, val in enumerate(verified_bars)
+        )
+        bars_block = f'<div id="{sid}-bt-3" class="swiss-card" style="grid-column:span 2;padding:28px 34px;height:190px;display:flex;align-items:flex-end;gap:18px;">{bars_html}</div>'
+    gauge_block = (
+        f"""<div id="{sid}-bt-1" class="swiss-card" style="padding:32px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;">
         <svg width="130" height="130" viewBox="0 0 120 120">
           <circle cx="60" cy="60" r="46" fill="none" stroke="var(--swiss-dot,#E5E7EB)" stroke-width="12" />
           <circle id="{sid}-gauge" cx="60" cy="60" r="46" fill="none" stroke="var(--swiss-accent,#2563EB)" stroke-width="12" stroke-linecap="round" stroke-dasharray="{circ}" stroke-dashoffset="{circ}" transform="rotate(-90 60 60)" />
           <text x="60" y="68" text-anchor="middle" fill="var(--swiss-ink,#111114)" font-size="28" font-weight="900">{bt.gauge_pct}%</text>
         </svg>
-        <div style="font-size:24px;font-weight:800;">{html.escape(bt.gauge_label)}</div>
-      </div>
+        <div style="font-size:24px;font-weight:800;">{html.escape(compact_word_boundary(bt.gauge_label, 22))}</div>
+      </div>"""
+        if has_gauge
+        else f"""<div id="{sid}-bt-1" class="swiss-card" style="padding:32px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;">
+        <div style="font-size:32px;font-weight:900;color:var(--swiss-ink,#0F172A);">{html.escape(compact_word_boundary(bt.gauge_label or plan.headline, 24))}</div>
+      </div>"""
+    )
+    body_html = f"""
+    <div style="width:100%;max-width:780px;display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+      {gauge_block}
       <div id="{sid}-bt-2" class="swiss-card" style="padding:32px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;">
-        <div style="font-size:66px;font-weight:900;color:#10B981;letter-spacing:-0.04em;line-height:1.05;">{html.escape(bt.kpi_value)}</div>
-        <div style="font-size:24px;font-weight:700;color:var(--swiss-muted,#6B7280);">{html.escape(bt.kpi_label)}</div>
+        <div style="font-size:58px;font-weight:900;color:#047857;letter-spacing:-0.04em;line-height:1.05;">{html.escape(compact_word_boundary(bt.kpi_value, 18) if has_kpi else compact_word_boundary(plan.headline, 18))}</div>
+        <div style="font-size:24px;font-weight:700;color:var(--swiss-muted,#475569);">{html.escape(compact_word_boundary(bt.kpi_label, 22))}</div>
       </div>
-      <div id="{sid}-bt-3" class="swiss-card" style="grid-column:span 2;padding:28px 34px;height:190px;display:flex;align-items:flex-end;gap:18px;">
-        {bars_html}
-      </div>
+      {bars_block}
     </div>"""
+    targets = f"#{sid}-bt-1, #{sid}-bt-2" + (f", #{sid}-bt-3" if bars_block else "")
     js_lines = [
-        f'    tl.fromTo("#{sid}-bt-1, #{sid}-bt-2, #{sid}-bt-3", {{ y: 24, scale: 0.94 }}, {{ y: 0, scale: 1.0, stagger: 0.12, duration: 0.30, ease: "back.out(1.4)" }}, st + 0.06);',
-        f'    tl.to("#{sid}-gauge", {{ attr: {{ "stroke-dashoffset": {dash_end} }}, duration: 0.55, ease: "power2.out" }}, {c2:.2f});',
+        f'    tl.fromTo("{targets}", {{ y: 24, scale: 0.94 }}, {{ y: 0, scale: 1.0, stagger: 0.12, duration: 0.30, ease: "back.out(1.4)" }}, st + 0.06);',
     ]
+    if has_gauge:
+        js_lines.append(f'    tl.to("#{sid}-gauge", {{ attr: {{ "stroke-dashoffset": {dash_end} }}, duration: 0.55, ease: "power2.out" }}, {c2:.2f});')
     return body_html, "\n".join(js_lines), [st + 0.18, c2]
 
 
@@ -1880,7 +1983,7 @@ def _render_github_repo_proof_card(
 ) -> Tuple[str, str, List[float]]:
     """Matte GitHub repo proof card with real avatar, animated star counter, license, and 3 crisp bullets."""
     gh = github_stats or {}
-    repo_name = str(gh.get("full_name") or plan.github_repo or plan.brand_name or plan.headline or "open-source/repo")
+    repo_name = str(gh.get("full_name") or plan.github_repo or plan.brand_name or plan.headline or "Repository")
     stars_num = int(gh.get("stars_count") or 0)
     lic_txt = str(gh.get("license") or "Open Source")
     lang_txt = str(gh.get("language") or "MIT Stack")
@@ -2257,6 +2360,17 @@ def compile_swiss_scene(
     comp = plan.component_type
     if comp == "github_repo_proof_card" and (not github_stats or int(github_stats.get("stars_count") or 0) <= 0):
         comp = "live_media_plus_cascade"
+    elif comp == "benchmark_bar_race":
+        bm = plan.benchmark
+        if not bm or not (
+            _has_verified_numeric_value(bm.old_value, spoken_text)
+            and _has_verified_numeric_value(bm.new_value, spoken_text)
+        ):
+            comp = "kinetic_type_breather"
+    elif comp == "terminal_command_runner":
+        tm = plan.terminal
+        if not tm or not tm.command.strip() or _contains_banned_placeholder(tm.command):
+            comp = "kinetic_type_breather"
 
     # Force Light Studio palette for kinetic_type_breather & debate_poll_cta (never dark navy)
     is_contrast = False
@@ -2332,7 +2446,7 @@ def compile_swiss_scene(
     elif comp == "chat_agent_thread":
         comp_html, comp_js, clicks = _render_chat_agent_thread(sid, plan, st, en, cues)
     elif comp == "bento_metric_grid":
-        comp_html, comp_js, clicks = _render_bento_metric_grid(sid, plan, st, en, cues)
+        comp_html, comp_js, clicks = _render_bento_metric_grid(sid, plan, st, en, cues, spoken_text=spoken_text)
     elif comp == "notification_stack_cascade":
         comp_html, comp_js, clicks = _render_notification_stack_cascade(sid, plan, beat, st, en, cues)
     elif comp == "spotlight_command_bar":
