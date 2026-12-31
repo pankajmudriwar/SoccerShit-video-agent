@@ -25,7 +25,7 @@ function paintOpening(s, t, wide=false) {
  const dbMissing=dbNamed && /\b(missing|half)\b/i.test(spoken+' '+source);
  const slotLines=dbMissing?['DATABASE','MISSING']:wrap(phrase, 10);
  const card=(x,y,w,h,fill,label)=>shRect(x,y,w,h,28,12)+rect(x,y,w,h,fill,28,ink)+txt(x+w/2,y+h/2+12,label,wide?40:46,fill==='#fff'||fill===bg||fill==='#fff7f4'?ink:'#fff','middle',w-56);
- const photo=(x,y,w,h)=>shRect(x,y,w,h,18,8)+rect(x,y,w,h,'#fff',18,ink)+rect(x+18,y+18,w-36,h-58,'#d7e4f5',12)+'<circle cx="'+(x+w*0.32)+'" cy="'+(y+h*0.38)+'" r="16" fill="#e94723"/><path d="M'+(x+28)+' '+(y+h-52)+' L'+(x+w*0.38)+' '+(y+h*0.48)+' L'+(x+w*0.55)+' '+(y+h*0.62)+' L'+(x+w*0.74)+' '+(y+h*0.42)+' L'+(x+w-28)+' '+(y+h-52)+' Z" fill="#7aa0c4"/>';
+ const photo=(x,y,w,h)=>shRect(x,y,w,h,18,8)+rect(x,y,w,h,'#fff',18,ink)+rect(x+18,y+18,w-36,28,'#e9edf3',8)+'<circle cx="'+(x+w-32)+'" cy="'+(y+32)+'" r="6" fill="'+accent+'"/>'+rect(x+22,y+64,Math.round((w-44)*0.78),16,'#1f3354',6)+rect(x+22,y+92,Math.round((w-44)*0.58),14,'#7aa0c4',6)+rect(x+22,y+118,Math.round((w-44)*0.86),14,'#c5d3e3',6);
  const db=(x,y,w,h,hot)=>rect(x,y+28,w,h-56,'#fff',20,hot?accent:ink)+'<ellipse cx="'+(x+w/2)+'" cy="'+(y+28)+'" rx="'+(w/2)+'" ry="28" fill="#fff" stroke="'+(hot?accent:ink)+'" stroke-width="4"/><ellipse cx="'+(x+w/2)+'" cy="'+(y+h-28)+'" rx="'+(w/2)+'" ry="28" fill="#f3efe4" stroke="'+(hot?accent:ink)+'" stroke-width="4"/>'+(dbNamed?txt(x+w/2,y+h/2+8,'database',28,hot?accent:ink,'middle',w-36):'');
  const pill=(x,y,w,h,label,fill,color)=>shRect(x,y,w,h,16,6)+rect(x,y,w,h,fill,16,ink)+txt(x+w/2,y+h/2+10,label,32,color,'middle',w-28);
  const money=(x,y,s,fill)=>'<circle cx="'+x+'" cy="'+y+'" r="'+s+'" fill="'+fill+'" stroke="'+ink+'" stroke-width="4"/>'+txt(x,y+12,'$',Math.round(s*1.1),fill==='#fff'||fill==='#f3efe4'?ink:'#fff','middle',s*1.6);
@@ -174,11 +174,11 @@ export function paint(s, t, wide=false) {
   put(txt(0,372,portrait()&&['orbit','detail'].includes(k)?'PRODUCT VIEW':'CONCEPT ILLUSTRATION',26,b));
  }
  if(f==='type'){
-  const word=(i,x,y,sz,rot=0)=>group(x,y+(opening?0:90*(1-ease(5*t-i*.55))),txt(0,0,String(labels[i]||'').toUpperCase(),sz,i===1?a:ink),rot,opening?1:.83+.17*ease(6*t-i*.6));
-  if(k==='stack')put(rep(3,i=>word(i,0,(i-1)*205+42,190)));
+  const word=(i,x,y,sz,rot=0,max=790)=>group(x,y+(opening?0:90*(1-ease(5*t-i*.55))),txt(0,0,String(labels[i]||'').toUpperCase(),sz,i===1?a:ink,'middle',max),rot,opening?1:.83+.17*ease(6*t-i*.6));
+  if(k==='stack')put(rep(3,i=>word(i,0,(i-1)*205+42,190,0,700)));
   if(k==='poster')put(group(0,-39,shadow(-340,-200,680,400,0,0),opening?-4:-7*enter)+group(0,-55,rect(-340,-200,680,400,a)+txt(0,40,A,162,bg,'middle',620),opening?-4:-7*enter)+word(2,0,295,74));
-  if(k==='hinge')put(line(-330,0,330,0,a,10)+word(0,0,-48,140,8*(1-enter))+word(2,0,158,140,-14*(1-beat)));
-  if(k==='dial')put(group(0,0,ring(338,50),t*92)+circle(0,0,256,'none',ink,6)+word(1,0,32,115)+group(0,0,dot(0,-256),t*285));
+  if(k==='hinge')put(line(-330,0,330,0,a,10)+word(0,0,-48,140,8*(1-enter),640)+word(2,0,158,140,-14*(1-beat),640));
+  if(k==='dial')put(group(0,0,ring(338,50),t*92)+circle(0,0,256,'none',ink,6)+word(1,0,32,115,0,420)+group(0,0,dot(0,-256),t*285));
   if(k==='strip'){const sw=wide?640:740,sh=wide?160:170,sx=wide?80:460,fs=wide?110:127,tm=wide?560:700;put(rep(3,i=>group((i%2?1:-1)*(opening?0:1-ease(4*t-i*.4))*sx,(i-1)*(wide?194:201),shadow(-sw/2,-sh/2,sw,sh,0,12)+rect(-sw/2,-sh/2,sw,sh,i===1?a:ink)+txt(0,wide?33:36,labels[i],fs,bg,'middle',tm),i===1?-6:4)));}
  }
  if(f==='iso'){
