@@ -193,6 +193,7 @@ def run(verification=False):
         print("Slot already attempted. Review the private record; no duplicate run.");return
     save(bucket,lock,{"started_at":now(),"run":os.getenv("GITHUB_RUN_ID")},new=True)
     c=None
+    stage="topic_selection"
     try:
         files=bucket.list("articles/topics",{"limit":1000})
         if len(files)>=1000: raise Hold("Private topic inventory incomplete.")
@@ -201,22 +202,26 @@ def run(verification=False):
         reject_title(topic["title"],posts+[{"title":t["title"]} for t in history])
         if any(t.get("search_intent","").casefold()==topic["search_intent"].casefold() for t in history):
             raise Hold("Search intent already queued privately.")
+        stage="source_verification"
+        save(bucket,"articles/selected/"+key+".json",topic)
         verify_link(topic["source_url"])
         topic["job_id"]=str(uuid.uuid5(uuid.NAMESPACE_URL,"https://www.fetchup.xyz/articles/"+key))
         save(bucket,"articles/topics/"+key+".json",topic,new=True)
         c=Article(sb,key,topic)
         c.queued=history
+        stage="article_validation"
         brief=topic["reader_problem"]
         c.begin(brief+"\n"+topic["source_url"])
         c.prepare(brief)
         if c.state.get("validation")!="passed": raise Hold(c.state.get("error") or "Editorial validation did not pass.")
+        stage="publication"
         c.publish_article(inventory(headers))
         final=inventory(headers)
         summary=dict(at=now(),job_id=c.id,slot=key,title=topic["title"],url=c.state["url"],count=counts(final,policy["category_id"])[0],validation="passed")
         print(json.dumps(summary))
     except Exception as exc:
         reason=("Gemini quota exhausted; retry at a later slot." if re.search("429|quota|resource_exhausted",str(exc),re.I)
-                else str(exc)[:400] if isinstance(exc,(Hold,PublicationHold)) else type(exc).__name__+" during article generation; inspect private state.")
+                else str(exc)[:400] if isinstance(exc,(Hold,PublicationHold)) or re.match(r"^(Source returned HTTP|Source is not public|Expected a public HTTPS|Excessive redirects)",str(exc)) else type(exc).__name__+" during "+stage+"; inspect private state.")
         if c: c.record("editorial_hold",error=reason)
         summary=dict(at=now(),job_id=c.id if c else None,slot=key,state="held",reason=reason)
         print(json.dumps(summary))
