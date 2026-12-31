@@ -78,6 +78,16 @@ def guarded_post(url, payload, headers, perform):
         if tail.isdigit() and any(p["id"]==int(tail) and p["status"]=="publish" for p in posts):
             return perform()
         enforce(posts,policy)
+        # Publication timestamps also count backdated drafts published today.
+        receipts=bucket.list("articles/receipts",{"limit":1000})
+        if len(receipts)>=1000: raise PublicationHold("Publication history incomplete.")
+        today=datetime.now(IST).date().isoformat()
+        counted={p["id"] for p in posts if p["status"] in ("publish","future") and day(p["date_gmt"])==today}
+        for item in receipts:
+            if not item.get("name","").endswith(".json"): continue
+            receipt=load(bucket,"articles/receipts/"+item["name"])
+            if receipt and day(receipt["at"])==today: counted.add(receipt["post_id"])
+        if len(counted)>=2: raise PublicationHold("Daily publication history limit reached.")
         fresh=load(bucket,POLICY)
         if not fresh or not fresh.get("enabled") or fresh!=policy:
             raise PublicationHold("Publication policy changed. Retry after review.")
