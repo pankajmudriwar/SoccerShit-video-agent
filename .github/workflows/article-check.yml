@@ -33,13 +33,13 @@ jobs:
           python - <<'PY'
           from worker.companion import API,read
           from worker.wp_blog_publisher import _wp_credentials
-          from worker.config import get_supabase
+          from worker.config import get_supabase_admin
           from worker.editorial_review import storage
           _,h,tls=_wp_credentials()
           assert tls
           posts=read(API+'posts?context=edit&status=any&per_page=100',h).json()
           print('Authenticated WordPress inventory:',len(posts))
-          sb=get_supabase()
+          sb=get_supabase_admin()
           storage(sb)
           print('Private editorial storage verified')
           PY
