@@ -405,7 +405,7 @@ class LongformBeatV5Schema(BaseModel):
     sublabel: str = ""
     spoken_text: str
     delivery_style: str = "intrigued, leaning in with quiet disbelief, brisk storytelling"
-    cue_phrases: List[CuePhraseSchema] = Field(default_factory=list, min_length=2, max_length=4)
+    cue_phrases: List[CuePhraseSchema] = Field(default_factory=list, max_length=4)
 
     # editorial_headline_hook
     start_num: str = ""

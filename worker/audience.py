@@ -294,7 +294,7 @@ def extract_concrete_proof(
     # 1. CLI / install command
     cmd_match = _COMMAND_PROOF_RE.search(raw) or _COMMAND_PROOF_RE.search(plain)
     if cmd_match:
-        cmd = re.sub(r"[`\"'<>]+", "", cmd_match.group(0)).strip()[:140]
+        cmd = re.sub(r"[`\"'<>]+", "", cmd_match.group(0)).strip().rstrip("\\").strip()[:140]
         return {
             "has_proof": True,
             "proof_kind": "command",
