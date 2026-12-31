@@ -5,11 +5,183 @@ Isolated strictly to the 16:9 Long-Form Remotion v4 pipeline (`long_16x9`).
 
 from __future__ import annotations
 
+from worker.longform_preflight import compact_word_boundary, validate_screenshot_sanity
 from worker.longform_progression import direct_scene, validate_scene, validate_geometry
 import copy
 import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+
+_ZERO_COUNTDOWN_TEXT_RE = re.compile(
+    r"(?i)^\s*(?:\$?\s*0(?:\.0+)?\s*(?:%|percent|verified)?|0\s+verified|0\s+percent)\s*$"
+)
+_ZERO_VERIFIED_INLINE_RE = re.compile(r"(?i)\b0(?:\.0+)?\s*(?:%|percent|verified)\b")
+_BANNED_VISUAL_PLACEHOLDER_RE = re.compile(
+    r"(?i)\b(?:preview\s+only|lorem\s+ipsum|sample\s+text|placeholder|tbd|todo)\b"
+)
+_ABSTRACT_SHAPE_TAG_RE = re.compile(r"<(?:rect|circle|ellipse|polygon|line)\b", re.IGNORECASE)
+_SVG_TEXT_TAG_RE = re.compile(r"<text\b[^>]*>\s*([^<]+?)\s*</text>", re.IGNORECASE)
+_UNLABELED_DARK_BOX_RE = re.compile(
+    r'fill\s*=\s*["\'](?:#000000|#000|#111|#222|#333|#444|#555|#666|#777|#808080|#888|black|gr[ae]y)["\']',
+    re.IGNORECASE,
+)
+
+
+def compact_chapter_header(text: str, max_chars: int = 28) -> str:
+    """Compact act/stinger headers strictly on word boundaries (never 'Hidden Mechanis')."""
+    clean = " ".join(str(text or "").split())
+    if not clean:
+        return ""
+    if len(clean) <= max_chars and len(clean.encode("utf-16-le")) <= max_chars * 2:
+        return clean
+    return compact_word_boundary(clean, max_chars, strip_trailing_stopwords=True)
+
+
+def _is_numeric_zero(val: Any) -> bool:
+    raw = re.sub(r"[^0-9.\-]", "", str(val if val is not None else ""))
+    if not raw or raw in (".", "-", "-."):
+        return False
+    try:
+        return float(raw) == 0.0
+    except ValueError:
+        return False
+
+
+def _is_positive_numeric(val: Any) -> bool:
+    raw = re.sub(r"[^0-9.\-]", "", str(val if val is not None else ""))
+    if not raw or raw in (".", "-", "-."):
+        return False
+    try:
+        return float(raw) > 0.0
+    except ValueError:
+        return False
+
+
+def sanitize_no_countdown_zero(scene: Dict[str, Any]) -> List[str]:
+    """Strip banned countdown-to-0 / '0 percent' / '0 VERIFIED' opener animations."""
+    notes: List[str] = []
+    if scene.get("archetype") == "editorial_headline_hook" or ("start_num" in scene or "end_num" in scene):
+        has_end_zero = _is_numeric_zero(scene.get("end_num"))
+        has_start_pos = _is_positive_numeric(scene.get("start_num"))
+        unit_s = str(scene.get("unit") or "")
+        badge_s = str(scene.get("badge_text") or "")
+        emph_s = str(scene.get("emphasis_text") or "")
+        if has_end_zero and (has_start_pos or not str(scene.get("start_num") or "").strip()):
+            scene.pop("start_num", None)
+            scene.pop("end_num", None)
+            if "%" in unit_s or "percent" in unit_s.lower() or "$/mo" in unit_s.lower():
+                scene.pop("unit", None)
+            notes.append("stripped_countdown_to_zero")
+        if _ZERO_COUNTDOWN_TEXT_RE.match(badge_s) or _ZERO_VERIFIED_INLINE_RE.search(badge_s):
+            scene.pop("badge_text", None)
+            notes.append("stripped_zero_verified_badge")
+        if _ZERO_COUNTDOWN_TEXT_RE.match(emph_s) or _ZERO_VERIFIED_INLINE_RE.search(emph_s):
+            scene.pop("emphasis_text", None)
+            notes.append("stripped_zero_percent_emphasis")
+
+    for field in ("peak_value", "metric_after", "callout_label"):
+        val = str(scene.get(field) or "")
+        if val and (_ZERO_COUNTDOWN_TEXT_RE.match(val) or re.search(r"(?i)\b0(?:\.0+)?\s*(?:percent|verified)\b", val)):
+            scene.pop(field, None)
+            notes.append(f"stripped_zero_{field}")
+
+    if isinstance(scene.get("badge_text"), str) and re.search(r"(?i)\b0\s*verified\b", scene["badge_text"]):
+        scene.pop("badge_text", None)
+        notes.append("stripped_zero_verified_badge")
+
+    return notes
+
+
+def _is_placeholder_svg_markup(svg: str) -> bool:
+    """Detect unlabeled abstract shape placeholders or banned placeholder strings in custom SVG."""
+    if not svg or not isinstance(svg, str):
+        return False
+    if _BANNED_VISUAL_PLACEHOLDER_RE.search(svg):
+        return True
+    labels = [m.group(1).strip() for m in _SVG_TEXT_TAG_RE.finditer(svg) if m.group(1).strip()]
+    shape_count = len(_ABSTRACT_SHAPE_TAG_RE.findall(svg))
+    if not labels and shape_count >= 1:
+        # Unlabeled yellow/red/purple primitive collage or plain black/grey box placeholder
+        low = svg.lower()
+        has_primary_collage = sum(
+            1
+            for token in (
+                ("yellow", "#ff0", "#ffff00", "#facc15", "#eab308"),
+                ("red", "#f00", "#ff0000", "#ef4444", "#dc2626"),
+                ("purple", "#800080", "#a855f7", "#9333ea", "#b7adff", "#7c3aed"),
+            )
+            if any(c in low for c in token)
+        ) >= 2
+        if has_primary_collage:
+            return True
+        if len(labels) == 0 and _UNLABELED_DARK_BOX_RE.search(svg) and "<path" not in low:
+            return True
+    return False
+
+
+def sanitize_scene_visual_and_screenshots(scene: Dict[str, Any]) -> List[str]:
+    """Enforce no countdown-to-0, clean word-boundary headers, screenshot sanity, and grounded visuals."""
+    notes = sanitize_no_countdown_zero(scene)
+
+    if isinstance(scene.get("act_title"), str) and scene["act_title"].strip():
+        scene["act_title"] = compact_chapter_header(scene["act_title"], 48)
+    stinger = scene.get("stinger")
+    if isinstance(stinger, dict) and isinstance(stinger.get("title"), str):
+        stinger["title"] = compact_chapter_header(stinger["title"], 28)
+
+    # Screenshot sanity filter on web_capture scenes
+    has_capture = bool(
+        scene.get("evidence_mode") == "web_capture"
+        or scene.get("captured_image_path")
+        or scene.get("captured_image_uri")
+    )
+    if has_capture:
+        ok, reasons = validate_screenshot_sanity(
+            url=str(scene.get("captured_url") or scene.get("source_url") or ""),
+            title=str(scene.get("publication_name") or scene.get("headline") or ""),
+            ocr_text=str(scene.get("ocr_text") or scene.get("quote_text") or ""),
+            filename=str(scene.get("captured_image_path") or ""),
+            cited_source_url=str(scene.get("cited_source_url") or scene.get("source_url") or ""),
+        )
+        if not ok:
+            scene["evidence_mode"] = "press_quote"
+            scene.pop("captured_image_path", None)
+            scene.pop("captured_image_uri", None)
+            scene["focus_box"] = None
+            notes.append("rejected_screenshot:" + ",".join(reasons))
+
+    # Reject abstract unlabeled placeholder SVGs on story_metaphor_stage
+    if scene.get("svg_markup") and _is_placeholder_svg_markup(str(scene["svg_markup"])):
+        scene.pop("svg_markup", None)
+        notes.append("stripped_placeholder_svg")
+
+    # Enforce strict beat-to-visual binding on visual payloads
+    visual = scene.get("visual")
+    if isinstance(visual, dict):
+        rows = visual.get("rows")
+        if isinstance(rows, list):
+            clean_rows = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                lbl = str(row.get("label") or "").strip()
+                det = str(row.get("detail") or "").strip()
+                if not lbl or not det:
+                    continue
+                if _BANNED_VISUAL_PLACEHOLDER_RE.search(lbl) or _BANNED_VISUAL_PLACEHOLDER_RE.search(det):
+                    continue
+                clean_rows.append(row)
+            if len(clean_rows) >= 2:
+                visual["rows"] = clean_rows
+            elif visual.get("kind") in ("terminal", "code", "comparison", "architecture"):
+                # Cannot keep an ungrounded/placeholder structured diagram; drop visual cleanly.
+                scene.pop("visual", None)
+                notes.append("dropped_ungrounded_visual")
+        if isinstance(scene.get("visual"), dict) and isinstance(scene["visual"].get("concept"), str):
+            scene["visual"]["concept"] = compact_chapter_header(scene["visual"]["concept"], 46)
+
+    return notes
 
 
 ALLOWED_PRIMITIVES: Tuple[str, ...] = (
@@ -131,8 +303,8 @@ def _split_scenes_to_four_to_six_seconds(
 
     for ch_idx, ch in enumerate(chapters):
         act_num = int(ch.get("chapter_index") or (ch_idx + 1))
-        act_title = str(ch.get("chapter_title") or ch.get("act_title") or f"Act {act_num}").strip()
-        stinger_title = str(ch.get("short_stinger_title") or " ".join(act_title.split()[:4])).strip()
+        act_title = compact_chapter_header(str(ch.get("chapter_title") or ch.get("act_title") or f"Act {act_num}"), 48)
+        stinger_title = compact_chapter_header(str(ch.get("short_stinger_title") or act_title), 28)
         beats = list(ch.get("beats") or [])
         if not beats:
             continue
@@ -595,6 +767,7 @@ def compile_micro_beats(
                 sc.pop(key,None)
         if sc.get("reading_hold") and sc["archetype"] in ("clash_scorecard","evidence_press_card"):
             sc["readingHoldFrames"]=min(round(.65*resolved_fps),(sc["durationInFrames"]-sc["transitionOutFrames"])//4)
+        sanitize_scene_visual_and_screenshots(sc)
         direct_scene(sc, resolved_fps, clean_words)
 
     _fallback_invalid_geometry_scenes(scenes, resolved_fps, clean_words)
@@ -638,8 +811,6 @@ def _fallback_invalid_geometry_scenes(
     words: Sequence[Dict[str, Any]],
 ) -> None:
     """Keep compile from aborting on one broken geometry scene by swapping to story_metaphor_stage."""
-    from worker.longform_resilience import build_full_canvas_scene_fallback
-
     timeline_keys = (
         "startFrame", "durationInFrames", "transitionOutFrames", "start_sec", "end_sec",
         "scene_index", "act_index", "act_title", "stinger", "is_final_beat", "micro_beats",
@@ -648,6 +819,7 @@ def _fallback_invalid_geometry_scenes(
         try:
             validate_geometry(scene)
         except ValueError as exc:
+            from worker.longform_resilience import build_full_canvas_scene_fallback
             print(
                 f"[CompileMicroBeats] Scene {idx} failed {scene.get('archetype')} geometry ({str(exc)[:140]}); "
                 "swapping to story_metaphor_stage."
