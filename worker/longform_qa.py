@@ -195,6 +195,244 @@ def parse_vision_qa_response(raw_text: str) -> Dict[str, Any]:
     return {"pass": res["pass"] and not res["issues"], "issues": list(res["issues"])}
 
 
+_NON_MISSING_DEFECT_RE = re.compile(
+    r"(?i)\b(?:clip\w*|cut\s*off|cut\b|truncat\w*|overlap\w*|collid\w*"
+    r"|contrast|unreadable|blank|all[- ]black|all[- ]white|placeholder"
+    r"|wrong|mismatch\w*|broken|garbl\w*|typo\w*|misspell\w*)\b"
+)
+_MISSING_CAPTION_RE = re.compile(
+    r"(?i)(?:missing\s+(?:bottom\s+)?(?:karaoke\s+)?(?:captions?|subtitles?)"
+    r"|(?:no|absent|lacks?|without)\s+(?:visible\s+)?(?:bottom\s+)?(?:karaoke\s+)?(?:captions?|subtitles?)"
+    r"|(?:captions?|subtitles?)\s+(?:is|are)?\s*(?:missing|absent|not\s+visible|not\s+shown|not\s+rendered|omitted))"
+)
+_EXPLICIT_INDEX_RE = re.compile(r"(?i)\bindex\s*[:#]?\s*([0-7])\b")
+_FRAME_NUM_RE = re.compile(r"(?i)\b(?:frame|panel|tile)\s*#?\s*([0-8])\b")
+
+
+def is_caption_scheduled(props: Optional[Dict[str, Any]], t_sec: float) -> bool:
+    """Mirror `KaraokeCaptions.tsx` scheduling window (`start - 0.04 <= t <= end + 0.14`)."""
+    if not isinstance(props, dict):
+        return False
+    groups = props.get("caption_groups") or []
+    t = float(t_sec)
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        if not (g.get("words") or []):
+            continue
+        try:
+            start = float(g.get("start_sec", 0.0))
+            end = float(g.get("end_sec", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if (start - 0.04) <= t <= (end + 0.14):
+            return True
+    return False
+
+
+def _hist_percentile(hist: Sequence[int], total: int, q: float) -> int:
+    target = max(0.0, min(1.0, q)) * max(1, total)
+    acc = 0
+    for val, count in enumerate(hist):
+        acc += count
+        if acc >= target:
+            return val
+    return 255
+
+
+def detect_caption_pixels_in_frame(
+    frame_image: Image.Image,
+    edge_delta: int = 35,
+    min_edges_per_row: int = 6,
+    min_edge_rows: int = 3,
+    min_dynamic_range: int = 55,
+    min_margin_diff_ratio: float = 0.015,
+) -> Dict[str, Any]:
+    """Deterministically detect rendered caption pill + text pixels in the `bottom: 56` safe zone.
+
+    Uses pure Pillow (no numpy/cv2 required). Works at both full 1920x1080 and 480x270 tile scale.
+    Distinguishes real high-contrast text glyphs from blank frames and empty flat pill boxes.
+    """
+    gray = frame_image.convert("L")
+    w, h = gray.size
+    if w < 40 or h < 40:
+        return {"present": False, "reason": "frame_too_small"}
+
+    # Matches KaraokeCaptions.tsx: bottom: 56px, maxHeight: 132px, maxWidth: 1440px on 1920x1080.
+    y0 = max(0, int(round(h * 0.81)))
+    y1 = min(h, int(round(h * 0.965)))
+    x0 = max(0, int(round(w * 0.125)))
+    x1 = min(w, int(round(w * 0.875)))
+    if x1 <= x0 + 10 or y1 <= y0 + 5:
+        return {"present": False, "reason": "empty_roi"}
+
+    roi = gray.crop((x0, y0, x1, y1))
+    rw, rh = roi.size
+    roi_hist = roi.histogram()
+    roi_total = rw * rh
+    p02 = _hist_percentile(roi_hist, roi_total, 0.02)
+    p98 = _hist_percentile(roi_hist, roi_total, 0.98)
+    dyn_range = p98 - p02
+
+    # Reference background luminance from outer left/right margins in the same vertical band
+    margin_w = max(2, int(round(w * 0.06)))
+    left_m = gray.crop((0, y0, margin_w, y1))
+    right_m = gray.crop((w - margin_w, y0, w, y1))
+    m_hist = [a + b for a, b in zip(left_m.histogram(), right_m.histogram())]
+    m_total = max(1, left_m.size[0] * left_m.size[1] + right_m.size[0] * right_m.size[1])
+    margin_med = _hist_percentile(m_hist, m_total, 0.50)
+
+    roi_bytes = roi.tobytes()
+    diff_count = sum(1 for px in roi_bytes if abs(px - margin_med) >= edge_delta)
+    diff_ratio = diff_count / float(max(1, roi_total))
+
+    # Count scanlines containing glyph-like horizontal luminance transitions
+    strong_edge_rows = 0
+    for row_i in range(rh):
+        off = row_i * rw
+        row = roi_bytes[off : off + rw]
+        edges = 0
+        for col_i in range(rw - 1):
+            if abs(row[col_i + 1] - row[col_i]) >= edge_delta:
+                edges += 1
+        if edges >= min_edges_per_row:
+            strong_edge_rows += 1
+
+    present = (
+        dyn_range >= min_dynamic_range
+        and strong_edge_rows >= min_edge_rows
+        and diff_ratio >= min_margin_diff_ratio
+    )
+    return {
+        "present": present,
+        "dynamic_range": dyn_range,
+        "strong_edge_rows": strong_edge_rows,
+        "margin_diff_ratio": round(diff_ratio, 4),
+    }
+
+
+def _parse_missing_caption_claim(issue: str) -> Optional[Dict[str, Any]]:
+    """Return target panel indices if `issue` is strictly a 'missing captions' claim, else None."""
+    txt = (issue or "").strip()
+    if not txt:
+        return None
+    if not _MISSING_CAPTION_RE.search(txt):
+        return None
+    # Never suppress clipping, contrast, overlap, placeholder, blank, or other real defects.
+    if _NON_MISSING_DEFECT_RE.search(txt):
+        return None
+
+    indices: List[int] = []
+    for m in _EXPLICIT_INDEX_RE.finditer(txt):
+        idx = int(m.group(1))
+        if idx not in indices:
+            indices.append(idx)
+    if not indices:
+        for m in _FRAME_NUM_RE.finditer(txt):
+            num = int(m.group(1))
+            idx = 0 if num == 0 else num - 1
+            if idx not in indices:
+                indices.append(idx)
+    if not indices:
+        low = txt.lower()
+        pos_map = (
+            ("top-left", 0), ("top left", 0),
+            ("top-right", 3), ("top right", 3),
+            ("bottom-left", 4), ("bottom left", 4),
+            ("bottom-right", 7), ("bottom right", 7),
+        )
+        for needle, idx in pos_map:
+            if needle in low and idx not in indices:
+                indices.append(idx)
+
+    return {"indices": indices or None}
+
+
+def verify_missing_captions_against_frames(
+    issues: Sequence[str],
+    contact_sheet_path: Optional[Path] = None,
+    sample_times: Optional[Sequence[float]] = None,
+    props: Optional[Dict[str, Any]] = None,
+    mp4_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Suppress hallucinated 'missing captions' issues ONLY when props AND pixels confirm captions exist."""
+    raw_issues = list(issues or [])
+    if not raw_issues or not sample_times or not props:
+        return {"issues": raw_issues, "verified_caption_present": []}
+
+    sheet_img: Optional[Image.Image] = None
+    tile_w, tile_h = 480, 270
+    if contact_sheet_path is not None and Path(contact_sheet_path).exists():
+        try:
+            with Image.open(contact_sheet_path) as im:
+                sheet_img = im.convert("RGB")
+            tile_w = sheet_img.size[0] // 4
+            tile_h = sheet_img.size[1] // 2
+        except Exception:
+            sheet_img = None
+
+    def _inspect_index(idx: int) -> Optional[Dict[str, Any]]:
+        if idx < 0 or idx >= len(sample_times):
+            return None
+        t_sec = float(sample_times[idx])
+        if not is_caption_scheduled(props, t_sec):
+            return None
+        tile: Optional[Image.Image] = None
+        if sheet_img is not None and tile_w >= 40 and tile_h >= 40 and idx < 8:
+            col = idx % 4
+            row = idx // 4
+            tile = sheet_img.crop((col * tile_w, row * tile_h, (col + 1) * tile_w, (row + 1) * tile_h))
+        if tile is not None:
+            metrics = detect_caption_pixels_in_frame(tile)
+            if metrics.get("present"):
+                return {"index": idx, "t_sec": round(t_sec, 3), "source": "contact_sheet", **metrics}
+        if mp4_path is not None and Path(mp4_path).exists():
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    full_img = _extract_frame_image(Path(mp4_path), t_sec, Path(tmp) / f"cap_{idx}.png", width=640, height=360)
+                metrics = detect_caption_pixels_in_frame(full_img)
+                if metrics.get("present"):
+                    return {"index": idx, "t_sec": round(t_sec, 3), "source": "video_frame", **metrics}
+            except Exception:
+                return None
+        return None
+
+    kept: List[str] = []
+    verified_notes: List[Dict[str, Any]] = []
+    for issue in raw_issues:
+        claim = _parse_missing_caption_claim(issue)
+        if claim is None:
+            kept.append(issue)
+            continue
+
+        if claim["indices"] is not None:
+            target_indices = claim["indices"]
+            evidence = [_inspect_index(idx) for idx in target_indices]
+            if evidence and all(ev is not None for ev in evidence):
+                verified_notes.append({
+                    "note": "verified_caption_present",
+                    "suppressed_issue": issue,
+                    "frames": evidence,
+                })
+                continue
+        else:
+            # Global 'missing captions' claim: require every scheduled frame to pass pixel verification
+            scheduled = [i for i, t in enumerate(sample_times) if is_caption_scheduled(props, float(t))]
+            if scheduled:
+                evidence = [_inspect_index(idx) for idx in scheduled]
+                if all(ev is not None for ev in evidence):
+                    verified_notes.append({
+                        "note": "verified_caption_present",
+                        "suppressed_issue": issue,
+                        "frames": evidence,
+                    })
+                    continue
+
+        kept.append(issue)
+
+    return {"issues": kept, "verified_caption_present": verified_notes}
+
+
 def run_gemini_vision_qa(
     contact_sheet_path: Path,
     api_key: Optional[str] = None,
@@ -204,6 +442,9 @@ def run_gemini_vision_qa(
     post_fn: Optional[Callable[..., Any]] = None,
     sleep_fn: Optional[Callable[[float], None]] = None,
     passages: Optional[Sequence[str]] = None,
+    sample_times: Optional[Sequence[float]] = None,
+    props: Optional[Dict[str, Any]] = None,
+    mp4_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
     Call Gemini Flash Vision on the 4x2 contact sheet with strict 30s timeout and
@@ -280,7 +521,20 @@ def run_gemini_vision_qa(
             parts = ((candidates[0].get("content") or {}).get("parts")) or []
             raw_text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
             from worker.longform_recovery import reconcile_vision_result
-            return reconcile_vision_result(parse_vision_qa_response(raw_text))
+            result = reconcile_vision_result(parse_vision_qa_response(raw_text))
+            if not result["pass"] and result.get("issues") and sample_times and props:
+                check = verify_missing_captions_against_frames(
+                    result["issues"],
+                    contact_sheet_path=contact_sheet_path,
+                    sample_times=sample_times,
+                    props=props,
+                    mp4_path=mp4_path,
+                )
+                if check["verified_caption_present"]:
+                    result["verified_caption_present"] = check["verified_caption_present"]
+                    result["issues"] = check["issues"]
+                    result["pass"] = not check["issues"]
+            return result
         except Exception as exc:
             last_err = type(exc).__name__
             if attempt < max_retries:
@@ -317,6 +571,7 @@ def check_scene_panels(video, props):
     if not groups:
         return {"pass": True, "issues": [], "planned_samples": 0}
     issues=[]
+    verified_notes=[]
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)
         for start in range(0,len(groups),8):
@@ -329,6 +584,20 @@ def check_scene_panels(video, props):
             sheet.save(path/"batch.jpg",quality=94)
             report=run_gemini_vision_qa(path/"batch.jpg",passages=[json.dumps(x) for t,x in batch])
             if not report["pass"]:
-                issues.extend(report.get("issues") or ["Unconfirmed scene batch"])
-                break
-    return {"pass":not issues,"issues":issues,"planned_samples":len(groups)}
+                batch_issues = list(report.get("issues") or ["Unconfirmed scene batch"])
+                check = verify_missing_captions_against_frames(
+                    batch_issues,
+                    contact_sheet_path=path/"batch.jpg",
+                    sample_times=[t for t, _ in batch],
+                    props=props,
+                    mp4_path=Path(video),
+                )
+                if check["verified_caption_present"]:
+                    verified_notes.extend(check["verified_caption_present"])
+                if check["issues"]:
+                    issues.extend(check["issues"])
+                    break
+    out = {"pass":not issues,"issues":issues,"planned_samples":len(groups)}
+    if verified_notes:
+        out["verified_caption_present"] = verified_notes
+    return out

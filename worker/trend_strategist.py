@@ -27,11 +27,42 @@ for _p in (str(WORKER_DIR), str(ROOT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from worker.audience import discovery_queries, TOPICS, performance, audience_profile, evergreen_candidates, GUIDES, ranked_candidates, topic
-from config import get_genai_client, get_supabase_admin
-from director_agent import call_gemini_structured
+from worker.audience import (
+    CONTENT_PILLAR_WEIGHTS,
+    GUIDES,
+    TOPICS,
+    allocate_by_pillar_weights,
+    audience_profile,
+    classify_content_pillar,
+    compute_freshness_score,
+    compute_proof_score,
+    discovery_queries,
+    evergreen_candidates,
+    extract_concrete_proof,
+    extract_repo_name,
+    fetch_general_tech_feeds,
+    is_vaporware_or_rumor,
+    performance,
+    ranked_candidates,
+    topic,
+)
 from topic_dedup import add_candidate_to_ledger, build_covered_ledger, check_topic_uniqueness
-from youtube_uploader import get_oauth_credentials
+
+try:
+    from config import get_genai_client, get_supabase_admin
+except ImportError:
+    get_genai_client = None  # type: ignore[assignment]
+    get_supabase_admin = None  # type: ignore[assignment]
+
+try:
+    from director_agent import call_gemini_structured
+except ImportError:
+    call_gemini_structured = None  # type: ignore[assignment]
+
+try:
+    from youtube_uploader import get_oauth_credentials
+except ImportError:
+    get_oauth_credentials = None  # type: ignore[assignment]
 
 
 class StrategyIdeaOutput(BaseModel):
@@ -42,6 +73,16 @@ class StrategyIdeaOutput(BaseModel):
     recommended_style: Literal["swiss_studio"] = Field(default="swiss_studio")
     hook_options: List[str] = Field(..., min_length=3, max_length=3, description="3 sharp 0-3s conflict/curiosity-gap hooks")
     reach_score: int = Field(..., ge=1, le=100)
+    # Content Engine v2 proof-ready fields (backward-compatible, stored in raw_brief.ideas)
+    hook: str = ""
+    why_watch: str = ""
+    key_takeaway: str = ""
+    proof_source_url: str = ""
+    repo_name: str = ""
+    implementation_preview: str = ""
+    freshness_date: str = ""
+    proof_score: int = Field(default=0, ge=0, le=100)
+    pillar: str = ""
 
 
 class StrategyBriefOutput(BaseModel):
@@ -223,112 +264,92 @@ def build_channel_performance_digest(
 
 def _fetch_zero_quota_live_trends() -> Dict[str, Any]:
     """
-    Zero-quota live-trend fallback using general-tech RSS across 5 pillars,
-    Hacker News API, and GitHub Trending whenever Gemini Search Grounding is unavailable.
+    Zero-quota parallel live-trend fetcher using official developer changelogs/blogs,
+    high-velocity GitHub repos (with README snippets), and Hacker News top / Show HN posts.
     """
-    import re
-    import xml.etree.ElementTree as ET
-    import requests
-    from worker.audience import fetch_general_tech_feeds
+    from concurrent.futures import ThreadPoolExecutor
+    from worker.longform_trend_scout import fetch_github_trending_repos, fetch_hacker_news_top
+
+    def _safe_call(fn, *args):
+        try:
+            return fn(*args)
+        except Exception as exc:
+            print(f"[TrendStrategist] Live source warning ({getattr(fn, '__name__', 'src')}): {str(exc)[:100]}")
+            return []
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_feeds = pool.submit(_safe_call, fetch_general_tech_feeds, 20, 6)
+        f_gh = pool.submit(_safe_call, fetch_github_trending_repos, 10, 6)
+        f_hn = pool.submit(_safe_call, fetch_hacker_news_top, 12, 6)
+        feed_items = f_feeds.result()
+        gh_items = f_gh.result()
+        hn_items = f_hn.result()
 
     lines: List[str] = []
     citations: List[Dict[str, Any]] = []
-    seen_urls = set()
+    seen_urls: set[str] = set()
 
-    def _add_citation(title: str, url: str, score: int = 0) -> None:
+    def _add_citation(item: Dict[str, Any], title: str, url: str, score: int = 0) -> None:
         u = (url or "").strip()
-        if u and u not in seen_urls:
-            seen_urls.add(u)
-            citations.append({"title": (title or "")[:120], "url": u, "score": score})
+        if not u or not u.startswith("https://") or u in seen_urls:
+            return
+        if is_vaporware_or_rumor(title, str(item.get("description") or ""), u):
+            return
+        seen_urls.add(u)
+        citations.append({
+            "title": (title or "")[:120],
+            "url": u,
+            "proof_source_url": u,
+            "description": str(item.get("description") or title)[:220],
+            "repo_name": extract_repo_name(u, str(item.get("repo_name") or "")),
+            "implementation_preview": str(item.get("implementation_preview") or ""),
+            "freshness_date": str(item.get("freshness_date") or ""),
+            "pillar": str(item.get("pillar") or classify_content_pillar(title, u)),
+            "proof_kind": str(item.get("proof_kind") or "none"),
+            "has_proof": bool(item.get("has_proof")),
+            "stars": int(item.get("stars") or 0),
+            "license": str(item.get("license") or ""),
+            "source_type": str(item.get("source_type") or ""),
+            "score": score,
+        })
 
-    # 1. General-Tech 5-Pillar RSS (Hardware, Outages, AI/OS, Security, EV/Gaming/Infra)
-    for item in fetch_general_tech_feeds(limit=18, timeout=10):
-        t = str(item.get("title") or "").strip()
-        u = str(item.get("url") or "").strip()
-        pil = str(item.get("pillar") or "Tech").strip()
-        if t and u:
-            lines.append(f"- [{pil}] {t} [{u}]")
-            _add_citation(t, u, int(item.get("score") or 80))
+    if gh_items:
+        lines.append("## GitHub High-Velocity Open-Source Repos")
+        for repo in gh_items:
+            name = str(repo.get("repo_name") or repo.get("name") or "").strip()
+            desc = str(repo.get("description") or "").strip()
+            url = str(repo.get("url") or "").strip()
+            title = f"{name}: {desc}" if desc else name
+            if name and url:
+                lines.append(f"- [{repo.get('pillar', 'Open-Source AI Tools')}] {title} ({repo.get('stars', 0)} stars) [{url}]")
+                _add_citation(repo, title, url, int(repo.get("stars") or 0))
 
-    # 2. Additional Google News RSS (AI/OS & Cloud)
-    rss_feeds = [
-        ("Consumer Tech & AI", "https://news.google.com/rss/search?q=Apple+OR+NVIDIA+OR+OpenAI+OR+Windows+OR+Android+when:3d&hl=en-US&gl=US&ceid=US:en"),
-        ("Outages & Security", "https://news.google.com/rss/search?q=cloud+outage+OR+cybersecurity+OR+undersea+cable+when:4d&hl=en-US&gl=US&ceid=US:en"),
-    ]
-    for label, rss_url in rss_feeds:
-        try:
-            resp = requests.get(rss_url, timeout=10, headers={"User-Agent": "Mozilla/5.0"})
-            if resp.ok:
-                root = ET.fromstring(resp.text)
-                items = root.findall(".//item")[:5]
-                if items:
-                    lines.append(f"## Google News RSS ({label})")
-                    for item in items:
-                        title = (item.findtext("title") or "").strip()
-                        link = (item.findtext("link") or "").strip()
-                        pub = (item.findtext("pubDate") or "").strip()
-                        if title:
-                            lines.append(f"- {title} ({pub}) [{link}]")
-                            _add_citation(title, link)
-        except Exception as exc:
-            print(f"[TrendStrategist] Google News RSS ({label}) warning: {str(exc)[:100]}")
+    if feed_items:
+        lines.append("## Official Release Notes, Changelogs & Engineering Blogs")
+        for item in feed_items:
+            t = str(item.get("title") or "").strip()
+            u = str(item.get("url") or "").strip()
+            pil = str(item.get("pillar") or "Verified Dev News").strip()
+            if t and u:
+                lines.append(f"- [{pil}] {t} [{u}]")
+                _add_citation(item, t, u, int(item.get("score") or 80))
 
-    # 2. Hacker News Top Stories API
-    try:
-        top_res = requests.get("https://hacker-news.firebaseio.com/v0/topstories.json", timeout=10)
-        if top_res.ok:
-            ids = (top_res.json() or [])[:8]
-            hn_lines: List[str] = []
-            for item_id in ids:
-                try:
-                    ir = requests.get(f"https://hacker-news.firebaseio.com/v0/item/{item_id}.json", timeout=6)
-                    if not ir.ok:
-                        continue
-                    it = ir.json() or {}
-                    title = (it.get("title") or "").strip()
-                    url = (it.get("url") or f"https://news.ycombinator.com/item?id={item_id}").strip()
-                    score = int(it.get("score") or 0)
-                    if title:
-                        hn_lines.append(f"- {title} ({score} pts) [{url}]")
-                        _add_citation(title, url, score)
-                except Exception:
-                    continue
-            if hn_lines:
-                lines.append("## Hacker News Top Stories")
-                lines.extend(hn_lines)
-    except Exception as exc:
-        print(f"[TrendStrategist] Hacker News API warning: {str(exc)[:100]}")
-
-    # 3. GitHub Trending (Daily)
-    try:
-        gh_res = requests.get(
-            "https://github.com/trending?since=daily",
-            timeout=10,
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        if gh_res.ok:
-            repo_matches = re.findall(
-                r'<h2[^>]*class="h3 lh-condensed"[^>]*>\s*<a[^>]*href="(/[^"]+)"',
-                gh_res.text,
-            )
-            gh_lines: List[str] = []
-            for slug in repo_matches[:6]:
-                clean_slug = slug.strip().lstrip("/")
-                url = f"https://github.com/{clean_slug}"
-                gh_lines.append(f"- GitHub Trending: {clean_slug} [{url}]")
-                _add_citation(f"GitHub Trending: {clean_slug}", url)
-            if gh_lines:
-                lines.append("## GitHub Trending Today")
-                lines.extend(gh_lines)
-    except Exception as exc:
-        print(f"[TrendStrategist] GitHub Trending warning: {str(exc)[:100]}")
+    if hn_items:
+        lines.append("## Hacker News Top & Show HN")
+        for it in hn_items:
+            t = str(it.get("title") or "").strip()
+            u = str(it.get("url") or "").strip()
+            sc = int(it.get("score") or 0)
+            if t and u:
+                lines.append(f"- {t} ({sc} pts) [{u}]")
+                _add_citation(it, t, u, sc)
 
     brief = "\n".join(lines)[:6000]
     return {
         "ok": bool(brief),
         "model": "rss_hn_github_fallback",
         "brief": brief,
-        "citations": citations[:18],
+        "citations": citations[:32],
     }
 
 
@@ -719,9 +740,21 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
         f"YOUTUBE SHORTS BREAKOUT VELOCITY (LAST 7 DAYS):\n{json.dumps(yt_breakouts[:10], indent=2)}\n"
     )
 
-    from worker.story_examples import verified_examples
-    documents, examples = verified_examples()
+    documents: List[Dict[str, Any]] = []
+    examples: List[Dict[str, Any]] = []
+    try:
+        from worker.story_examples import verified_examples
+
+        documents, examples = verified_examples()
+    except Exception as exc:
+        print(f"[TrendStrategist] story_examples skipped ({type(exc).__name__}): {exc}")
     signals += documents
+    signal_by_url: Dict[str, Dict[str, Any]] = {}
+    for sig in signals:
+        su = str(sig.get("proof_source_url") or sig.get("url") or "").strip()
+        if su and su not in signal_by_url:
+            signal_by_url[su] = sig
+
     fallback = False
     try:
         brief = call_gemini_structured(
@@ -729,38 +762,100 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
             StrategyBriefOutput, role="deep_strategist",
         )
     except Exception as exc:
-        print(f"[TrendStrategist] Using documentation + general tech RSS fallback after {type(exc).__name__}")
+        print(f"[TrendStrategist] Using documentation + developer changelog fallback after {type(exc).__name__}")
         fallback = True
         brief = StrategyBriefOutput(
-            summary_diagnosis=f"Live writing unavailable. Ranking documented & RSS tech stories across hardware, outages, security, and software against {evidence['measured']} measured Shorts.",
-            winning_patterns=["Open with a concrete symptom or bottleneck.", "Name the real hardware, OS, or system mechanism.",
+            summary_diagnosis=f"Live writing unavailable. Ranking proof-verified developer tools, changelogs, and workflows against {evidence['measured']} measured Shorts.",
+            winning_patterns=["Open with a concrete symptom or bottleneck.", "Name the real repo, runtime, or system mechanism.",
                               "Show measurable before/after tradeoffs.", "Include an honest real-world limitation."],
-            avoid_patterns=["Unsupported claims", "AI-only echo chamber", "Repeated topics"],
+            avoid_patterns=["Unsupported claims", "Unverified rumors or vaporware", "Repeated topics"],
             ideas=[],
         )
-    # Build deterministic general-tech signal backups from verified live RSS/HN citations so recommendations never go empty
+    # Build deterministic proof-ready backups from live GitHub/changelog/HN citations
     rss_backups: List[StrategyIdeaOutput] = []
     for sig in (google_trends.get("citations") or []):
         st = str(sig.get("title") or "").strip()
-        su = str(sig.get("url") or "").strip()
-        if st and su.startswith("https://") and topic(st):
-            rss_backups.append(StrategyIdeaOutput(
-                topic_title=st[:85],
-                angle_brief=f"Break down the real engineering, cost, or consumer impact behind '{st[:75]}' using verified public documentation.",
-                why_now=f"{topic(st)} • Live general-tech signal",
-                source_urls=[su],
-                recommended_style="swiss_studio",
-                hook_options=[st[:72], f"Why {st.split()[0]}'s shift actually changes things", "What most headlines missed"],
-                reach_score=76,
-            ))
+        su = str(sig.get("proof_source_url") or sig.get("url") or "").strip()
+        desc = str(sig.get("description") or st).strip()
+        if not st or not su.startswith("https://") or not topic(st):
+            continue
+        if is_vaporware_or_rumor(st, desc, su):
+            continue
+        pil = str(sig.get("pillar") or classify_content_pillar(f"{st} {desc}", su))
+        repo_name = extract_repo_name(su, str(sig.get("repo_name") or ""))
+        preview = str(sig.get("implementation_preview") or "").strip()
+        if not preview:
+            proof = extract_concrete_proof(desc, url=su, fallback_desc=desc, license_name=str(sig.get("license") or ""), stars=int(sig.get("stars") or 0))
+            preview = str(proof.get("implementation_preview") or desc[:120])
+        fresh_d = str(sig.get("freshness_date") or "")
+        fresh_sc, _ = compute_freshness_score(fresh_d, evergreen=False, has_command=bool(sig.get("proof_kind") in ("command", "code")))
+        p_score = compute_proof_score(
+            http_status=200 if sig.get("has_proof") else 0,
+            url=su,
+            freshness_score=fresh_sc,
+            proof_kind=str(sig.get("proof_kind") or "official_doc"),
+            stars=int(sig.get("stars") or 0),
+            hn_points=int(sig.get("score") or 0) if str(sig.get("source_type") or "").startswith(("hacker_news", "show_hn")) else 0,
+        )
+        hook_txt = f"What does {repo_name} actually change?" if repo_name else st[:72]
+        rss_backups.append(StrategyIdeaOutput(
+            topic_title=st[:85],
+            angle_brief=f"Break down the real engineering mechanism behind '{st[:75]}' using verified primary documentation.",
+            why_now=f"{pil} • Verified live signal",
+            source_urls=[su],
+            recommended_style="swiss_studio",
+            hook_options=[hook_txt, f"Why {st.split()[0]} matters for production", "What the primary docs actually show"],
+            reach_score=max(70, min(92, p_score or 76)),
+            hook=hook_txt,
+            why_watch="Concrete technical tradeoff backed by primary source docs.",
+            key_takeaway=preview[:140],
+            proof_source_url=su,
+            repo_name=repo_name,
+            implementation_preview=preview[:140],
+            freshness_date=fresh_d,
+            proof_score=p_score,
+            pillar=pil,
+        ))
     candidate_pool = list(brief.ideas) + [StrategyIdeaOutput(**x) for x in examples] + rss_backups
     unique_ideas, filtered_dups = select_unique_pitches_with_backfill(
         candidates=candidate_pool,
         ledger=ledger,
         genai_client=None if fallback else genai_client,
         context_prompt=user_prompt,
-        target_count=7, signals=signals, profile=evidence,
+        target_count=10, signals=signals, profile=evidence,
     )
+    # Enrich surviving ideas with v2 proof/freshness/pillar fields & weight by winning niches
+    enriched_dicts: List[Dict[str, Any]] = []
+    for idea in unique_ideas:
+        d = idea.model_dump()
+        primary_url = str(d.get("proof_source_url") or (d.get("source_urls") or [""])[0] or "").strip()
+        sig = signal_by_url.get(primary_url) or {}
+        if is_vaporware_or_rumor(d.get("topic_title", ""), str(sig.get("description") or d.get("angle_brief", "")), primary_url):
+            continue
+        d["proof_source_url"] = primary_url
+        d["repo_name"] = d.get("repo_name") or extract_repo_name(primary_url, str(sig.get("repo_name") or ""))
+        d["pillar"] = d.get("pillar") or str(sig.get("pillar") or classify_content_pillar(f"{d.get('topic_title', '')} {d.get('angle_brief', '')}", primary_url))
+        d["freshness_date"] = d.get("freshness_date") or str(sig.get("freshness_date") or "")
+        if not d.get("implementation_preview"):
+            d["implementation_preview"] = str(sig.get("implementation_preview") or d.get("angle_brief", "")[:120])
+        if not d.get("hook"):
+            d["hook"] = (d.get("hook_options") or [d.get("topic_title", "")])[0]
+        if not d.get("why_watch"):
+            d["why_watch"] = d.get("why_now", "")
+        if not d.get("key_takeaway"):
+            d["key_takeaway"] = d.get("implementation_preview", "")
+        if not d.get("proof_score"):
+            f_sc, _ = compute_freshness_score(d["freshness_date"], evergreen=bool(sig.get("evergreen")), has_command=bool(sig.get("proof_kind") in ("command", "code")))
+            d["proof_score"] = compute_proof_score(
+                http_status=200 if primary_url.startswith("https://") else 0,
+                url=primary_url,
+                freshness_score=f_sc,
+                proof_kind=str(sig.get("proof_kind") or "official_doc"),
+                stars=int(sig.get("stars") or 0),
+            )
+        enriched_dicts.append(d)
+    weighted_dicts = allocate_by_pillar_weights(enriched_dicts, target=7, score_key="reach_score")
+    unique_ideas = [StrategyIdeaOutput(**d) for d in weighted_dicts]
     if not unique_ideas:
         raise RuntimeError("No supported Shorts pitches. Keeping previous recommendations.")
     dedup_stats = {
@@ -772,12 +867,13 @@ def generate_and_persist_strategy() -> Dict[str, Any]:
     # 3. Persist to Supabase `yt_strategy_runs` & `yt_content_ideas`
     raw_brief_payload = brief.model_dump()
     raw_brief_payload["ideas"] = [i.model_dump() for i in unique_ideas]
-    raw_brief_payload["ranking_version"] = 4
+    raw_brief_payload["ranking_version"] = 5
+    raw_brief_payload["pillar_weights"] = CONTENT_PILLAR_WEIGHTS
     raw_brief_payload["writer_fallback"] = fallback
     previous = sb.table("yt_strategy_runs").select("raw_brief").order("created_at", desc=True).limit(1).execute()
     if previous.data:
         scout = (previous.data[0].get("raw_brief") or {}).get("longform_scout")
-        if scout and scout.get("ranking_version") in (3, 4):
+        if scout and scout.get("ranking_version") in (3, 4, 5):
             raw_brief_payload["longform_scout"] = scout
     raw_brief_payload["monetization_goal"] = monetization_goal
     raw_brief_payload["autopilot_settings"] = prev_autopilot

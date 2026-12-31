@@ -305,6 +305,89 @@ def fetch_github_repo_stats(repo_or_url: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+_GENERIC_GITHUB_PATHS = {
+    "", "trending", "explore", "features", "topics", "collections", "events",
+    "sponsors", "pricing", "marketplace", "enterprise", "team", "security",
+    "login", "signup", "join", "settings", "notifications", "issues", "pulls",
+    "discussions", "search", "orgs", "organizations", "about", "readme",
+    "customer-stories", "solutions", "resources", "codespaces", "copilot",
+    "new", "dashboard", "stars", "site", "contact", "blog",
+}
+
+
+def extract_github_owner_repo(url_or_slug: str) -> Optional[str]:
+    """
+    Extract normalized lowercase `owner/repo` from a GitHub URL or slug.
+    Returns None for generic GitHub homepages/listings/auth paths (e.g. github.com, /trending, /explore).
+    """
+    from urllib.parse import urlparse
+
+    raw = (url_or_slug or "").strip()
+    if not raw:
+        return None
+    if raw.startswith(("http://", "https://")):
+        parsed = urlparse(raw)
+        host = (parsed.netloc or "").lower().removeprefix("www.")
+        if host != "github.com":
+            return None
+        parts = [p for p in (parsed.path or "").strip("/").split("/") if p]
+    else:
+        cleaned = re.sub(r"^(?:www\.)?github\.com/", "", raw, flags=re.IGNORECASE).strip("/")
+        cleaned = cleaned.split("?")[0].split("#")[0]
+        parts = [p for p in cleaned.split("/") if p]
+    if len(parts) < 2:
+        return None
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    if owner.lower() in _GENERIC_GITHUB_PATHS:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]+", owner) or not re.fullmatch(r"[A-Za-z0-9_.\-]+", repo):
+        return None
+    return f"{owner.lower()}/{repo.lower()}"
+
+
+def validate_github_screenshot_match(
+    requested_url: str,
+    final_url: str,
+    expected_repo: str = "",
+) -> Optional[str]:
+    """
+    Validate that a captured GitHub screenshot matches the exact cited `owner/repo`.
+    Rejects generic GitHub homepages, redirects to auth/trending, or unrelated repos
+    (e.g. pytorch/pytorch or anthropics/anthropic-quickstarts when another repo is cited).
+    """
+    from urllib.parse import urlparse
+
+    def _is_github_url(u: str) -> bool:
+        try:
+            host = (urlparse((u or "").strip()).netloc or "").lower().removeprefix("www.")
+            return host == "github.com" or host.endswith(".github.com")
+        except Exception:
+            return False
+
+    exp = extract_github_owner_repo(expected_repo) if (expected_repo or "").strip() else None
+    if (expected_repo or "").strip() and exp is None:
+        return f"invalid_expected_github_repo:{expected_repo}"
+
+    req_is_gh = _is_github_url(requested_url)
+    fin_is_gh = _is_github_url(final_url)
+
+    req_repo = extract_github_owner_repo(requested_url) if req_is_gh else None
+    fin_repo = extract_github_owner_repo(final_url) if fin_is_gh else None
+
+    if req_is_gh and req_repo is None:
+        return "generic_or_invalid_github_url"
+    if fin_is_gh and fin_repo is None:
+        return "redirected_to_generic_github_page"
+    if exp:
+        if req_is_gh and req_repo != exp:
+            return f"github_repo_mismatch:requested={req_repo}:expected={exp}"
+        if fin_is_gh and fin_repo != exp:
+            return f"github_repo_mismatch:final={fin_repo}:expected={exp}"
+    elif req_is_gh and fin_is_gh and req_repo != fin_repo:
+        return f"github_repo_redirect_mismatch:requested={req_repo}:final={fin_repo}"
+    return None
+
+
 def _is_blocked_capture_page(url: str, title: str, text_sample: str) -> bool:
     low_u = (url or "").lower()
     if any(tok in low_u for tok in ("/login", "/signin", "/auth", "/challenge", "/captcha")):
@@ -361,19 +444,35 @@ def capture_scroll_card(
     reuse_existing: bool = True,
     fallback_prompt: str = "",
     github_repo: str = "",
+    expected_github_repo: str = "",
 ) -> Optional[str]:
     """
     Capture a tall scrolling JPEG sheet via Playwright; if blocked (Cloudflare/403), cascade:
     Step A: og:image preview -> Step B: GitHub repo visual -> Step C: Nano Banana 3 illustration.
+    Strictly validates that GitHub captures match the exact cited `owner/repo` URL.
     """
     clean_url = (url or "").strip()
     if not clean_url or not clean_url.startswith(("http://", "https://")):
         return None
 
+    exp_repo = (expected_github_repo or github_repo or "").strip()
+    gh_err = validate_github_screenshot_match(clean_url, clean_url, expected_repo=exp_repo)
+    if gh_err:
+        print(f"[AssetHarvester] Rejected capture_scroll_card('{clean_url}'): {gh_err}")
+        return None
+
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    sidecar = out_path.with_suffix(out_path.suffix + ".source_url")
     if reuse_existing and out_path.exists() and out_path.stat().st_size > 15_000:
-        return str(out_path)
+        if sidecar.exists():
+            cached_url = sidecar.read_text(encoding="utf-8").strip()
+            if validate_github_screenshot_match(cached_url, cached_url, expected_repo=exp_repo) is None and (
+                not exp_repo or cached_url.rstrip("/").lower() == clean_url.rstrip("/").lower()
+            ):
+                return str(out_path)
+        else:
+            return str(out_path)
 
     try:
         from playwright.sync_api import sync_playwright
@@ -399,9 +498,15 @@ def capture_scroll_card(
                     return None
                 page.wait_for_timeout(1200)
 
+                final_url = page.url or clean_url
+                gh_final_err = validate_github_screenshot_match(clean_url, final_url, expected_repo=exp_repo)
+                if gh_final_err:
+                    print(f"[AssetHarvester] Rejected redirected capture '{final_url}': {gh_final_err}")
+                    return None
+
                 title = page.title() or ""
                 body_txt = page.evaluate("() => (document.body && document.body.innerText) ? document.body.innerText.slice(0, 2200) : ''")
-                if _is_blocked_capture_page(page.url, title, body_txt):
+                if _is_blocked_capture_page(final_url, title, body_txt):
                     return None
 
                 # Dismiss & hide cookie/consent banners, sticky chat widgets & login modals
@@ -446,6 +551,10 @@ def capture_scroll_card(
         if out_path.stat().st_size < 12_000:
             out_path.unlink(missing_ok=True)
             return None
+        try:
+            sidecar.write_text(final_url, encoding="utf-8")
+        except Exception:
+            pass
         return str(out_path)
     except Exception as exc:
         print(f"[AssetHarvester] capture_scroll_card('{clean_url}') blocked/skipped: {str(exc)[:120]}")
@@ -455,12 +564,14 @@ def capture_scroll_card(
     if og_hit:
         return og_hit
 
-    if github_repo and "/" in github_repo and "github.com" not in clean_url.lower():
+    verified_fallback_repo = extract_github_owner_repo(exp_repo) if exp_repo else None
+    if verified_fallback_repo and "github.com" not in clean_url.lower():
         gh_hit = capture_scroll_card(
-            f"https://github.com/{github_repo.strip('/')}",
+            f"https://github.com/{verified_fallback_repo}",
             out_path,
             timeout_ms=timeout_ms,
             reuse_existing=False,
+            expected_github_repo=verified_fallback_repo,
         )
         if gh_hit:
             return gh_hit

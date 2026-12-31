@@ -291,7 +291,7 @@ def pass1_generate_script(
         f"SOURCE MATERIAL:\n{source_text}\n\n"
         "Write three hook_candidates for FetchUp developers, then perform the strongest.\n"
         "Follow one task or artifact through six beats.\n"
-        "hook (0-3s): the first spoken line is eight words or fewer, specific to this topic, and names a real problem, surprise or result from the source. No greeting, logo intro, channel welcome or generic warning.\n"
+        "hook (0-3s): the first spoken line is eight words or fewer, opens immediately with a concrete problem, cost contrast, or real repo payoff from the source. No greeting, logo intro, channel welcome, 'stop scrolling', or generic warning.\n"
         "If Director Instructions or SOURCE MATERIAL give an exact opening line, speak that line as written.\n"
         "problem (3-12s): ask the viewer to predict what happens. Make the stakes specific.\n"
         "reveal (12-24s): name the tool and explain one mechanism in plain English.\n"
@@ -300,6 +300,7 @@ def pass1_generate_script(
         "cta (54-62s): answer the opening question and leave one concrete next step.\n"
         "Use only supplied facts. Label simulations. Never invent results, commands, savings, quotes, "
         "security advisories or first-person tests. No promised guides or replies.\n"
+        "STRICT VISUAL-PROMISE SYNC: NEVER say 'look at this command output', 'look at this split screen', 'look at this simulation', or 'watch this terminal output' unless that exact stdout, screenshot, or rendered comparison is supplied in SOURCE MATERIAL.\n"
         "Requirements for `theme_recommendation`:\n"
         "- Choose the exact matching theme_id:\n"
         "  * `warm_documentary` for biography, history, legendary investors, psychology, storytelling.\n"
@@ -315,7 +316,7 @@ def pass1_generate_script(
         "- Output `narration_beats` as 6 structured beats (`hook`, `problem`, `reveal`, `proof`, `catch`, `cta`), each with `beat`, `style` (acting direction only, NEVER in text), and `text` (at most 2-3 `<short pause>` tags across the whole script before major twists). Also output clean `spoken_narration` with all `<...>` tags stripped.\n"
         "- HARD-BANNED CORPORATE PR BUZZWORDS (never use): 'latency barrier', 'heavy neural tasks', 'silicon accelerators', 'enterprise APIs', 'raw embeddings', 'context windows', 'seamless integration', 'game-changer', 'paradigm shift', 'revolutionizing'.\n"
         "- NAMED-PROOF SCRIPT GATE: NEVER write vague unnamed scripts relying on 'a device', 'new reports', or 'extraction tools' without explicitly naming the actual tool, product, company, or source from SOURCE MATERIAL (e.g., Cellebrite, GrayKey, OpenCode, RustDesk).\n"
-        "- BANNED FILLER PHRASES: 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Hey guys', 'Welcome back'.\n"
+        "- BANNED FILLER & COMMENT-BAIT PHRASES: 'Here is the twist', 'breaking their entire business model today', 'In today's fast-paced world', 'Drop your thoughts below and subscribe', 'Comment below', 'Let me know in the comments', 'Like and subscribe', 'Save this before you forget', 'Wait till the end', 'Stop scrolling', 'Hey guys', 'Welcome back'.\n"
         "- Show one concrete puzzle, then trace a single artifact through the explanation. "
         "Give each step a visible action, a consequence and a reason to care. "
         "Separate commands into individual sentences. End with a practical check or limitation. "
@@ -418,6 +419,11 @@ def normalize_text_for_tts(narration: str) -> str:
         lambda m: m.group(1).lower(),
         out,
     )
+    try:
+        from worker.tts_pronunciation import normalize_for_tts
+    except ImportError:
+        from tts_pronunciation import normalize_for_tts
+    out = normalize_for_tts(out)
     for pattern, spoken_form in TTS_PRONUNCIATION_MAP:
         out = re.sub(pattern, spoken_form, out, flags=re.IGNORECASE)
     return out

@@ -81,9 +81,8 @@ def recover_director_validation_errors(
     for idx, beat in enumerate(beats):
         spoken = str(beat.get("spoken_text") or "").strip()
         if not spoken:
-            beat["spoken_text"] = _non_stopword_phrase(
-                str(beat.get("headline") or ""), f"Key mechanism step {idx + 1} changes system behavior."
-            )
+            headline_src = str(beat.get("headline") or "").strip()
+            beat["spoken_text"] = _non_stopword_phrase(headline_src, headline_src)
             spoken = beat["spoken_text"]
 
         # Repair stopword / clamped copy across visible text fields
@@ -166,6 +165,237 @@ def _find_duplicate_beat_positions(storyboard: Dict[str, Any]) -> List[Tuple[int
     return flagged
 
 
+_ANALOGY_MOTIF_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("desk_space", re.compile(r"\bdesk\s+space\b|\bsticky\s+notes?\b|\bdesk\s+gets\s+full\b", re.I)),
+    ("bookshelf", re.compile(r"\bbookshel(?:f|ves)\b|\blibrary\s+shel(?:f|ves)\b|\btextbook\b", re.I)),
+    ("filing_cabinet", re.compile(r"\bfiling\s+cabinet\b|\bindex\s+card\b", re.I)),
+    ("whiteboard", re.compile(r"\bwhiteboard\b|\bscratch\s*pad\b", re.I)),
+    ("assembly_line", re.compile(r"\bassembly\s+line\b|\bconveyor\s+belt\b", re.I)),
+    ("traffic", re.compile(r"\btraffic\s+jam\b|\btoll\s+booth\b|\bfour[- ]lane\s+highway\b|\bhighway\s+lane\b", re.I)),
+    ("kitchen", re.compile(r"\brestaurant\s+kitchen\b|\bhead\s+chef\b|\bprep\s+cook\b|\border\s+ticket\b", re.I)),
+    ("warehouse", re.compile(r"\bwarehouse\b|\bshipping\s+container\b|\bforklift\b", re.I)),
+    ("parking_lot", re.compile(r"\bparking\s+lot\b|\bparking\s+garage\b", re.I)),
+    ("bouncer", re.compile(r"\bbouncer\b|\bvelvet\s+rope\b|\bgatekeeper\b", re.I)),
+    ("water_tank", re.compile(r"\bwater\s+tank\b|\bbucket\s+brigade\b|\bfire\s+hose\b", re.I)),
+    ("bank_vault", re.compile(r"\bbank\s+vault\b|\bsafety\s+deposit\b", re.I)),
+    ("airport", re.compile(r"\bairport\s+security\b|\bbaggage\s+claim\b|\bboarding\s+pass\b", re.I)),
+    ("post_office", re.compile(r"\bpost\s+office\b|\bmail\s+room\b|\bsorting\s+office\b", re.I)),
+)
+_EXPLICIT_ANALOGY_RE = re.compile(
+    r"\b(?:think\s+of\s+(?:it|this)\s+like|it'?s\s+like|works\s+like|picture|imagine)\s+(?:a|an|the)?\s*([a-z][a-z0-9-]{2,22}(?:\s+[a-z][a-z0-9-]{2,22})?)",
+    re.I,
+)
+_STAT_TIER_RE = re.compile(
+    r"(?:\$\s*\d[\d,.]*(?:\s*[kmbKMB])?(?:/(?:mo|month|yr|year))?|\b\d+(?:\.\d+)?\s*(?:[kmgt]i?b|[km](?=\b|\s|[,.;:/-])|ms|s|x|%)\b)",
+    re.I,
+)
+_THREE_STEP_CUE_RE = re.compile(
+    r"(?:\bthree\s+(?:steps?|rules?|checks?|things?|pillars?|layers?|questions?|mistakes?)\b|"
+    r"\bfirst\b.{5,140}\bsecond\b.{5,140}\bthird\b|"
+    r"\bstep\s*1\b.{5,140}\bstep\s*2\b.{5,140}\bstep\s*3\b)",
+    re.I | re.S,
+)
+_DEDUP_STOPWORDS = frozenset({
+    "the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "will", "can",
+    "have", "has", "had", "into", "about", "when", "than", "then", "which", "they", "their",
+    "your", "more", "most", "some", "such", "only", "also", "just", "over", "each", "used",
+    "you", "our", "its", "not", "but", "all", "one", "two", "three", "like", "how", "what",
+    "why", "here", "there", "very", "even", "still", "make", "makes", "gets", "keep", "keeps",
+})
+_CLI_PROTECT_RE = re.compile(
+    r"(?:```|`[^`]{3,}`|--[a-z][a-z0-9-]{1,}|[A-Z][A-Z0-9_]{2,}=\S|"
+    r"\b(?:docker|ollama|curl|kubectl|python3?|node|npm|npx|pip3?|uv|cargo|git|gh|ffmpeg|brew|apt(?:-get)?|make|pytest|vllm|llama-(?:server|cli))\s+)",
+    re.I,
+)
+
+
+def _norm_tier_token(raw: str) -> str:
+    return re.sub(r"[\s,]+", "", raw.lower())
+
+
+def _content_tokens(text: str) -> List[str]:
+    return [
+        tok for tok in re.findall(r"[a-z0-9]{3,}", str(text or "").lower())
+        if tok not in _DEDUP_STOPWORDS
+    ]
+
+
+def _extract_analogy_keys(text: str) -> List[str]:
+    keys: List[str] = []
+    for name, pat in _ANALOGY_MOTIF_PATTERNS:
+        if pat.search(text):
+            keys.append(f"motif:{name}")
+    for m in _EXPLICIT_ANALOGY_RE.finditer(text):
+        phrase = " ".join(_content_tokens(m.group(1))[:2])
+        if phrase and len(phrase) >= 4:
+            keys.append(f"phrase:{phrase}")
+    return list(dict.fromkeys(keys))
+
+
+def _extract_stat_tier_set(text: str) -> frozenset[str]:
+    toks = [_norm_tier_token(m.group(0)) for m in _STAT_TIER_RE.finditer(text)]
+    # Ignore bare single-digit multipliers unless paired with another unit token
+    uniq = {t for t in toks if t and any(ch.isdigit() for ch in t)}
+    return frozenset(uniq)
+
+
+def detect_cross_act_repeats(storyboard: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """
+    Deterministically detect repeated analogies, repeated 3-step frameworks,
+    repeated stat tiers (e.g. 4k/32k/256k), and repeated 6+ content-word passages across acts.
+    """
+    chapters = storyboard.get("chapters") or []
+    seen_analogies: Dict[str, int] = {}
+    seen_tiers: List[Tuple[int, frozenset[str]]] = []
+    seen_frameworks: List[Tuple[int, frozenset[str]]] = []
+    seen_ngrams: Dict[Tuple[str, ...], int] = {}
+    findings: List[Dict[str, Any]] = []
+
+    for c_i, ch in enumerate(chapters):
+        for b_i, beat in enumerate(ch.get("beats") or []):
+            spoken = str(beat.get("spoken_text") or "").strip()
+            if not spoken:
+                continue
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", spoken) if s.strip()]
+            beat_has_framework = bool(_THREE_STEP_CUE_RE.search(spoken))
+            if beat_has_framework:
+                fw_toks = frozenset(_content_tokens(spoken))
+                if len(fw_toks) >= 5:
+                    for first_act, prev_toks in seen_frameworks:
+                        if first_act < c_i:
+                            overlap = len(fw_toks & prev_toks) / max(1, min(len(fw_toks), len(prev_toks)))
+                            if overlap >= 0.55:
+                                findings.append({
+                                    "kind": "repeated_framework",
+                                    "act_index": c_i,
+                                    "beat_index": b_i,
+                                    "first_act_index": first_act,
+                                    "key": ",".join(sorted(fw_toks & prev_toks)[:4]),
+                                    "sentence": spoken,
+                                })
+                                break
+                    else:
+                        seen_frameworks.append((c_i, fw_toks))
+
+            for sent in sents:
+                # 1. Repeated analogies / metaphors across acts
+                for a_key in _extract_analogy_keys(sent):
+                    if a_key in seen_analogies and seen_analogies[a_key] < c_i:
+                        findings.append({
+                            "kind": "repeated_analogy",
+                            "act_index": c_i,
+                            "beat_index": b_i,
+                            "first_act_index": seen_analogies[a_key],
+                            "key": a_key,
+                            "sentence": sent,
+                        })
+                    elif a_key not in seen_analogies:
+                        seen_analogies[a_key] = c_i
+
+                # 2. Repeated stat tiers (>= 2 numeric specs repeated in a later act)
+                tier_set = _extract_stat_tier_set(sent)
+                if len(tier_set) >= 2:
+                    matched_act: Optional[int] = None
+                    matched_overlap: frozenset[str] = frozenset()
+                    for first_act, prev_set in seen_tiers:
+                        if first_act < c_i:
+                            inter = tier_set & prev_set
+                            if len(inter) >= 2 and (len(inter) >= 3 or len(inter) / max(1, min(len(tier_set), len(prev_set))) >= 0.67):
+                                matched_act = first_act
+                                matched_overlap = inter
+                                break
+                    if matched_act is not None:
+                        findings.append({
+                            "kind": "repeated_stat_tier",
+                            "act_index": c_i,
+                            "beat_index": b_i,
+                            "first_act_index": matched_act,
+                            "key": "/".join(sorted(matched_overlap)),
+                            "sentence": sent,
+                        })
+                    else:
+                        seen_tiers.append((c_i, tier_set))
+
+                # 3. Repeated 6+ content-word passage across acts
+                c_toks = _content_tokens(sent)
+                if len(c_toks) >= 6:
+                    for n_i in range(len(c_toks) - 5):
+                        ng = tuple(c_toks[n_i : n_i + 6])
+                        if ng in seen_ngrams and seen_ngrams[ng] < c_i:
+                            findings.append({
+                                "kind": "repeated_phrase",
+                                "act_index": c_i,
+                                "beat_index": b_i,
+                                "first_act_index": seen_ngrams[ng],
+                                "key": " ".join(ng),
+                                "sentence": sent,
+                            })
+                            break
+                        seen_ngrams.setdefault(ng, c_i)
+
+    return findings
+
+
+def strip_cross_act_repeats(
+    storyboard: Dict[str, Any],
+    protect_act_indices: Optional[set[int]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Strip repeated cross-act analogy/framework/stat-tier sentences when a beat keeps
+    at least one other grounded sentence. Never invents filler prose; flags residuals
+    and protects implementation commands (e.g. Act 4).
+    """
+    findings = detect_cross_act_repeats(storyboard)
+    if not findings:
+        return []
+
+    chapters = storyboard.get("chapters") or []
+    protected = protect_act_indices if protect_act_indices is not None else set()
+    to_drop: Dict[Tuple[int, int], set[str]] = {}
+    actions: List[Dict[str, Any]] = []
+
+    for f in findings:
+        c_i, b_i = int(f["act_index"]), int(f["beat_index"])
+        sent = str(f.get("sentence") or "").strip()
+        kind = str(f.get("kind") or "")
+        entry = {
+            "kind": kind,
+            "act_index": c_i,
+            "beat_index": b_i,
+            "first_act_index": int(f.get("first_act_index", 0)),
+            "key": str(f.get("key") or ""),
+            "snippet": sent[:160],
+            "action": "flagged",
+        }
+        if c_i in protected and _CLI_PROTECT_RE.search(sent):
+            actions.append(entry)
+            continue
+        if kind != "repeated_framework" and sent:
+            to_drop.setdefault((c_i, b_i), set()).add(sent)
+        actions.append(entry)
+
+    for action_item in actions:
+        c_i, b_i = action_item["act_index"], action_item["beat_index"]
+        drops = to_drop.get((c_i, b_i))
+        if not drops or c_i >= len(chapters):
+            continue
+        beats = chapters[c_i].get("beats") or []
+        if b_i >= len(beats):
+            continue
+        beat = beats[b_i]
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", str(beat.get("spoken_text") or "")) if s.strip()]
+        kept = [s for s in sents if s not in drops]
+        if kept and len(kept) < len(sents):
+            beat["spoken_text"] = " ".join(kept)
+            if action_item["snippet"] in {d[:160] for d in drops}:
+                action_item["action"] = "stripped"
+
+    existing = list(storyboard.get("dedup_flags") or [])
+    existing.extend(actions)
+    storyboard["dedup_flags"] = existing
+    return actions
+
+
 def repair_repeated_chapters(
     storyboard: Dict[str, Any],
     max_retries: int = 2,
@@ -180,7 +410,8 @@ def repair_repeated_chapters(
     if not all_beats:
         raise ValueError("Corrupt storyboard: zero narrative beats generated.")
 
-    if not repeated_lines(all_beats, []):
+    cross_act_hits = detect_cross_act_repeats(storyboard)
+    if not repeated_lines(all_beats, []) and not cross_act_hits:
         return storyboard
 
     from pydantic import BaseModel, Field
@@ -196,6 +427,9 @@ def repair_repeated_chapters(
 
     for attempt in range(1, max(1, max_retries) + 1):
         flagged = _find_duplicate_beat_positions(storyboard)
+        if not flagged:
+            cross_hits = detect_cross_act_repeats(storyboard)
+            flagged = [(h["act_index"], h["beat_index"], h["sentence"][:140]) for h in cross_hits[:6]]
         if not flagged:
             break
         targets_payload = []
@@ -216,7 +450,7 @@ def repair_repeated_chapters(
                 schema_cls=BeatRewriteResponse,
                 timeout_sec=45.0,
                 system_instruction=(
-                    "Rewrite ONLY the flagged beats so zero phrases or sentences repeat across the script. "
+                    "Rewrite ONLY the flagged beats so zero phrases, analogies, 3-step frameworks, or stat tier tables repeat across acts. "
                     "Keep exact factual numbers/claims intact, keep conversational English with natural contractions, "
                     "and preserve ~25-40 words per beat."
                 ),
@@ -233,7 +467,7 @@ def repair_repeated_chapters(
             print(f"[LongformResilience] Repeated-line LLM repair attempt {attempt} warning: {str(exc)[:160]}")
 
         all_beats = [b for ch in chapters for b in (ch.get("beats") or [])]
-        if not repeated_lines(all_beats, []):
+        if not repeated_lines(all_beats, []) and not detect_cross_act_repeats(storyboard):
             return storyboard
 
     # Bounded lexical fallback after LLM retries: trim duplicated trailing clause on second occurrence
@@ -254,6 +488,7 @@ def repair_repeated_chapters(
                 unique_sents = [headline] if headline else sents
             beat["spoken_text"] = " ".join(unique_sents)
 
+    strip_cross_act_repeats(storyboard, protect_act_indices={3} if len(chapters) >= 4 else set())
     return storyboard
 
 
@@ -269,10 +504,11 @@ def build_full_canvas_scene_fallback(scene: Dict[str, Any], idx: int) -> Dict[st
     headline = str(out.get("headline") or f"Key Mechanism {idx + 1}").strip()
     if re.search(r"preview\s+only", headline, re.IGNORECASE):
         headline = f"Key Shift {idx + 1}"
-    spoken = str(out.get("spoken_text") or "").strip() or f"{headline} changes the cost and reliability curve."
+    spoken = str(out.get("spoken_text") or "").strip() or headline
 
     out["archetype"] = "story_metaphor_stage"
     out["headline"] = headline[:64]
+    out["spoken_text"] = spoken
     out["sublabel"] = str(out.get("sublabel") or "System Mechanism")[:56]
     out["surface"] = out.get("surface") if out.get("surface") in ("cream", "obsidian") else "cream"
     out["svg_markup"] = DEFAULT_EDITORIAL_SVG

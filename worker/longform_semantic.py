@@ -40,6 +40,66 @@ class Batch(BaseModel):
     visuals: list[Visual]
 
 
+_DRAMATIC_PCT_RE = re.compile(r"(?<![\w$])[+-]?\d{1,4}(?:,\d{3})*(?:\.\d+)?%")
+_DRAMATIC_CURRENCY_RE = re.compile(
+    r"\$\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*[kKmMbB])?(?:\s*/\s*(?:mo|month|yr|year|hr|hour|day))?"
+)
+_DRAMATIC_MULTIPLIER_RE = re.compile(
+    r"(?<![\w$])\d{1,4}(?:\.\d+)?\s*[x×](?=\s|$|[.,;:!?)\]-])"
+)
+_QTY_VERIFY_RE = re.compile(
+    r"(?:\$|(?<![\w$])[+-]?)\d[\d,.]*(?:\s*(?:[KMGT]i?B|ms|s|edits/s|%|/mo|/month|/yr|/year|x|×)(?!\w)|%)?"
+)
+
+
+def _norm_stat_blob(text: str) -> str:
+    return re.sub(r"[\s,]+", "", str(text or "").lower())
+
+
+def _stat_is_grounded(stat: str, source: str, kind: str) -> bool:
+    src_raw = str(source or "")
+    if not src_raw.strip():
+        return True
+    src_compact = _norm_stat_blob(src_raw)
+    stat_compact = _norm_stat_blob(stat)
+    if stat_compact and stat_compact in src_compact:
+        return True
+    num_m = re.search(r"\d+(?:\.\d+)?", stat.replace(",", ""))
+    if not num_m:
+        return True
+    num = num_m.group(0)
+    src_low = src_raw.lower().replace(",", "")
+    if kind == "percent":
+        return bool(re.search(rf"(?<![\w.])[+-]?{re.escape(num)}\s*(?:%|percent)\b", src_low))
+    if kind == "currency":
+        return bool(re.search(rf"(?:\$\s*{re.escape(num)}|\b{re.escape(num)}\s*(?:dollars?|usd)\b)", src_low))
+    if kind == "multiplier":
+        return bool(re.search(rf"(?<![\w.]){re.escape(num)}\s*(?:x|×|times)\b", src_low))
+    return False
+
+
+def find_ungrounded_dramatic_stats(text: str, source: str) -> list[str]:
+    """Return dramatic stats (percentages, currency amounts, multipliers) absent from source."""
+    if not str(source or "").strip() or not str(text or "").strip():
+        return []
+    flagged: list[str] = []
+    seen: set[str] = set()
+    for kind, pattern in (
+        ("percent", _DRAMATIC_PCT_RE),
+        ("currency", _DRAMATIC_CURRENCY_RE),
+        ("multiplier", _DRAMATIC_MULTIPLIER_RE),
+    ):
+        for m in pattern.finditer(text):
+            raw = m.group(0).strip()
+            key = _norm_stat_blob(raw)
+            if key in seen:
+                continue
+            seen.add(key)
+            if not _stat_is_grounded(raw, source, kind):
+                flagged.append(raw)
+    return flagged
+
+
 def validate(v,scene,source):
     if not scene["spoken_text"].strip():
         raise ValueError("missing narration")
@@ -66,16 +126,23 @@ def validate(v,scene,source):
             raise ValueError("unsupported architecture label "+key)
         if v.kind=="metric" and not re.search(r"\d[\d,.]*\s*[A-Za-z%/]+",row.detail):
             raise ValueError("metric missing value or unit")
-    for qty in re.findall(r"(?<!\w)\d[\d,.]*\s*(?:[KMGT]i?B|ms|s|edits/s|%)?", " ".join([v.concept]+[r.label+" "+r.detail for r in v.rows])):
+    for qty in _QTY_VERIFY_RE.findall(" ".join([v.concept]+[r.label+" "+r.detail for r in v.rows])):
         if qty.strip() not in v.quote or v.basis!="source":
             raise ValueError("unverified value "+qty)
+    _bad_concept = (v.concept or "").strip()
+    if _bad_concept == scene.get("archetype") or _bad_concept in {"editorial_headline_hook","mechanism_flow","clash_scorecard","evidence_press_card","economics_chart","timeline_escalation","story_metaphor_stage"} or re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+){2,}", _bad_concept):
+        raise ValueError("internal snake_case identifier used as concept: "+v.concept)
 
 
 def attach(scene,v,source,previous=None):
     validate(v,scene,source)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
     layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")
-    scene["visual"]=dict(**v.model_dump(),layout=layout,component=scene["archetype"],narration=scene["spoken_text"])
+    visual_data = v.model_dump()
+    _vc = str(visual_data.get("concept") or "").strip()
+    if _vc == scene.get("archetype") or re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+){2,}", _vc):
+        visual_data["concept"] = compact_word_boundary(str(scene.get("headline") or ""), 46)
+    scene["visual"]=dict(**visual_data,layout=layout,component=scene["archetype"],narration=scene["spoken_text"])
     scene["focusWords"]=[v.rows[min(i,len(v.rows)-1)].label for i in range(len(scene["micro_beats"]))]
     scene["progression"]=[v.rows[min(i,len(v.rows)-1)].detail for i in range(len(scene["micro_beats"]))]
     return layout
@@ -158,8 +225,10 @@ FACT_CHECK_PROMPT = (
     "and classify EVERY flagged issue into strict `severity`: 'critical' or 'minor'.\n\n"
     "SEVERITY 'critical' (FAIL-CLOSED — only for genuine factual defects):\n"
     "1. Fabricated or wrong empirical numbers, benchmarks, VRAM/RAM specs, prices, dates, or version numbers "
+    "(including ungrounded dramatic stats like +2400%, $5,000/mo, or invented multipliers like 10x/50x) "
     "that contradict or are absent from source evidence.\n"
-    "2. Invented company announcements, quotes, lawsuits, acquisitions, outages, or security breaches.\n"
+    "2. Invented company announcements, quotes, lawsuits, acquisitions, outages, security breaches, "
+    "or speculative future AI roadmap predictions not documented in the source.\n"
     "3. Direct factual contradictions of the supplied source evidence (for example claiming 'limits vanish' "
     "when evidence specifies a 256k context limit), objectively false technical claims, fabricated CLI commands, "
     "or misleading entity conflation.\n\n"
@@ -272,10 +341,33 @@ def _run_fact_check(storyboard, source):
     )
 
 
+def _append_dramatic_stat_findings(issues: list[Finding], storyboard: dict, source: str) -> list[Finding]:
+    """Deterministically flag ungrounded dramatic stats (+2400%, $5,000/mo, invented multipliers) as critical."""
+    if not str(source or "").strip():
+        return issues
+    beats = [b for c in storyboard.get("chapters") or [] for b in (c.get("beats") or [])]
+    existing_keys = {(int(f.beat), f.problem.lower()) for f in issues}
+    out = list(issues)
+    for beat_idx, beat in enumerate(beats):
+        spoken = str(beat.get("spoken_text") or "")
+        for stat in find_ungrounded_dramatic_stats(spoken, source):
+            if any(b == beat_idx and stat.lower() in p for b, p in existing_keys):
+                continue
+            out.append(Finding(
+                beat=beat_idx,
+                severity="critical",
+                problem=f"Fabricated or ungrounded dramatic stat '{stat}' is absent from source evidence.",
+                evidence_quote="",
+                suggested_fix="Remove the ungrounded stat or replace it strictly with an exact figure from the source.",
+            ))
+    return out
+
+
 def review_story(storyboard, source):
     """Fail before TTS only on unresolved critical factual defects; log minor warnings without aborting."""
     review = _run_fact_check(storyboard, source)
     issues = _normalize_review_issues(list(review.issues or []), storyboard, source)
+    issues = _append_dramatic_stat_findings(issues, storyboard, source)
     critical = [f for f in issues if f.severity == "critical"]
     minor = [f for f in issues if f.severity == "minor"]
     print(f"[LongformSemantic] review_story: preflight_critical_count={len(critical)} preflight_minor_count={len(minor)}")
@@ -291,7 +383,8 @@ def review_story(storyboard, source):
 def collect_review_issues(storyboard, source):
     """Return every factual finding with normalized severity ('critical' | 'minor')."""
     review = _run_fact_check(storyboard, source)
-    return _normalize_review_issues(list(review.issues or []), storyboard, source)
+    issues = _normalize_review_issues(list(review.issues or []), storyboard, source)
+    return _append_dramatic_stat_findings(issues, storyboard, source)
 
 
 def _phrase_supported(value, spoken):
@@ -446,8 +539,8 @@ _REPAIR_PROMPT = (
     "Targeted factual script editor. Rewrite ONLY the flagged narration beats using the supplied "
     "`relevant_source_snippets` and `evidence` so no unsupported factual claim or contradiction survives.\n\n"
     "RULES BY SEVERITY:\n"
-    "1. `critical` issues (wrong/fabricated stats, versions, prices, dates, invented events, or contradictions):\n"
-    "   - REMOVE any unverified stat, version, price, date, or event completely, OR replace it strictly with "
+    "1. `critical` issues (wrong/fabricated stats, dramatic stats like +2400% / $5,000/mo / invented multipliers, versions, prices, dates, invented events, speculative roadmap claims, or contradictions):\n"
+    "   - REMOVE any unverified stat, version, price, date, event, or speculative future prediction completely, OR replace it strictly with "
     "the exact verified facts and numbers present in `relevant_source_snippets`.\n"
     "   - Resolve direct contradictions explicitly (for example replace 'limits vanish at 48 GiB' with "
     "'at 48 GiB or more, the default is a 256k context length').\n"

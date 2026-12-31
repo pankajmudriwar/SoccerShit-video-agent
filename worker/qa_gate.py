@@ -118,20 +118,108 @@ _BANNED_SAAS_LEAK_TOKENS = (
     "$XX",
     "$XXX",
     "Lorem ipsum",
+    "Preview only",
+    "sample text",
     "[INSERT",
+    "insert link",
     "example.com",
+    "open-source/repo",
+    "github.com/open-source",
+    "github.com/open-stack",
+    "mail.agent.local",
+    "security.local",
+    "88% Zapier",
+    "1200ms vs 45ms",
+    "4.2s -> 0.04s",
 )
 
 _GENUINE_PLACEHOLDER_RE = re.compile(r"\b(?:TBD|TODO|PLACEHOLDER)\b", re.IGNORECASE)
 
+_VISUAL_PROMISE_PATTERNS = (
+    (
+        "stdout",
+        re.compile(r"\b(?:look at this (?:command|terminal) output|watch this terminal output|look at this stdout|look at this output)\b", re.IGNORECASE),
+    ),
+    (
+        "split_comparison",
+        re.compile(r"\b(?:look at this split[\s-]screen|in this split[\s-]screen|look at this side[\s-]by[\s-]side)\b", re.IGNORECASE),
+    ),
+    (
+        "simulation_or_demo",
+        re.compile(r"\b(?:look at this simulation|watch this simulation|look at this live demo|watch this live demo)\b", re.IGNORECASE),
+    ),
+)
+
+
+def check_visual_promise_sync(scenes: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """
+    Flag narration lines that promise a specific visual artifact (command output, split screen,
+    simulation/live demo) when no verified screenshot, stdout capture, or rendered comparison is bound.
+    """
+    mismatches: List[Dict[str, str]] = []
+    for idx, sc in enumerate(scenes, start=1):
+        sid = str(sc.get("scene_id") or f"scene{idx}")
+        spoken = str(sc.get("spoken_text") or "")
+        if not spoken:
+            continue
+        sc_html = str(sc.get("html_content") or "")
+        grammar = str(sc.get("visual_grammar") or "").lower()
+        has_capture = bool(
+            sc.get("has_verified_screenshot")
+            or sc.get("web_image_filename")
+            or ("./assets/captures/" in sc_html)
+            or ("./assets/web_scene_" in sc_html)
+        )
+        has_stdout = bool(
+            sc.get("has_stdout_capture")
+            or sc.get("stdout_capture")
+            or has_capture
+            or (
+                grammar in ("terminal_command_runner", "fetchup_dev_terminal", "fetchup_dev_editor", "context_command", "context_terminal")
+                and bool(re.search(r"<pre\b|<code\b|❯|\$ ", sc_html))
+            )
+        )
+        has_split = bool(
+            sc.get("has_rendered_comparison")
+            or grammar in (
+                "vertical_split_comparison",
+                "before_after_wipe_slider",
+                "split_image_clash",
+                "fetchup_documentary_split",
+                "context_compare",
+            )
+            or ("-before-panel" in sc_html and "-after-panel" in sc_html)
+        )
+        has_sim = bool(
+            sc.get("has_verified_simulation")
+            or has_capture
+            or has_split
+        )
+        for kind, pat in _VISUAL_PROMISE_PATTERNS:
+            m = pat.search(spoken)
+            if not m:
+                continue
+            ok = (
+                (kind == "stdout" and has_stdout)
+                or (kind == "split_comparison" and has_split)
+                or (kind == "simulation_or_demo" and has_sim)
+            )
+            if not ok:
+                mismatches.append({
+                    "scene_id": sid,
+                    "promise": kind,
+                    "phrase": m.group(0),
+                })
+    return mismatches
+
 
 def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """
-    Semantic leakage, emergency fallback, and single-word chop detection on storyboard_json.
-    Returns {"penalty": int, "passed": bool, "warnings": List[str], "leaked_tokens": List[str]}.
+    Semantic leakage, emergency fallback, visual-promise sync, and single-word chop detection on storyboard_json.
+    Returns {"penalty": int, "passed": bool, "warnings": List[str], "leaked_tokens": List[str], "visual_promise_mismatches": List[Dict[str, str]]}.
     """
     if not storyboard or not isinstance(storyboard, dict):
-        return {"penalty": 0, "passed": True, "warnings": [], "leaked_tokens": []}
+        return {"penalty": 0, "passed": True, "warnings": [], "leaked_tokens": [], "visual_promise_mismatches": []}
 
     scenes = storyboard.get("scenes") or []
     full_spoken = " ".join(str(s.get("spoken_text") or "") for s in scenes).lower()
@@ -170,6 +258,12 @@ def evaluate_storyboard_semantics(storyboard: Optional[Dict[str, Any]]) -> Dict[
         penalty += 50
         passed = False
         warnings.append(f"CRITICAL: leaked_placeholder_text ({', '.join(leaked[:5])})")
+
+    vp_mismatches = check_visual_promise_sync(scenes)
+    if vp_mismatches:
+        penalty += 15 * len(vp_mismatches)
+        sample = ", ".join(f"{x['scene_id']}:{x['promise']}" for x in vp_mismatches[:4])
+        warnings.append(f"warning: visual_promise_mismatch ({sample})")
 
     gmr = storyboard.get("gen_motion_report") or (storyboard.get("meta") or {}).get("gen_motion_report") or {}
     if isinstance(gmr, dict) and gmr:
@@ -295,14 +389,15 @@ def run_pre_publish_qa(
     tp = loud["true_peak_db"]
     checks["lufs"] = lufs
     checks["true_peak_db"] = tp
+    checks["true_peak_target_db"] = -1.0
 
     if lufs < -40.0:
         raise RuntimeError(f"QA Gate failed: Audio track is silent ({lufs:.1f} LUFS)")
     if lufs < -17.0 or lufs > -11.0:
         warnings.append(f"Loudness {lufs:.1f} LUFS outside -17..-11 LUFS target")
         score -= 8
-    if tp >= -0.2:
-        warnings.append(f"True peak {tp:.1f} dBTP near clipping")
+    if tp > -1.0:
+        warnings.append(f"True peak {tp:.2f} dBFS exceeds -1.0 dBFS headroom target")
         score -= 6
 
     outro_db = _measure_outro_mean_db(mp4_path, mp4_dur)
@@ -388,5 +483,9 @@ def run_pre_publish_qa(
         "warnings": warnings,
         "checks": checks,
     }
-    print(f"[QAGate] {'PASSED' if passed else 'REVIEW_REQUIRED'} score={score}/100 | dur={mp4_dur:.2f}s | lufs={lufs:.1f} | engine={report['tts_engine']} | warnings={len(warnings)}")
+    print(
+        f"[QAGate] {'PASSED' if passed else 'REVIEW_REQUIRED'} score={score}/100 | "
+        f"dur={mp4_dur:.2f}s | lufs={lufs:.1f} | true_peak_db={tp:.2f} | "
+        f"engine={report['tts_engine']} | warnings={len(warnings)}"
+    )
     return report

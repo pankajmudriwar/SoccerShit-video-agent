@@ -76,9 +76,87 @@ _FAKE_TUTORIAL_RE = re.compile(
     r"\b(?:git clone|pip install|npm install|nano \.env|vim \.env|systemctl|systemd|supervisord|pm2(?:\s+start)?)\b",
     re.IGNORECASE,
 )
+_BOILERPLATE_TUTORIAL_RE = re.compile(
+    r"\b(?:nano \.env|vim \.env|systemctl|systemd|supervisord|pm2(?:\s+start)?)\b",
+    re.IGNORECASE,
+)
+_SOURCE_GATED_INSTALL_RE = re.compile(
+    r"\b(?:git clone|pip3? install|npm install)\b",
+    re.IGNORECASE,
+)
+_SPECULATIVE_ROADMAP_RE = re.compile(
+    r"\b(?:will replace (?:all )?(?:developers|engineers|programmers|everyone)|"
+    r"in (?:the next )?(?:three|five|ten|3|5|10) years|"
+    r"soon every company will|agi will|inevitably replace|"
+    r"the future of ai will|by 203[0-9]\b.{0,30}\bwill\b)\b",
+    re.IGNORECASE,
+)
+
+SIX_ACT_RETENTION_ARC: Tuple[Dict[str, Any], ...] = (
+    {
+        "role": "hook_stakes_payoff",
+        "window": "0-25s",
+        "title_hint": "Hook + Stakes + Payoff",
+        "instruction": (
+            "Act 1 — Hook + Stakes + Payoff (0-25s): Open immediately with a concrete pain, failure, or paradox -> "
+            "show why the viewer should care right now (memory, cost, latency, outage, or wasted hours) -> "
+            "promise the exact takeaway and what they'll be able to run or verify by the end. "
+            "BAN 'Welcome back', 'Hey guys', greetings, or dry background intros."
+        ),
+    },
+    {
+        "role": "real_use_case",
+        "window": "25-75s",
+        "title_hint": "Real Use Case",
+        "instruction": (
+            "Act 2 — Real Use Case (25-75s): Walk through ONE grounded real-world workflow or failure scenario "
+            "tied to the source brief. Never use abstract fluff or repeat Act 1's opening lines."
+        ),
+    },
+    {
+        "role": "how_it_works",
+        "window": "75-180s",
+        "title_hint": "How It Works",
+        "instruction": (
+            "Act 3 — How It Works (75-180s): Step-by-step synced mechanism walkthrough showing exactly what happens "
+            "under the hood. Zero chopped text, zero repeated metaphors or analogies from earlier acts, "
+            "and state each numeric tier table ONCE (do not repeat the same table across later acts)."
+        ),
+    },
+    {
+        "role": "how_to_implement",
+        "window": "180-270s",
+        "title_hint": "How to Implement",
+        "instruction": (
+            "Act 4 — How to Implement (180-270s): MANDATORY concrete implementation step. Include real CLI commands, "
+            "flags, minimal config/code snippet, or verified setup steps grounded VERBATIM in the source URLs/brief. "
+            "Explain what each key flag or setting does. NEVER invent commands or boilerplate daemons (systemd/pm2/nano .env)."
+        ),
+    },
+    {
+        "role": "benefits_catch_roadmap",
+        "window": "270-330s",
+        "title_hint": "Benefits + The Catch",
+        "instruction": (
+            "Act 5 — Benefits + The Catch (+ Optional Verified Roadmap) (270-330s): Pair concrete wins directly with "
+            "honest limits (memory, cost, latency, maintenance, edge cases). Include a brief 'what's next / future' note "
+            "ONLY if the fetched source documents a concrete roadmap or release — BAN speculative AI predictions. "
+            "Do NOT repeat Act 3's analogy or stat tier table."
+        ),
+    },
+    {
+        "role": "actionable_end",
+        "window": "last 20s",
+        "title_hint": "Actionable End",
+        "instruction": (
+            "Act 6 — Actionable End (last 20s): Give ONE specific 2-minute test or action the viewer should run today "
+            "plus ONE crisp takeaway. Only mention a fetchup.xyz guide link if one is explicitly supplied."
+        ),
+    },
+)
 
 _BANNED_SPEECH_RE = re.compile(
-    r"(?:\bLet us\b|\bWe do not\b|\bYou do not\b|\bWelcome to chapter\b|\bWe have finally reached\b|"
+    r"(?:\bLet us\b|\bWe do not\b|\bYou do not\b|\bWelcome to chapter\b|\bWelcome back\b|\bWe have finally reached\b|"
     r"\bFurthermore\b|\bMoreover\b|\bAdditionally\b|\bIn conclusion\b|\bthe link in the description\b|"
     r"\bManual vs Automated\b|\bDeterministic Pass\b|"
     r"\bYOUR_TELEGRAM_BOT_TOKEN\b|\bYOUR_API_TOKEN\b|\bYOUR_API_KEY\b|"
@@ -327,7 +405,7 @@ class LongformBeatV5Schema(BaseModel):
     sublabel: str = ""
     spoken_text: str
     delivery_style: str = "intrigued, leaning in with quiet disbelief, brisk storytelling"
-    cue_phrases: List[CuePhraseSchema] = Field(default_factory=list, min_length=2, max_length=4)
+    cue_phrases: List[CuePhraseSchema] = Field(default_factory=list, max_length=4)
 
     # editorial_headline_hook
     start_num: str = ""
@@ -487,21 +565,217 @@ def build_youtube_chapters_text(chapters: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def lint_conversational_chapter(beats: List[Dict[str, Any]]) -> List[str]:
-    """Check an act's beats for tutorial leakage, banned essay prose, low contractions, or flat cues."""
+_CLI_VERB_LINE_RE = re.compile(
+    r"^\s*(?:\$\s+)?(?:"
+    r"docker|ollama|curl|wget|kubectl|helm|terraform|ffmpeg|ffprobe|python3?|node|npm|npx|pnpm|yarn|"
+    r"pip3?|uv|cargo|rustc|go|git|gh|brew|apt(?:-get)?|make|pytest|vllm|llama-(?:server|cli)|"
+    r"hf|huggingface-cli|bash|sh|\./\S+"
+    r")\s+\S+",
+    re.IGNORECASE,
+)
+_FLAG_TOKEN_RE = re.compile(r"(?<!\w)--[a-z][a-z0-9-]{2,}\b", re.IGNORECASE)
+_ENV_ASSIGN_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}=[^\s,;\"'`]+")
+_API_ENDPOINT_RE = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/[A-Za-z0-9_./:-]+")
+_CODE_BLOCK_RE = re.compile(r"```[a-zA-Z0-9_-]*\n(.*?)```", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`([^`\n]{4,120})`")
+_ACTIONABLE_VERB_RE = re.compile(
+    r"\b(?:run|execute|set|export|pass|configure|enable|disable|add|append|start|test|verify|benchmark|call|send|curl|check)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_source_commands_and_snippets(source_text: str) -> List[str]:
+    """Extract verbatim CLI commands, flags, env assignments, API endpoints, and code lines from source."""
+    text = str(source_text or "")
+    if not text.strip():
+        return []
+    found: List[str] = []
+    seen: set[str] = set()
+
+    def _add(item: str) -> None:
+        cleaned = re.sub(r"\s+", " ", str(item or "")).strip().lstrip("$ ").strip()
+        key = cleaned.lower()
+        if len(cleaned) >= 4 and key not in seen:
+            seen.add(key)
+            found.append(cleaned[:140])
+
+    for block in _CODE_BLOCK_RE.findall(text):
+        for line in block.splitlines():
+            line_s = line.strip()
+            if line_s and not line_s.startswith("#"):
+                _add(line_s)
+
+    for line in text.splitlines():
+        if _CLI_VERB_LINE_RE.match(line):
+            _add(line)
+
+    for inline in _INLINE_CODE_RE.findall(text):
+        s = inline.strip()
+        if _CLI_VERB_LINE_RE.match(s) or _FLAG_TOKEN_RE.search(s) or _ENV_ASSIGN_RE.search(s) or _API_ENDPOINT_RE.search(s):
+            _add(s)
+
+    for pat in (_ENV_ASSIGN_RE, _FLAG_TOKEN_RE, _API_ENDPOINT_RE):
+        for m in pat.finditer(text):
+            _add(m.group(0))
+
+    return found
+
+
+def _collect_beats_text(beats: List[Dict[str, Any]]) -> str:
+    parts: List[str] = []
+    for b in beats:
+        for key in ("spoken_text", "headline", "sublabel", "quote_text", "code", "metaphor_caption"):
+            val = b.get(key)
+            if isinstance(val, str) and val.strip():
+                parts.append(val.strip())
+        for node in b.get("nodes") or []:
+            if isinstance(node, dict):
+                parts.append(f"{node.get('label', '')} {node.get('sub', '')}".strip())
+        for row in b.get("rows") or []:
+            if isinstance(row, dict):
+                parts.append(f"{row.get('label', '')} {row.get('left_val', '')} {row.get('right_val', '')}".strip())
+    return " \n ".join(parts)
+
+
+def has_actionable_implementation_step(
+    beats: List[Dict[str, Any]],
+    source_text: str = "",
+) -> Tuple[bool, str]:
+    """
+    Verify an act contains at least one concrete runnable/actionable implementation step.
+    When `source_text` itself contains CLI commands, flags, env keys, or code snippets,
+    at least one extracted item (or its exact command/flag/env key) must appear verbatim.
+    """
+    if not beats:
+        return False, "empty_implementation_act"
+    blob = _collect_beats_text(beats)
+    blob_low = re.sub(r"\s+", " ", blob.lower())
+
+    source_items = extract_source_commands_and_snippets(source_text)
+    if source_items:
+        for item in source_items:
+            low_item = item.lower()
+            if low_item in blob_low:
+                return True, f"matched_source_snippet:{item[:48]}"
+            # Also match env key or flag token verbatim (e.g. OLLAMA_CONTEXT_LENGTH or --num-ctx)
+            if "=" in item:
+                env_key = item.split("=", 1)[0].strip().lower()
+                if len(env_key) >= 4 and env_key in blob_low:
+                    return True, f"matched_source_env:{env_key}"
+            toks = low_item.split()
+            if len(toks) >= 2 and f"{toks[0]} {toks[1]}" in blob_low:
+                return True, f"matched_source_cmd:{toks[0]} {toks[1]}"
+        return False, "missing_source_grounded_implementation_step"
+
+    # Prose-only source: require a concrete CLI/config/flag/endpoint or actionable step with a concrete target
+    if _FLAG_TOKEN_RE.search(blob) or _ENV_ASSIGN_RE.search(blob) or _API_ENDPOINT_RE.search(blob):
+        return True, "matched_concrete_config_or_flag"
+    if any(_CLI_VERB_LINE_RE.match(line.strip()) for line in blob.splitlines()):
+        return True, "matched_cli_command"
+    if re.search(
+        r"\b(?:docker|ollama|curl|kubectl|ffmpeg|python3?|node|npm|npx|pip3?|uv|cargo|git|gh|brew|pytest|vllm|llama-(?:server|cli))\s+[a-z0-9_./:-]+",
+        blob,
+        re.IGNORECASE,
+    ):
+        return True, "matched_inline_cli"
+    for b in beats:
+        sp = str(b.get("spoken_text") or "")
+        if _ACTIONABLE_VERB_RE.search(sp) and re.search(r"(?:--[a-z]|[A-Z_]{3,}=|\.(?:yaml|yml|json|toml|env|py|ts|js|sh)\b|/[a-z0-9_-]+/|localhost:\d+)", sp):
+            return True, "matched_actionable_config_step"
+    return False, "zero_runnable_or_actionable_steps"
+
+
+def validate_implementation_act(
+    chapters: List[Dict[str, Any]],
+    source_text: str = "",
+) -> Tuple[bool, str, int]:
+    """Check Act 4 (index 3 when >= 4 acts) for a mandatory concrete implementation step."""
+    if not chapters:
+        return False, "empty_chapters", 0
+    impl_idx = 3 if len(chapters) >= 4 else max(0, len(chapters) - 2)
+    ok, reason = has_actionable_implementation_step(chapters[impl_idx].get("beats") or [], source_text)
+    if ok:
+        return True, reason, impl_idx
+    # Fallback scan: check if another act contains a verified implementation step
+    for idx, ch in enumerate(chapters):
+        if idx == impl_idx:
+            continue
+        other_ok, other_reason = has_actionable_implementation_step(ch.get("beats") or [], source_text)
+        if other_ok:
+            return True, f"act_{idx + 1}:{other_reason}", impl_idx
+    return False, reason, impl_idx
+
+
+def _arc_role_for_index(idx: int, total_acts: int) -> str:
+    if total_acts <= 0:
+        return "how_it_works"
+    if idx == 0:
+        return "hook_stakes_payoff"
+    if idx == total_acts - 1:
+        return "actionable_end"
+    if total_acts >= 6 and idx < 6:
+        return str(SIX_ACT_RETENTION_ARC[idx]["role"])
+    if idx == 1:
+        return "real_use_case"
+    if idx == total_acts - 2:
+        return "benefits_catch_roadmap"
+    if total_acts >= 4 and idx == 3:
+        return "how_to_implement"
+    return "how_it_works"
+
+
+def lint_conversational_chapter(
+    beats: List[Dict[str, Any]],
+    act_index: Optional[int] = None,
+    total_acts: int = 6,
+    source_text: str = "",
+    instructions: str = "",
+) -> List[str]:
+    """Check an act's beats for tutorial leakage, banned essay prose, low contractions, retention rules, or flat cues."""
     issues: List[str] = []
     full_text = " ".join(str(b.get("spoken_text") or "") for b in beats)
     low = full_text.lower()
+    src_low = str(source_text or "").lower()
+    role = _arc_role_for_index(act_index, total_acts) if act_index is not None else ""
+    is_impl_act = role == "how_to_implement"
 
-    if _FAKE_TUTORIAL_RE.search(full_text):
+    if _BOILERPLATE_TUTORIAL_RE.search(full_text):
         issues.append("fake_tutorial_command_in_speech")
+    else:
+        for m in _SOURCE_GATED_INSTALL_RE.finditer(full_text):
+            cmd = m.group(0).lower()
+            if not (is_impl_act and src_low and cmd in src_low):
+                issues.append("fake_tutorial_command_in_speech")
+                break
     if re.search(r"https?://", low):
         issues.append("raw_url_in_spoken_text")
-    for bad in ("let us ", "welcome to chapter", "we have finally reached", "manual vs automated", "deterministic pass", "zero drift", "your_api_key", "your_api_token"):
+    for bad in ("let us ", "welcome back", "welcome to chapter", "we have finally reached", "manual vs automated", "deterministic pass", "zero drift", "your_api_key", "your_api_token"):
         if bad in low:
             issues.append(f"banned_phrase:{bad.strip()}")
     if re.search(r"(?<!for\s)(?<!an\s)\b(?:Example|Illustrative)\b", full_text, re.IGNORECASE):
         issues.append("visual_prefix_in_speech")
+
+    if role == "hook_stakes_payoff" and beats:
+        try:
+            from worker.opening_hooks import assess_hook_stakes_payoff
+        except ImportError:
+            from opening_hooks import assess_hook_stakes_payoff
+        opening_check = assess_hook_stakes_payoff(full_text)
+        if not opening_check["no_filler"]:
+            issues.append("weak_hook_filler")
+
+    if role == "benefits_catch_roadmap":
+        spec_m = _SPECULATIVE_ROADMAP_RE.search(full_text)
+        if spec_m and spec_m.group(0).lower() not in src_low:
+            issues.append(f"speculative_roadmap_prediction:{spec_m.group(0)[:40]}")
+
+    if str(source_text or "").strip():
+        try:
+            from worker.longform_semantic import find_ungrounded_dramatic_stats
+        except ImportError:
+            from longform_semantic import find_ungrounded_dramatic_stats
+        for stat in find_ungrounded_dramatic_stats(full_text, source_text)[:3]:
+            issues.append(f"ungrounded_dramatic_stat:{stat}")
 
     words = full_text.split()
     contractions = _CONTRACTIONS_RE.findall(full_text)
@@ -514,6 +788,59 @@ def lint_conversational_chapter(beats: List[Dict[str, Any]]) -> List[str]:
         if len(style.split()) < 5:
             issues.append(f"flat_delivery_style:{style}")
     return issues
+
+
+def audit_retention_structure(
+    storyboard: Dict[str, Any],
+    source_text: str = "",
+    instructions: str = "",
+) -> Dict[str, Any]:
+    """Audit a storyboard against the 6-act developer retention arc, cross-act dedup, and grounding rules."""
+    chapters = storyboard.get("chapters") or []
+    impl_ok, impl_reason, impl_idx = validate_implementation_act(chapters, source_text)
+    try:
+        from worker.opening_hooks import assess_hook_stakes_payoff
+    except ImportError:
+        from opening_hooks import assess_hook_stakes_payoff
+    try:
+        from worker.longform_resilience import detect_cross_act_repeats
+    except ImportError:
+        from longform_resilience import detect_cross_act_repeats
+    try:
+        from worker.longform_semantic import find_ungrounded_dramatic_stats
+    except ImportError:
+        from longform_semantic import find_ungrounded_dramatic_stats
+
+    act1_text = " ".join(str(b.get("spoken_text") or "") for b in (chapters[0].get("beats") or [])) if chapters else ""
+    hook_check = assess_hook_stakes_payoff(act1_text)
+    full_text = " ".join(
+        str(b.get("spoken_text") or "")
+        for ch in chapters
+        for b in (ch.get("beats") or [])
+    )
+    act5_idx = 4 if len(chapters) >= 5 else -1
+    act5_text = " ".join(str(b.get("spoken_text") or "") for b in (chapters[act5_idx].get("beats") or [])) if act5_idx >= 0 else ""
+    spec_hits = [
+        m.group(0) for m in _SPECULATIVE_ROADMAP_RE.finditer(act5_text)
+        if m.group(0).lower() not in str(source_text or "").lower()
+    ]
+    cross_repeats = detect_cross_act_repeats(storyboard)
+    dramatic_stats = find_ungrounded_dramatic_stats(full_text, source_text)
+    return {
+        "act_count": len(chapters),
+        "hook_stakes_payoff": hook_check,
+        "implementation_step": {"ok": impl_ok, "reason": impl_reason, "act_index": impl_idx},
+        "speculative_predictions": spec_hits,
+        "cross_act_repeats": len(cross_repeats),
+        "ungrounded_dramatic_stats": dramatic_stats,
+        "ok": bool(
+            hook_check["no_filler"]
+            and impl_ok
+            and not spec_hits
+            and not cross_repeats
+            and not dramatic_stats
+        ),
+    }
 
 
 def _call_llm_with_retry(
@@ -631,8 +958,13 @@ def _enforce_v5_editorial_rules(sb_dict: Dict[str, Any]) -> Dict[str, Any]:
             spoken = _ensure_complete_sentence(str(beat.get("spoken_text") or ""))
             norm = re.sub(r"[^a-z0-9]+", " ", spoken.lower()).strip()
             if norm and norm in seen_spoken:
-                spoken = _ensure_complete_sentence(f"{spoken.rstrip('.')} That shift reshapes how {beat['headline']} plays out.")
-                norm = re.sub(r"[^a-z0-9]+", " ", spoken.lower()).strip()
+                sb_dict.setdefault("dedup_flags", []).append({
+                    "kind": "duplicate_beat_spoken_text",
+                    "act_index": ch_idx,
+                    "beat_index": b_idx,
+                    "snippet": spoken[:160],
+                    "action": "flagged",
+                })
             if norm:
                 seen_spoken.add(norm)
             beat["spoken_text"] = spoken
@@ -1028,23 +1360,28 @@ def direct_longform_storyboard(
     min_words = 800
     clean_urls = extract_clean_urls(f"{source_text}\n{instructions}")
 
+    fetchup_guide_url = next((u for u in clean_urls if "fetchup.xyz" in u.lower()), "")
+    source_commands = extract_source_commands_and_snippets(source_text)
+    arc_lines = "\n".join(f"- {entry['instruction']}" for entry in SIX_ACT_RETENTION_ARC)
+
     bp_sys = (
-        "You are an InsiderForce / Founder-Wise investigative tech & business documentary director. "
-        "Write yt_title around a concrete technology and an actual viewer decision. Make the first "
-        "act demonstrate the stakes. Use thumbnail text that adds a second clue without repeating the "
-        "title. Never invent numbers or promise outcomes that the final act cannot demonstrate. "
-        "Output strict JSON matching the 3 to 6 act blueprint schema. ZERO coding tutorials."
+        "You are a senior developer-focused investigative tech documentary director. "
+        "Lock in the 6-act developer retention arc (5-7 min): "
+        "Act 1 Hook+Stakes+Payoff (0-25s), Act 2 Real Use Case (25-75s), Act 3 How It Works (75-180s), "
+        "Act 4 How to Implement (180-270s, MANDATORY source-grounded CLI/config/code step), "
+        "Act 5 Benefits + The Catch (+ optional verified roadmap ONLY if in source), "
+        "Act 6 Actionable End (last 20s: one 2-minute test + 1 crisp takeaway). "
+        "Write yt_title around a concrete technology and an actual viewer decision. "
+        "Use thumbnail text that adds a second clue without repeating the title. "
+        "Never invent numbers, dramatic stats (+2400%, $5,000/mo, 10x), speculative AI predictions, or ungrounded commands. "
+        "Output strict JSON matching the 3 to 6 act blueprint schema."
     )
     bp_user = (
-        f"Plan a {target_mins}-minute 16:9 investigative documentary grounded strictly in the user's source brief.\n"
-        "Choose 3 to 6 acts. Combine adjacent ideas when useful. Suggested arc:\n"
-        "- Act 1: Begin with one concrete dilemma the audience can solve. Leave its answer open.\n"
-        "- Act 2: Show the failure or the user need step by step.\n"
-        "- Act 3: The Hidden Mechanism (how it actually works via clear visual metaphors — ZERO git clone / pip install / CLI tutorials!)\n"
-        "- Act 4: Demonstrate the consequence using only source-backed evidence.\n"
-        "- Act 5: The Unspoken Catch (real limitation, pricing wall, or privacy nuance)\n"
-        "- Act 6: The Payoff & Verdict (resolve Act 1's open loop + 3-point decision framework)\n\n"
+        f"Plan a {target_mins}-minute 16:9 developer retention documentary grounded strictly in the user's source brief.\n"
+        "Use ALL 6 acts below in exact order:\n"
+        f"{arc_lines}\n\n"
         f"Verified source URLs:\n{json.dumps(clean_urls)}\n\n"
+        f"Extracted source commands/config/flags:\n{json.dumps(source_commands[:12])}\n\n"
         f"Source brief:\n{source_text[:5500]}\n\n"
         f"Director instructions:\n{instructions[:1000] or '(none)'}\n"
     )
@@ -1057,7 +1394,7 @@ def direct_longform_storyboard(
         "parallel_track": "parallel_track requires 3–4 durations with positive segments and common unit.",
     }
     act_sys = (
-        "You write InsiderForce-style investigative documentary narration paired with editorial motion archetypes: "
+        "You write crisp developer-focused investigative documentary narration paired with editorial motion archetypes: "
         "editorial_headline_hook, story_metaphor_stage (with safe inline SVG viewBox='0 0 880 420' containing 3-4 data-cue='0..3' groups), "
         "mechanism_flow, evidence_press_card (press_quote or web_capture), economics_chart, clash_scorecard, timeline_escalation. "
         "Only select archetypes from the supplied enum. Geometry headlines must be 1–60 characters. "
@@ -1066,12 +1403,16 @@ def direct_longform_storyboard(
         "unless you can fill every required field from the source. "
         "For numeric geometry provide geometry_evidence, one verbatim passage from the source brief containing all values. "
         "Use reading_hold only for a short evidence or scorecard reading pause. "
-        "Do not invent quantities or speedups. Use the simplest fitting scene. "
-        "Use natural contractions (don't, it's, here's, you're), punchy 4-12 word rhythm, rich 6-10 word delivery_style acting cues, "
-        "and ZERO fake coding commands (git clone, pip install, nano .env) or 'Example'/'Illustrative' spoken aloud."
+        "Do not invent quantities, speedups, or dramatic stats (+2400%, $5,000/mo, invented multipliers). Use the simplest fitting scene. "
+        "Use natural contractions (don't, it's, here's, you're), punchy 4-12 word rhythm, rich 6-10 word delivery_style acting cues. "
+        "BAN 'Welcome back', greetings, filler intros, boilerplate daemons (systemd, pm2, nano .env, vim .env), "
+        "speculative AI predictions, repeated analogies across acts, repeated 3-step frameworks, repeated stat tier tables, "
+        "and 'Example'/'Illustrative' spoken aloud. "
+        "In Act 4 (How to Implement), include real CLI commands, flags, or minimal config/code snippets grounded VERBATIM in the source."
     )
     act_sys += " " + " ".join(rule for key, rule in numeric_rules.items() if key in choices)
     from worker.longform_illustrations import repeated_lines
+    from worker.longform_resilience import detect_cross_act_repeats
     act_sys += (
         " Every beat needs an illustration from the schema plus subject_label and result_label, "
         "two distinct verbatim short phrases from this beat of at most 22 characters each. "
@@ -1081,9 +1422,20 @@ def direct_longform_storyboard(
     )
     chapters_out: List[Dict[str, Any]] = []
     words_per_act = max(140, min(185, round(target_words / len(bp.acts))))
+    impl_act_idx = 3 if len(bp.acts) >= 4 else max(0, len(bp.acts) - 2)
 
     for idx, act_bp in enumerate(bp.acts):
-        hook_note = "Beat 1 MUST be 'editorial_headline_hook' with a concise concrete hook. Leave numbers blank unless present in the source. " if idx == 0 else ""
+        role = _arc_role_for_index(idx, len(bp.acts))
+        role_spec = next((e for e in SIX_ACT_RETENTION_ARC if e["role"] == role), SIX_ACT_RETENTION_ARC[2])
+        role_note = f"ACT ROLE ({role_spec['window']}): {role_spec['instruction']}\n"
+        if role == "how_to_implement" and source_commands:
+            role_note += f"Source-verified commands/flags/snippets to ground verbatim in this act: {json.dumps(source_commands[:12])}\n"
+        if role == "actionable_end":
+            if fetchup_guide_url:
+                role_note += f"Optional guide URL you MAY reference (without speaking raw https://): {fetchup_guide_url}\n"
+            else:
+                role_note += "Do NOT mention or promise a fetchup.xyz guide link (none was supplied).\n"
+        hook_note = "Beat 1 MUST be 'editorial_headline_hook' with a concise concrete hook (<= 43 chars ideal, no 'Welcome back'). Leave numbers blank unless present in the source. " if idx == 0 else ""
         url_note = (
             f"You MAY use 1 'evidence_press_card' with evidence_mode='web_capture' and source_url='{act_bp.assigned_source_url}'."
             if act_bp.assigned_source_url
@@ -1092,9 +1444,11 @@ def direct_longform_storyboard(
         prior = [b for c in chapters_out for b in c["beats"]]
         continuity = " ".join(b["spoken_text"] for b in prior[-3:])
         act_user = (
+            f"{role_note}"
             f"Continue after this narration without recapping it: {continuity}\n"
             f"Earlier scenes: {[b['headline'] for b in prior]}\n"
-            f"Only cover this act. Save the final verdict and audience question for the final act.\n"
+            "Do NOT reuse earlier analogies, metaphors, 3-step frameworks, or stat tier tables from earlier acts.\n"
+            f"Only cover this act. Save the final 2-minute test and crisp takeaway for the final act.\n"
             f"Creative constraints: {instructions[:1000]}\n"
             f"Documentary Title: {bp.title}\n"
             f"Act {idx + 1} of {len(bp.acts)}: {act_bp.act_title}\n"
@@ -1109,17 +1463,27 @@ def direct_longform_storyboard(
         act_beats: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, act_user, act_schema, attempts=2)
         beats_dicts = [b.model_dump() for b in act_beats.beats]
 
-        issues = lint_conversational_chapter(beats_dicts)
+        issues = lint_conversational_chapter(
+            beats_dicts,
+            act_index=idx,
+            total_acts=len(bp.acts),
+            source_text=source_text,
+            instructions=instructions,
+        )
         repeats = repeated_lines(beats_dicts, prior)
         if repeats:
             issues.append(f"Replace these repeated lines with new details: {repeats[:3]}")
+        cross_hits = detect_cross_act_repeats({"chapters": [*chapters_out, {"beats": beats_dicts}]})
+        if cross_hits:
+            issues.append(f"Remove repeated cross-act analogies/frameworks/stat tiers: {[h['key'] for h in cross_hits[:3]]}")
         rewrite_budget = 3 if repeats else 1
         for rewrite_attempt in range(rewrite_budget if issues else 0):
             try:
                 rw_user = (
-                    f"Rewrite these beats as crisp InsiderForce documentary narration fixing ({', '.join(issues)}), "
+                    f"{role_note}"
+                    f"Rewrite these beats as crisp developer documentary narration fixing ({', '.join(issues)}), "
                     f"keeping all facts and ~{words_per_act} total words. "
-                    f"Do not reuse earlier openings or recap previous acts.\n"
+                    f"Do not reuse earlier openings, analogies, frameworks, stat tier tables, or recap previous acts.\n"
                     f"Continue after {continuity}. Ground all claims in {source_text[:3800]}\nBeats:\n{json.dumps(beats_dicts, ensure_ascii=False)}"
                 )
                 rw: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, rw_user, act_schema, attempts=2)
@@ -1135,11 +1499,39 @@ def direct_longform_storyboard(
         chapters_out.append({
             "chapter_index": idx + 1,
             "chapter_title": act_bp.act_title,
+            "act_role": role,
             "short_stinger_title": act_bp.short_stinger_title,
             "assigned_source_url": act_bp.assigned_source_url,
             "takeaway_rule": act_bp.takeaway_rule,
             "beats": beats_dicts,
         })
+
+    # Bounded Act 4 mandatory implementation check & single-pass repair (no infinite retry loops)
+    impl_warning: Optional[str] = None
+    impl_ok, impl_reason, impl_idx = validate_implementation_act(chapters_out, source_text)
+    if not impl_ok:
+        impl_ch = chapters_out[impl_idx]
+        repair_user = (
+            f"Act {impl_idx + 1} (How to Implement) is missing a concrete runnable/actionable step ({impl_reason}). "
+            "Rewrite ONLY this act's beats to include at least ONE concrete, source-grounded CLI command, flag, "
+            "minimal config/code snippet, or verified setup step copied verbatim from the source. "
+            "Do NOT invent commands or use boilerplate daemons (systemd/pm2/nano .env). Keep 3-7 beats.\n"
+            f"Verified source commands/flags/snippets: {json.dumps(source_commands[:12])}\n"
+            f"Current beats:\n{json.dumps(impl_ch['beats'], ensure_ascii=False)}\n\n"
+            f"Source brief:\n{source_text[:3800]}"
+        )
+        try:
+            repaired_impl: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, repair_user, act_schema, attempts=1)
+            impl_ch["beats"] = [b.model_dump() for b in repaired_impl.beats]
+        except Exception as impl_exc:
+            print(f"[LongformDirector] Act {impl_idx + 1} implementation repair warning: {impl_exc}")
+        impl_ok, impl_reason, _ = validate_implementation_act(chapters_out, source_text)
+        if not impl_ok:
+            if source_commands:
+                raise ValueError(
+                    f"Act {impl_idx + 1} missing source-grounded implementation step after bounded repair ({impl_reason})."
+                )
+            impl_warning = f"Act {impl_idx + 1} lacks runnable command/config step ({impl_reason})."
 
     cur_words = sum(len(str(b.get("spoken_text") or "").split()) for c in chapters_out for b in c["beats"])
     if cur_words < min_words:
@@ -1154,7 +1546,8 @@ def direct_longform_storyboard(
             before_w = sum(len(str(b.get("spoken_text") or "").split()) for b in ch_cur["beats"])
             exp_user = (
                 f"Expand Act {s_idx + 1} ('{ch_cur['chapter_title']}') to 165-190 spoken words across 6-7 beats with "
-                f"concrete economic math or architectural cause-and-effect from the source brief.\n"
+                f"concrete economic math or architectural cause-and-effect from the source brief. "
+                "Do NOT repeat analogies, 3-step frameworks, or stat tier tables from other acts.\n"
                 f"Current beats:\n{json.dumps(ch_cur['beats'], ensure_ascii=False)}\n\n"
                 f"Source brief:\n{source_text[:3500]}"
             )
@@ -1186,9 +1579,16 @@ def direct_longform_storyboard(
         "yt_tags": bp.yt_tags,
         "chapters": chapters_out,
     }
-    from worker.longform_resilience import assert_no_storyboard_corruption, recover_director_validation_errors
+    if impl_warning:
+        sb_dict["implementation_warning"] = impl_warning
+    from worker.longform_resilience import (
+        assert_no_storyboard_corruption,
+        recover_director_validation_errors,
+        strip_cross_act_repeats,
+    )
 
     assert_no_storyboard_corruption(sb_dict)
+    strip_cross_act_repeats(sb_dict, protect_act_indices={impl_act_idx})
     try:
         repair_repeated_chapters(sb_dict, source_text, act_sys=act_sys, act_schema=act_schema)
     except (ValueError, RuntimeError) as rep_exc:
@@ -1197,7 +1597,7 @@ def direct_longform_storyboard(
 
     try:
         _validate_directed_geometry(sb_dict["chapters"], source_text)
-        return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
+        out_sb = _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
     except (ValueError, RuntimeError) as dir_exc:
         print(f"[LongformDirector] Recovering non-corrupt director scene validation error before abort: {str(dir_exc)[:220]}")
         recover_director_validation_errors(sb_dict, source_text=source_text, error_msg=str(dir_exc))
@@ -1206,7 +1606,9 @@ def direct_longform_storyboard(
         except (ValueError, RuntimeError) as geo_exc:
             print(f"[LongformDirector] Swapping remaining geometry beats to safe full-canvas fallback: {str(geo_exc)[:180]}")
             recover_director_validation_errors(sb_dict, source_text=source_text, error_msg=str(geo_exc))
-        return _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
+        out_sb = _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
+    out_sb["retention_audit"] = audit_retention_structure(out_sb, source_text=source_text, instructions=instructions)
+    return out_sb
 
 
 def _chapter_repeat_rewrite(chapters, source_text, act_sys, act_schema):
@@ -1407,7 +1809,12 @@ def _validate_directed_geometry(chapters, source_text):
 
 
 def pronunciation(text):
-    return re.sub(r"(?<=\d)\s*MiB\b", " mebibytes", text)
+    out = re.sub(r"(?<=\d)\s*MiB\b", " mebibytes", text or "")
+    try:
+        from worker.tts_pronunciation import normalize_for_tts
+    except ImportError:
+        from tts_pronunciation import normalize_for_tts
+    return normalize_for_tts(out)
 
 
 def synthesize_longform_chapters_audio(
@@ -1458,7 +1865,7 @@ def synthesize_longform_chapters_audio(
         if consistent_backup:
             import asyncio
             from worker.longform_voice import record
-            ch_mp3, ts_data = asyncio.run(record(pronunciation(ch_text), ch_dir))
+            ch_mp3, ts_data = asyncio.run(record(pronunciation(ch_text), ch_dir, canonical_text=ch_text))
             speaker = "edge-tts:en-US-AndrewMultilingualNeural"
         else:
             ch_mp3 = synthesize_and_clean_audio(

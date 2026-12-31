@@ -7,7 +7,12 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 WEAK_OPENING_RE = re.compile(
     r"^\s*(?:"
     r"hey(?:\s+guys|\s+everyone|\s+there)?|hi(?:\s+guys|\s+everyone)?|hello(?:\s+everyone)?|"
-    r"welcome(?:\s+back)?|welcome to|in this (?:video|short|guide)|today(?:\s+we|\s+i)|"
+    r"alright(?:\s+guys|\s+everyone)?|what'?s\s+up(?:\s+guys|\s+everyone)?|"
+    r"good\s+(?:morning|afternoon|evening)|"
+    r"welcome(?:\s+back)?|welcome to|in this (?:video|short|guide)|"
+    r"in\s+today'?s\s+(?:video|episode|guide|deep\s+dive)|today(?:\s+we|\s+i)|"
+    r"if\s+you'?re\s+new\s+here|let'?s\s+(?:dive\s+in|jump\s+right\s+in|get\s+into\s+it|get\s+started)|"
+    r"so\s+(?:today|basically|first)\b|"
     r"don't skip|do not skip|wait till the end|wait until the end|stop scrolling|"
     r"you won't believe|listen carefully|this is important|before we (?:start|begin)|"
     r"let me (?:show|tell)|smash (?:that )?like"
@@ -16,6 +21,26 @@ WEAK_OPENING_RE = re.compile(
 )
 GENERIC_WARNING_RE = re.compile(
     r"^\s*(?:warning|caution|alert|attention|important)\s*[:!\-]",
+    re.I,
+)
+HOOK_SIGNAL_RE = re.compile(
+    r"\b(?:fail\w*|broke\w*|broken|crash\w*|bug|error|overflow|oom|timeout|slow\w*|lag\w*|"
+    r"cost\w*|bill\w*|burn\w*|waste\w*|leak\w*|limit\w*|cap\w*|missing|only\s+half|wrong|"
+    r"silent\w*|truncat\w*|drop\w*|evict\w*|stall\w*|freeze\w*|hang\w*|spike\w*|"
+    r"paradox|trap|catch|quietly|sudden\w*|hid\w*|instead|stop|don'?t|never|why|without|vs\.?|versus)\b",
+    re.I,
+)
+STAKES_SIGNAL_RE = re.compile(
+    r"\b(?:you|your|team\w*|production|deploy\w*|gpu\w*|vram|memory|ram|latency|bill\w*|cost\w*|"
+    r"budget|margin\w*|outage|downtime|hours?|minutes?|seconds?|risk\w*|lose|losing|lost|"
+    r"matter\w*|right\s+now|today|every\s+time|breaks?|fails?|crashes?|throttl\w*)\b|\$|\d+%|\d+[KMGT]i?B",
+    re.I,
+)
+PAYOFF_SIGNAL_RE = re.compile(
+    r"\b(?:by\s+the\s+end|in\s+this\s+breakdown|in\s+the\s+next|you'?ll\s+(?:know|see|learn|run|get|have|be\s+able)|"
+    r"we'?ll\s+(?:walk|show|break|cover|run|test|compare|trace)|"
+    r"here'?s\s+(?:how|what|why|the\s+exact)|exact\s+(?:command|config|fix|step|flag|test)|"
+    r"walk(?:ing)?\s+through|show\s+you|takeaway|run\s+today|fix\s+(?:it|this)|verify|reproduce)\b",
     re.I,
 )
 EXACT_OPENING_PATTERNS = (
@@ -155,6 +180,33 @@ def apply_opening_to_short_script(script: Any, source_text: str = "", instructio
     return script
 
 
+def assess_hook_stakes_payoff(text: str) -> Dict[str, Any]:
+    """Check whether an Act 1 opening delivers Hook + Stakes + Payoff without filler."""
+    cleaned = _clean(text)
+    first = first_sentence(cleaned)
+    no_filler = bool(first) and not is_weak_opening(first)
+    has_hook = bool(HOOK_SIGNAL_RE.search(cleaned))
+    has_stakes = bool(STAKES_SIGNAL_RE.search(cleaned))
+    has_payoff = bool(PAYOFF_SIGNAL_RE.search(cleaned))
+    missing: List[str] = []
+    if not no_filler:
+        missing.append("filler_opening")
+    if not has_hook:
+        missing.append("missing_hook")
+    if not has_stakes:
+        missing.append("missing_stakes")
+    if not has_payoff:
+        missing.append("missing_payoff")
+    return {
+        "ok": not missing,
+        "missing": missing,
+        "no_filler": no_filler,
+        "has_hook": has_hook,
+        "has_stakes": has_stakes,
+        "has_payoff": has_payoff,
+    }
+
+
 def apply_opening_to_longform(storyboard: Dict[str, Any], source_text: str = "", instructions: str = "") -> Dict[str, Any]:
     chapters = storyboard.get("chapters") or []
     if not chapters or not (chapters[0].get("beats") or []):
@@ -165,9 +217,11 @@ def apply_opening_to_longform(storyboard: Dict[str, Any], source_text: str = "",
     if reason != "kept" and opening:
         beat["spoken_text"] = replace_first_sentence(spoken, opening)
         if reason == "exact" or is_weak_opening(str(beat.get("headline") or "")):
-            beat["headline"] = clamp_headline(opening, 60)
+            beat["headline"] = clamp_headline(opening, 43)
     if source_text:
         storyboard["source_text"] = source_text
+    act1_text = " ".join(str(b.get("spoken_text") or "") for b in (chapters[0].get("beats") or [])[:3])
+    storyboard.setdefault("meta", {})["opening_assessment"] = assess_hook_stakes_payoff(act1_text)
     return storyboard
 
 
@@ -449,6 +503,11 @@ def opening_hook_beats(duration: float, words: Optional[Sequence[Dict[str, Any]]
     return times, focus
 
 
+_HEADLINE_DANGLING_STOPWORDS = frozenset({
+    "and", "or", "with", "of", "the", "a", "an", "for", "to", "from", "by", "in", "on", "at", "as",
+})
+
+
 def clamp_headline(text: str, limit: int = 43) -> str:
     """Clamp a display headline cleanly to <= limit chars and UTF-16 code units."""
     clean = _clean(text)
@@ -464,6 +523,10 @@ def clamp_headline(text: str, limit: int = 43) -> str:
             candidate = candidate.rsplit(" ", 1)[0].rstrip(" ,;:-—–")
         else:
             candidate = candidate[:-1].rstrip()
+    parts = candidate.split()
+    while len(parts) > 1 and parts[-1].lower().rstrip(".,;:!?") in _HEADLINE_DANGLING_STOPWORDS:
+        parts.pop()
+    candidate = " ".join(parts).rstrip(" ,;:-—–")
     if candidate:
         return candidate
     out = clean[:limit]

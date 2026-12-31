@@ -119,7 +119,11 @@ jobs:
             tests/test_dom_audit_js.py \
             worker/tests_one_shot_fixes.py \
             worker/tests_longform_preflight.py \
-            worker/tests_llm_router_heading.py
+            worker/tests_llm_router_heading.py \
+            worker/tests_v2_shorts_overhaul.py \
+            worker/tests_v2_longform_director.py \
+            worker/tests_v2_longform_visuals_tts.py \
+            worker/tests_v2_trend_scout.py
 
       - name: Verify no workflow contains a schedule trigger
         run: |

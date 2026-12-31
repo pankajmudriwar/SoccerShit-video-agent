@@ -523,7 +523,13 @@ def stitch_qa_and_upload_longform_job(
     )
     passages = [" ".join(w["w"] for w in storyboard.get("words", [])
                          if t-3 <= w["start"] < t+3) for t in sheet["sample_times"]]
-    vision_res = run_gemini_vision_qa(qa_sheet, passages=passages)
+    vision_res = run_gemini_vision_qa(
+        qa_sheet,
+        passages=passages,
+        sample_times=sheet["sample_times"],
+        props=props,
+        mp4_path=final_mp4,
+    )
 
     if vision_res["pass"] and any("visual" in s for s in props["scenes"]):
         from worker.longform_qa import check_scene_panels

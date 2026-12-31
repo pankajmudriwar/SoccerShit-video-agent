@@ -134,5 +134,166 @@ def preflight(path, opening_title=None):
         path.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding="utf8")
 
 
+from urllib.parse import urlparse
+
+
+_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+_LATIN_CHAR_RE = re.compile(r"[A-Za-z]")
+_SPAM_DOMAIN_RE = re.compile(
+    r"(?:coregold|usdt-?vcc|vcc-?usdt|(?<![a-z])usdt(?![a-z])|(?<![a-z])vcc(?![a-z])"
+    r"|crypto-?(?:signal|giveaway|airdrop|promo)|airdrop-?claim|wallet-?connect-?claim"
+    r"|seed-?phrase|casino|online-?betting|slot-?machine|forex-?bot|binary-?option"
+    r"|payday-?loan|buy-?followers|tether-?giveaway|binance-?promo)",
+    re.IGNORECASE,
+)
+_GENERIC_HUB_HOSTS = frozenset({
+    "github.com", "www.github.com", "docs.github.com",
+    "google.com", "www.google.com",
+    "youtube.com", "www.youtube.com",
+    "reddit.com", "www.reddit.com",
+    "twitter.com", "www.twitter.com", "x.com", "www.x.com",
+    "news.ycombinator.com",
+    "medium.com", "www.medium.com",
+    "substack.com", "www.substack.com",
+    "linkedin.com", "www.linkedin.com",
+    "facebook.com", "www.facebook.com",
+})
+_GITHUB_RESERVED_SEGMENTS = frozenset({
+    "features", "explore", "trending", "pricing", "login", "signup", "join",
+    "topics", "collections", "events", "sponsors", "enterprise", "team",
+    "marketplace", "settings", "notifications", "issues", "pulls", "orgs",
+    "about", "security", "customer-stories", "readme", "search", "new",
+    "organizations", "site", "contact", "terms", "privacy", "status",
+})
+_GENERIC_HOME_TITLE_RE = re.compile(
+    r"(?i)(?:github\s*[·|:\-]\s*build\s+and\s+ship|let'?s\s+build\s+from\s+here"
+    r"|sign\s+in\s+to\s+github|404\s*(?:not\s+found)?|page\s+not\s+found"
+    r"|access\s+denied|just\s+a\s+moment\.{0,3}|attention\s+required"
+    r"|verify\s+you\s+are\s+human|cloudflare)",
+)
+_BROKEN_FILENAME_RE = re.compile(
+    r"(?i)(?:preview[-_\s]?only|placeholder|error[-_]?page|not[-_]?found|\b404\b|blank[-_]?capture)"
+)
+_GITHUB_SLUG_IN_TEXT_RE = re.compile(
+    r"https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)",
+    re.IGNORECASE,
+)
+
+
+def extract_github_owner_repo(url: str):
+    """Return normalized (owner, repo) tuple if `url` points to a real GitHub repo, else None."""
+    raw = str(url or "").strip()
+    if not raw:
+        return None
+    if not re.match(r"^https?://", raw, re.IGNORECASE):
+        raw = "https://" + raw.lstrip("/")
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host not in ("github.com", "www.github.com"):
+        return None
+    parts = [p for p in (parsed.path or "").split("/") if p]
+    if len(parts) < 2:
+        return None
+    owner, repo = parts[0].lower(), parts[1].lower()
+    if owner in _GITHUB_RESERVED_SEGMENTS or repo in ("followers", "following", "repositories", "stars"):
+        return None
+    if repo.endswith(".git"):
+        repo = repo[:-4]
+    if not owner or not repo:
+        return None
+    return (owner, repo)
+
+
+def validate_screenshot_sanity(
+    url: str = "",
+    title: str = "",
+    ocr_text: str = "",
+    filename: str = "",
+    cited_source_url: str = "",
+):
+    """Validate screenshot metadata against spam, CJK hijack, generic hubs, and repo mismatches.
+
+    Returns ``(is_valid, reasons)`` where ``reasons`` is empty when the screenshot is safe to render.
+    """
+    reasons = []
+    url_s = str(url or "").strip()
+    title_s = str(title or "").strip()
+    ocr_s = str(ocr_text or "").strip()
+    file_s = str(filename or "").strip()
+    cited_s = str(cited_source_url or "").strip()
+
+    # 1. Broken/placeholder capture filename check
+    if file_s and _BROKEN_FILENAME_RE.search(file_s):
+        reasons.append("placeholder_or_error_filename")
+
+    # 2. Non-English / CJK spam page check (in title, OCR, or filename)
+    text_sample = " ".join(part for part in (title_s, ocr_s, file_s) if part)
+    if text_sample:
+        cjk_count = len(_CJK_CHAR_RE.findall(text_sample))
+        latin_count = len(_LATIN_CHAR_RE.findall(text_sample))
+        total_alpha = cjk_count + latin_count
+        if cjk_count >= 15 or (cjk_count >= 4 and total_alpha > 0 and (cjk_count / total_alpha) >= 0.15):
+            reasons.append("cjk_spam")
+
+    # 3. Crypto / unrelated spam domain or title check
+    spam_blob = " ".join(part for part in (url_s, file_s, title_s, ocr_s[:400]) if part)
+    if spam_blob and _SPAM_DOMAIN_RE.search(spam_blob):
+        reasons.append("crypto_or_unrelated_spam")
+
+    # 4. Generic homepage / login / 404 / bot-wall check
+    if url_s:
+        norm_url = url_s if re.match(r"^https?://", url_s, re.IGNORECASE) else "https://" + url_s.lstrip("/")
+        try:
+            parsed = urlparse(norm_url)
+            host = (parsed.hostname or "").lower()
+            path = (parsed.path or "").strip("/")
+            path_head = path.split("/")[0].lower() if path else ""
+            if host in _GENERIC_HUB_HOSTS and (
+                not path or (host in ("github.com", "www.github.com") and path_head in _GITHUB_RESERVED_SEGMENTS)
+            ):
+                reasons.append("generic_homepage")
+        except Exception:
+            pass
+    if (title_s or ocr_s) and _GENERIC_HOME_TITLE_RE.search(f"{title_s}\n{ocr_s[:300]}"):
+        if "generic_homepage" not in reasons:
+            reasons.append("generic_homepage")
+
+    # 5. GitHub owner/repo mismatch against cited source URL
+    cited_repo = extract_github_owner_repo(cited_s)
+    if cited_repo:
+        captured_repo = extract_github_owner_repo(url_s)
+        if captured_repo and captured_repo != cited_repo:
+            reasons.append(f"github_repo_mismatch:{captured_repo[0]}/{captured_repo[1]}!={cited_repo[0]}/{cited_repo[1]}")
+        elif not captured_repo and ocr_s:
+            for m in _GITHUB_SLUG_IN_TEXT_RE.finditer(ocr_s[:500]):
+                found = extract_github_owner_repo(m.group(0))
+                if found and found != cited_repo:
+                    reasons.append(f"github_repo_mismatch:{found[0]}/{found[1]}!={cited_repo[0]}/{cited_repo[1]}")
+                    break
+
+    return (len(reasons) == 0, reasons)
+
+
+def is_screenshot_sane(
+    url: str = "",
+    title: str = "",
+    ocr_text: str = "",
+    filename: str = "",
+    cited_source_url: str = "",
+) -> bool:
+    """Boolean convenience wrapper around :func:`validate_screenshot_sanity`."""
+    ok, _ = validate_screenshot_sanity(
+        url=url,
+        title=title,
+        ocr_text=ocr_text,
+        filename=filename,
+        cited_source_url=cited_source_url,
+    )
+    return ok
+
+
 if __name__=="__main__":
     preflight(sys.argv[1],sys.argv[2] if len(sys.argv)==3 else None)
