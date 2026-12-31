@@ -65,6 +65,13 @@ class MockResp:
 
 class TestWpFetchUpPublisher(unittest.TestCase):
     def setUp(self):
+        budget = patch("worker.article_budget.storage")
+        bucket = budget.start().return_value
+        bucket.download.side_effect = ValueError("not found")
+        client = patch("worker.config.get_supabase_admin", return_value=MagicMock())
+        client.start()
+        self.addCleanup(budget.stop)
+        self.addCleanup(client.stop)
         os.environ["WP_URL"] = "https://fetchup.xyz"
         os.environ["WP_USERNAME"] = "testuser"
         os.environ["WP_APP_PASSWORD"] = "testpass"
