@@ -377,7 +377,9 @@ const Shot = ({
                 transform: `translate3d(0px, ${headY.toFixed(2)}px, 0px)`,
               }}
             >
-              {v.concept}
+              {/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(String(v.concept || "").trim())
+                ? s.headline
+                : v.concept}
             </div>
           </Plane25D>
 
@@ -549,7 +551,14 @@ const Shot = ({
             >
               <IsometricTechDiagram
                 kind={v.kind}
-                headline={v.concept}
+                headline={
+                  String(v.concept || "").trim() === s.archetype ||
+                  /^[a-z0-9]+(?:_[a-z0-9]+){2,}$/.test(
+                    String(v.concept || "").trim(),
+                  )
+                    ? s.headline
+                    : v.concept
+                }
                 rows={v.rows}
                 palette={c}
                 durationInFrames={s.durationInFrames}

@@ -129,13 +129,20 @@ def validate(v,scene,source):
     for qty in _QTY_VERIFY_RE.findall(" ".join([v.concept]+[r.label+" "+r.detail for r in v.rows])):
         if qty.strip() not in v.quote or v.basis!="source":
             raise ValueError("unverified value "+qty)
+    _bad_concept = (v.concept or "").strip()
+    if _bad_concept == scene.get("archetype") or _bad_concept in {"editorial_headline_hook","mechanism_flow","clash_scorecard","evidence_press_card","economics_chart","timeline_escalation","story_metaphor_stage"} or re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+){2,}", _bad_concept):
+        raise ValueError("internal snake_case identifier used as concept: "+v.concept)
 
 
 def attach(scene,v,source,previous=None):
     validate(v,scene,source)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
     layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")
-    scene["visual"]=dict(**v.model_dump(),layout=layout,component=scene["archetype"],narration=scene["spoken_text"])
+    visual_data = v.model_dump()
+    _vc = str(visual_data.get("concept") or "").strip()
+    if _vc == scene.get("archetype") or re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+){2,}", _vc):
+        visual_data["concept"] = compact_word_boundary(str(scene.get("headline") or ""), 46)
+    scene["visual"]=dict(**visual_data,layout=layout,component=scene["archetype"],narration=scene["spoken_text"])
     scene["focusWords"]=[v.rows[min(i,len(v.rows)-1)].label for i in range(len(scene["micro_beats"]))]
     scene["progression"]=[v.rows[min(i,len(v.rows)-1)].detail for i in range(len(scene["micro_beats"]))]
     return layout
