@@ -39,10 +39,130 @@ import { StoryMetaphorScene } from "./scenes/StoryMetaphorScene";
 import { BlenderHybridScene } from "./scenes/BlenderHybridScene";
 import { Geometry, geometric, phase } from "./scenes/Geometry";
 
+const ZERO_COUNTDOWN_RE = /\b0(?:\.0+)?\s*(?:%|percent|verified)\b/i;
+
+const isCountdownToZeroHook = (scene: SceneProps): boolean => {
+  const rawEnd = String(scene.end_num ?? "").replace(/[^0-9.\-]/g, "");
+  const parsedEnd = Number.parseFloat(rawEnd);
+  const badge = String(scene.badge_text ?? "");
+  const emph = String(scene.emphasis_text ?? "");
+  if (ZERO_COUNTDOWN_RE.test(badge) || ZERO_COUNTDOWN_RE.test(emph)) {
+    return true;
+  }
+  if (!rawEnd || !Number.isFinite(parsedEnd) || parsedEnd === 0) {
+    return true;
+  }
+  return false;
+};
+
+const GroundedHeadlineHook: React.FC<{ scene: SceneProps }> = ({ scene }) => {
+  const badgeRaw = String(scene.badge_text ?? "").trim();
+  const badge = ZERO_COUNTDOWN_RE.test(badgeRaw) ? "" : badgeRaw;
+  const emphRaw = String(scene.emphasis_text ?? "").trim();
+  const emphasis = ZERO_COUNTDOWN_RE.test(emphRaw) ? "" : emphRaw;
+
+  return (
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        padding: "108px 110px 180px 110px",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
+        alignItems: "flex-start",
+        gap: 28,
+        opacity: 1,
+      }}
+    >
+      {badge && (
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 12,
+            backgroundColor: "#0F172A",
+            color: "#FFFFFF",
+            fontSize: 22,
+            fontWeight: 800,
+            letterSpacing: "0.06em",
+            padding: "10px 24px",
+            borderRadius: 999,
+          }}
+        >
+          <span
+            style={{
+              width: 10,
+              height: 10,
+              borderRadius: 999,
+              backgroundColor: "#D95D39",
+            }}
+          />
+          {badge.toUpperCase()}
+        </div>
+      )}
+      <div
+        style={{
+          maxWidth: 1480,
+          backgroundColor: "#FFFFFF",
+          border: "2px solid rgba(15, 23, 42, 0.14)",
+          borderRadius: 28,
+          padding: "52px 64px",
+          boxShadow: "0 16px 36px rgba(15, 23, 42, 0.08)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 20,
+        }}
+      >
+        <div
+          style={{
+            fontSize: scene.headline.length > 34 ? 62 : 76,
+            fontWeight: 900,
+            lineHeight: 1.08,
+            letterSpacing: "-0.025em",
+            color: "#0F172A",
+            overflowWrap: "break-word",
+          }}
+        >
+          {scene.headline}
+        </div>
+        {emphasis && (
+          <div
+            style={{
+              fontSize: 34,
+              fontWeight: 800,
+              color: "#D95D39",
+              lineHeight: 1.25,
+            }}
+          >
+            {emphasis}
+          </div>
+        )}
+        {scene.sublabel && (
+          <div
+            style={{
+              fontSize: 28,
+              fontWeight: 600,
+              color: "#475569",
+              lineHeight: 1.35,
+            }}
+          >
+            {scene.sublabel}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const SceneRouter: React.FC<{ scene: SceneProps }> = ({ scene }) => {
   switch (scene.archetype) {
     case "editorial_headline_hook":
-      return <EditorialHookScene scene={scene} />;
+      return isCountdownToZeroHook(scene) ? (
+        <GroundedHeadlineHook scene={scene} />
+      ) : (
+        <EditorialHookScene scene={scene} />
+      );
     case "mechanism_flow":
       return <MechanismFlowScene scene={scene} />;
     case "clash_scorecard":
@@ -252,7 +372,7 @@ const Shot = ({
                 fontSize: heading,
                 lineHeight: 1.07,
                 letterSpacing: "-0.02em",
-                overflowWrap: "anywhere",
+                overflowWrap: "break-word",
                 opacity: headOpacity,
                 transform: `translate3d(0px, ${headY.toFixed(2)}px, 0px)`,
               }}
@@ -277,7 +397,7 @@ const Shot = ({
                 ? 300 + j * 126
                 : 186 + j * 156;
             const cardH = horizontal ? 274 : wide ? 114 : 138;
-            const cardW = horizontal ? width - 30 : width;
+            const cardW = horizontal ? width - 48 : width;
             const size = Math.min(
               horizontal ? 40 : wide ? 34 : 38,
               Math.max(
@@ -359,7 +479,7 @@ const Shot = ({
                       fontWeight: 700,
                       lineHeight: 1.14,
                       whiteSpace: code ? "pre-wrap" : "normal",
-                      overflowWrap: "anywhere",
+                      overflowWrap: code ? "anywhere" : "break-word",
                     }}
                   >
                     {detail}
@@ -370,11 +490,14 @@ const Shot = ({
                       <span
                         style={{
                           position: "absolute",
-                          top: cardH / 2 - 26,
-                          right: -28,
-                          fontSize: 40,
+                          top: cardH / 2 - 24,
+                          right: -40,
+                          width: 32,
+                          textAlign: "center",
+                          fontSize: 34,
                           fontWeight: 800,
                           color: c.accent,
+                          pointerEvents: "none",
                         }}
                       >
                         →
@@ -554,7 +677,7 @@ const Shot = ({
                 (shot.headline.length > 29 ? 72 : 86) +
                 "px/1.05 Arial",
               letterSpacing: "-0.02em",
-              overflowWrap: "anywhere",
+              overflowWrap: "break-word",
               opacity: Math.min(1, headEnter * 1.4),
               transform: `translate3d(0px, ${headY.toFixed(2)}px, 0px)`,
             }}
