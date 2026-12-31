@@ -1,0 +1,35 @@
+name: FetchUp article publication
+on:
+  schedule:
+    - cron: '30 2,13 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fetchup-article-publication
+  cancel-in-progress: false
+jobs:
+  article:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      WP_URL: ${{ secrets.WP_URL || 'https://www.fetchup.xyz' }}
+      WP_USERNAME: ${{ secrets.WP_USERNAME }}
+      WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+      GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
+      FETCHUP_SMART_AUTHORIZED: owner-enabled
+      LLM_MAX_503_ROUNDS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r worker/requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m worker.article_worker
