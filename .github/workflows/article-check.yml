@@ -2,7 +2,7 @@ name: Article automation checks
 on:
   push:
     branches: [feature/autonomous-fetchup-articles]
-    paths: ['worker/article_*.py', 'worker/tests_article_*.py', '.github/workflows/article-check.yml']
+    paths: ['worker/**', 'web/**', '.github/workflows/article-check.yml']
 permissions:
   contents: read
 jobs:
@@ -43,3 +43,13 @@ jobs:
           storage(sb)
           print('Private editorial storage verified')
           PY
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci && npm run typecheck && npm test
+        working-directory: web
