@@ -112,7 +112,21 @@ class Article(Companion):
         self.record("article_publishing",wordpress="publishing",error="")
         published=release(self,review,rev)
         self.record("verification_pending",post=published["id"],published_url=published["link"])
-        verify_published(self,published,review)
+        try:
+            verify_published(self,published,review)
+        except Exception:
+            # Only this newly created, exact revision may be withdrawn.
+            from worker.wp_blog_publisher import _wp_post
+            _,headers,tls=_wp_credentials()
+            saved=read(API+"posts/"+str(published["id"])+"?context=edit",headers).json()
+            marker="<!-- fetchup:"+self.id+":"+rev+" -->"
+            if marker not in saved.get("content",{}).get("raw",""):
+                raise Hold("Publication verification failed; ownership mismatch requires reconciliation.")
+            result=_wp_post(API+"posts/"+str(published["id"]),headers,json_body={"status":"draft"},verify=tls)
+            if result.status_code!=200 or result.json().get("status")!="draft":
+                raise Hold("Verification failed and withdrawal is unconfirmed; reconcile immediately.")
+            self.record("editorial_hold",wordpress="draft",error="Post-publication verification failed; article retained privately.")
+            raise
         self.record("article_published",wordpress="published",url=published["link"],error="",published_at=now())
         return published
 
@@ -121,6 +135,10 @@ def verify_published(c,post,review):
     if int(policy["category_id"]) not in post.get("categories",[]): raise Hold("Technology category missing.")
     response=read(post["link"])
     doc=BeautifulSoup(response.content,"html.parser")
+    from urllib.robotparser import RobotFileParser
+    robot=RobotFileParser()
+    robot.parse(read(ROOT+"robots.txt").text.splitlines())
+    if not robot.can_fetch("Googlebot",post["link"]): raise Hold("Googlebot is blocked by robots.txt.")
     if "noindex" in (response.headers.get("X-Robots-Tag","")+" ".join(n.get("content","") for n in doc.select('meta[name="robots"]'))).lower():
         raise Hold("Published URL is not indexable.")
     canonical=doc.select_one('link[rel="canonical"]')
