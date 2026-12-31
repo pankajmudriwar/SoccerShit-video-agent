@@ -194,6 +194,22 @@ def fetch_recent_opening_metaphors(limit: int = 3) -> List[str]:
         return []
 
 
+_BESPOKE_BANNED_PLACEHOLDERS = (
+    "preview only",
+    "lorem ipsum",
+    "sample text",
+    "open-source/repo",
+    "github.com/open-source",
+    "github.com/open-stack",
+    "benchmark.local",
+    "mail.agent.local",
+    "security.local",
+    "88% zapier",
+    "1200ms vs 45ms",
+    "4.2s -> 0.04s",
+)
+
+
 def _static_safety_check(scene_idx: int, generated: GeneratedBespokeScene) -> List[str]:
     errors: List[str] = []
     blob = f"{generated.html}\n{generated.css}\n{generated.gsap_code}"
@@ -205,6 +221,12 @@ def _static_safety_check(scene_idx: int, generated: GeneratedBespokeScene) -> Li
         errors.append("Forbidden external http(s):// asset URL in HTML; use local relative ./assets/... paths only")
     if re.search(r'url\(\s*["\']?https?://', generated.css, flags=re.IGNORECASE):
         errors.append("Forbidden external http(s):// url() in CSS")
+    html_plain = re.sub(r"<[^>]+>", " ", generated.html or "").lower()
+    for bad in _BESPOKE_BANNED_PLACEHOLDERS:
+        if bad in html_plain:
+            errors.append(f"Forbidden placeholder or invented stat in HTML: '{bad}'")
+    if re.search(r"\b(?:TBD|PLACEHOLDER)\b", html_plain, flags=re.IGNORECASE):
+        errors.append("Forbidden placeholder token (TBD/PLACEHOLDER) in HTML")
     return errors
 
 
@@ -965,7 +987,9 @@ def generate_bespoke_swiss_scene_result(
         f"   - Beat 1 ({st:.2f}s->{t_b1_end:.2f}s, 0%-20%): Spring/optical entrance.\n"
         f"   - Beat 2 ({t_b1_end:.2f}s->{t_b3_payoff:.2f}s, 20%-65%): Live IFPrimitives action synced to narration (~{t_b2_mid:.2f}s).\n"
         f"   - Beat 3 ({t_b3_payoff:.2f}s->{en - 0.35:.2f}s, 65%-95%): Payoff morph / highlight / cameraPan finishing >= 0.4s before en.\n"
-        "5. CONSISTENT FACTS & METRIC DIRECTION SANITY: Use ONLY numbers, versions, and prices from CANONICAL_FACT_SHEET. "
+        "5. CONSISTENT FACTS, STRICT SLOT CONTRACTS & METRIC DIRECTION SANITY: Use ONLY numbers, versions, and prices from CANONICAL_FACT_SHEET (NEVER invent stats like '88% Zapier', '1200ms vs 45ms', or '4.2s -> 0.04s'). "
+        "Diff panels require real before/after code or CLI lines; node/tree/checklist diagrams require short noun labels (NEVER sliced sentences). "
+        "NEVER output 'Preview only', 'TBD', 'placeholder', 'lorem ipsum', or 'sample text'. "
         "Latency/cost reductions MUST animate downward and stay mathematically consistent within the scene.\n"
         "6. If `logos` is non-empty and Scene #1 or #3, render at least one harvested logo visibly (`<img src=\"./assets/logos/...\">`). NEVER show a GitHub logo unless verified_github_stats is non-null.\n"
         "7. NO <script> tags, NO http(s):// external URLs (use ONLY relative ./assets/... paths).\n"

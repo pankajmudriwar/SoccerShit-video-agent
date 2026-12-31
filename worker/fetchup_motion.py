@@ -91,18 +91,99 @@ def structure(current, old):
             base.append((weight,ratio(list(map(extract,current['shots'])),list(map(extract,old['shots'])))))
     return round(sum(w*x for w,x in base)/sum(w for w,_ in base),3)
 
+_BANNED_INVENTED_STATS_RE = re.compile(
+    r"(?:88%\s*zapier|1200\s*ms\s*vs\s*45\s*ms|4\.2\s*s\s*[-→>]+\s*0\.04\s*s)",
+    re.IGNORECASE,
+)
+
+_FRAGMENT_STOPWORDS = {
+    'a', 'an', 'the', 'and', 'but', 'or', 'for', 'so', 'yet', 'from', 'to', 'of',
+    'in', 'on', 'at', 'by', 'with', 'into', 'over', 'if', 'when', 'while', 'because',
+    'until', 'than', 'that', 'this', 'these', 'those', 'is', 'are', 'was', 'were',
+    'be', 'been', 'being', 'it', 'its', 'also', 'just', 'very', 'look', 'here',
+    'there', 'your', 'you', 'our', 'we', 'they', 'their', 'them', 'how', 'what',
+    'then', 'can', 'will', 'would', 'should', 'could', 'has', 'have', 'had', 'not',
+}
+
+
+def compact_word_boundary(text, max_chars=43):
+    """Clamp text strictly on word boundaries (never slice mid-word like 'ninety-eight perce')."""
+    clean = ' '.join(str(text or '').split()).strip(' ,:;—-')
+    if not clean:
+        return ''
+    if len(clean) <= max_chars:
+        return clean
+    out = []
+    cur = 0
+    for w in clean.split():
+        proj = cur + len(w) + (1 if out else 0)
+        if proj > max_chars:
+            break
+        out.append(w)
+        cur = proj
+    while len(out) > 1 and out[-1].lower().strip('.,:;') in _FRAGMENT_STOPWORDS:
+        out.pop()
+    result = ' '.join(out).rstrip(' ,:;—-')
+    return result if result else clean.split()[0][:max_chars].rstrip(' ,:;—-')
+
+
 def compact_heading(headline, line):
-    # Prefer a complete short clause over a fixed six-word truncation.
-    title=' '.join(headline.split())
-    phrase=re.split(r'[.!?](?:\s|$)|\s+(?:but|and|unless|while)\s+',line,1,flags=re.I)[0].strip(' ,:')
-    if len(title)>43 or (line.lower().startswith(title.lower()) and len(line)>len(title)):
-        if phrase and len(phrase)<=43:
-            title=phrase
-    words=title.split()
-    while len(words)>1 and (len(' '.join(words))>43 or words[-1].lower().strip('.,:') in
-            'a an the and but or for so yet from to of in on at by with into over if when while because until than'.split()):
-        words.pop()
-    return ' '.join(words)[:43].rstrip(' ,:—')
+    # Prefer a complete short clause over a fixed truncation; NEVER slice mid-word.
+    title = ' '.join((headline or '').split())
+    phrase = re.split(r'[.!?](?:\s|$)|\s+(?:but|and|unless|while)\s+', line or '', 1, flags=re.I)[0].strip(' ,:')
+    if len(title) > 43 or ((line or '').lower().startswith(title.lower()) and len(line or '') > len(title)):
+        if phrase and len(phrase) <= 43:
+            title = phrase
+    toks = title.split()
+    while len(toks) > 1 and (
+        len(' '.join(toks)) > 43
+        or toks[-1].lower().strip('.,:') in _FRAGMENT_STOPWORDS
+    ):
+        toks.pop()
+    return compact_word_boundary(' '.join(toks), 43)
+
+
+def _clean_structured_label(raw, max_chars=14):
+    """Return a clean, complete word-boundary noun/label <= max_chars, or '' if fragment/sentence."""
+    cleaned = ' '.join(str(raw or '').strip(' .,!?;:+-').split())
+    if not cleaned:
+        return ''
+    toks = cleaned.split()
+    while toks and toks[0].lower() in _FRAGMENT_STOPWORDS:
+        toks.pop(0)
+    while toks and toks[-1].lower() in _FRAGMENT_STOPWORDS:
+        toks.pop()
+    if not toks or len(toks) > 2:
+        return ''
+    cand = ' '.join(toks)
+    if len(cand) > max_chars:
+        if len(toks) == 2 and len(toks[0]) <= max_chars and toks[0].lower() not in _FRAGMENT_STOPWORDS:
+            cand = toks[0]
+        else:
+            return ''
+    if len(cand) < 2 or cand.lower() in _FRAGMENT_STOPWORDS:
+        return ''
+    return cand
+
+
+def _has_real_diff_pair(facts, line):
+    """Only allow dev/diff when real before/after code, config, or CLI lines exist in verified source."""
+    excerpt = str(facts.get('excerpt') or '')
+    diffs = facts.get('diffs') or []
+    if len(diffs) == 2 and all(isinstance(d, str) and d.strip() and d.strip() in excerpt for d in diffs):
+        return True
+    return False
+
+
+def _has_real_tree_items(facts, labels):
+    """Only allow dev/tree when structured repo/path/file items exist (never sliced narration sentences)."""
+    excerpt = str(facts.get('excerpt') or '')
+    tree_items = facts.get('tree_items') or []
+    if len(tree_items) >= 2 and all(isinstance(x, str) and x.strip() and x.strip() in excerpt for x in tree_items[:3]):
+        return True
+    path_like = [x for x in labels if ('/' in x or '.' in x or x.endswith(('.py', '.js', '.ts', '.yml', '.json', '.md')))]
+    return len(path_like) >= 2
+
 
 def repair_headings(board):
     plan=board['motion_plan']
@@ -115,9 +196,12 @@ def repair_headings(board):
 
 def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',facts=None,attempt=0):
     facts=facts or {}
+    excerpt=str(facts.get('excerpt') or '')
     metrics=facts.get('metrics',[])
     valid=(2<=len(metrics)<=3 and facts.get('source') and all(0<=x['value']<=1e12 and
-           x['display'] in facts.get('excerpt','') and x['label'] in facts['excerpt'] for x in metrics)
+           x['display'] in excerpt and x['label'] in excerpt
+           and not _BANNED_INVENTED_STATS_RE.search(f"{x.get('display','')} {x.get('label','')}")
+           for x in metrics)
            and len({x.get('unit') for x in metrics})==1)
     past=list(past)[:15]
     text=' '.join(str(s.get('spoken_text') or s.get('headline','')) for s in scenes)
@@ -151,46 +235,90 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         if family=='data' and not any(x['display'] in line or x['label'] in line for x in metrics):
             family=max((k for k in local if k!='data'),key=local.get)
         if valid and local.get('data',0) and any(x['display'] in line for x in metrics):family='data'
-        command=next((cmd for cmd in facts.get('commands',[]) if cmd in line and cmd in facts.get('excerpt','') and len(cmd)<=26),'')
+        command=next((cmd for cmd in facts.get('commands',[]) if cmd in line and cmd in excerpt and len(cmd)<=26),'')
         if facts.get('source')=='https://git-scm.com/docs/git-stash':
             spoken=re.sub(r'\bdash\s+u\b','-u',line.lower())
             for cmd in ('git stash push -u','git stash apply','git stash pop','git stash list','git stash show'):
-                if cmd in spoken and cmd.split()[2] in facts.get('excerpt','') and ('-u' not in cmd or '-u' in facts['excerpt']):
+                if cmd in spoken and cmd.split()[2] in excerpt and ('-u' not in cmd or '-u' in excerpt):
                     command=cmd
-                    if cmd=='git stash show' and '-u' in spoken and 'name only' in spoken and '-u' in facts['excerpt']:
+                    if cmd=='git stash show' and '-u' in spoken and 'name only' in spoken and '-u' in excerpt:
                         command='git stash show -u --name-only'
                     break
-            if not command and 'plain git stash' in spoken and 'stash' in facts.get('excerpt',''):
+            if not command and 'plain git stash' in spoken and 'stash' in excerpt:
                 command='git stash'
-            if not command and 'git status' in spoken and 'git status' in facts.get('excerpt',''):
+            if not command and 'git status' in spoken and 'git status' in excerpt:
                 command='git status'
         if command:
             family='dev'
             headline=command
-        terms=list(dict.fromkeys(w for w in words(headline+' '+line) if len(w)>2 and w.lower() not in 'the with from and that this are your for you how what when then can our here into'.split()))
-        labels=[x for x in (h.labels if h else []) if 0<len(x)<=14 and x.lower() in (line+' '+headline).lower()]
-        labels=list(dict.fromkeys(labels+terms+words(headline)+[headline]))[:3]
-        labels=[x[:14] for x in (labels*3)[:3]]
-        if len(labels)!=3:raise ValueError("Scene requires a meaningful label")
+        # Build clean, complete, non-shredded labels (never slice mid-word or chop sentences)
+        hint_clean=[]
+        for x in (h.labels if h else []):
+            cl=_clean_structured_label(x,14)
+            if cl and cl.lower() in (line+' '+headline).lower():
+                hint_clean.append(cl)
+        noun_terms=[]
+        for w in words(headline+' '+line):
+            if len(w)>2 and w.lower() not in _FRAGMENT_STOPWORDS and not _BANNED_INVENTED_STATS_RE.search(w):
+                cl=_clean_structured_label(w,14)
+                if cl and cl not in noun_terms:
+                    noun_terms.append(cl)
+        distinct_labels=list(dict.fromkeys(hint_clean+noun_terms))
+        has_structured_labels=len(distinct_labels)>=3
+        if not distinct_labels:
+            fb=compact_word_boundary(headline,14) or 'Focus'
+            distinct_labels=[fb]
+        labels=(distinct_labels[:3]*3)[:3]
         key=seed((job_id,i,attempt))
         purpose=h.purpose if h else ('hook' if not i else 'conclusion' if i==len(scenes)-1 else {'iso':'process','dev':'code','product':'product','data':'comparison','hud':'evidence'}.get(family,'result'))
+        options=list(LIB[family].split())
+        if family=='data':
+            if len(metrics)!=2:options=[o for o in ('bars','columns','rank') if o in options]
+            if len(set(x['value'] for x in metrics))!=len(metrics) and 'rank' in options:options.remove('rank')
+        if command:
+            options=['editor','terminal']
+        elif family=='dev':
+            # Strict slot contracts: diff requires verified before/after lines, tree requires structured path items,
+            # terminal/editor require a verified command/code excerpt.
+            allowed_dev=[]
+            if _has_real_diff_pair(facts,line):
+                allowed_dev.append('diff')
+            if _has_real_tree_items(facts,distinct_labels):
+                allowed_dev.append('tree')
+            if re.search(r'\b(api|response|request|http)\b',line+' '+headline,re.I) and has_structured_labels:
+                allowed_dev.append('request')
+            if allowed_dev:
+                options=allowed_dev
+            else:
+                # Fallback to clean kinetic typography instead of fake code/diff/tree slots
+                family='type'
+                options=['poster','hinge','dial']
+        elif family in ('iso','hud','documentary') and not has_structured_labels:
+            # Beat lacks 3 clean structured noun/label items -> clean kinetic typography fallback
+            family='type'
+            options=['poster','hinge','dial']
+        if family=='type' and not has_structured_labels:
+            options=[o for o in options if o not in ('strip','stack')] or ['poster','dial']
+        if i==0 and past:
+            filtered=[k for k in options if family+'/'+k!=past[0]['opening']]
+            if filtered:options=filtered
+        if past and i==len(scenes)-1 and len(options)>1:
+            filtered=[k for k in options if family+'/'+k!=past[0]['layout'][-1]]
+            if filtered:options=filtered
         def preference(k):
             component=family+'/'+k
             return (2.0*bool(re.search(MATCH.get(k,r'(?!)'),line+' '+headline,re.I))
                     -recent[component]*.55 - 3*bool(component in layout[-3:]) - 4*bool(i==0 and any(x['opening']==component for x in past[:10])) - 5*bool(layout and component==layout[-1])
                     -4*bool(i==0 and any(x['opening']==component for x in past[:3]))
                     + (1+attempt*.85)*(seed((key,k))%1000)/1000)
-        options=LIB[family].split()
-        if family=='data':
-            if len(metrics)!=2:options=['bars','columns','rank']
-            if len(set(x['value'] for x in metrics))!=len(metrics):options.remove('rank')
-        if command:options=['editor','terminal']
-        if i==0 and past:options=[k for k in options if family+'/'+k!=past[0]['opening']] or options
-        if family=='dev' and not re.search('api|response|request|http',line+' '+headline,re.I):
-            options=[x for x in options if x!='request']
-        if past and i==len(scenes)-1 and len(options)>1:
-            options=[k for k in options if family+'/'+k!=past[0]['layout'][-1]]
         component=family+'/'+max(options,key=preference)
+        if component=='dev/diff' and _has_real_diff_pair(facts,line):
+            diffs=facts['diffs']
+            labels=[compact_word_boundary(diffs[0],18),compact_word_boundary(headline,14),compact_word_boundary(diffs[1],18)]
+        elif component=='dev/tree' and facts.get('tree_items'):
+            t_items=[compact_word_boundary(x,18) for x in facts['tree_items'][:3] if str(x).strip()]
+            if len(t_items)>=3:
+                labels=t_items[:3]
         cut=min(TRANS,key=lambda k:transitions[k]*.2+bool(cuts and cuts[-1]==k)*4+seed((key,k))%100/100)
         if not i:
             cut='cut'
@@ -200,9 +328,10 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         cue=max(.14,min(.8,(float((sc.get('cues') or {}).get('c2') or st+dur*.45)-st)/dur))
         recent_camera=[h['shots'][i]['camera'] for h in past[:4] if len(h.get('shots',[]))>i]
         camera=min(CAM,key=lambda x:recent_camera.count(x)+2*bool(shots and shots[-1]['camera']==x)+seed((key,x))%100/100)
+        emphasis=(h.emphasis if h and h.emphasis and h.emphasis in line else labels[0])
         shots.append(dict(component=component,labels=labels,headline=headline,chapter=purpose,seed=key,
             purpose=purpose,camera=camera,transition=cut,typography='stagger' if family=='type' else 'editorial',
-            emphasis=h.emphasis if h and h.emphasis in line else labels[1],cue=cue,start=st,duration=dur,
+            emphasis=emphasis,cue=cue,start=st,duration=dur,
             open=not i,
             tone=h.tone[:35] if h else 'explanatory',metrics=metrics if family=='data' else [],
             source=facts.get('source','') if family=='data' else '',

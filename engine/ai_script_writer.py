@@ -3,51 +3,50 @@ from typing import Dict, Any, List, Optional
 
 VIRAL_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "billionaire_heir": {
-        "title": "WAIT TILL THE END 😱",
-        "hook": "He was fired by the CEO. Two hours later, this happened...",
+        "title": "Fired Before the Board Meeting",
+        "hook": "He was fired for arriving five minutes late before the board reviewed ownership.",
         "script": (
             "He was fired by his boss for being five minutes late. "
-            "Two hours later, the entire executive board called an emergency meeting. "
-            "They didn't know he was actually the Chairman's only grandson testing their loyalty. "
-            "When the CEO walked in, he couldn't believe his eyes."
+            "Two hours later, the executive board called an emergency meeting. "
+            "They didn't know he held the controlling stake through a family trust. "
+            "The firing memo became the fastest reversal in the company's history."
         ),
         "preset": "reelshort_suspense",
-        "tags": ["#ReelShort", "#BillionaireDrama", "#MicroDrama", "#ViralReel", "#PlotTwist"],
+        "tags": ["MicroDrama", "BoardroomStory", "Leadership", "BusinessCase"],
     },
     "dark_psychology": {
-        "title": "PSYCHOLOGY FACT 🧠",
-        "hook": "If someone is staring at your lips while talking, here is why...",
+        "title": "Spotting Hesitation in Negotiations",
+        "hook": "People rarely announce hesitation, they signal it right before a price objection.",
         "script": (
-            "If someone looks at your lips during a conversation, they are either thinking about kissing you "
-            "or judging your teeth. But if they suddenly glance down to their shoes and look away, "
-            "they just got caught feeling guilty. Save this before you forget."
+            "In high-stakes negotiations, hesitation shows up in timing before words. "
+            "When someone suddenly repeats your last number slowly and checks their notes, "
+            "they aren't confused—they're pricing a counteroffer. "
+            "Pause for three seconds and let them fill the silence."
         ),
         "preset": "hormozi_viral",
-        "tags": ["#DarkPsychology", "#MindHacks", "#BodyLanguage", "#ViralShorts"],
+        "tags": ["Negotiation", "Communication", "BodyLanguage", "Psychology"],
     },
     "tech_secret": {
-        "title": "DO THIS RIGHT NOW 🤫",
-        "hook": "Secret smartphone setting you must turn off immediately.",
+        "title": "Cut Background Battery Drain Fast",
+        "hook": "One default analytics setting wakes your phone up hourly even while idle.",
         "script": (
-            "Stop scrolling right now! Your smartphone has a hidden setting that is draining your battery "
-            "and sending background analytics every single hour. "
-            "Go to your settings, tap privacy, turn off personalized telemetry, and restart your phone. "
-            "Your phone will run twice as fast."
+            "A single background analytics toggle wakes your phone every hour even with the screen off. "
+            "Open Settings, go to Privacy, disable personalized telemetry, and reboot once. "
+            "That cuts avoidable wake-locks without disabling notifications or system updates."
         ),
         "preset": "neon_cyber",
-        "tags": ["#TechHacks", "#LifeHacks", "#PhoneTricks", "#TechShorts"],
+        "tags": ["TechTips", "BatteryLife", "PrivacySettings", "MobileTech"],
     },
     "millionaire_habit": {
-        "title": "THE 1% RULE 📈",
-        "hook": "The difference between average people and millionaires.",
+        "title": "Why Hourly Pay Hits a Hard Ceiling",
+        "hook": "Trading hours for wages caps your output at twenty-four hours a day.",
         "script": (
-            "Most people spend eighty percent of their energy thinking about saving pennies, "
-            "while millionaires obsess over multiplying leverage. "
-            "If you work for hourly wages, your ceiling is twenty-four hours. "
-            "If you build digital assets, your ceiling does not exist."
+            "Hourly pay has a hard mathematical ceiling: twenty-four hours in a day. "
+            "Software, documentation, and reusable systems decouple effort from delivery. "
+            "Build one artifact once, verify it works, and let it solve the problem repeatedly."
         ),
         "preset": "minimal_luxury",
-        "tags": ["#WealthMindset", "#SuccessHabits", "#Motivation", "#Hustle"],
+        "tags": ["Leverage", "SystemsThinking", "Engineering", "Productivity"],
     },
 }
 
@@ -70,23 +69,23 @@ class AIScriptWriter:
         target_duration_seconds: int = 20,
     ) -> Dict[str, Any]:
         """
-        Generates a viral micro-script. Uses Gemini if available, otherwise adapts template.
+        Generates a crisp short-form script. Uses Gemini if available, otherwise adapts template.
         """
-        # If Gemini API key is available, use Google GenAI
         if self.api_key:
             try:
                 from google import genai
                 client = genai.Client(api_key=self.api_key)
                 prompt = (
-                    f"You are a master viral short-form video copywriter for TikTok, Reels, and ReelShort.\n"
+                    f"You are a sharp short-form video copywriter.\n"
                     f"Create a high-retention script for topic: '{topic}' in niche '{niche}'.\n"
                     f"Target length: {target_duration_seconds} seconds of spoken speech (approx 35-65 words).\n"
-                    f"Format requirement:\n"
-                    f"1. Hook (0-3s): Punchy curiosity gap or bold statement\n"
-                    f"2. Tension/Escalation (3-15s): Fast pacing, twist or high-value insight\n"
-                    f"3. Climax/CTA (15-20s): Strong cliffhanger or call to save\n"
+                    f"Format requirements:\n"
+                    f"1. Hook (0-3s): Open immediately with a concrete problem, cost contrast, or real repo payoff. NO greetings or fluff.\n"
+                    f"2. Mechanism/Escalation (3-15s): Fast pacing with concrete specifics.\n"
+                    f"3. Payoff (15-20s): Crisp concrete takeaway or next step.\n"
+                    f"Strict bans: ZERO comment-bait fluff ('comment below', 'wait till the end', 'stop scrolling', 'save this before you forget', 'drop your thoughts', 'like and subscribe'). ZERO hashtags in HOOK_TITLE.\n"
                     f"Return format exactly as:\n"
-                    f"HOOK_TITLE: <catchy 3-5 word headline in caps with emoji>\n"
+                    f"HOOK_TITLE: <clean 3-6 word title, zero hashtags, no spam caps>\n"
                     f"SCRIPT: <full narration text without timestamps or stage directions>\n"
                 )
                 response = client.models.generate_content(
@@ -94,25 +93,24 @@ class AIScriptWriter:
                     contents=prompt,
                 )
                 text = response.text or ""
-                hook_title = "WAIT FOR THIS 😱"
+                hook_title = topic[:55].strip() or "Key Breakdown"
                 script_text = topic
                 for line in text.split("\n"):
                     if line.startswith("HOOK_TITLE:"):
-                        hook_title = line.replace("HOOK_TITLE:", "").strip()
+                        hook_title = line.replace("HOOK_TITLE:", "").replace("#", "").strip()
                     elif line.startswith("SCRIPT:"):
                         script_text = line.replace("SCRIPT:", "").strip()
-                
+
                 return {
                     "title": hook_title,
                     "hook": hook_title,
                     "script": script_text if len(script_text) > 10 else text.strip(),
                     "preset": "reelshort_suspense" if niche == "drama" else "hormozi_viral",
-                    "tags": [f"#{niche.capitalize()}", "#ViralReels", "#Shorts", "#Trending"],
+                    "tags": [niche.capitalize(), "Shorts", "Breakdown", "Explainer"],
                 }
             except Exception as e:
                 print(f"[AIScriptWriter] Gemini API fallback: {e}")
 
-        # Offline / Fallback generator matching topic keywords
         lower = topic.lower()
         if any(w in lower for w in ["phone", "tech", "setting", "app", "pc", "battery"]):
             base = VIRAL_TEMPLATES["tech_secret"].copy()
@@ -124,7 +122,14 @@ class AIScriptWriter:
             base = VIRAL_TEMPLATES["billionaire_heir"].copy()
 
         if topic and topic != base["hook"]:
-            base["hook"] = topic
-            base["title"] = f"VIRAL: {topic[:25].upper()}"
+            clean_topic = " ".join(topic.replace("#", "").split())
+            words = clean_topic.split()
+            clamped = []
+            for w in words:
+                if len(" ".join(clamped + [w])) > 42:
+                    break
+                clamped.append(w)
+            base["hook"] = clean_topic
+            base["title"] = " ".join(clamped) or clean_topic[:42].strip()
 
         return base

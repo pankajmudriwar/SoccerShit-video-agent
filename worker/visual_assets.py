@@ -301,7 +301,9 @@ _BLOCKED_PAGE_PHRASES = (
 
 
 def is_blocked_or_invented_url(url: str) -> Optional[str]:
-    """Reject empty, login/challenge, or generic/invented URLs before launching Playwright."""
+    """Reject empty, login/challenge, generic GitHub non-repo, or invented URLs before launching Playwright."""
+    from urllib.parse import urlparse
+
     clean = (url or "").strip()
     if not clean.startswith(("http://", "https://")):
         return "invalid_url"
@@ -309,6 +311,13 @@ def is_blocked_or_invented_url(url: str) -> Optional[str]:
     for pat in _BLOCKED_URL_PATTERNS:
         if pat in low:
             return f"blocked_or_invented_url:{pat}"
+    parsed = urlparse(clean)
+    host = (parsed.netloc or "").lower().removeprefix("www.")
+    if host == "github.com":
+        from worker.asset_harvester import extract_github_owner_repo
+
+        if extract_github_owner_repo(clean) is None:
+            return "generic_or_invalid_github_url"
     return None
 
 
@@ -317,10 +326,12 @@ def validate_captured_webpage(
     final_url: str,
     title: str,
     body_text: str,
+    requested_url: str = "",
+    expected_github_repo: str = "",
 ) -> Optional[str]:
     """
     Validate a loaded webpage before saving any screenshot.
-    Returns a short rejection reason string if blocked/404/login/captcha, else None.
+    Returns a short rejection reason string if blocked/404/login/captcha or mismatched GitHub repo, else None.
     """
     if status_code is not None and int(status_code) >= 400:
         return f"http_status_{status_code}"
@@ -329,6 +340,17 @@ def validate_captured_webpage(
     for pat in ("/login", "/signin", "/sign-in", "/auth", "/challenge", "/captcha"):
         if pat in final_low:
             return f"redirected_auth_or_challenge:{pat}"
+
+    if requested_url or expected_github_repo:
+        from worker.asset_harvester import validate_github_screenshot_match
+
+        gh_err = validate_github_screenshot_match(
+            requested_url or final_url,
+            final_url,
+            expected_repo=expected_github_repo,
+        )
+        if gh_err:
+            return gh_err
 
     snippet = f"{title or ''} {(body_text or '')[:2500]}".lower()
     for phrase in _BLOCKED_PAGE_PHRASES:
@@ -351,18 +373,35 @@ def capture_webpage_screenshot(
     out_path: Path,
     timeout_ms: int = 8000,
     reuse_existing: bool = True,
+    expected_github_repo: str = "",
 ) -> Dict[str, Any]:
     """
     Lightweight Playwright webpage capture for `macos_app_window_demo` (`swiss_studio`).
-    Strictly rejects 404s, login walls, Cloudflare/Turnstile CAPTCHAs, and empty pages BEFORE saving.
+    Strictly rejects 404s, login walls, Cloudflare/Turnstile CAPTCHAs, empty pages,
+    generic GitHub homepages, and mismatched repo redirects BEFORE saving.
     Returns `{"ok": False, ...}` (never saves bad screenshots) so caller renders a native UI mockup.
     """
     blocked_reason = is_blocked_or_invented_url(url)
     if blocked_reason:
         return {"ok": False, "error": blocked_reason}
 
+    if expected_github_repo:
+        from worker.asset_harvester import validate_github_screenshot_match
+
+        gh_err = validate_github_screenshot_match(url, url, expected_repo=expected_github_repo)
+        if gh_err:
+            return {"ok": False, "error": gh_err}
+
     if reuse_existing and out_path.exists() and out_path.stat().st_size > 12 * 1024:
-        return {"ok": True, "source": "cached_web", "path": str(out_path)}
+        sidecar = out_path.with_suffix(out_path.suffix + ".source_url")
+        if sidecar.exists():
+            cached_url = sidecar.read_text(encoding="utf-8").strip()
+            from worker.asset_harvester import validate_github_screenshot_match
+
+            if validate_github_screenshot_match(cached_url, cached_url, expected_repo=expected_github_repo) is None:
+                return {"ok": True, "source": "cached_web", "path": str(out_path)}
+        else:
+            return {"ok": True, "source": "cached_web", "path": str(out_path)}
 
     clean_url = (url or "").strip()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -394,7 +433,14 @@ def capture_webpage_screenshot(
             page_title = page.title() or ""
             body_text = page.evaluate("() => (document.body && document.body.innerText) ? document.body.innerText.slice(0, 3000) : ''") or ""
 
-            reject_reason = validate_captured_webpage(status_code, final_url, page_title, body_text)
+            reject_reason = validate_captured_webpage(
+                status_code,
+                final_url,
+                page_title,
+                body_text,
+                requested_url=clean_url,
+                expected_github_repo=expected_github_repo,
+            )
             if reject_reason:
                 browser.close()
                 print(f"[VisualAssets] Rejected webpage screenshot for {clean_url}: {reject_reason}")
@@ -416,6 +462,10 @@ def capture_webpage_screenshot(
 
         if tmp_shot.exists() and tmp_shot.stat().st_size > 12 * 1024:
             tmp_shot.replace(out_path)
+            try:
+                out_path.with_suffix(out_path.suffix + ".source_url").write_text(final_url, encoding="utf-8")
+            except Exception:
+                pass
             return {"ok": True, "source": "playwright_web", "path": str(out_path)}
         tmp_shot.unlink(missing_ok=True)
     except Exception as exc:

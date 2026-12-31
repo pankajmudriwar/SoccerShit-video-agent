@@ -66,6 +66,15 @@ BANNED_PLACEHOLDERS = (
     "12 seconds",
     "1,420,000",
     "compile bespoke vector geometry",
+    "preview only",
+    "lorem ipsum",
+    "sample text",
+    "open-source/repo",
+    "github.com/open-source",
+    "github.com/open-stack",
+    "88% zapier",
+    "1200ms vs 45ms",
+    "4.2s -> 0.04s",
 )
 
 STOPWORDS = {
@@ -1585,14 +1594,23 @@ def _build_default_spec_for_grammar(
             ],
         )
     if comp == "terminal_command_runner":
-        cmd = "ollama run llama3" if "ollama" in text.lower() else "docker compose up -d"
+        cmd_match = re.search(r"\b(?:git|docker|npm|npx|pip|python3?|kubectl|ollama|cargo|uv)\s+[\w./:@=-]+(?:\s+[\w./:@=-]+){0,4}", text)
+        if not cmd_match:
+            return SwissScenePlan(
+                component_type="kinetic_type_breather",
+                surface_mode=surface_mode,
+                kicker=kicker,
+                headline=short_hl,
+                highlight_words=hi,
+                breather_emphasis=kws[:2],
+            )
         return SwissScenePlan(
             component_type="terminal_command_runner",
             surface_mode=surface_mode,
             kicker="LOCAL CLI",
             headline=short_hl,
             highlight_words=hi,
-            terminal=SwissTerminalSpec(command=cmd, output_line=phrases[0], status_badge="LIVE"),
+            terminal=SwissTerminalSpec(command=cmd_match.group(0).strip(), output_line="", status_badge="CLI"),
         )
     if comp == "chat_agent_thread":
         return SwissScenePlan(
@@ -1603,8 +1621,8 @@ def _build_default_spec_for_grammar(
             highlight_words=hi,
             chat_thread=SwissChatSpec(
                 user_prompt=phrases[0],
-                tool_pill=f"{phrases[1 % len(phrases)]} API",
-                agent_reply=f"Completed: {phrases[2 % len(phrases)]}",
+                tool_pill=phrases[1 % len(phrases)],
+                agent_reply=phrases[2 % len(phrases)],
             ),
         )
     if comp == "bento_metric_grid":
@@ -1614,7 +1632,7 @@ def _build_default_spec_for_grammar(
             kicker="SYSTEM STACK",
             headline=short_hl,
             highlight_words=hi,
-            bento=SwissBentoSpec(gauge_pct=100, gauge_label="Self-Hosted", kpi_value="Open Source", kpi_label=phrases[0]),
+            bento=SwissBentoSpec(gauge_pct=0, gauge_label=short_hl, kpi_value="", kpi_label=phrases[0]),
         )
     if comp == "notification_stack_cascade":
         return SwissScenePlan(
@@ -1639,20 +1657,31 @@ def _build_default_spec_for_grammar(
             spotlight=SwissSpotlightSpec(query=" ".join(kws[:2]) if kws else phrases[0], results=phrases[:3]),
         )
     if comp == "benchmark_bar_race":
+        # Strict slot contract: never invent benchmark numbers without verbatim numeric pairs in beat text
+        nums = re.findall(r"(?:\$\d[\d,.]*|\d+(?:\.\d+)?\s*(?:ms|s|x|%|gb|mb|kb))", text, flags=re.IGNORECASE)
+        if len(nums) < 2:
+            return SwissScenePlan(
+                component_type="kinetic_type_breather",
+                surface_mode=surface_mode,
+                kicker=kicker,
+                headline=short_hl,
+                highlight_words=hi,
+                breather_emphasis=kws[:2],
+            )
         return SwissScenePlan(
             component_type="benchmark_bar_race",
             surface_mode=surface_mode,
-            kicker="BENCHMARK",
+            kicker="MEASURED",
             headline=short_hl,
             highlight_words=hi,
             benchmark=SwissBenchmarkSpec(
                 metric_title=phrases[0],
-                old_label="Legacy Way",
-                old_value="Slow / Paid",
-                old_pct=92,
-                new_label=short_hl,
-                new_value="Fast / Local",
-                new_pct=24,
+                old_label="Before",
+                old_value=nums[0].strip(),
+                old_pct=90,
+                new_label="After",
+                new_value=nums[1].strip(),
+                new_pct=28,
             ),
         )
     if comp == "multi_phone_showcase":
@@ -1665,9 +1694,9 @@ def _build_default_spec_for_grammar(
             phones=SwissPhonesSpec(
                 labels=phrases[:3],
                 phone_cards=[
-                    SwissPhoneCardSpec(title=phrases[0], badge="STEP 01", metric=kws[0].title() if kws else "Active", icon="cpu", accent="#2563EB"),
-                    SwissPhoneCardSpec(title=phrases[1 % len(phrases)], badge="STEP 02", metric=kws[1].title() if len(kws) > 1 else "Verified", icon="zap", accent="#10B981"),
-                    SwissPhoneCardSpec(title=phrases[2 % len(phrases)], badge="STEP 03", metric=kws[2].title() if len(kws) > 2 else "Ready", icon="shield", accent="#7C3AED"),
+                    SwissPhoneCardSpec(title=phrases[0], badge="PART 1", metric=kws[0].title() if kws else "Detail", icon="cpu", accent="#2563EB"),
+                    SwissPhoneCardSpec(title=phrases[1 % len(phrases)], badge="PART 2", metric=kws[1].title() if len(kws) > 1 else "Detail", icon="zap", accent="#10B981"),
+                    SwissPhoneCardSpec(title=phrases[2 % len(phrases)], badge="PART 3", metric=kws[2].title() if len(kws) > 2 else "Detail", icon="shield", accent="#7C3AED"),
                 ],
             ),
         )
@@ -1707,7 +1736,7 @@ def _build_default_spec_for_grammar(
                 question=text if len(text) <= 78 else f"{short_hl}: Which Wins?",
                 option_a=f"A: {opt_a}",
                 option_b=f"B: {opt_b}",
-                comment_cta="Vote A or B Below",
+                comment_cta="Compare Options",
             ),
         )
     if comp == "artifact_3d_cta":
@@ -1722,7 +1751,7 @@ def _build_default_spec_for_grammar(
                 book_subtitle="2026 PLAYBOOK",
                 inside_heading="Action Steps",
                 inside_points=phrases[:3],
-                cta_pill="Vote A or B Below",
+                cta_pill="Key Takeaway",
                 icon="book",
             ),
         )
@@ -1878,7 +1907,7 @@ def _call_gemini_swiss_scene(
         "3. `shatter_pricing_card`: ONLY allowed ONCE per video on a PAID/expensive cost trap (`price` MUST be > $0 like `$99/mo`, NEVER on `$0` or `free`). For `$0`/free savings beats, use `price_odometer_drop`!\n"
         "4. `multi_phone_showcase`: Populate `phones.phone_cards` with 3 DISTINCT mini-app screens (`title`, `badge`, `metric`, `icon`).\n"
         "5. `before_after_wipe_slider`: Populate `slider.before_items` (3 short pain labels <= 4 words) and `slider.after_items` (3 short benefit labels <= 4 words — NEVER `'X vs Y'`).\n"
-        "6. ZERO FABRICATED KPIs: NEVER invent unverified percentages, fake millisecond timings, or fake comparison numbers (such as '88% Zapier Share Loss' or '10k Views'). ONLY display numbers explicitly present in the script/research, OR use factual qualitative indicators ('Open Source', 'Self-Hosted', 'MIT / Fair-Code', 'Unlimited Runs'). Keep `benchmark_bar_race` strictly factual.\n"
+        "6. ZERO FABRICATED KPIs & STRICT SLOT CONTRACTS: NEVER invent unverified percentages, fake millisecond timings, or fake comparison numbers (such as '88% Zapier', '1200ms vs 45ms', '4.2s -> 0.04s', or '10k Views'). ONLY display numbers explicitly present in the script/research. Diff panels MUST contain real before/after code, config, or CLI lines only. Node/tree/checklist diagrams MUST contain short noun/label items (NEVER sliced sentences). NEVER say 'look at this command output', 'look at this split screen', or 'look at this simulation' unless verified evidence is bound.\n"
         "7. INSIDERFORCE SIGNATURE PRIMITIVES & RHYTHM: Prefer `hub_spoke_intro` (with `orbit_brands` like `['github','openai','notion','docker']`) -> `persistent_hub_chapter` -> `live_media_plus_cascade` -> `kinetic_type_breather` / `price_zoom_highlighter` / `shatter_pricing_card` -> closing CTA. ONLY use `github_repo_proof_card` when a real verified `owner/repo` exists in the source text—NEVER invent a fake GitHub repo. NEVER split a brand name into single-word bullets (like 'Google', 'Nano', 'Banana').\n"
         "8. MEDIA METADATA FOR REAL LOGOS & SCROLL CAPTURES: Populate `brand_name`, `brand_domain`, `github_repo` (owner/repo), `capture_url` (public homepage/repo URL for `live_media_plus_cascade`), `competitor_name`, `competitor_logo_slug`, `cascade_mode` (`sparkle`|`cross`|`brands`), `cascade_items` (3-5 crisp items <=4 words), `breather_emphasis` (1-3 power words for `kinetic_type_breather`), and `price_callout` (for `price_zoom_highlighter`).\n"
         "9. Keep `headline` crisp 2-3 words Title Case (no dangling stop-words like 'is'/'to'/'for'); keep `surface_mode` alternating (`primary` / `elevated_white` / `contrast_slate`)."
@@ -1948,7 +1977,7 @@ def _call_gemini_full_swiss_storyboard(
         f"- Consider {opening_grammar} for beat 1 only if it depicts the opening symptom.\n"
         "- End with the spoken takeaway. Only use a debate poll for an explicit choice between two options.\n"
         "- Continue the same artifact across adjacent beats when it changes state. Prefer relevance over novelty.\n"
-        "- ZERO DUMMY PLACEHOLDERS & ZERO FABRICATED KPIs: Derive every label/number strictly from the script.\n"
+        "- ZERO DUMMY PLACEHOLDERS, ZERO FABRICATED KPIs, STRICT SLOT CONTRACTS: Derive every label/number strictly from the script (never invent stats like '88% Zapier', '1200ms vs 45ms', '4.2s -> 0.04s'). Only use verified cited GitHub `owner/repo` URLs. Never output 'Preview only' or placeholder text. Never slice sentences into diagram slots.\n"
         "- `shatter_pricing_card` ONLY once max, strictly on a paid cost (> $0). Use `price_odometer_drop` for $0/free.\n"
         "- Populate `brand_name`, `brand_domain`, `github_repo` (only if verified in script), `capture_url`, and `cascade_items`.\n"
         "- Keep `headline` crisp 2-3 words Title Case and alternate `surface_mode` (`primary` / `elevated_white` / `contrast_slate`)."
@@ -2140,8 +2169,33 @@ def generate_swiss_storyboard(
         compile_swiss_scene,
         sanitize_swiss_plan,
     )
-    from worker.asset_harvester import capture_scroll_card, fetch_github_repo_stats, harvest_logo
+    from worker.asset_harvester import (
+        capture_scroll_card,
+        extract_github_owner_repo,
+        fetch_github_repo_stats,
+        harvest_logo,
+    )
     from worker.visual_assets import capture_webpage_screenshot, is_blocked_or_invented_url
+
+    cited_repos_context = f"{title} {script_text} {instructions}"
+    cited_github_repos: Set[str] = {
+        slug
+        for m in re.finditer(r"https?://(?:www\.)?github\.com/([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)", cited_repos_context, flags=re.IGNORECASE)
+        for slug in [extract_github_owner_repo(m.group(0))]
+        if slug
+    }
+
+    def _verify_cited_github_repo(candidate: str) -> str:
+        slug = extract_github_owner_repo(candidate)
+        if not slug:
+            return ""
+        if cited_github_repos:
+            return slug if slug in cited_github_repos else ""
+        # When no full GitHub URL was cited, require the repo name token to appear in script/title/instructions
+        repo_part = slug.split("/", 1)[1]
+        if len(repo_part) >= 3 and re.search(rf"\b{re.escape(repo_part)}\b", cited_repos_context, flags=re.IGNORECASE):
+            return slug
+        return ""
 
     resolved_watermark = get_channel_watermark(watermark)
     beats = segment_narration_into_beats(
@@ -2328,10 +2382,20 @@ def generate_swiss_storyboard(
                 img_prompt = sl.image_prompt or beat["text"]
         elif plan.component_type == "macos_app_window_demo":
             cand_url = (plan.window_demo.url.strip() if plan.window_demo and plan.window_demo.url else "")
+            cand_gh_slug = extract_github_owner_repo(cand_url) if "github.com" in cand_url.lower() else None
+            exp_gh = _verify_cited_github_repo(cand_url) if cand_gh_slug is not None or "github.com" in cand_url.lower() else ""
+            if "github.com" in cand_url.lower() and not exp_gh:
+                print(f"[SwissArtist:{sid}] Rejected uncited/generic GitHub URL for web capture: {cand_url}")
+                cand_url = ""
             if cand_url and not is_blocked_or_invented_url(cand_url):
                 if assets_dir is not None:
                     dest_web = _Path(assets_dir) / f"web_scene_{idx}.jpg"
-                    cap = capture_webpage_screenshot(cand_url, dest_web, reuse_existing=True)
+                    cap = capture_webpage_screenshot(
+                        cand_url,
+                        dest_web,
+                        reuse_existing=True,
+                        expected_github_repo=exp_gh,
+                    )
                     if cap.get("ok"):
                         web_url = cand_url
                         web_img_name = f"web_scene_{idx}.jpg"
@@ -2367,21 +2431,36 @@ def generate_swiss_storyboard(
 
             if plan.component_type == "live_media_plus_cascade":
                 cap_url = (plan.capture_url or "").strip()
-                if not cap_url and plan.github_repo:
-                    cap_url = f"https://github.com/{plan.github_repo.strip('/')}"
+                verified_plan_repo = _verify_cited_github_repo(plan.github_repo) if plan.github_repo else ""
+                if not cap_url and verified_plan_repo:
+                    cap_url = f"https://github.com/{verified_plan_repo}"
                 elif not cap_url and plan.brand_domain:
                     cap_url = f"https://{plan.brand_domain.strip('/')}"
+                exp_scroll_repo = verified_plan_repo
+                if cap_url and "github.com" in cap_url.lower():
+                    exp_scroll_repo = _verify_cited_github_repo(cap_url)
+                    if not exp_scroll_repo:
+                        print(f"[SwissArtist:{sid}] Rejected uncited/generic GitHub URL for scroll capture: {cap_url}")
+                        cap_url = ""
                 if cap_url and not is_blocked_or_invented_url(cap_url):
                     cap_dest = captures_dir / f"{sid}.jpg"
-                    cap_path = capture_scroll_card(cap_url, cap_dest, reuse_existing=True)
+                    cap_path = capture_scroll_card(
+                        cap_url,
+                        cap_dest,
+                        reuse_existing=True,
+                        expected_github_repo=exp_scroll_repo,
+                    )
                     if cap_path:
                         scroll_capture_rel = f"./assets/captures/{sid}.jpg"
                     else:
                         print(f"[SwissArtist:{sid}] Scroll capture skipped for {cap_url}; using bespoke brand card.")
 
-        gh_ref = (plan.github_repo or "").strip()
-        if not gh_ref and plan.capture_url and "github.com/" in plan.capture_url.lower():
-            gh_ref = plan.capture_url.strip()
+        gh_ref_raw = (plan.github_repo or "").strip()
+        if not gh_ref_raw and plan.capture_url and "github.com/" in plan.capture_url.lower():
+            gh_ref_raw = plan.capture_url.strip()
+        gh_ref = _verify_cited_github_repo(gh_ref_raw) if gh_ref_raw else ""
+        if gh_ref_raw and not gh_ref:
+            print(f"[SwissArtist:{sid}] Ignoring uncited/unrelated GitHub repo: {gh_ref_raw}")
         gh_stats: Optional[Dict[str, Any]] = None
         if gh_ref:
             if gh_ref not in gh_cache:
