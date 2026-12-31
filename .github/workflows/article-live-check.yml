@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install -r worker/requirements.txt
+      - run: pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic pillow playwright
       - run: python -m playwright install --with-deps chromium
       - name: Required editorial regression checks
         run: |
@@ -59,4 +59,4 @@ jobs:
           print("Official Google policy sources accessible; verification-only policy ready.")
           PY
       - name: Generate and verify one genuine article
-        run: python -m worker.article_worker --verification
+        run: python -m worker.article_worker --verification --retry
