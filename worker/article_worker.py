@@ -107,6 +107,7 @@ class Article(Companion):
         for link in review["links"]:
             if verify_link(link["url"])!=link["final"]: raise Hold("Source destination changed.")
         self.automatic=True
+        self.required_category=int(self.require_auto()["category_id"])
         self.record("article_publishing",wordpress="publishing",error="")
         published=release(self,review,rev)
         self.record("verification_pending",post=published["id"],published_url=published["link"])
