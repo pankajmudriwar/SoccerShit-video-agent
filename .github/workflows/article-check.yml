@@ -3,6 +3,9 @@ on:
   push:
     branches: [feature/autonomous-fetchup-articles]
     paths: ['worker/**', 'web/**', '.github/workflows/article-check.yml']
+  pull_request:
+    branches: [main]
+    paths: ['worker/article_*.py', 'worker/tests_article_*.py', 'worker/companion.py', 'worker/wp_blog_publisher.py', 'web/src/app/articles/**', 'web/src/app/api/articles/**', '.github/workflows/article-check.yml']
 permissions:
   contents: read
 jobs:
@@ -23,6 +26,7 @@ jobs:
           python -m unittest discover -s worker -p 'tests_article_*.py' -v
           python -m unittest worker.test_companion worker.tests_editorial_review worker.tests_wp_fetchup_publisher -v
       - name: Read-only publication access check
+        if: github.event_name == 'push'
         env:
           WP_URL: ${{ secrets.WP_URL || 'https://www.fetchup.xyz' }}
           WP_USERNAME: ${{ secrets.WP_USERNAME }}
