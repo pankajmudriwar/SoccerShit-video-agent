@@ -55,7 +55,7 @@ Prioritize a specific practical problem in local LLMs, AI agents, developer tool
 Use a real official documentation page that can be independently retrieved. No trend-only articles, invented packages, benchmarks,
 clickbait, repeated headline formulas or unsupported promises. Vary the topic from recent selections.
 Explain what readers can actually accomplish and the original utility beyond a documentation summary.
-Choose an article that can be accurate without unverified commands. Do not fabricate execution evidence.""",
+One candidate to consider, only if distinct from the inventory, is how GitHub permanent file links remain tied to a commit when branches change, using https://docs.github.com/en/repositories/working-with-files/using-files/getting-permanent-links-to-files . Do not keep returning this topic after it is queued. Choose an article that can be accurate without unverified commands. Do not fabricate execution evidence.""",
         user_input=json.dumps(dict(inventory=summary,private_history=history)))
 
 def editorial_originality(draft,dossier,posts):
@@ -124,6 +124,8 @@ def verify_published(c,post,review):
         raise Hold("Published URL is not indexable.")
     canonical=doc.select_one('link[rel="canonical"]')
     if not canonical or canonical.get("href")!=post["link"]: raise Hold("Canonical mismatch.")
+    if not doc.select_one('meta[name="description"]') or not doc.title:
+        raise Hold("SEO title or description missing; verification pending.")
     if not doc.select_one('meta[name="viewport"]'): raise Hold("Mobile viewport missing.")
     sitemap=ElementTree.fromstring(read(ROOT+"sitemap_index.xml").content)
     locations=[n.text for n in sitemap.iter() if n.tag.endswith("loc")]
@@ -194,7 +196,7 @@ def run(verification=False):
         reason=("Gemini quota exhausted; retry at a later slot." if re.search("429|quota|resource_exhausted",str(exc),re.I)
                 else str(exc)[:400] if isinstance(exc,(Hold,PublicationHold)) else type(exc).__name__+" during article generation; inspect private state.")
         if c: c.record("editorial_hold",error=reason)
-        summary=dict(at=now(),slot=key,state="held",reason=reason)
+        summary=dict(at=now(),job_id=c.id if c else None,slot=key,state="held",reason=reason)
         print(json.dumps(summary))
         raise RuntimeError(reason) from None
     finally:
