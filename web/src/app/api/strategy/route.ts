@@ -70,9 +70,60 @@ export async function GET() {
     const runMatchedIdeas = strategyRun
       ? rawIdeas.filter((idea) => idea.strategy_run_id === strategyRun.id)
       : rawIdeas;
-    const ideas = (runMatchedIdeas.length > 0 ? runMatchedIdeas : rawIdeas).sort(
+    const sortedIdeas = (runMatchedIdeas.length > 0 ? runMatchedIdeas : rawIdeas).sort(
       (a, b) => a.rank_order - b.rank_order
     );
+
+    const rawBrief =
+      strategyRun?.raw_brief && typeof strategyRun.raw_brief === "object"
+        ? (strategyRun.raw_brief as Record<string, unknown>)
+        : {};
+    const rawBriefIdeas = Array.isArray(rawBrief.ideas)
+      ? (rawBrief.ideas as Record<string, unknown>[])
+      : [];
+    const briefMetaByTitle = new Map<string, Record<string, unknown>>();
+    for (const item of rawBriefIdeas) {
+      if (!item || typeof item !== "object") continue;
+      const t = typeof item.topic_title === "string" ? item.topic_title.trim().toLowerCase() : "";
+      if (t) briefMetaByTitle.set(t, item);
+    }
+
+    const ideas = sortedIdeas.map((idea) => {
+      const key = typeof idea.topic_title === "string" ? idea.topic_title.trim().toLowerCase() : "";
+      const meta = key ? briefMetaByTitle.get(key) : undefined;
+      const sourceUrls = Array.isArray(idea.source_urls) ? idea.source_urls : [];
+      const fallbackUrl =
+        sourceUrls.length > 0 && typeof sourceUrls[0] === "string" ? sourceUrls[0] : null;
+      const rawProofUrl = meta?.proof_source_url;
+      const rawFreshness = meta?.freshness_date;
+      const rawProofScore = meta?.proof_score;
+      const rawPillar = meta?.pillar;
+      const rawRepo = meta?.repo_name;
+      const rawPreview = meta?.implementation_preview;
+      const rawHook = meta?.hook;
+      const rawWhyWatch = meta?.why_watch;
+      const rawTakeaway = meta?.key_takeaway;
+      return {
+        ...idea,
+        proof_source_url:
+          typeof rawProofUrl === "string" && rawProofUrl ? rawProofUrl : fallbackUrl,
+        freshness_date:
+          typeof rawFreshness === "string" && rawFreshness ? rawFreshness : null,
+        proof_score:
+          typeof rawProofScore === "number" && Number.isFinite(rawProofScore)
+            ? rawProofScore
+            : null,
+        pillar: typeof rawPillar === "string" && rawPillar ? rawPillar : null,
+        repo_name: typeof rawRepo === "string" && rawRepo ? rawRepo : null,
+        implementation_preview:
+          typeof rawPreview === "string" && rawPreview ? rawPreview : null,
+        hook: typeof rawHook === "string" && rawHook ? rawHook : null,
+        why_watch: typeof rawWhyWatch === "string" && rawWhyWatch ? rawWhyWatch : null,
+        key_takeaway:
+          typeof rawTakeaway === "string" && rawTakeaway ? rawTakeaway : null,
+      };
+    });
+
     console.info(
       `[GET /api/strategy] raw_ideas=${ideasRes.data?.length ?? 0} suggested=${rawIdeas.length} matched_run=${runMatchedIdeas.length} returned=${ideas.length} has_topic_affinity=${Boolean(strategyRun?.channel_metrics?.topic_affinity)}`
     );
