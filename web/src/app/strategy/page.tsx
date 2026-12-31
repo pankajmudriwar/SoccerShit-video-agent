@@ -28,10 +28,25 @@ import {
   type StrategyGeneratePayload,
 } from "@/components/StrategyGenerateModal";
 
+interface ProofMeta {
+  proof_source_url?: string | null;
+  freshness_date?: string | null;
+  proof_score?: number | null;
+  pillar?: string | null;
+  repo_name?: string | null;
+  implementation_preview?: string | null;
+  hook?: string | null;
+  why_watch?: string | null;
+  key_takeaway?: string | null;
+}
+
+type StrategyIdeaView = YtContentIdea & ProofMeta;
+type LongformPitchView = LongformPitch & ProofMeta;
+
 interface StrategyApiResponse {
   strategyRun: YtStrategyRun | null;
   insights: YtVideoInsight[];
-  ideas: YtContentIdea[];
+  ideas: StrategyIdeaView[];
   schemaPending?: boolean;
   schemaErrorDetail?: string;
   error?: string;
@@ -67,10 +82,10 @@ export default function StrategyPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedHooks, setSelectedHooks] = useState<Record<string, string>>({});
   const [queuingIdeaId, setQueuingIdeaId] = useState<string | null>(null);
-  const [modalIdea, setModalIdea] = useState<YtContentIdea | null>(null);
+  const [modalIdea, setModalIdea] = useState<StrategyIdeaView | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [formatTab, setFormatTab] = useState<FormatMode>("short_9x16");
-  const [longformPitches, setLongformPitches] = useState<LongformPitch[]>([]);
+  const [longformPitches, setLongformPitches] = useState<LongformPitchView[]>([]);
   const [scoutingLongform, setScoutingLongform] = useState(false);
   const [longformMsg, setLongformMsg] = useState<string | null>(null);
   const [modalLongformPitch, setModalLongformPitch] = useState<LongformPitch | null>(null);
@@ -452,9 +467,24 @@ export default function StrategyPage() {
                         <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-bold text-gray-800">
                           {pitch.format_type.replace(/_/g, " ")}
                         </span>
+                        {pitch.pillar && (
+                          <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+                            {pitch.pillar}
+                          </span>
+                        )}
                         <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800">
                           Topic score {pitch.watch_hour_score}
                         </span>
+                        {typeof pitch.proof_score === "number" && pitch.proof_score > 0 && (
+                          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                            Proof {pitch.proof_score}/100
+                          </span>
+                        )}
+                        {pitch.freshness_date && (
+                          <span className="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-[11px] font-medium text-gray-700">
+                            {pitch.freshness_date}
+                          </span>
+                        )}
                         <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
                           ~{pitch.target_duration_min} min (16:9)
                         </span>
@@ -482,6 +512,11 @@ export default function StrategyPage() {
                   <p className="text-xs text-gray-600 dark:text-[#94A3B8]">
                     <strong>Open Loop:</strong> {pitch.open_loop_question || pitch.open_loop_payoff}
                   </p>
+                  {pitch.implementation_preview && (
+                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 font-mono text-[11px] text-gray-800">
+                      {pitch.implementation_preview}
+                    </div>
+                  )}
                   <div className="flex flex-wrap gap-1.5">
                     {((pitch.act_outline || pitch.chapter_outline) || []).map((ch, cIdx) => (
                       <span
@@ -492,6 +527,19 @@ export default function StrategyPage() {
                       </span>
                     ))}
                   </div>
+                  {pitch.proof_source_url && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <a
+                        href={pitch.proof_source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                      >
+                        {pitch.repo_name || safeHostname(pitch.proof_source_url)}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -799,9 +847,24 @@ export default function StrategyPage() {
                           <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-bold text-gray-800">
                             #{idea.rank_order}
                           </span>
+                          {idea.pillar && (
+                            <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+                              {idea.pillar}
+                            </span>
+                          )}
                           <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800">
                             Topic score {idea.reach_score}
                           </span>
+                          {typeof idea.proof_score === "number" && idea.proof_score > 0 && (
+                            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                              Proof {idea.proof_score}/100
+                            </span>
+                          )}
+                          {idea.freshness_date && (
+                            <span className="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-[11px] font-medium text-gray-700">
+                              {idea.freshness_date}
+                            </span>
+                          )}
                           <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
                             {formatStyleLabel(idea.recommended_style)}
                           </span>
@@ -842,6 +905,12 @@ export default function StrategyPage() {
                     <p className="text-xs leading-relaxed text-gray-700">
                       {idea.angle_brief}
                     </p>
+
+                    {idea.implementation_preview && (
+                      <div className="rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 font-mono text-[11px] text-gray-800">
+                        {idea.implementation_preview}
+                      </div>
+                    )}
 
                     {idea.why_now && (
                       <div className="rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700">
@@ -885,20 +954,33 @@ export default function StrategyPage() {
                       </div>
                     )}
 
-                    {Array.isArray(idea.source_urls) && idea.source_urls.length > 0 && (
+                    {(idea.proof_source_url || (Array.isArray(idea.source_urls) && idea.source_urls.length > 0)) && (
                       <div className="flex flex-wrap gap-2 pt-1">
-                        {idea.source_urls.map((url, idx) => (
+                        {idea.proof_source_url && (
                           <a
-                            key={idx}
-                            href={url}
+                            href={idea.proof_source_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-[11px] font-medium text-gray-600 transition hover:border-gray-300 hover:text-[#111111]"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100"
                           >
-                            {safeHostname(url)}
+                            {idea.repo_name || safeHostname(idea.proof_source_url)}
                             <ExternalLink className="h-3 w-3" />
                           </a>
-                        ))}
+                        )}
+                        {(idea.source_urls ?? [])
+                          .filter((url) => url !== idea.proof_source_url)
+                          .map((url, idx) => (
+                            <a
+                              key={idx}
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-[11px] font-medium text-gray-600 transition hover:border-gray-300 hover:text-[#111111]"
+                            >
+                              {safeHostname(url)}
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          ))}
                       </div>
                     )}
                   </div>
