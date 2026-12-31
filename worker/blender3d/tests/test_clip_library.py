@@ -344,13 +344,13 @@ class TestAssetsWorkflowAndSceneContract(unittest.TestCase):
         self.assertIn("from worker.blender3d.assets.tech_library import CLIP_IDS", wf_text)
         self.assertIn('default: "all"', wf_text)
 
-    def test_render_longform_keeps_clip_library_and_blender3d_default_false(self):
+    def test_render_longform_enables_clip_library_via_var_and_keeps_blender3d_false(self):
         lf_wf = (REPO_ROOT / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"^\s*schedule\s*:", lf_wf, re.M))
-        self.assertIn("CLIP_LIBRARY_ENABLED: ${{ vars.CLIP_LIBRARY_ENABLED || 'false' }}", lf_wf)
-        self.assertNotIn("CLIP_LIBRARY_ENABLED: \"true\"", lf_wf)
+        self.assertIn("CLIP_LIBRARY_ENABLED: ${{ vars.CLIP_LIBRARY_ENABLED || 'true' }}", lf_wf)
+        self.assertNotIn('CLIP_LIBRARY_ENABLED: "true"', lf_wf)
         self.assertNotIn("CLIP_LIBRARY_ENABLED: 'true'", lf_wf)
-        self.assertNotIn("BLENDER3D_ENABLED: \"true\"", lf_wf)
+        self.assertNotIn('BLENDER3D_ENABLED: "true"', lf_wf)
         self.assertNotIn("BLENDER3D_ENABLED: 'true'", lf_wf)
         self.assertIn("longform_prep/clips", lf_wf)
 

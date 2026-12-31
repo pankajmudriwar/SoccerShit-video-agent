@@ -143,7 +143,7 @@ async function main() {
         "-i", silentOut,
         "-i", audioPath,
         "-c:v", "copy",
-        "-af", "apad,alimiter=limit=0.84:attack=5:release=50:level=0",
+        "-af", "apad,alimiter=limit=0.707:attack=5:release=50:level=0",
         "-c:a", "aac",
         "-b:a", "128k",
         "-t", String(props.durationInFrames / props.fps),
