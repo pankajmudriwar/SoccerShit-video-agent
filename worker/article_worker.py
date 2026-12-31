@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import uuid
 import re
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -77,8 +78,8 @@ Do not waive factual failures to reach a publishing target.""",
 class Article(Companion):
     def __init__(self,sb,key,topic):
         self.sb=sb
-        self.id=key
-        self.prefix="articles/jobs/"+key+"/"
+        self.id=str(uuid.uuid5(uuid.NAMESPACE_URL,"https://www.fetchup.xyz/articles/"+key))
+        self.prefix=self.id+"/"
         self.bucket=storage(sb)
         self.job=dict(id=key,topic=topic["title"],raw_text=topic["reader_problem"]+" "+topic["source_url"])
         self.state=load(self.bucket,self.prefix+"lifecycle.json") or {"mode":"smart_auto","events":[]}
@@ -177,6 +178,7 @@ def run(verification=False):
         topic=choose(posts,history).model_dump()
         reject_title(topic["title"],posts)
         verify_link(topic["source_url"])
+        topic["job_id"]=str(uuid.uuid5(uuid.NAMESPACE_URL,"https://www.fetchup.xyz/articles/"+key))
         save(bucket,"articles/topics/"+key+".json",topic,new=True)
         c=Article(sb,key,topic)
         brief=topic["reader_problem"]
@@ -185,7 +187,7 @@ def run(verification=False):
         if c.state.get("validation")!="passed": raise Hold(c.state.get("error") or "Editorial validation did not pass.")
         c.publish_article(inventory(headers))
         final=inventory(headers)
-        summary=dict(at=now(),slot=key,title=topic["title"],url=c.state["url"],count=counts(final,policy["category_id"])[0],validation="passed")
+        summary=dict(at=now(),job_id=c.id,slot=key,title=topic["title"],url=c.state["url"],count=counts(final,policy["category_id"])[0],validation="passed")
         print(json.dumps(summary))
     except Exception as exc:
         reason=("Gemini quota exhausted; retry at a later slot." if re.search("429|quota|resource_exhausted",str(exc),re.I)
