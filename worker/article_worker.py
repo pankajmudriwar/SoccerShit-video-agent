@@ -102,7 +102,8 @@ class Article(Companion):
         if review["script_hash"]!=digest(self.job["generated_script"].encode()):
             raise Hold("Reader brief changed after validation.")
         reject_title(review["draft"]["wp_title"],posts)
-        verdict=editorial_originality(review["draft"],self.dossier,posts)
+        queued=[dict(id="private:"+str(i),title=t["title"],excerpt=t["reader_problem"],content=t.get("search_intent","")) for i,t in enumerate(getattr(self,"queued",[]))]
+        verdict=editorial_originality(review["draft"],self.dossier,posts+queued)
         self.put("originality-"+rev+".json",verdict,new=True)
         for link in review["links"]:
             if verify_link(link["url"])!=link["final"]: raise Hold("Source destination changed.")
@@ -179,11 +180,14 @@ def run(verification=False):
         if len(files)>=1000: raise Hold("Private topic inventory incomplete.")
         history=[load(bucket,"articles/topics/"+f["name"]) for f in files if f.get("name","").endswith(".json")]
         topic=choose(posts,history).model_dump()
-        reject_title(topic["title"],posts)
+        reject_title(topic["title"],posts+[{"title":t["title"]} for t in history])
+        if any(t.get("search_intent","").casefold()==topic["search_intent"].casefold() for t in history):
+            raise Hold("Search intent already queued privately.")
         verify_link(topic["source_url"])
         topic["job_id"]=str(uuid.uuid5(uuid.NAMESPACE_URL,"https://www.fetchup.xyz/articles/"+key))
         save(bucket,"articles/topics/"+key+".json",topic,new=True)
         c=Article(sb,key,topic)
+        c.queued=history
         brief=topic["reader_problem"]
         c.begin(brief+"\n"+topic["source_url"])
         c.prepare(brief)
