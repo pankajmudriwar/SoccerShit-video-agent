@@ -94,7 +94,10 @@ class OneShotFixRegressionTests(unittest.TestCase):
     def test_workflow_hygiene_and_audio_filter_order(self) -> None:
         for wf in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
             text = wf.read_text(encoding="utf-8")
-            self.assertIsNone(re.search(r"^\s*schedule\s*:", text, re.M), f"schedule trigger found in {wf.name}")
+            if wf.name == "fetchup-articles.yml":
+                self.assertEqual(re.findall(r"cron: [\'\"]([^\'\"]+)", text), ["30 2,13 * * *"])
+            else:
+                self.assertIsNone(re.search(r"^\s*schedule\s*:", text, re.M), f"schedule trigger found in {wf.name}")
 
         lf_wf = (ROOT / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8")
         self.assertNotIn("activate-stable-longform.sh", lf_wf)
