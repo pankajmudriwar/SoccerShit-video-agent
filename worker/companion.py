@@ -388,6 +388,8 @@ def release(c,review,revision):
     if (saved['slug']!=slug or saved['content']['raw']!=content or saved['title']['raw']!=draft['wp_title']
             or saved['excerpt']['raw']!=draft['seo_description'] or saved['status'] not in ('draft','publish')):
         raise Hold('WordPress draft or slug differs. Reconcile before publishing.')
+    if hasattr(c,'required_category') and c.required_category not in saved.get('categories',[]):
+        raise Hold('Required Technology category missing from draft. Publication blocked.')
     if saved['status']=='draft':
         if getattr(c,'automatic',False):c.require_auto()
         post(path,{'status':'publish'})
