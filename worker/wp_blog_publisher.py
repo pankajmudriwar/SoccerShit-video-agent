@@ -415,7 +415,7 @@ def _resolve_canonical_wp_url(wp_url: str, verify: bool = True) -> str:
     return base
 
 
-def _wp_post(
+def _wp_post_unbudgeted(
     url: str,
     headers: Dict[str, str],
     *,
@@ -448,6 +448,13 @@ def _wp_post(
                 continue
         return res
     raise RuntimeError(f"WordPress POST exceeded {max_redirects} redirects starting at {url}")
+
+
+def _wp_post(url, headers, *, verify=True, json_body=None, data=None, timeout=20, max_redirects=5):
+    from worker.article_budget import guarded_post
+    return guarded_post(url, json_body, headers, lambda: _wp_post_unbudgeted(
+        url, headers, verify=verify, json_body=json_body, data=data,
+        timeout=timeout, max_redirects=max_redirects))
 
 
 def _parse_wp_dict_response(res: requests.Response, endpoint_label: str) -> Dict[str, Any]:
