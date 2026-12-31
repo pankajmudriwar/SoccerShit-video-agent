@@ -419,6 +419,11 @@ def normalize_text_for_tts(narration: str) -> str:
         lambda m: m.group(1).lower(),
         out,
     )
+    try:
+        from worker.tts_pronunciation import normalize_for_tts
+    except ImportError:
+        from tts_pronunciation import normalize_for_tts
+    out = normalize_for_tts(out)
     for pattern, spoken_form in TTS_PRONUNCIATION_MAP:
         out = re.sub(pattern, spoken_form, out, flags=re.IGNORECASE)
     return out

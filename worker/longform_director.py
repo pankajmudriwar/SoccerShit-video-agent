@@ -1809,7 +1809,12 @@ def _validate_directed_geometry(chapters, source_text):
 
 
 def pronunciation(text):
-    return re.sub(r"(?<=\d)\s*MiB\b", " mebibytes", text)
+    out = re.sub(r"(?<=\d)\s*MiB\b", " mebibytes", text or "")
+    try:
+        from worker.tts_pronunciation import normalize_for_tts
+    except ImportError:
+        from tts_pronunciation import normalize_for_tts
+    return normalize_for_tts(out)
 
 
 def synthesize_longform_chapters_audio(
@@ -1860,7 +1865,7 @@ def synthesize_longform_chapters_audio(
         if consistent_backup:
             import asyncio
             from worker.longform_voice import record
-            ch_mp3, ts_data = asyncio.run(record(pronunciation(ch_text), ch_dir))
+            ch_mp3, ts_data = asyncio.run(record(pronunciation(ch_text), ch_dir, canonical_text=ch_text))
             speaker = "edge-tts:en-US-AndrewMultilingualNeural"
         else:
             ch_mp3 = synthesize_and_clean_audio(
