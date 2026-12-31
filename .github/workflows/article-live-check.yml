@@ -1,0 +1,62 @@
+name: Verify standalone FetchUp publication
+on:
+  push:
+    branches: [feature/autonomous-fetchup-articles]
+    paths: ['.github/workflows/article-live-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: fetchup-article-publication
+  cancel-in-progress: false
+jobs:
+  article:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      WP_URL: ${{ secrets.WP_URL || 'https://www.fetchup.xyz' }}
+      WP_USERNAME: ${{ secrets.WP_USERNAME }}
+      WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+      GEMINI_FAST_MODEL: ${{ vars.GEMINI_FAST_MODEL || 'gemini-3.5-flash-lite' }}
+      FETCHUP_SMART_AUTHORIZED: owner-enabled
+      LLM_MAX_503_ROUNDS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r worker/requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Required editorial regression checks
+        run: |
+          python -m unittest worker.tests_article_budget worker.test_companion worker.tests_editorial_review worker.tests_wp_fetchup_publisher -v
+      - name: Initialize verification-only policy and verify official policies
+        run: |
+          python - <<'PY'
+          from worker.config import get_supabase_admin
+          from worker.editorial_review import storage,verify_link
+          from worker.article_budget import load,save,POLICY
+          from worker.companion import API,read
+          from worker.wp_blog_publisher import _wp_credentials
+          bucket=storage(get_supabase_admin())
+          _,headers,tls=_wp_credentials()
+          assert tls
+          categories=read(API+"categories?slug=technology",headers).json()
+          assert len(categories)==1 and categories[0]["name"].casefold()=="technology"
+          if not load(bucket,POLICY):
+              save(bucket,POLICY,dict(enabled=True,enforce=True,scheduler_active=False,category_id=categories[0]["id"],target=50,daily_limit=2),new=True)
+          urls=["https://support.google.com/adsense/answer/48182","https://support.google.com/publisherpolicies/answer/10502938","https://developers.google.com/search/docs/essentials"]
+          evidence=[]
+          for url in urls:
+              final=verify_link(url)
+              evidence.append(dict(url=url,final=final))
+          save(bucket,"articles/google-policy-sources.json",evidence)
+          print("Official Google policy sources accessible; verification-only policy ready.")
+          PY
+      - name: Generate and verify one genuine article
+        run: python -m worker.article_worker --verification
