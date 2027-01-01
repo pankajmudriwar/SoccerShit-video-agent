@@ -238,11 +238,31 @@ def _classify_error_reason(exc: Exception) -> str:
         return "404_not_found"
     if code == 429 or "429" in low or "resource_exhausted" in low or "quota" in low or "rate limit" in low or "rate_limit" in low or "too many requests" in low:
         return "429_rate_or_quota"
-    if code == 503 or "503" in low or "unavailable" in low or "high demand" in low or "timeout" in low:
+    if isinstance(exc, TimeoutError) or "timed out" in low or "timeout" in low or "deadline exceeded" in low:
+        return "timeout"
+    if code == 503 or "503" in low or "unavailable" in low or "high demand" in low:
         return "503_transient"
     if code == 500 or "500" in low or "internal" in low:
         return "500_transient"
     return f"error_{type(exc).__name__}"
+
+
+def summarize_failure_breakdown(errors: List[str]) -> Dict[str, int]:
+    """Return structured counts across 429, 503, timeout, validation, and other."""
+    counts: Dict[str, int] = {"429": 0, "503": 0, "timeout": 0, "validation": 0, "other": 0}
+    for entry in errors or []:
+        low = str(entry).lower()
+        if "validationerror" in low or "validation_error" in low:
+            counts["validation"] += 1
+        elif "timeout" in low or "timed out" in low or "deadline exceeded" in low:
+            counts["timeout"] += 1
+        elif "429_rate_or_quota" in low or "429" in low or "quota" in low or "resource_exhausted" in low or "rate limit" in low:
+            counts["429"] += 1
+        elif "503_transient" in low or "503" in low or "unavailable" in low or "high demand" in low:
+            counts["503"] += 1
+        else:
+            counts["other"] += 1
+    return counts
 
 
 def _record_success(model: str, primary: str) -> None:
@@ -422,7 +442,7 @@ def call_with_fallback(
                     raw_text = _strip_json_fences(getattr(interaction, "output_text", "") or "")
                 except Exception as inter_exc:
                     reason = _classify_error_reason(inter_exc)
-                    if reason in ("403_permission_denied", "404_not_found", "429_rate_or_quota", "503_transient", "500_transient"):
+                    if reason in ("403_permission_denied", "404_not_found", "429_rate_or_quota", "503_transient", "500_transient", "timeout"):
                         raise inter_exc
                     # Interactions unavailable -> standard generate_content
                     from google.genai import types
@@ -452,7 +472,54 @@ def call_with_fallback(
                     _COOLDOWN_REASONS.pop(model, None)
                 _record_success(model, primary)
                 if schema_cls is not None:
-                    return schema_cls.model_validate_json(raw_text)
+                    try:
+                        return schema_cls.model_validate_json(raw_text)
+                    except ValidationError as first_val_err:
+                        # 1 compact schema-correction retry on the same healthy model before failing over.
+                        fix_prompt = (
+                            f"{user_input}\n\n"
+                            "Your previous JSON failed strict schema validation. "
+                            "Return ONLY corrected JSON matching the schema with zero extra prose.\n"
+                            f"Validation error:\n{str(first_val_err)[:400]}"
+                        )
+                        print(f"[LLMRouter:{role}] {model} returned invalid schema; running 1 compact correction retry.")
+                        try:
+                            retry_raw = ""
+                            try:
+                                r_kwargs: Dict[str, Any] = {
+                                    "model": model,
+                                    "system_instruction": system_instruction,
+                                    "input": fix_prompt,
+                                    "timeout": timeout_sec,
+                                }
+                                if gemini_schema is not None:
+                                    r_kwargs["response_format"] = gemini_schema
+                                if filtered_sampling:
+                                    r_kwargs.update(filtered_sampling)
+                                retry_inter = active_client.interactions.create(**r_kwargs)
+                                retry_raw = _strip_json_fences(getattr(retry_inter, "output_text", "") or "")
+                            except Exception as retry_inter_exc:
+                                r_reason = _classify_error_reason(retry_inter_exc)
+                                if r_reason in ("403_permission_denied", "404_not_found", "429_rate_or_quota", "503_transient", "500_transient", "timeout"):
+                                    raise retry_inter_exc
+                                from google.genai import types
+                                r_cfg: Dict[str, Any] = {
+                                    "response_mime_type": "application/json",
+                                    "response_schema": schema_cls,
+                                }
+                                if filtered_sampling:
+                                    r_cfg.update(filtered_sampling)
+                                retry_resp = active_client.models.generate_content(
+                                    model=model,
+                                    contents=f"{system_instruction}\n\n{fix_prompt}",
+                                    config=types.GenerateContentConfig(**r_cfg),
+                                )
+                                retry_raw = _strip_json_fences(getattr(retry_resp, "text", "") or "")
+                            validated = schema_cls.model_validate_json(retry_raw)
+                            _record_success(model, primary)
+                            return validated
+                        except ValidationError:
+                            raise
                 return raw_text
 
             except ValidationError as val_err:
@@ -510,18 +577,22 @@ def call_with_fallback(
             errors.append(f"groq:llama-3.3-70b-versatile: {str(groq_exc)[:100]}")
 
     detail = " | ".join(errors[-4:])
-    joined = " ".join(errors).lower()
-    if "429" in joined or "quota" in joined or "resource_exhausted" in joined:
+    counts = summarize_failure_breakdown(errors)
+    breakdown = ", ".join(f"{k}={v}" for k, v in counts.items() if v > 0) or "none"
+    total_nonzero = {k: v for k, v in counts.items() if v > 0}
+    if total_nonzero and set(total_nonzero.keys()) == {"429"}:
         raise RuntimeError(
             "Gemini quota is used up. Wait for the quota to reset or raise the Gemini quota, "
-            f"then retry this job. All models failed for role '{role}': {detail}"
+            f"then retry this job. All models failed for role '{role}' [{breakdown}]: {detail}"
         )
-    if "503" in joined or "unavailable" in joined or "high demand" in joined:
+    if total_nonzero and set(total_nonzero.keys()) == {"503"}:
         raise RuntimeError(
             "Gemini is temporarily overloaded after bounded retries. Wait a few minutes, "
-            f"then retry this job. All models failed for role '{role}': {detail}"
+            f"then retry this job. All models failed for role '{role}' [{breakdown}]: {detail}"
         )
-    raise RuntimeError(f"All models failed for role '{role}': {detail}")
+    raise RuntimeError(
+        f"All models failed for role '{role}' [{breakdown}]: {detail}"
+    )
 
 
 def generate_image_with_fallback(

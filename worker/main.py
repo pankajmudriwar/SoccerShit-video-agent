@@ -60,6 +60,70 @@ def is_job_cancelled(sb, job_id: str) -> bool:
         return False
 
 
+def build_fallback_youtube_metadata(
+    script_text: str,
+    instructions: str = "",
+    topic_hint: str = "",
+) -> dict:
+    """Build clean deterministic fallback metadata when post-QA LLM metadata fails.
+
+    Guarantees: 0 hashtags in title (<= 65 chars on word boundary), concise description,
+    and 5 relevant tags derived from topic/script.
+    """
+    import re as _re
+
+    _STOP = {
+        "the", "and", "for", "that", "this", "with", "from", "your", "have", "what",
+        "when", "where", "which", "will", "just", "into", "over", "about", "more",
+        "some", "than", "them", "then", "they", "here", "there", "also", "only",
+        "like", "make", "made", "been", "does", "done", "even", "most", "much",
+        "very", "were", "what", "will", "would", "could", "should", "using", "used",
+    }
+    raw_head = (topic_hint or instructions or "").strip()
+    if not raw_head:
+        first_sent = _re.split(r"(?<=[.!?])\s+", (script_text or "").strip())[0]
+        raw_head = first_sent
+    no_hash = _re.sub(r"#\w+", "", raw_head)
+    no_hash = _re.sub(r"\s+", " ", no_hash).strip(" -:|,.")
+    if not no_hash:
+        no_hash = "Developer Engineering Breakdown"
+    if len(no_hash) > 65:
+        cut = no_hash[:65].rsplit(" ", 1)[0].strip(" -:|,.")
+        no_hash = cut if len(cut) >= 12 else no_hash[:65].strip()
+
+    clean_script = _re.sub(r"\s+", " ", (script_text or "").strip())
+    desc_body = clean_script[:260].rsplit(" ", 1)[0].strip() if len(clean_script) > 260 else clean_script
+    if not desc_body:
+        desc_body = no_hash
+    description = f"{desc_body}\n\n#Shorts #programming #softwareengineering #devtools #ai"
+
+    tokens = _re.findall(r"[A-Za-z][A-Za-z0-9_+-]{2,}", f"{no_hash} {instructions} {clean_script}")
+    tags = []
+    seen = set()
+    for tok in tokens:
+        low = tok.lower()
+        if low in _STOP or low in seen:
+            continue
+        seen.add(low)
+        tags.append(tok if any(c.isupper() for c in tok[1:]) or tok.isupper() else low)
+        if len(tags) >= 5:
+            break
+    for default_tag in ("programming", "developer tools", "software engineering", "coding", "tech"):
+        if len(tags) >= 5:
+            break
+        if default_tag.lower() not in seen:
+            seen.add(default_tag.lower())
+            tags.append(default_tag)
+
+    return {
+        "title": no_hash,
+        "description": description,
+        "tags": tags[:5],
+        "pinned_comment": "Have you tried this workflow in production yet? What bottleneck did you hit?",
+        "category_id": "28",
+    }
+
+
 def process_render_job(job_id: str) -> None:
     try:
         from worker.config import get_channel_watermark, get_genai_client
@@ -246,23 +310,43 @@ def process_render_job(job_id: str) -> None:
                 "thumbnail_public_url": render_out["thumbnail_public_url"],
             },
         )
-        yt_meta = generate_youtube_strategy(genai_client, script.spoken_narration, instructions)
-
-        meta_updates = {
-            "yt_title": yt_meta.title,
-            "yt_description": description(yt_meta.description,companion.state.get("url")),
-            "yt_tags": yt_meta.tags,
-            "yt_pinned_comment": yt_meta.pinned_comment,
-            "yt_category_id": yt_meta.category_id,
-        }
+        meta_fallback_used = False
+        try:
+            yt_meta = generate_youtube_strategy(genai_client, script.spoken_narration, instructions)
+            meta_updates = {
+                "yt_title": yt_meta.title,
+                "yt_description": description(yt_meta.description, companion.state.get("url")),
+                "yt_tags": yt_meta.tags,
+                "yt_pinned_comment": yt_meta.pinned_comment,
+                "yt_category_id": yt_meta.category_id,
+            }
+        except Exception as meta_exc:
+            meta_fallback_used = True
+            print(f"[Worker:{job_id[:8]}] WARNING: YouTube metadata generation failed ({type(meta_exc).__name__}: {str(meta_exc)[:200]}); preserving rendered Short with fallback metadata.")
+            fallback = build_fallback_youtube_metadata(
+                script_text=script.spoken_narration,
+                instructions=instructions,
+                topic_hint=str(job.get("title") or job_meta.get("topic") or ""),
+            )
+            meta_updates = {
+                "yt_title": fallback["title"],
+                "yt_description": description(fallback["description"], companion.state.get("url")),
+                "yt_tags": fallback["tags"],
+                "yt_pinned_comment": fallback["pinned_comment"],
+                "yt_category_id": fallback["category_id"],
+            }
 
         publish_mode = job.get("publish_mode", "review_before_upload")
-        if publish_mode not in ("auto_public", "auto_unlisted") or companion.state.get("social")=="waiting for review":
+        if meta_fallback_used or publish_mode not in ("auto_public", "auto_unlisted") or companion.state.get("social")=="waiting for review":
             update_job_status(
                 sb, job_id,
                 status="awaiting_review",
                 progress_percent=90,
-                step_log="Ready for mobile preview & YouTube publish approval.",
+                step_log=(
+                    "Ready for review (fallback YouTube metadata applied after strategy error)."
+                    if meta_fallback_used
+                    else "Ready for mobile preview & YouTube publish approval."
+                ),
                 extra=meta_updates,
             )
         else:

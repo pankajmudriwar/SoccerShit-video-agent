@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -113,6 +114,70 @@ def _capture_verified_evidence(storyboard: Dict[str, Any], evidence_dir: Path) -
             browser.close()
 
 
+_GENERIC_EXCERPT_MARKERS = {"google news", "news", "n/a", "none", "loading", "preview only"}
+
+
+def build_fact_evidence(source_text: str, evidence_excerpt: str, min_chars: int = 120) -> str:
+    """Combine original source_text with a valid research excerpt without dropping source facts.
+
+    Ignores empty, generic (e.g. 'Google News'), or < min_chars excerpts so the fact checker
+    never loses the full source the script writer saw.
+    """
+    src = str(source_text or "").strip()
+    exc = str(evidence_excerpt or "").strip()
+    if not exc:
+        return src
+    norm_exc = re.sub(r"\s+", " ", exc).strip().lower().strip(".:;,|-— ")
+    if norm_exc in _GENERIC_EXCERPT_MARKERS or len(exc) < min_chars:
+        return src
+    if not src:
+        return exc
+    if exc in src:
+        return src
+    if src in exc:
+        return exc
+    return f"{src}\n\n{exc}"
+
+
+def _is_true_peak_only_failure(audio_res: Dict[str, Any]) -> bool:
+    """Return True only when audio_gate failed strictly due to post-AAC true-peak overshoot."""
+    issues = [str(x).strip() for x in (audio_res.get("issues") or []) if str(x).strip()]
+    if not issues:
+        return False
+    return all("true-peak" in i.lower() and "exceeds" in i.lower() for i in issues)
+
+
+def remux_audio_with_limiter(final_mp4: Path, master_wav: Optional[Path] = None, limit: float = 0.631) -> Path:
+    """Re-mux video stream with a tighter pre-AAC brickwall limiter (default 0.631 / -4.0 dBFS)."""
+    tmp_mp4 = final_mp4.with_suffix(".remux.tmp.mp4")
+    if master_wav is not None and Path(master_wav).exists():
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(final_mp4),
+            "-i", str(master_wav),
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy",
+            "-af", f"apad,alimiter=limit={limit}:attack=5:release=50:level=0",
+            "-c:a", "aac", "-b:a", "128k",
+            "-shortest", "-movflags", "+faststart",
+            str(tmp_mp4),
+        ]
+    else:
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(final_mp4),
+            "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "copy",
+            "-af", f"apad,alimiter=limit={limit}:attack=5:release=50:level=0",
+            "-c:a", "aac", "-b:a", "128k",
+            "-shortest", "-movflags", "+faststart",
+            str(tmp_mp4),
+        ]
+    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=600)
+    tmp_mp4.replace(final_mp4)
+    return final_mp4
+
+
 def finalize_longform_script(
     storyboard: Dict[str, Any],
     source_text: str,
@@ -129,7 +194,7 @@ def finalize_longform_script(
     from worker.longform_illustrations import MIN_SCRIPT_WORDS, _word_count
 
     instructions = (instructions or "").strip()
-    fact_evidence = str(evidence_excerpt or "").strip() or str(source_text or "").strip()
+    fact_evidence = build_fact_evidence(source_text, evidence_excerpt)
     apply_opening_to_longform(storyboard, source_text, instructions)
     repair_repeated_chapters(storyboard, source_text)
     apply_opening_to_longform(storyboard, source_text, instructions)
@@ -505,6 +570,14 @@ def stitch_qa_and_upload_longform_job(
         ]
         motion_res["pass"] = not motion_res["issues"]
     audio_res = verify_audio_true_peak(final_mp4, max_true_peak_dbfs=-1.0)
+    if not audio_res.get("pass") and _is_true_peak_only_failure(audio_res):
+        print(f"[LongformQA:{job_id[:8]}] Post-AAC true-peak overshoot detected ({audio_res.get('issues')}); retrying audio mux once with alimiter=0.631 (-4.0 dBFS).")
+        try:
+            remux_audio_with_limiter(final_mp4, master_wav if master_wav.exists() else None, limit=0.631)
+            audio_res = verify_audio_true_peak(final_mp4, max_true_peak_dbfs=-1.0)
+            audio_res["remuxed_with_limiter"] = 0.631
+        except Exception as remux_exc:
+            audio_res.setdefault("issues", []).append(f"Auto limiter re-mux failed: {str(remux_exc)[:160]}")
     audio_meta = props.get("audio_meta") if isinstance(props.get("audio_meta"), dict) else {}
     bgm_rms = audio_meta.get("bgm_rms_dbfs")
     if bgm_rms is not None and float(bgm_rms) <= -45.0:
