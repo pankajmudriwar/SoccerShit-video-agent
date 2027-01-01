@@ -429,6 +429,34 @@ def normalize_text_for_tts(narration: str) -> str:
     return out
 
 
+def _run_edge_tts_with_retry(
+    text: str,
+    out_mp3: Path,
+    voice: str,
+    rate: str,
+    attempts: int = 3,
+    base_delay_sec: float = 1.5,
+    runner=None,
+    sleep_fn=None,
+) -> None:
+    """Retry transient edge-tts WebSocket drops with bounded exponential backoff."""
+    _run = runner or (lambda t, o, v, r: asyncio.run(_run_edge_tts(t, o, v, r)))
+    _sleep = sleep_fn or time.sleep
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            _run(text, out_mp3, voice, rate)
+            return
+        except Exception as exc:
+            last_exc = exc
+            if attempt >= attempts:
+                break
+            delay = base_delay_sec * (2 ** (attempt - 1))
+            print(f"[AudioTTS] edge-tts attempt {attempt}/{attempts} failed ({type(exc).__name__}: {str(exc)[:100]}); retrying in {delay:.1f}s...")
+            _sleep(delay)
+    if last_exc is not None:
+        raise last_exc
+
 async def _run_edge_tts(text: str, out_mp3: Path, voice: str, rate: str) -> None:
     import edge_tts
 
@@ -819,11 +847,11 @@ def synthesize_and_clean_audio(
         engine_used = "elevenlabs"
     else:
         try:
-            asyncio.run(_run_edge_tts(tts_narration, raw_mp3, voice, rate))
+            _run_edge_tts_with_retry(tts_narration, raw_mp3, voice, rate, attempts=3)
         except Exception:
             fallback_voice = "en-IN-NeerjaNeural" if "en-IN" in voice else "en-US-BrianMultilingualNeural"
             voice = fallback_voice
-            asyncio.run(_run_edge_tts(tts_narration, raw_mp3, voice, rate))
+            _run_edge_tts_with_retry(tts_narration, raw_mp3, voice, rate, attempts=3)
         raw_input = raw_mp3
         engine_used = f"edge-tts:fallback:{voice}@{rate}"
 
