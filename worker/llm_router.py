@@ -534,7 +534,7 @@ def call_with_fallback(
                 with _STATE_LOCK:
                     if reason in ("403_permission_denied", "404_not_found"):
                         _UNAVAILABLE_MODELS.add(model)
-                    elif reason in ("503_transient", "429_rate_or_quota"):
+                    elif reason in ("503_transient", "429_rate_or_quota", "timeout"):
                         cnt = _CONSECUTIVE_TRANSIENT_FAILS.get(model, 0) + 1
                         _CONSECUTIVE_TRANSIENT_FAILS[model] = cnt
                         if cnt >= TRANSIENT_CIRCUIT_THRESHOLD:
