@@ -124,7 +124,9 @@ jobs:
             worker/tests_v2_longform_director.py \
             worker/tests_v2_longform_visuals_tts.py \
             worker/tests_v2_trend_scout.py \
-            worker/tests_av_pin_and_reliability.py
+            worker/tests_av_pin_and_reliability.py \
+            worker/tests_track1_remotion25d.py \
+            worker/tests_world_class_motion.py
 
       - name: Verify no workflow contains a schedule trigger
         run: |

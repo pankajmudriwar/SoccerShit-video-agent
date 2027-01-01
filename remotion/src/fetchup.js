@@ -15,7 +15,7 @@ function paintOpening(s, t, wide=false) {
  const stripZeroCountdown=v=>String(v||'').replace(/\b0(?:\.0+)?\s*(?:%|percent|verified)\b/gi,'').replace(/\s{2,}/g,' ').trim();
  const headlineText=stripZeroCountdown(scene.headline||s.headline||'');
  const headline=wrap(headlineText, wide?34:18);
- const headSize=headline.length>3?(wide?52:58):(wide?60:68);
+ const headSize=headline.length>3?(wide?44:48):(wide?50:54);
  const phrase=stripZeroCountdown(cue.phrase||headline[0]||'')||headline[0]||'';
  const kind=scene.kind||'neutral', state=cue.state||'show';
  const spoken=String(scene.spoken||s.spoken||headlineText);
@@ -220,19 +220,26 @@ export function paint(s, t, wide=false) {
   if(k==='press')put(shadow(-335,-280,670,560,0,16)+rect(-335,-280,670,560,ink)+txt(0,-145,A,86,bg,'middle',568)+rep(6,i=>line(-272,-83+52*i,-270+inn(t*5-i*.3)*(500-i%2*70),-83+52*i,bg,14))+group(102,119,label(0,0,C,399),-12,beat));
   if(k==='split')put(frame(-190,-80*t,331,510,-3)+frame(190,80*t,331,510,3)+line(-15,-329,15,329,a,11)+label(0,3,B,360));
  }
+ if(f!=='type'){
+  put(rep(18,i=>{const px=((+(s.seed||1)+i*79)%720)-360, py=((+(s.seed||1)*5+i*47)%560)-280; return circle(px+14*sin(q+i*.37), py+11*cos(q+i*.29), 2+(i%3), a, 'none', 0);}));
+ }
  if(!art.length)throw Error('unknown component');
- const W=wide?1920:1080,H=wide?1080:1920, cx=wide?1382:512, cy=wide?483:f==='product'?531:f==='documentary'?512:f==='type'?748:860;
+ const W=wide?1920:1080,H=wide?1080:1920, diagramFirst=f!=='type'&&s.motionFirst!==false;
+ const cx=wide?(diagramFirst?980:1382):512, cy=wide?(diagramFirst?590:483):f==='product'?700:f==='documentary'?820:f==='type'?748:940;
  const cam=({'push':1-.13*(1-t),'drift':1,'orbit':.96+.035*pulse,'crane':.96,'snap':.94+.06*beat})[s.camera]||1;
- const scene=group(cx+(s.camera==='drift'?dir*38*(t-.5):0),cy+(s.camera==='crane'?62*(.5-t):0),art.join(''),s.camera==='orbit'?dir*4*pulse:0,cam*(wide?.98:1.01));
+ const artScale=diagramFirst?(f==='documentary'?(wide?1.08:1.06):(wide?1.18:1.14)):1;
+ const scene=group(cx+(s.camera==='drift'?dir*38*(t-.5):0),cy+(s.camera==='crane'?62*(.5-t):0),art.join(''),s.camera==='orbit'?dir*4*pulse:0,cam*(wide?.98:1.01)*artScale);
  const heads=String(s.headline||'').split(' ').filter(Boolean);let split=Math.max(1,Math.ceil(heads.length/2)),best=1e9;
  for(let i=1;i<heads.length;i++){const diff=Math.abs(heads.slice(0,i).join(' ').length-heads.slice(i).join(' ').length);if(diff<best){best=diff;split=i;}}
  if(heads[split]&&/^(up|out|off|on|in|to)$/i.test(heads[split])&&split+1<heads.length)split+=1;
  const section=s.purpose==='cta'?'NEXT STEP':s.purpose==='conclusion'?'TAKEAWAY':({product:'DESIGN NOTES',documentary:'FIELD NOTES',hud:'SYSTEM VIEW',dev:'DEVELOPER DESK',data:'MEASURED',iso:'HOW IT WORKS',type:'IN BRIEF'})[f];
  const microBar=rect(wide?320:300,-116,(wide?380:420)*(opening?1:inn(t*5)),5,a,2.5);
- const header=group(92,wide?374:f==='product'?1090:f==='documentary'?1040:f==='type'?292:347,txt(0,-104,section,31,a,'start',750,true)+microBar+[heads.slice(0,split),heads.slice(split)].map((part,i)=>group(0,i*110+(opening?0:24*(1-enter)),txt(0,0,part.join(' '),103,ink,'start',wide?780:830),0,1,opening?1:ease(7*t+.3-i*.28))).join(''));
+ const headSize=diagramFirst?(wide?42:48):103, headGap=diagramFirst?58:110, headMax=diagramFirst?(wide?1680:860):(wide?780:830);
+ const headerY=wide?(diagramFirst?292:374):diagramFirst?318:f==='product'?1090:f==='documentary'?1040:f==='type'?292:347;
+ const header=group(92,headerY,txt(0,-104,section,diagramFirst?24:31,a,'start',750,true)+microBar+[heads.slice(0,split),heads.slice(split)].map((part,i)=>group(0,i*headGap+(opening?0:24*(1-enter)),txt(0,0,part.join(' '),headSize,ink,'start',headMax),0,1,opening?1:ease(7*t+.3-i*.28))).join(''));
  const l=enter,clip=opening||s.transition==='cut'||s.transition==='none'?rect(0,0,W,H,'white'):s.transition==='iris'?circle(W/2,H/2,1300*l,'white','none'):s.transition==='shutter'?rect(0,H*(1-l)/2,W,H*l,'white'):s.transition==='wipe'?rect(0,0,W*l,H,'white'):rect(0,0,W,H,'white');
- const wideDivider=line(92,154,872,154,muted,2)+rect(92,151,Math.max(40,260*(opening?1:inn(t*6))),6,a,3)+line(932,168,932,888,muted,2)+rect(929,168,6,Math.max(60,120+520*t),a,3);
- const accent=f==='dev'?rep(12,i=>line(95+62*i,535,119+62*i,535,i/12<t?a:muted,6)):f==='documentary'?line(91,907,883,907,ink,6):f==='iso'?rep(9,i=>line(98+i*86,560,98+i*86,586,muted,4)):'';
+ const wideDivider=diagramFirst?(line(92,178,1828,178,muted,2)+rect(92,175,Math.max(40,320*(opening?1:inn(t*6))),6,a,3)):(line(92,154,872,154,muted,2)+rect(92,151,Math.max(40,260*(opening?1:inn(t*6))),6,a,3)+line(932,168,932,888,muted,2)+rect(929,168,6,Math.max(60,120+520*t),a,3));
+ const accent=diagramFirst?'':f==='dev'?rep(12,i=>line(95+62*i,535,119+62*i,535,i/12<t?a:muted,6)):f==='documentary'?line(91,907,883,907,ink,6):f==='iso'?rep(9,i=>line(98+i*86,560,98+i*86,586,muted,4)):'';
  const stage=rect(0,0,W,H,bg)+(wide?wideDivider:accent)+(s.credit?txt(92,wide?870:1560,s.credit,26,b,'start',790):'')+group(92,wide?110:118,rect(0,-35,49,49,a,13)+path('M12 -1L24 -18L36 -1M24 -18V6',bg,5)+txt(72,4,'FetchUp',44,ink,'start'))+'<g class="motion-headline">'+header+'</g>'+scene+rect(wide?0:91,wide?0:1480,wide?W:802,5,muted)+rect(wide?0:91,wide?0:1480,(wide?W:802)*t,5,a);
  const slideX=opening||s.transition!=='slide'?0:dir*310*(1-enter), zoom=opening||s.transition!=='zoom'?1:.87+.13*enter;
  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" width="100%" height="100%"><defs><linearGradient id="glass" x2="1" y2="1"><stop stop-color="#243956"/><stop offset="1" stop-color="#0d192a"/></linearGradient><linearGradient id="metal"><stop stop-color="#929da9"/><stop offset=".43" stop-color="#e6e9ff"/><stop offset=".64" stop-color="#6c79a9"/><stop offset="1" stop-color="#ded7fa"/></linearGradient><linearGradient id="fade"><stop stop-color="'+a+'" stop-opacity=".6"/><stop offset="1" stop-color="'+a+'" stop-opacity=".03"/></linearGradient><radialGradient id="halo"><stop stop-color="#6960cf"/><stop offset="1" stop-color="'+bg+'"/></radialGradient><clipPath id="reveal">'+clip+'</clipPath></defs>'+rect(0,0,W,H,bg)+'<g clip-path="url(#reveal)">'+group(slideX,0,stage,0,zoom)+'</g></svg>';
