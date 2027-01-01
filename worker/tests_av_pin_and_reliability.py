@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import types
@@ -375,6 +376,7 @@ class TestEdgeTtsRetryAndLimiterRemux(unittest.TestCase):
         self.assertEqual(len(attempts), 3)
         self.assertEqual(sleeps, [1.5, 3.0])
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed on runner")
     def test_remux_audio_with_limiter_keeps_true_peak_safe(self):
         _install_optional_stubs()
         from worker import longform_pipeline as lp
