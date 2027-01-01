@@ -510,7 +510,10 @@ def compile_composition(
             if i and planned:
                 prev=windows[i-1]["id"]
                 if motion_v2:
-                    ctx_trans = ("whip_slide", "slide_up", "fade_zoom", "iris_soft")[(i - 1) % 4]
+                    shots_plan = (sb_raw.get("motion_plan") or {}).get("shots") or []
+                    shot_trans = str(shots_plan[i].get("transition") or "") if i < len(shots_plan) else ""
+                    trans_map = {"iris": "iris_soft", "wipe": "whip_slide", "slide": "whip_slide", "zoom": "fade_zoom", "shutter": "slide_up", "morph": "iris_soft"}
+                    ctx_trans = trans_map.get(shot_trans) or ("whip_slide", "slide_up", "fade_zoom", "iris_soft")[(i - 1) % 4]
                     ctx_dir = 1 if i % 2 else -1
                     sc_js+=f'HFMotion.addContextTransition(tl, "#{prev}", "#{sid}", {st}, "{ctx_trans}", {ctx_dir});'
                 else:

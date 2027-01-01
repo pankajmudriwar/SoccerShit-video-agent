@@ -32,7 +32,7 @@ MATCH = {'lens':'camera|lens','tree':'repo|github|directory|file','request':'res
          'fan':'branch|parallel|multiple','diff':'before|after|difference','editor':'code|python',
          'lock':'security|token|access','scope':'monitor|signal','bridge':'bridge|connect',
          'chain':'agent|pipeline|flow','detail':'feature','rank':'rank','counter':'count'}
-TRANS = ['iris','slide','wipe','zoom','shutter']
+TRANS = ['iris','slide','wipe','zoom','shutter','morph']
 CAM = ['orbit','drift','push','snap','crane']
 def seed(x):
     return int(hashlib.sha256(str(x).encode()).hexdigest()[:7],16)
@@ -242,6 +242,11 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         if family=='data' and not any(x['display'] in line or x['label'] in line for x in metrics):
             family=max((k for k in local if k!='data'),key=local.get)
         if valid and local.get('data',0) and any(x['display'] in line for x in metrics):family='data'
+        if i and layout:
+            prev_family=layout[-1].split('/')[0]
+            if family==prev_family and family not in ('data','dev'):
+                alts=[k for k in ('iso','hud','documentary','product') if k!=prev_family]
+                family=max(alts, key=lambda k: local.get(k,0)+(0.35 if k==support else 0)+(seed((job_id,i,k))%17)/100)
         command=next((cmd for cmd in facts.get('commands',[]) if cmd in line and cmd in excerpt and len(cmd)<=26),'')
         if facts.get('source')=='https://git-scm.com/docs/git-stash':
             spoken=re.sub(r'\bdash\s+u\b','-u',line.lower())

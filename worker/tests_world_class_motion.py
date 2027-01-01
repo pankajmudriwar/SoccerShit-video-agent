@@ -56,6 +56,12 @@ class TestWorldClassMotion(unittest.TestCase):
                 shot["component"],
                 {"dev/diff", "dev/tree", "dev/terminal", "dev/editor"},
             )
+        families = [shot["component"].split("/")[0] for shot in planned["shots"]]
+        for prev, curr in zip(families, families[1:]):
+            if prev not in {"data", "dev"} and curr not in {"data", "dev"}:
+                self.assertNotEqual(prev, curr, families)
+        for shot in planned["shots"][1:]:
+            self.assertNotEqual(shot["transition"], "cut")
 
     def test_unverified_dev_falls_back_to_diagram_not_fake_code(self) -> None:
         from worker.fetchup_motion import plan
@@ -109,6 +115,16 @@ for (const wide of [false, true]) {
     .map(x => Number(x.replace(/\D/g, '')));
   const maxHead = Math.max(...sizes);
   assert.ok(maxHead <= 52, `headline still dominates the frame: ${maxHead}`);
+  const kicker = svg.match(/HOW IT WORKS<\/text>/);
+  assert.ok(kicker, 'missing kicker');
+  const header = svg.match(/<g class="motion-headline"><g transform="translate\(([-\d.]+) ([-\d.]+)\)/);
+  const kickerTag = (svg.match(/<text[^>]*>HOW IT WORKS<\/text>/) || [])[0] || '';
+  const kickerLocal = Number((kickerTag.match(/y="([^"]+)"/) || [])[1]);
+  assert.ok(header && Number.isFinite(kickerLocal), 'kicker transform missing');
+  const kickerY = Number(header[2]) + kickerLocal;
+  const ruleY = wide ? 148 : 168;
+  assert.ok(kickerY - ruleY >= 22, `kicker overlaps rule: kicker=${kickerY} rule=${ruleY}`);
+  assert.ok(svg.includes('stroke-dashoffset'), 'connectors should draw on');
 }
 console.log('MOTION_PAINT_OK');
 """

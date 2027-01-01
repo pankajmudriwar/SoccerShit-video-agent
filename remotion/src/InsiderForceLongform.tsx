@@ -180,7 +180,7 @@ const SceneRouter: React.FC<{ scene: SceneProps }> = ({ scene }) => {
   }
 };
 
-type Shape = { shape: "circle_reveal" | "diagonal_wipe" };
+type Shape = { shape: "circle_reveal" | "diagonal_wipe" | "zoom_through" };
 const Reveal = ({
   children,
   presentationDirection,
@@ -188,12 +188,16 @@ const Reveal = ({
   passedProps: { shape },
 }: TransitionPresentationComponentProps<Shape>) => {
   const clip =
-    shape === "circle_reveal"
+    shape === "circle_reveal" || shape === "zoom_through"
       ? `circle(${100 * t}% at 50% 50%)`
       : `polygon(0 0,${120 * t}% 0,${120 * t - 20}% 100%,0 100%)`;
+  const scale = shape === "zoom_through" ? 1.16 - 0.16 * t : 1;
   return (
     <AbsoluteFill
-      style={{ clipPath: presentationDirection === "entering" ? clip : "none" }}
+      style={{
+        clipPath: presentationDirection === "entering" ? clip : "none",
+        transform: presentationDirection === "entering" ? `scale(${scale})` : "none",
+      }}
     >
       {children}
     </AbsoluteFill>
@@ -278,11 +282,18 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
           const outFrames = Math.max(0, scene.transitionOutFrames ?? 0);
           const hasNext = idx < scenes.length - 1 && outFrames > 0;
           const shot = props.motion?.[idx];
+          const shotTransition = shot?.transition;
           const presentation = scene.transition
             ? { component: Reveal, props: { shape: scene.transition } }
-            : idx % 2 === 0
-              ? slideFromRight
-              : wipeFromLeft;
+            : shotTransition === "iris" || shotTransition === "morph"
+              ? { component: Reveal, props: { shape: "circle_reveal" as const } }
+              : shotTransition === "zoom"
+                ? { component: Reveal, props: { shape: "zoom_through" as const } }
+                : shotTransition === "wipe" || shotTransition === "shutter"
+                  ? { component: Reveal, props: { shape: "diagonal_wipe" as const } }
+                  : idx % 2 === 0
+                    ? slideFromRight
+                    : wipeFromLeft;
 
           return (
             <React.Fragment
