@@ -703,6 +703,40 @@ def repair_reviewed_narration(storyboard, source, rounds=2):
         issues = collect_review_issues(storyboard, source_str)
         critical_issues = [f for f in issues if f.severity == "critical"]
         minor_issues = [f for f in issues if f.severity == "minor"]
+        if critical_issues and _ground_unresolved_critical_beats(storyboard, source_str, critical_issues):
+            print("[LongformSemantic] Last-resort source grounding applied to unresolved critical beats.")
+            issues = collect_review_issues(storyboard, source_str)
+            critical_issues = [f for f in issues if f.severity == "critical"]
+            minor_issues = [f for f in issues if f.severity == "minor"]
         return _finish(critical_issues, minor_issues)
     return _finish([], [])
+
+
+def _ground_unresolved_critical_beats(storyboard, source_str, critical_issues) -> bool:
+    """Replace still-unsupported critical beats with the closest source sentence."""
+    flat = [beat for ch in storyboard.get("chapters") or [] for beat in ch.get("beats") or []]
+    changed = False
+    seen = set()
+    for issue in critical_issues:
+        beat_no = int(issue.beat)
+        if beat_no in seen or beat_no < 0 or beat_no >= len(flat):
+            continue
+        seen.add(beat_no)
+        beat = flat[beat_no]
+        spoken = str(beat.get("spoken_text") or "")
+        snippets = _relevant_source_snippets(source_str, spoken, str(issue.problem or ""))
+        replacement = ""
+        for snippet in snippets:
+            candidate = " ".join(str(snippet).split()).strip()
+            if len(candidate) >= 24:
+                replacement = candidate[:280]
+                break
+        if not replacement or replacement == spoken:
+            continue
+        beat["spoken_text"] = replacement
+        refresh_beat_display(beat, previous_spoken=spoken)
+        changed = True
+    if changed:
+        refresh_chapter_takeaways(storyboard)
+    return changed
 
