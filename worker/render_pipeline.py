@@ -428,6 +428,11 @@ def compile_qa_and_render(
         )
         if not qa_report.get("passed"):
             raise RuntimeError("3D cinematic Short failed pre-publish QA: " + "; ".join((qa_report.get("failures") or qa_report.get("warnings") or [])[:4]))
+        from worker.cinematic_qa import check_cinematic_frames
+        cinematic_qa = check_cinematic_frames(out_mp4, short_props, vision=True)
+        if not cinematic_qa.get("pass"):
+            raise RuntimeError("3D cinematic Short failed depiction QA: " + "; ".join((cinematic_qa.get("issues") or [])[:4]))
+        qa_report["cinematic_qa"] = cinematic_qa
         sb_meta["qa_report"] = qa_report
         sb_dict["meta"] = sb_meta
         # Continue through the existing upload path by marking visual QA as passed.

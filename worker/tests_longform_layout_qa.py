@@ -260,7 +260,7 @@ class LongformLayoutQaTests(unittest.TestCase):
     def test_stale_chunks_require_renderer_revision(self):
         source = (ROOT / "worker" / "longform_recovery.py").read_text(encoding="utf-8")
         self.assertIn("renderer_revision", source)
-        self.assertEqual(RENDERER_REVISION, "longform-visual-qa-9")
+        self.assertEqual(RENDERER_REVISION, "longform-visual-qa-10")
         self.assertIn('meta.get("renderer_revision") != RENDERER_REVISION', source)
 
 

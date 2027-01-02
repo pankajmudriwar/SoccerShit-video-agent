@@ -619,17 +619,22 @@ def apply_cinematic_plan(
         scene["cinematic"] = spec
         used_types.append(spec["scene_type"])
         used_cameras.append(spec["camera"])
-    previous_labels: List[str] = []
+    from worker.cinematic_scenes import apply_grounded_scenes, scene_labels
+    apply_grounded_scenes(props, evidence)
+    corpus = evidence + " " + " ".join(str(scene.get("spoken_text") or "") for scene in scenes)
     for scene in scenes:
         spec = scene.get("cinematic") if isinstance(scene.get("cinematic"), dict) else {}
         labels = [str(label) for label in (spec.get("labels") or []) if str(label).strip()]
-        if (not labels or labels == ["Signal Path"]) and previous_labels:
-            spec["labels"] = list(previous_labels)
-            spec["objects"] = list(previous_labels)
+        spoken = str(scene.get("spoken_text") or "")
+        spoken_labels = [label for label in labels if label != "Signal Path" and not label_problem(label, spoken)]
+        if spoken_labels:
+            spec["labels"] = spoken_labels[:2]
             scene["cinematic"] = spec
-            labels = list(previous_labels)
-        if labels and labels != ["Signal Path"]:
-            previous_labels = labels
+        else:
+            replacement = scene_labels(spec, spoken, corpus)
+            if replacement:
+                spec["labels"] = replacement
+                scene["cinematic"] = spec
     refine_labels_with_llm(props, evidence)
     if _is_longform_canvas(props):
         props["caption_groups"] = keyword_caption_groups(
@@ -707,8 +712,13 @@ def inspect_cinematic(props: Dict[str, Any]) -> Dict[str, Any]:
             issues.append(f"scene {index} missing 3D cinematic spec")
             continue
         cinematic_count += 1
-        if spec.get("scene_type") not in SCENE_TYPES:
-            issues.append(f"scene {index} unknown 3D scene type")
+        from worker.cinematic_scenes import ABSTRACT_SCENE_TYPES, relevance_problem
+        if spec.get("scene_type") in ABSTRACT_SCENE_TYPES or not spec.get("entities"):
+            issues.append(f"scene {index} is not a script-grounded 3D scene")
+        spoken = str(scene.get("spoken_text") or scene.get("headline") or "")
+        problem = relevance_problem(spec, spoken, str(props.get("cinematic_evidence") or ""))
+        if problem:
+            issues.append(f"scene {index} {problem}")
         if spec.get("camera") not in CAMERAS:
             issues.append(f"scene {index} missing camera path")
         labels = spec.get("labels") or []
@@ -730,6 +740,21 @@ def inspect_cinematic(props: Dict[str, Any]) -> Dict[str, Any]:
                 issues.append(f"caption group {index} {problem}: {caption}")
     if scenes and cinematic_count < max(1, int(len(scenes) * 0.9)):
         issues.append("3D cinematic style must cover nearly every beat")
+    from worker.cinematic_scenes import variety_problems
+    issues.extend(
+        variety_problems(
+            [
+                str((scene.get("cinematic") or {}).get("template_id") or (scene.get("cinematic") or {}).get("scene_type") or "")
+                for scene in scenes
+            ],
+            [
+                ("continued:" + str((scene.get("cinematic") or {}).get("template_id") or ""))
+                if (scene.get("cinematic") or {}).get("continued")
+                else str((scene.get("cinematic") or {}).get("claim") or "")
+                for scene in scenes
+            ],
+        )
+    )
     palette = props.get("cinematic_palette") if isinstance(props.get("cinematic_palette"), dict) else {}
     ink = str(palette.get("ink") or "")
     plate = str(palette.get("plate") or "")

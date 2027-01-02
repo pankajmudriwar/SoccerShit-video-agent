@@ -68,10 +68,6 @@ class AnimationStyleTests(unittest.TestCase):
             recent_types=[first["scene_type"]],
             recent_cameras=[first["camera"]],
         )
-        self.assertIn(first["scene_type"], {
-            "hardware_reveal", "exploded_device", "server_topology", "data_towers",
-            "timeline_corridor", "globe", "concept_metaphor",
-        })
         self.assertNotEqual(first["camera"], second["camera"])
         self.assertTrue(all(2 <= len(label.split()) <= 4 for label in first["labels"]))
         self.assertTrue(any(any(word.lower() in evidence.lower() for word in label.split()) for label in first["labels"]))
@@ -94,6 +90,14 @@ class AnimationStyleTests(unittest.TestCase):
         self.assertTrue(report["pass"], report["issues"])
         self.assertEqual(props["animation_style"], "3d_cinematic")
         self.assertEqual(len(props["cinematic_fingerprint"]["scene_types"]), 2)
+        for scene in props["scenes"]:
+            spec = scene["cinematic"]
+            self.assertTrue(spec.get("entities"))
+            self.assertEqual(spec.get("narration"), scene["spoken_text"])
+            self.assertNotIn(spec["scene_type"], {
+                "hardware_reveal", "exploded_device", "server_topology", "data_towers",
+                "timeline_corridor", "concept_metaphor",
+            })
 
     def test_short_hook_pushes_in_the_opening(self):
         props = build_short_props(
@@ -252,17 +256,103 @@ class AnimationStyleTests(unittest.TestCase):
         self.assertIn('flexDirection: "column"', stage)
         self.assertIn('whiteSpace: "nowrap"', stage)
         self.assertIn("transitionOutFrames", stage)
-        self.assertIn("height > width ? 168 : 118", stage)
+        self.assertIn("height > width ? 188 : 148", stage)
+        self.assertIn("entities", stage)
+        models = (Path(__file__).resolve().parents[1] / "remotion" / "src" / "cinematic" / "models.tsx").read_text(encoding="utf-8")
+        for name in ("ConsoleModel", "ServerRackModel", "PacketModel", "LockModel", "ValidatorGateModel", "ClockModel", "GlobeModel", "QueueModel", "TerminalModel"):
+            self.assertIn(name, models)
         longform = (Path(__file__).resolve().parents[1] / "remotion" / "src" / "InsiderForceLongform.tsx").read_text(encoding="utf-8")
+        self.assertIn("CinematicCrossfade", longform)
+        self.assertIn('props.animation_style === "3d_cinematic"', longform)
+        stinger = (Path(__file__).resolve().parents[1] / "remotion" / "src" / "components" / "ActStinger.tsx").read_text(encoding="utf-8")
+        self.assertIn("top: 78", stinger)
+        self.assertIn("actsMeta", stinger)
         self.assertIn("transitionOutFrames={scene.transitionOutFrames ?? 0}", longform)
         schema = (Path(__file__).resolve().parents[1] / "remotion" / "src" / "types.ts").read_text(encoding="utf-8")
         self.assertIn("labels: z.array(z.string().max(42)).max(3)", schema)
+        self.assertIn("entities:", schema)
+        self.assertIn("narration:", schema)
         self.assertNotIn("labels: z.array(z.string().max(28)).max(3)", schema)
         self.assertIn("cp remotion/package-lock.json longform_prep/package-lock.json", resume)
         self.assertLess(
             resume.index("cp remotion/package-lock.json longform_prep/package-lock.json"),
             resume.index("sha256sum package-lock.json props.json > render.sha256"),
         )
+
+
+class GroundedSceneTests(unittest.TestCase):
+    def test_script_lines_map_to_recognisable_actions(self):
+        from worker.cinematic_scenes import plan_beat, relevance_problem
+
+        cascade = plan_beat(text="A cascading failure locked out players", evidence="Xbox servers", start_sec=1, end_sec=5)
+        clock = plan_beat(text="The outage lasted 6 hours", evidence="Xbox", start_sec=5, end_sec=9)
+        reject = plan_beat(text="The validator rejects a bad write", evidence="Xbox", start_sec=9, end_sec=13)
+        flood = plan_beat(text="Packets flood the server queue", evidence="Xbox", start_sec=13, end_sec=17)
+        self.assertEqual(cascade["action"], "cascade")
+        self.assertIn("server_rack", [item["kind"] for item in cascade["entities"]])
+        self.assertEqual(clock["action"], "spin")
+        self.assertIn("clock", [item["kind"] for item in clock["entities"]])
+        self.assertIn("validator_gate", [item["kind"] for item in reject["entities"]])
+        self.assertIn("packet", [item["kind"] for item in flood["entities"]])
+        self.assertEqual(cascade["narration"], "A cascading failure locked out players")
+        self.assertEqual(cascade["start_sec"], 1)
+        self.assertFalse(relevance_problem(cascade, cascade["narration"], "Xbox servers"))
+
+        from worker.animation_style import apply_cinematic_plan, inspect_cinematic
+        split = {
+            "width": 1920,
+            "height": 1080,
+            "scenes": [
+                {"spoken_text": "Legacy architecture could", "start_sec": 0, "end_sec": 2},
+                {"spoken_text": "not handle the rapid influx of simultaneous client validation packets.", "start_sec": 2, "end_sec": 6},
+            ],
+        }
+        apply_cinematic_plan(split, evidence="Xbox servers rejected validation packets", seed_key="split")
+        first = split["scenes"][0]["cinematic"]
+        second = split["scenes"][1]["cinematic"]
+        self.assertEqual(first["action"], second["action"])
+        self.assertIn("packet", [item["kind"] for item in first["entities"]])
+        self.assertIn("influx", first["claim"])
+        self.assertTrue(inspect_cinematic(split)["pass"], inspect_cinematic(split)["issues"])
+
+    def test_abstract_blocks_and_repeated_templates_fail_the_gate(self):
+        from worker.cinematic_scenes import relevance_problem, variety_problems
+
+        bad = {
+            "scene_type": "data_towers",
+            "action": "reveal",
+            "entities": [],
+            "narration": "The outage lasted 6 hours",
+            "start_sec": 0,
+            "end_sec": 4,
+        }
+        self.assertTrue(relevance_problem(bad, "The outage lasted 6 hours", "Xbox"))
+        self.assertTrue(variety_problems(["spin:clock:console", "spin:clock:console"]))
+        self.assertTrue(variety_problems(["a", "b", "a", "c", "a"]))
+
+    def test_glitch_detector_flags_a_split_frame_and_a_black_void(self):
+        from PIL import Image, ImageDraw
+        from worker.cinematic_qa import glitch_issues
+
+        split = Image.new("RGB", (320, 180), (20, 24, 40))
+        draw = ImageDraw.Draw(split)
+        draw.rectangle((160, 0, 319, 179), fill=(210, 210, 220))
+        self.assertTrue(any("split" in issue for issue in glitch_issues(split)))
+
+        void = Image.new("RGB", (320, 180), (70, 90, 120))
+        draw = ImageDraw.Draw(void)
+        draw.rectangle((0, 80, 319, 179), fill=(4, 4, 6))
+        self.assertTrue(any("black" in issue for issue in glitch_issues(void)))
+
+        clean = Image.new("RGB", (320, 180), (18, 28, 48))
+        draw = ImageDraw.Draw(clean)
+        draw.ellipse((110, 70, 210, 150), fill=(90, 140, 180))
+        self.assertEqual(glitch_issues(clean), [])
+
+        grey = Image.new("RGB", (320, 180), (18, 28, 48))
+        draw = ImageDraw.Draw(grey)
+        draw.rectangle((0, 90, 319, 179), fill=(150, 150, 152))
+        self.assertTrue(any("grey" in issue for issue in glitch_issues(grey)))
 
 
 if __name__ == "__main__":

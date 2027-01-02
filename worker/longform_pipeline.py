@@ -999,6 +999,14 @@ def stitch_qa_and_upload_longform_job(
     if vision_res["pass"] and any("visual" in s for s in props["scenes"]):
         from worker.longform_qa import check_scene_panels
         vision_res = check_scene_panels(final_mp4, props)
+    if props.get("animation_style") == "3d_cinematic":
+        from worker.cinematic_qa import check_cinematic_frames
+        cinematic_qa = check_cinematic_frames(final_mp4, props, vision=True)
+        if not cinematic_qa.get("pass"):
+            vision_res = {
+                "pass": False,
+                "issues": list(vision_res.get("issues") or []) + list(cinematic_qa.get("issues") or ["3D cinematic QA failed"]),
+            }
     from worker.fetchup_motion import history, inspect_frames
     diverse = not storyboard.get("motion_plan") or inspect_frames(final_mp4, storyboard, history(sb, job_id, format_mode="long_16x9"))
     all_issues: List[str] = list(motion_res.get("issues") or []) + list(audio_res.get("issues") or []) + list(vision_res.get("issues") or [])
