@@ -283,6 +283,8 @@ for (const wide of [false, true]) {
                 self.assertEqual(res["planned_samples"], 5)
                 sampled_ids = {json.loads(p)["id"] for p in captured_passages}
                 self.assertEqual(sampled_ids, {0, 3})
+                self.assertTrue(all("spoken" in json.loads(p) for p in captured_passages))
+                self.assertTrue(all("quote" not in json.loads(p) for p in captured_passages))
 
                 no_visual_props = {
                     "fps": 24,

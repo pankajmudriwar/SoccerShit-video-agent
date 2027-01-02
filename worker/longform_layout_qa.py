@@ -118,6 +118,7 @@ def inspect_scene(props: Dict[str, Any], scene: Dict[str, Any], index: int) -> L
         issues.append(f"scene {index} title exceeds {CONCEPT_LIMIT} characters")
     if len(concept.split()) > 8:
         issues.append(f"scene {index} title is a sentence")
+    quote = str(visual.get("quote") or "")
     for row_index, row in enumerate(visual.get("rows") or []):
         label = str(row.get("label") or "")
         detail = str(row.get("detail") or "")
@@ -127,6 +128,12 @@ def inspect_scene(props: Dict[str, Any], scene: Dict[str, Any], index: int) -> L
             issues.append(f"scene {index} row {row_index} detail does not fit")
         if sentence_like(detail) or sentence_like(label):
             issues.append(f"scene {index} row {row_index} shows a full sentence")
+        if midword_slice(detail, quote) or midword_slice(label, quote):
+            issues.append(f"scene {index} row {row_index} clips a word")
+        if visual.get("objective") == "Show the verified source passage for this scene" and label.casefold() in {
+            "long-form", "story", "title", "news", "google", "outline", "format",
+        }:
+            issues.append(f"scene {index} row {row_index} uses a metadata label")
     if not beat_progress_changes(scene):
         issues.append(f"scene {index} visual does not progress across micro-beats")
     if contrast_ratio(accent, card) < 3.0:
@@ -178,6 +185,17 @@ def repair_props(props: Dict[str, Any]) -> Dict[str, Any]:
         if visual.get("layout") == "native":
             continue
         visual["concept"] = _short_label(visual.get("concept") or scene.get("headline") or "Scene", CONCEPT_LIMIT)
+        quote = str(visual.get("quote") or "")
+        rebuild = visual.get("objective") == "Show the verified source passage for this scene" or any(
+            midword_slice(str(row.get("detail") or ""), quote) or midword_slice(str(row.get("label") or ""), quote)
+            for row in visual.get("rows") or []
+        )
+        if rebuild and quote:
+            from worker.longform_semantic import source_passage_rows
+            try:
+                visual["rows"] = [row.model_dump() for row in source_passage_rows(spoken, quote)]
+            except ValueError:
+                pass
         rows = []
         for row in visual.get("rows") or []:
             label = _short_label(row.get("label") or "Label", LABEL_LIMIT)
@@ -201,3 +219,36 @@ def repair_props(props: Dict[str, Any]) -> Dict[str, Any]:
 
 def sentence_like(text: str) -> bool:
     return bool(re.search(r"[.!?]$", str(text or "").strip())) and len(str(text).split()) > 6
+
+
+def midword_slice(detail: str, quote: str) -> bool:
+    """True when a row copies a character span that starts or ends inside a word."""
+    text = str(detail or "")
+    source = str(quote or "")
+    if len(text) < 2 or not source:
+        return False
+    index = source.find(text)
+    if index < 0:
+        return False
+    if index > 0 and source[index - 1].isalnum() and text[0].isalnum():
+        return True
+    end = index + len(text)
+    if end < len(source) and source[end].isalnum() and text[-1].isalnum():
+        return True
+    return False
+
+
+def caption_text_at(props: Dict[str, Any], seconds: float) -> str:
+    """Mirror the renderer: a caption stays up until the next caption starts."""
+    groups = list(props.get("caption_groups") or [])
+    for index, group in enumerate(groups):
+        start = float(group.get("start_sec") or 0.0)
+        if seconds < start:
+            return ""
+        if index + 1 < len(groups):
+            visible_until = float(groups[index + 1].get("start_sec") or start)
+        else:
+            visible_until = float(group.get("end_sec") or start) + 0.35
+        if start <= seconds < visible_until:
+            return " ".join(str(word.get("w") or "") for word in group.get("words") or [])
+    return ""

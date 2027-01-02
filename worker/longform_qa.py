@@ -210,24 +210,11 @@ _FRAME_NUM_RE = re.compile(r"(?i)\b(?:frame|panel|tile)\s*#?\s*([0-8])\b")
 
 
 def is_caption_scheduled(props: Optional[Dict[str, Any]], t_sec: float) -> bool:
-    """Mirror `KaraokeCaptions.tsx` scheduling window (`start - 0.04 <= t <= end + 0.14`)."""
+    """Mirror `KaraokeCaptions.tsx`: a line stays visible until the next line starts."""
     if not isinstance(props, dict):
         return False
-    groups = props.get("caption_groups") or []
-    t = float(t_sec)
-    for g in groups:
-        if not isinstance(g, dict):
-            continue
-        if not (g.get("words") or []):
-            continue
-        try:
-            start = float(g.get("start_sec", 0.0))
-            end = float(g.get("end_sec", 0.0))
-        except (TypeError, ValueError):
-            continue
-        if (start - 0.04) <= t <= (end + 0.14):
-            return True
-    return False
+    from worker.longform_layout_qa import caption_text_at
+    return bool(caption_text_at(props, float(t_sec)).strip())
 
 
 def _hist_percentile(hist: Sequence[int], total: int, q: float) -> int:
@@ -558,6 +545,7 @@ def check_scene_panels(video, props):
         visual = scene.get("visual")
         if not visual:
             continue
+        from worker.longform_layout_qa import caption_text_at
         start = scene["startFrame"]
         end = start + scene["durationInFrames"] - scene.get("transitionOutFrames", 0)
         lo = start + (props["scenes"][i - 1].get("transitionOutFrames", 0) if i else 0)
@@ -566,8 +554,15 @@ def check_scene_panels(video, props):
         for f in sorted(frames):
             if f < 0:
                 continue
-            groups.append((f / fps, dict(id=i, seconds=round(f / fps, 3), visual=visual,
-                                         native={k: scene[k] for k in ("items", "entries", "tracks", "totalCount", "idleCount", "cta") if k in scene})))
+            groups.append((f / fps, dict(
+                id=i,
+                seconds=round(f / fps, 3),
+                spoken=str(scene.get("spoken_text") or visual.get("narration") or ""),
+                caption=caption_text_at(props, f / fps),
+                concept=str(visual.get("concept") or ""),
+                rows=visual.get("rows") or [],
+                native={k: scene[k] for k in ("items", "entries", "tracks", "totalCount", "idleCount", "cta") if k in scene},
+            )))
     if not groups:
         return {"pass": True, "issues": [], "planned_samples": 0}
     issues=[]
