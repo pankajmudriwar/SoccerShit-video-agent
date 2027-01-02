@@ -1,0 +1,59 @@
+name: Article automation checks
+on:
+  push:
+    branches: [feature/autonomous-fetchup-articles]
+    paths: ['worker/**', 'web/**', '.github/workflows/article-check.yml']
+  pull_request:
+    branches: [main]
+    paths: ['worker/article_*.py', 'worker/tests_article_*.py', 'worker/companion.py', 'worker/wp_blog_publisher.py', 'web/src/app/articles/**', 'web/src/app/api/articles/**', '.github/workflows/article-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests beautifulsoup4 google-genai supabase python-dotenv pydantic pillow
+      - name: Regression tests
+        run: |
+          python -m compileall -q worker
+          python -m unittest discover -s worker -p 'tests_article_*.py' -v
+          python -m unittest worker.test_companion worker.tests_editorial_review worker.tests_wp_fetchup_publisher -v
+      - name: Read-only publication access check
+        if: github.event_name == 'push'
+        env:
+          WP_URL: ${{ secrets.WP_URL || 'https://www.fetchup.xyz' }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python - <<'PY'
+          from worker.companion import API,read
+          from worker.wp_blog_publisher import _wp_credentials
+          from worker.config import get_supabase_admin
+          from worker.editorial_review import storage
+          _,h,tls=_wp_credentials()
+          assert tls
+          posts=read(API+'posts?context=edit&status=any&per_page=100',h).json()
+          print('Authenticated WordPress inventory:',len(posts))
+          sb=get_supabase_admin()
+          storage(sb)
+          print('Private editorial storage verified')
+          PY
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci && npm run typecheck && npm test
+        working-directory: web

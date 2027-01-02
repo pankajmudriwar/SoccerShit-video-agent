@@ -19,7 +19,7 @@ class Pipeline(unittest.TestCase):
         self.bucket=Bucket()
         self.sb=MagicMock()
         self.sb.table().select().eq().single().execute().data=dict(storyboard_json={},yt_description="Watch")
-        for path,val in [('worker.editorial_review.storage',self.bucket),('worker.companion.storage',self.bucket)]:
+        for path,val in [('worker.editorial_review.storage',self.bucket),('worker.companion.storage',self.bucket),('worker.article_budget.storage',self.bucket),('worker.config.get_supabase_admin',self.sb)]:
             p=patch(path,return_value=val);p.start();self.addCleanup(p.stop)
         p=patch.dict(os.environ,WP_USERNAME='test',WP_APP_PASSWORD='test',FETCHUP_SMART_AUTHORIZED='')
         p.start();self.addCleanup(p.stop)

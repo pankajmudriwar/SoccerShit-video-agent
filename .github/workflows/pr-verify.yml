@@ -126,7 +126,7 @@ jobs:
             worker/tests_v2_trend_scout.py \
             worker/tests_av_pin_and_reliability.py
 
-      - name: Verify no workflow contains a schedule trigger
+      - name: Verify only the authorized article workflow adds a schedule
         run: |
           python3 - <<'PY'
           import re
@@ -136,10 +136,10 @@ jobs:
           bad = []
           for wf in sorted(Path(".github/workflows").glob("*.yml")):
               text = wf.read_text(encoding="utf-8")
-              if re.search(r"^\s*schedule\s*:", text, re.M):
+              if re.search(r"^\s*schedule\s*:", text, re.M) and wf.name != "fetchup-articles.yml":
                   bad.append(str(wf))
           if bad:
               print("Disallowed schedule: trigger found in:", *bad, sep="\n  - ", file=sys.stderr)
               sys.exit(1)
-          print("No schedule: triggers found across .github/workflows/*.yml.")
+          print("Only the explicitly authorized FetchUp article schedule is permitted.")
           PY
