@@ -116,7 +116,7 @@ class LongformLayoutQaTests(unittest.TestCase):
         for row in visual.rows:
             self.assertLessEqual(len(row.label), 24)
             self.assertLessEqual(len(row.detail), 42)
-            self.assertLessEqual(len(row.detail.split()), 6)
+            self.assertLessEqual(len(row.detail.split()), 4)
         for row in visual.rows:
             self.assertFalse(row.detail.startswith("box "))
             self.assertFalse(row.label[:1].islower())
@@ -205,6 +205,46 @@ class LongformLayoutQaTests(unittest.TestCase):
         longform = (ROOT / "remotion" / "src" / "InsiderForceLongform.tsx").read_text(encoding="utf-8")
         self.assertIn("!semanticVisual && Object.hasOwn(library, scene.archetype)", longform)
 
+    def test_metadata_labels_and_incomplete_details_are_repaired(self):
+        props = {
+            "themePreset": "marine",
+            "scenes": [_scene(
+                archetype="clash_scorecard",
+                headline="Validation Logic Stack",
+                spoken_text="critical sync paths. Use these layers to maintain stability.",
+                visual={
+                    "concept": "clash scorecard",
+                    "objective": "Show the architecture layers",
+                    "kind": "architecture",
+                    "layout": "full",
+                    "basis": "source",
+                    "quote": "Long-Form Story Title: Xbox Outage: 2nd Major Failure, 6 Hours, 1 Sync Error",
+                    "rows": [
+                        {"label": "Long-Form", "detail": "critical sync paths identified"},
+                        {"label": "Story", "detail": "Major Failure 6 Hours 1"},
+                    ],
+                },
+            )],
+            "caption_groups": [{"start_sec": 0.1, "end_sec": 1.2, "words": [{"w": "critical"}, {"w": "sync"}]}],
+        }
+        report = inspect_props(props)
+        self.assertFalse(report["pass"])
+        self.assertTrue(any("metadata label" in issue for issue in report["issues"]))
+        self.assertTrue(any("incomplete" in issue for issue in report["issues"]))
+        self.assertTrue(any("generic component" in issue for issue in report["issues"]))
+        repaired = repair_props(props)
+        blob = " ".join(
+            f"{row['label']} {row['detail']}" for row in repaired["scenes"][0]["visual"]["rows"]
+        )
+        self.assertNotIn("Long-Form", blob)
+        self.assertNotIn("Story", blob)
+        self.assertEqual(repaired["scenes"][0]["visual"]["concept"], "Validation Logic Stack")
+        self.assertTrue(inspect_props(repaired)["pass"])
+        diagrams = (ROOT / "remotion" / "src" / "components" / "IsometricTechSvgs.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("…", diagrams)
+        cards = (ROOT / "remotion" / "src" / "InsiderForceLongform.tsx").read_text(encoding="utf-8")
+        self.assertNotIn('textOverflow: "ellipsis"', cards)
+
     def test_layout_repair_stages_clips_before_rerender(self):
         pipeline = (ROOT / "worker" / "longform_pipeline.py").read_text(encoding="utf-8")
         workflow = (ROOT / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8")
@@ -220,7 +260,7 @@ class LongformLayoutQaTests(unittest.TestCase):
     def test_stale_chunks_require_renderer_revision(self):
         source = (ROOT / "worker" / "longform_recovery.py").read_text(encoding="utf-8")
         self.assertIn("renderer_revision", source)
-        self.assertEqual(RENDERER_REVISION, "longform-visual-qa-3")
+        self.assertEqual(RENDERER_REVISION, "longform-visual-qa-4")
         self.assertIn('meta.get("renderer_revision") != RENDERER_REVISION', source)
 
 

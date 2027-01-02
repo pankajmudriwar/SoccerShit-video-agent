@@ -2,6 +2,19 @@ import React, { useEffect, useRef, useState } from "react";
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { getActiveMicroBeatIndex, PALETTE, type SceneProps } from "../types";
 
+const fitWords = (text: string, maxChars: number): string => {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+  const words = clean.split(" ");
+  let fitted = "";
+  for (const word of words) {
+    const next = fitted ? `${fitted} ${word}` : word;
+    if (fitted && next.length > maxChars) break;
+    fitted = next;
+  }
+  return fitted || clean;
+};
+
 export const MechanismFlowScene: React.FC<{ scene: SceneProps }> = ({ scene }) => {
   const localFrame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -268,7 +281,7 @@ export const MechanismFlowScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
                   fontSize="21"
                   fontWeight="800"
                 >
-                  {node.label.slice(0, 18)}
+                  {fitWords(node.label, 18)}
                 </text>
                 {node.sub && (
                   <text
@@ -278,7 +291,7 @@ export const MechanismFlowScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
                     fontSize="19"
                     fontWeight="600"
                   >
-                    {node.sub.slice(0, 24)}
+                    {fitWords(node.sub, 24)}
                   </text>
                 )}
                 {struckOut && (
