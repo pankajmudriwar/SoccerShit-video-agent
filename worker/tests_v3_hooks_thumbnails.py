@@ -546,7 +546,8 @@ class ShortsAndLongformThumbnailTests(unittest.TestCase):
             rp_src.index("is_context_mode = "),
             rp_src.index("stage(sb_dict)"),
         )
-        self.assertIn("if is_context_mode else generate_shorts_cover_with_meta(", rp_src)
+        self.assertIn("cover_meta = generate_shorts_cover_with_meta(", rp_src)
+        self.assertNotIn("if is_context_mode else generate_shorts_cover_with_meta(", rp_src)
         self.assertIn('sb_dict["meta"]["format_mode"] = "short_9x16"', rp_src)
 
 
