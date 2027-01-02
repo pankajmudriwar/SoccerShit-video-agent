@@ -104,10 +104,49 @@ class LongformLayoutQaTests(unittest.TestCase):
             self.assertLessEqual(len(row.detail), 42)
             self.assertLessEqual(len(row.detail.split()), 6)
 
+    def test_cta_title_follows_spoken_takeaway(self):
+        props = {
+            "themePreset": "paper",
+            "scenes": [_scene(
+                archetype="animated_cta_card",
+                headline="Timeline of the Six-Hour Halt",
+                spoken_text="drift cascading into total service unavailability within minutes.",
+                visual={
+                    "concept": "Total service unavailability",
+                    "kind": "takeaway",
+                    "layout": "native",
+                    "basis": "source",
+                    "narration": "drift cascading into total service unavailability within minutes.",
+                    "rows": [
+                        {"label": "Cascade Effect", "detail": "Drift spreads across dependents"},
+                        {"label": "Final Outcome", "detail": "Total service unavailability"},
+                    ],
+                },
+            )],
+            "caption_groups": [{"words": [{"w": "unavailability"}, {"w": "within"}, {"w": "minutes."}]}],
+        }
+        report = inspect_props(props)
+        self.assertFalse(report["pass"])
+        self.assertTrue(any("contradicts narration" in issue for issue in report["issues"]))
+        repaired = repair_props(props)
+        self.assertEqual(repaired["scenes"][0]["headline"], "Total service unavailability")
+        self.assertTrue(inspect_props(repaired)["pass"])
+        pro = (ROOT / "remotion" / "src" / "scenes" / "Pro.tsx").read_text(encoding="utf-8")
+        self.assertIn("s.visual?.concept", pro)
+        semantic = {
+            "themePreset": "paper",
+            "scenes": [_scene(headline="The Sync Failure Cascade")],
+            "caption_groups": [{"words": [{"w": "Behind"}, {"w": "the"}, {"w": "headlines"}]}],
+        }
+        kept = repair_props(semantic)
+        self.assertEqual(kept["scenes"][0]["headline"], "The Sync Failure Cascade")
+        longform = (ROOT / "remotion" / "src" / "InsiderForceLongform.tsx").read_text(encoding="utf-8")
+        self.assertIn("!semanticVisual && Object.hasOwn(library, scene.archetype)", longform)
+
     def test_stale_chunks_require_renderer_revision(self):
         source = (ROOT / "worker" / "longform_recovery.py").read_text(encoding="utf-8")
         self.assertIn("renderer_revision", source)
-        self.assertEqual(RENDERER_REVISION, "longform-visual-qa-1")
+        self.assertEqual(RENDERER_REVISION, "longform-visual-qa-2")
         self.assertIn('meta.get("renderer_revision") != RENDERER_REVISION', source)
 
 

@@ -68,9 +68,10 @@ export const library={radial_map:RadialMapScene,ranked_pillars:RankedPillarsScen
 export function Pro({s,theme}:{s:SceneProps;theme?:Theme}){
  const c=resolveTheme(theme,s),f=useCurrentFrame(),p=phase(s,f).p/3;
  const Draw=library[s.archetype as keyof typeof library];
+ const title=String(s.visual?.concept||s.headline||"").trim()||s.headline;
  return <svg width="1920" height="1080" style={{position:'absolute',background:c.background,fontFamily:c.font,fontWeight:700}} fill={c.ink}>
  <text x="100" y="136" fontSize="42" fill={c.accent}>FetchUp</text>
  <text x="100" y="310" fontSize="27" fill={c.muted}>{s.archetype==='animated_cta_card'?'NEXT STEP':s.archetype==='scrubbing_timeline_ruler'?'CHRONOLOGY':'ILLUSTRATIVE EXAMPLE'}</text>
- <foreignObject x="100" y="356" width="625" height="470"><div style={{fontSize:s.headline.length>32?58:76,color:c.ink,lineHeight:1.1,overflowWrap:'anywhere'}}>{s.archetype==='live_code_tdd'?<CharacterScrambleText text={s.headline} t={limit(f/12)}/>:s.headline}</div></foreignObject>
+ <foreignObject x="100" y="356" width="625" height="470"><div style={{fontSize:title.length>32?58:76,color:c.ink,lineHeight:1.1,overflowWrap:'anywhere',overflow:'hidden',display:'-webkit-box',WebkitLineClamp:3,WebkitBoxOrient:'vertical'}}>{s.archetype==='live_code_tdd'?<CharacterScrambleText text={title} t={limit(f/12)}/>:title}</div></foreignObject>
  <Draw s={s} c={c} p={p}/></svg>
 }

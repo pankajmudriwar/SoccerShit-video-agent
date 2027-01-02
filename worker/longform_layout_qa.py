@@ -90,7 +90,21 @@ def beat_progress_changes(scene: Dict[str, Any]) -> bool:
 def inspect_scene(props: Dict[str, Any], scene: Dict[str, Any], index: int) -> List[str]:
     issues: List[str] = []
     visual = scene.get("visual")
-    if not visual or visual.get("layout") == "native":
+    if not visual:
+        return issues
+    if visual.get("layout") == "native":
+        headline = str(scene.get("headline") or "")
+        concept = str(visual.get("concept") or "")
+        spoken = str(scene.get("spoken_text") or visual.get("narration") or "")
+        if (
+            scene.get("archetype") == "animated_cta_card"
+            and headline
+            and spoken
+            and headline.casefold() not in spoken.casefold()
+            and concept
+            and concept.casefold() != headline.casefold()
+        ):
+            issues.append(f"scene {index} on-screen title contradicts narration")
         return issues
     background, ink, accent, card = _theme_colors(props, scene)
     if contrast_ratio(ink, background) < MIN_CONTRAST:
@@ -147,7 +161,21 @@ def repair_props(props: Dict[str, Any]) -> Dict[str, Any]:
     """Tighten labels and caption groups in place. Does not relax QA thresholds."""
     for scene in props.get("scenes") or []:
         visual = scene.get("visual")
-        if not visual or visual.get("layout") == "native":
+        if not visual:
+            continue
+        spoken = str(scene.get("spoken_text") or visual.get("narration") or "")
+        headline = str(scene.get("headline") or "")
+        concept = str(visual.get("concept") or "")
+        native = visual.get("layout") == "native" or scene.get("archetype") == "animated_cta_card"
+        if (
+            native
+            and concept
+            and headline
+            and headline.casefold() != concept.casefold()
+            and headline.casefold() not in spoken.casefold()
+        ):
+            scene["headline"] = concept
+        if visual.get("layout") == "native":
             continue
         visual["concept"] = _short_label(visual.get("concept") or scene.get("headline") or "Scene", CONCEPT_LIMIT)
         rows = []
