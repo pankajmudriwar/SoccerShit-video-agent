@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 PIPELINE_SCHEMA_VERSION = "v3.0"
+# Chunk pictures depend on the renderer. Bump when scene drawing changes so resume
+# re-renders chunks while script, TTS, and prepare checkpoints stay reusable.
+RENDERER_REVISION = "longform-visual-qa-1"
 CHECKPOINT_BUCKET = "job-exports"
 CHECKPOINT_PRIVATE_BUCKET = "job-inputs"
 CHECKPOINT_DEDICATED_BUCKET = "job-checkpoints"
@@ -616,6 +619,7 @@ def upload_chunk_checkpoint(
             "chunk_index": idx,
             "fingerprint": fingerprint,
             "schema_version": PIPELINE_SCHEMA_VERSION,
+            "renderer_revision": RENDERER_REVISION,
             "sha256": digest,
             "size_bytes": size,
             "saved_at": _utc_now_iso(),
@@ -654,7 +658,11 @@ def restore_chunk_checkpoints(
             meta = json.loads(raw_meta.decode("utf-8") if isinstance(raw_meta, (bytes, bytearray)) else raw_meta)
             if not isinstance(meta, dict):
                 continue
-            if meta.get("fingerprint") != fingerprint or meta.get("schema_version") != PIPELINE_SCHEMA_VERSION:
+            if (
+                meta.get("fingerprint") != fingerprint
+                or meta.get("schema_version") != PIPELINE_SCHEMA_VERSION
+                or meta.get("renderer_revision") != RENDERER_REVISION
+            ):
                 continue
             raw_mp4 = download_checkpoint_bytes(sb, f"{prefix}chunk_{idx}.mp4")
             if not isinstance(raw_mp4, (bytes, bytearray)) or not raw_mp4:

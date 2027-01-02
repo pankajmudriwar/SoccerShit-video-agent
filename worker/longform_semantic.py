@@ -385,9 +385,14 @@ def fallback_grounded_visual(scene, source: str) -> Visual:
     rows = []
     used_details: set[str] = set()
     for idx, term in enumerate(terms[:4]):
-        detail = quote[idx * 8: idx * 8 + 42].strip() or quote[:42]
+        words = quote.split()
+        start = min(len(words) - 1, idx * 2) if words else 0
+        detail = " ".join(words[start:start + 4]).strip() or quote[:42]
+        detail = detail[:42].strip()
         if detail.casefold() == term.casefold() or detail.casefold() in used_details:
-            detail = f"{quote[:36].strip()} {idx + 1}"[:42]
+            detail = quote[idx: idx + 28].strip() or quote[:28]
+            if detail.casefold() == term.casefold() or detail.casefold() in used_details:
+                detail = f"{quote[:20].strip()} excerpt"[:42]
         used_details.add(detail.casefold())
         rows.append(Detail(label=term[:24], detail=detail[:42]))
     concept = compact_word_boundary(str(scene.get("headline") or terms[0]), 46)

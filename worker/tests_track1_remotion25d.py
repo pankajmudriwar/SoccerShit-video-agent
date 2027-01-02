@@ -120,9 +120,10 @@ class Track1Remotion25DTests(unittest.TestCase):
         ):
             self.assertIn(needle, lf_src, f"Missing {needle} in InsiderForceLongform.tsx")
 
-        # Verify KaraokeCaptions safe zone remains bottom: 56 and Pro.tsx keeps animated empty CTA.
+        # Verify KaraokeCaptions stays inside the lower safe zone and Pro.tsx keeps animated empty CTA.
         captions_src = (ROOT / "remotion" / "src" / "components" / "KaraokeCaptions.tsx").read_text(encoding="utf-8")
-        self.assertIn("bottom: 56", captions_src)
+        self.assertIn("bottom: 78", captions_src)
+        self.assertIn("SAFE_INSET", captions_src)
 
         pro_src = (ROOT / "remotion" / "src" / "scenes" / "Pro.tsx").read_text(encoding="utf-8")
         self.assertNotIn("if(!steps.length) return null;", pro_src)

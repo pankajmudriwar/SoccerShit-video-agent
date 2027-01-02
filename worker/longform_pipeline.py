@@ -723,6 +723,12 @@ def prepare_longform_job(
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
     props = preflight(props_path)
+    from worker.longform_layout_qa import inspect_props, repair_props
+    props = repair_props(props)
+    props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
+    layout_report = inspect_props(props)
+    if not layout_report["pass"]:
+        raise RuntimeError("Long-form layout pre-check failed: " + "; ".join(layout_report["issues"][:8]))
     storyboard["motion_plan"]["shots"] = props["motion"]
     (out_dir / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
     write_checkpoint(out_dir, fingerprint)
@@ -803,6 +809,36 @@ def stitch_qa_and_upload_longform_job(
         raise RuntimeError("Job cancelled before stitch_qa_and_upload_longform_job.")
 
     final_mp4 = prep_dir / "final_16x9.mp4"
+    from worker.longform_layout_qa import inspect_props, repair_props
+    layout_before = inspect_props(props)
+    if not layout_before["pass"]:
+        props = repair_props(props)
+        props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
+        layout_after = inspect_props(props)
+        if not layout_after["pass"]:
+            raise RuntimeError("Long-form layout pre-check failed: " + "; ".join(layout_after["issues"][:8]))
+        from worker.compile_micro_beats import plan_transition_safe_chunks
+        chunk_count = len(list(chunks_dir.glob("chunk_*.mp4"))) or (1 if total_dur <= 90.0 else 6)
+        ranges = plan_transition_safe_chunks(props["durationInFrames"], chunk_count, props["transition_windows"])
+        touched = set()
+        for scene_index in layout_before["scenes"]:
+            scene = props["scenes"][scene_index]
+            touched.update(
+                chunk_index
+                for chunk_index, (start, end) in enumerate(ranges)
+                if scene["startFrame"] <= end and scene["startFrame"] + scene["durationInFrames"] > start
+            )
+        if layout_before["issues"] and not touched:
+            touched = set(range(chunk_count))
+        for chunk_index in sorted(touched):
+            temp = chunks_dir / f"layout-repair-{chunk_index}.mp4"
+            subprocess.run(
+                ["node", str((ROOT_DIR / "remotion" / "scripts" / "render-chunk.mjs")),
+                 "--props", str(props_path), "--chunk-index", str(chunk_index),
+                 "--total-chunks", str(chunk_count), "--out", str(temp)],
+                check=True, timeout=2400,
+            )
+            temp.replace(chunks_dir / f"chunk_{chunk_index}.mp4")
     stitch_script = ROOT_DIR / "remotion" / "scripts" / "stitch-chunks.mjs"
     def stitch():
         subprocess.run(["node",str(stitch_script),"--props",str(props_path),
