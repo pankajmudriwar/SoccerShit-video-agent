@@ -766,15 +766,23 @@ def _render_html_list_to_jpegs(items: List[Tuple[str, Path, List[str], str]]) ->
                 browser.close()
         return results
     except Exception:
+        fb_order = (0, 1, 5)
         for idx, (_html_str, dest_jpg, words, badge) in enumerate(items):
-            pal = _PALETTE_VARIANTS[idx % len(_PALETTE_VARIANTS)]
+            pal = _PALETTE_VARIANTS[fb_order[idx % len(fb_order)]]
             bg_rgb = tuple(int(pal["bg"].lstrip("#")[j:j + 2], 16) for j in (0, 2, 4))
             acc_rgb = tuple(int(pal["accent"].lstrip("#")[j:j + 2], 16) for j in (0, 2, 4))
             fg_rgb = tuple(int(pal["text"].lstrip("#")[j:j + 2], 16) for j in (0, 2, 4))
             im = Image.new("RGB", (1080, 1920), bg_rgb)
             draw = ImageDraw.Draw(im)
             font = ImageFont.load_default()
-            draw.rounded_rectangle([80, 440, 1000, 1480], radius=48, fill=bg_rgb, outline=acc_rgb, width=8)
+            if idx % 3 == 0:
+                draw.rounded_rectangle([80, 440, 1000, 1480], radius=48, fill=bg_rgb, outline=acc_rgb, width=10)
+            elif idx % 3 == 1:
+                draw.rectangle([0, 0, 1080, 260], fill=acc_rgb)
+                draw.rectangle([90, 520, 990, 1380], outline=fg_rgb, width=8)
+            else:
+                draw.polygon([(0, 0), (1080, 0), (1080, 760), (0, 1020)], fill=acc_rgb)
+                draw.rounded_rectangle([110, 640, 970, 1420], radius=36, fill=bg_rgb, outline=fg_rgb, width=6)
             draw.text((160, 620), badge, fill=fg_rgb, font=font)
             draw.text((160, 740), " ".join(words).upper(), fill=fg_rgb, font=font)
             im.save(dest_jpg, format="JPEG", quality=85)

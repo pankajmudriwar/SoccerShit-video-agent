@@ -555,16 +555,24 @@ def _render_longform_batch(items: List[Tuple[str, Path, str, str]]) -> List[bool
                 browser.close()
         return out_flags
     except Exception:
+        fb_order = (0, 1, 4)
         for idx, (_html_str, dest_path, headline, category) in enumerate(items):
-            pal = _LF_PALETTES[idx % len(_LF_PALETTES)]
+            pal = _LF_PALETTES[fb_order[idx % len(fb_order)]]
             bg_rgb = tuple(int(pal["bg"].lstrip("#")[j:j + 2], 16) for j in (0, 2, 4))
             acc_rgb = tuple(int(pal["accent"].lstrip("#")[j:j + 2], 16) for j in (0, 2, 4))
             fg_rgb = tuple(int(pal["text"].lstrip("#")[j:j + 2], 16) for j in (0, 2, 4))
             im = Image.new("RGB", (1280, 720), bg_rgb)
             draw = ImageDraw.Draw(im)
             font = ImageFont.load_default()
-            draw.rectangle([48, 48, 1232, 672], outline=acc_rgb, width=6)
-            draw.text((96, 120), category, fill=acc_rgb, font=font)
+            if idx % 3 == 0:
+                draw.rectangle([48, 48, 1232, 672], outline=acc_rgb, width=8)
+            elif idx % 3 == 1:
+                draw.rectangle([0, 0, 1280, 140], fill=acc_rgb)
+                draw.rectangle([48, 180, 1232, 672], outline=fg_rgb, width=6)
+            else:
+                draw.rectangle([760, 0, 1280, 720], fill=acc_rgb)
+                draw.rectangle([48, 48, 712, 672], outline=fg_rgb, width=6)
+            draw.text((96, 120), category, fill=acc_rgb if idx % 3 != 1 else fg_rgb, font=font)
             draw.text((96, 240), headline, fill=fg_rgb, font=font)
             fmt = "JPEG" if dest_path.suffix.lower() in {".jpg", ".jpeg"} else "PNG"
             im.save(dest_path, format=fmt)
