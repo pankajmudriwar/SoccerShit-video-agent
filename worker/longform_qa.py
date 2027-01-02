@@ -34,7 +34,8 @@ VISION_QA_PROMPT = (
     "5. Compare each panel to its spoken passage when supplied. Flag clear contradictions, "
     "unrelated metrics, or generic placeholder labels. On-screen text may be a shorter excerpt "
     "of the narration; do not reject a panel only because the visible words are a contiguous "
-    "subset of the spoken line. Ignore changes in background color, "
+    "subset of the spoken line. Short keyword captions of two to four words are valid; "
+    "do not require the full spoken sentence on screen. Ignore changes in background color, "
     "word highlights, and legitimate repeated objects as their state changes.\n"
     'Respond ONLY with strict JSON: {"pass": boolean, "issues": ["short issue string", ...]}. '
     'If all 8 frames pass these checks, return {"pass": true, "issues": []}.'

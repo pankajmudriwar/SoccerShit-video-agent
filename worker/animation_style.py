@@ -42,6 +42,26 @@ _STOP = {
     "about", "their", "there", "which", "while", "where", "have", "has", "was",
     "were", "are", "been", "will", "just", "than", "then", "they", "them",
 }
+_FILLER = _STOP | {
+    "a", "an", "of", "to", "in", "on", "at", "by", "as", "or", "if", "so", "but",
+    "not", "no", "yes", "see", "exactly", "let", "lets", "when", "how", "why",
+    "what", "who", "whom", "you", "we", "i", "me", "my", "our", "your", "us",
+    "here", "really", "very", "quite", "okay", "ok", "well", "now", "also",
+    "even", "still", "be", "is", "am", "being", "do", "does", "did", "can",
+    "could", "should", "would", "may", "might", "must", "get", "got", "make",
+    "made", "go", "going", "went", "say", "said", "know", "think", "look",
+    "looking", "come", "came", "these", "those", "its", "it", "up", "down",
+    "out", "off", "because", "since", "until", "ll", "re", "ve", "nt",
+}
+_CONTRACTION_RE = re.compile(
+    r"\b(?:[A-Za-z]+n['’]t|[A-Za-z]+['’](?:ll|re|ve|d|s|m)|let['’]s)\b",
+    re.IGNORECASE,
+)
+_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+\-]*")
+LABEL_MIN_WORDS = 2
+LABEL_MAX_WORDS = 4
+LABEL_MAX_CHARS = 42
+_FRAGMENT_WORDS = {"ll", "re", "ve", "nt", "t"}
 
 
 def normalize_style(value: Any) -> str:
@@ -70,37 +90,121 @@ def _seed(value: str) -> int:
     return int(hashlib.sha256(value.encode("utf-8")).hexdigest()[:8], 16)
 
 
+def _strip_contractions(text: str) -> str:
+    return _CONTRACTION_RE.sub(" ", text or "")
+
+
 def _words(text: str) -> List[str]:
-    return re.findall(r"[A-Za-z][A-Za-z0-9+\-]{1,18}", text or "")
+    return _WORD_RE.findall(_strip_contractions(text))
 
 
-def short_label(text: str, fallback: str = "Signal") -> str:
+def content_words(text: str) -> List[str]:
     picked: List[str] = []
     for word in _words(text):
-        if word.lower() in _STOP:
+        key = word.lower()
+        if key in _FILLER or key in _FRAGMENT_WORDS:
             continue
-        picked.append(word[:14])
-        if len(picked) == 3:
+        if word.isalpha() and (len(word) < 2 or len(word) > 18):
+            continue
+        if len(word) > 22:
+            continue
+        picked.append(word)
+    return picked
+
+
+def short_label(text: str, fallback: str = "Signal path") -> str:
+    """Return a 2-4 word whole-word phrase. Contractions and spoken filler are dropped."""
+    picked: List[str] = []
+    seen = set()
+    for word in content_words(text):
+        key = word.lower()
+        if key in seen:
+            continue
+        candidate = " ".join(picked + [word])
+        if len(picked) >= LABEL_MAX_WORDS or len(candidate) > LABEL_MAX_CHARS:
             break
-    label = " ".join(picked).strip()
-    if len(label) > 28:
-        clipped = label[:28].rsplit(" ", 1)[0].strip()
-        label = clipped or label[:28].strip()
-    return label or fallback
+        seen.add(key)
+        picked.append(word)
+    if len(picked) >= LABEL_MIN_WORDS:
+        return " ".join(picked)
+    fallback_text = str(fallback or "").strip()
+    if fallback_text and fallback_text != str(text or "").strip() and fallback_text != "Signal path":
+        return short_label(fallback_text, "Signal path")
+    if len(fallback_text.split()) >= LABEL_MIN_WORDS:
+        return fallback_text
+    return "Signal path"
 
 
 def evidence_terms(evidence: str, limit: int = 12) -> List[str]:
     seen = set()
     terms: List[str] = []
-    for word in _words(evidence):
+    for word in content_words(evidence):
         key = word.lower()
-        if key in _STOP or key in seen or len(word) < 3:
+        if key in seen or len(word) < 3:
             continue
         seen.add(key)
         terms.append(word)
         if len(terms) >= limit:
             break
     return terms or ["Signal", "System", "Path"]
+
+
+def phrase_labels(text: str, evidence: str, limit: int = 3) -> List[str]:
+    labels: List[str] = []
+    used = set()
+    primary = short_label(text, evidence)
+    if primary:
+        labels.append(primary)
+        used.update(word.lower() for word in primary.split())
+    remaining = [word for word in content_words(f"{text} {evidence}") if word.lower() not in used]
+    while remaining and len(labels) < limit:
+        phrase = short_label(" ".join(remaining), "")
+        if len(phrase.split()) < LABEL_MIN_WORDS or phrase in labels:
+            break
+        labels.append(phrase)
+        used.update(word.lower() for word in phrase.split())
+        remaining = [word for word in remaining if word.lower() not in used]
+    return labels or ["Signal path"]
+
+
+def keyword_caption_groups(groups: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Replace spoken caption lines with short keyword captions for 3D long-form."""
+    rewritten: List[Dict[str, Any]] = []
+    previous = "Signal path"
+    for group in groups or []:
+        if not isinstance(group, dict):
+            continue
+        raw_words = [word for word in (group.get("words") or []) if isinstance(word, dict)]
+        text = " ".join(str(word.get("w") or "") for word in raw_words)
+        if len(content_words(text)) >= LABEL_MIN_WORDS:
+            phrase = short_label(text, previous)
+            previous = phrase
+        else:
+            phrase = previous
+        tokens = phrase.split()
+        start = float(group.get("start_sec") or 0.0)
+        end = float(group.get("end_sec") or start)
+        span = max(0.05, (end - start) / max(1, len(tokens)))
+        rewritten.append(
+            {
+                **group,
+                "words": [
+                    {
+                        "w": token,
+                        "start": round(start + index * span, 3),
+                        "end": round(start + (index + 1) * span, 3),
+                    }
+                    for index, token in enumerate(tokens)
+                ],
+            }
+        )
+    return rewritten
+
+
+def _is_longform_canvas(props: Dict[str, Any]) -> bool:
+    width = int(props.get("width") or 1920)
+    height = int(props.get("height") or 1080)
+    return width >= height
 
 
 def choose_palette(seed_key: str, recent_ids: Sequence[str] = ()) -> Dict[str, str]:
@@ -149,21 +253,7 @@ def plan_cinematic_scene(
     if recent_cameras and camera == recent_cameras[-1]:
         camera = CAMERAS[(camera_start + 1) % len(CAMERAS)]
     lighting = LIGHTING[_seed(f"{seed_key}:{index}:light") % len(LIGHTING)]
-    labels: List[str] = []
-    headline = short_label(text, "")
-    if headline:
-        labels.append(headline)
-    used_words = {word.lower() for label in labels for word in label.split()}
-    for term in terms:
-        label = short_label(term, term[:12])
-        if not label or label.lower() in used_words or label in labels:
-            continue
-        labels.append(label)
-        used_words.update(word.lower() for word in label.split())
-        if len(labels) == 3:
-            break
-    if not labels:
-        labels = ["Signal"]
+    labels = phrase_labels(text, evidence or " ".join(terms), limit=3)
     metric_match = re.search(r"\b\d+(?:\.\d+)?\b", text or "")
     metric = metric_match.group(0)[:8] if metric_match else ""
     chosen = palette or choose_palette(seed_key)
@@ -213,6 +303,8 @@ def apply_cinematic_plan(
         scene["cinematic"] = spec
         used_types.append(spec["scene_type"])
         used_cameras.append(spec["camera"])
+    if _is_longform_canvas(props):
+        props["caption_groups"] = keyword_caption_groups(props.get("caption_groups") or [])
     props["cinematic_fingerprint"] = {
         "scene_types": [((scene.get("cinematic") or {}).get("scene_type")) for scene in props.get("scenes") or [] if isinstance(scene, dict)],
         "cameras": [((scene.get("cinematic") or {}).get("camera")) for scene in props.get("scenes") or [] if isinstance(scene, dict)],
@@ -288,8 +380,18 @@ def inspect_cinematic(props: Dict[str, Any]) -> Dict[str, Any]:
             issues.append(f"scene {index} missing short labels")
         for label in labels:
             words = str(label).split()
-            if len(words) > 3 or len(str(label)) > 28:
-                issues.append(f"scene {index} label is too long: {label}")
+            if not (LABEL_MIN_WORDS <= len(words) <= LABEL_MAX_WORDS) or len(str(label)) > LABEL_MAX_CHARS:
+                issues.append(f"scene {index} label is not a short complete phrase: {label}")
+            if any(word.lower() in _FRAGMENT_WORDS or "'" in word or "’" in word for word in words):
+                issues.append(f"scene {index} label has a broken fragment: {label}")
+    if _is_longform_canvas(props):
+        for index, group in enumerate(props.get("caption_groups") or []):
+            words = [str(word.get("w") or "") for word in (group.get("words") or []) if isinstance(word, dict)]
+            caption = " ".join(words).strip()
+            if not (LABEL_MIN_WORDS <= len(words) <= LABEL_MAX_WORDS):
+                issues.append(f"caption group {index} is not a short keyword caption: {caption}")
+            if any(word.lower() in _FRAGMENT_WORDS or "'" in word or "’" in word for word in words):
+                issues.append(f"caption group {index} has a broken fragment: {caption}")
     if scenes and cinematic_count < max(1, int(len(scenes) * 0.9)):
         issues.append("3D cinematic style must cover nearly every beat")
     palette = props.get("cinematic_palette") if isinstance(props.get("cinematic_palette"), dict) else {}
@@ -386,7 +488,7 @@ def build_short_props(
         scenes.append(
             {
                 "scene_index": index,
-                "headline": short_label(str(scene.get("headline") or scene.get("narration") or "Hook"), "Hook"),
+                "headline": short_label(str(scene.get("headline") or scene.get("narration") or "Hook"), "Hook line"),
                 "spoken_text": str(scene.get("narration") or scene.get("voiceover") or scene.get("headline") or ""),
                 "startFrame": cursor,
                 "durationInFrames": duration,
@@ -400,7 +502,7 @@ def build_short_props(
         "width": 1080,
         "height": 1920,
         "durationInFrames": max(cursor, fps * 3),
-        "title": short_label(str(storyboard.get("title") or "Hook"), "Hook"),
+        "title": short_label(str(storyboard.get("title") or "Hook"), "Hook line"),
         "animation_style": "3d_cinematic",
         "scenes": scenes,
         "caption_groups": storyboard.get("caption_groups") or [],
