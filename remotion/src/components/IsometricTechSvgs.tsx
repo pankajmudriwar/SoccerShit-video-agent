@@ -35,7 +35,15 @@ const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 const clipLabel = (text: string, maxChars: number): string => {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= maxChars) return clean;
-  return `${clean.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+  const words = clean.split(" ");
+  let fitted = "";
+  for (const word of words) {
+    const next = fitted ? `${fitted} ${word}` : word;
+    if (fitted && next.length > maxChars) break;
+    fitted = next;
+    if (fitted.length > maxChars) break;
+  }
+  return fitted || clean;
 };
 
 const useSafeId = (prefix: string): string => {

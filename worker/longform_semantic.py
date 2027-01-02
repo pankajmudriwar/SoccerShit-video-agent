@@ -230,10 +230,12 @@ def repair_architecture_rows(visual: Visual, source: str) -> Visual:
     source_terms = [
         term for term in re.findall(r"[A-Za-z][A-Za-z0-9+./-]{2,}", quote or source_text)
         if term.casefold() not in {"the", "and", "for", "with", "from", "that", "this"}
+        and term.casefold() not in _FALLBACK_META
     ]
     for row in visual.rows:
         label = row.label.strip()
-        if label.casefold() in quote.casefold() or label.casefold() in source_text.casefold():
+        grounded = label.casefold() in quote.casefold() or label.casefold() in source_text.casefold()
+        if grounded and label.casefold() not in _FALLBACK_META:
             repaired_rows.append(row)
             continue
         replacement = ""
@@ -376,7 +378,7 @@ def _fallback_tokens(text: str) -> list[str]:
     return re.findall(r"[A-Za-z0-9][A-Za-z0-9+./'-]*", str(text or ""))
 
 
-def _word_window(tokens: list[str], start: int, limit: int, max_words: int = 6) -> str:
+def _word_window(tokens: list[str], start: int, limit: int, max_words: int = 4) -> str:
     chosen: list[str] = []
     for token in tokens[start:]:
         key = token.casefold()
@@ -386,7 +388,54 @@ def _word_window(tokens: list[str], start: int, limit: int, max_words: int = 6) 
         if len(candidate) > limit or len(chosen) >= max_words:
             break
         chosen.append(token)
+    while chosen and (chosen[-1].isdigit() or chosen[-1].casefold() in {
+        "a", "an", "the", "and", "or", "of", "to", "for", "with", "from", "in", "on", "at", "by",
+    }):
+        chosen.pop()
     return " ".join(chosen)
+
+
+def _sentence_span(sentences: list[list[str]], token: str, fallback_index: int, flat: list[str]) -> tuple[list[str], int]:
+    needle = token.casefold()
+    for sentence in sentences:
+        for index, item in enumerate(sentence):
+            if item.casefold() == needle:
+                return sentence, index
+    return flat, fallback_index
+
+
+def _content_phrase(tokens: list[str], start: int, max_words: int = 4) -> str:
+    """Build a short contiguous phrase that ends on a content word."""
+    from worker.verified_evidence import _LABEL_STOPWORDS
+
+    chosen: list[str] = []
+    for token in tokens[start:]:
+        key = token.casefold()
+        if key in _FALLBACK_META or "." in token or token.lower().startswith("http"):
+            break
+        if chosen and key in {"and", "or", "but"}:
+            break
+        if len(chosen) >= max_words:
+            break
+        chosen.append(token)
+    while chosen and (
+        chosen[-1].isdigit()
+        or chosen[-1].casefold() in _LABEL_STOPWORDS
+        or chosen[-1].casefold() in _FALLBACK_META
+        or chosen[-1].casefold() in {"within", "during", "across", "despite"}
+    ):
+        chosen.pop()
+    return " ".join(chosen)
+
+
+def _metadata_brief(text: str) -> bool:
+    blob = str(text or "")
+    return any(marker in blob for marker in (
+        "Long-Form Story Title:",
+        "Format: systemic_shift_documentary",
+        "Story Outline:",
+        "6-Act",
+    ))
 
 
 def source_passage_rows(spoken: str, quote: str) -> list[Detail]:
@@ -403,12 +452,19 @@ def source_passage_rows(spoken: str, quote: str) -> list[Detail]:
         token for token in _fallback_tokens(" ".join(usable_lines) or quote)
         if len(token) > 1 or token.isdigit()
     ]
+    sentence_tokens = [
+        [token for token in _fallback_tokens(part) if len(token) > 1 or token.isdigit()]
+        for part in re.split(r"[.!?:;]+", " ".join(usable_lines) or quote)
+        if part.strip()
+    ]
     spoken_tokens = {token.casefold() for token in _fallback_tokens(spoken) if len(token) >= 3}
     ranked: list[tuple[int, int, str]] = []
     seen: set[str] = set()
     for index, token in enumerate(quote_tokens):
         key = token.casefold()
         if len(token) < 3 or key in _LABEL_STOPWORDS or key in _FALLBACK_META or key in seen:
+            continue
+        if key in {"six", "second", "first"}:
             continue
         if token[0].isdigit() or "." in token or token.lower().startswith("http") or "/" in token:
             continue
@@ -427,13 +483,13 @@ def source_passage_rows(spoken: str, quote: str) -> list[Detail]:
         label = compact_word_boundary(token[:1].upper() + token[1:], 24)
         if not label or label.casefold() in used_labels:
             continue
-        detail = _word_window(quote_tokens, index, 42)
+        local_tokens, local_index = _sentence_span(sentence_tokens, token, index, quote_tokens)
+        detail = _content_phrase(local_tokens, local_index)
         if not detail or detail.casefold() == label.casefold() or detail.casefold() in used_details:
-            previous = index - 1
-            if previous >= 0 and quote_tokens[previous].casefold() not in _LABEL_STOPWORDS:
-                detail = _word_window(quote_tokens, previous, 42)
-            else:
-                detail = compact_word_boundary(f"{label} detail", 42)
+            start = max(0, local_index - 3)
+            detail = _content_phrase(local_tokens, start)
+            if not detail or detail.casefold() == label.casefold():
+                detail = label
         if not detail or detail.casefold() == label.casefold() or detail.casefold() in used_details:
             continue
         if detail.casefold() in used_labels:
@@ -450,14 +506,21 @@ def source_passage_rows(spoken: str, quote: str) -> list[Detail]:
     if len(rows) < 2 or overlap_rows < 2:
         spoken_words = [
             token for token in _fallback_tokens(spoken)
-            if len(token) >= 3 and token.casefold() not in _LABEL_STOPWORDS
+            if len(token) >= 3 and token.casefold() not in _LABEL_STOPWORDS and token.casefold() not in {"six", "second", "first"}
+        ]
+        spoken_sentences = [
+            [token for token in _fallback_tokens(part) if len(token) > 1 or token.isdigit()]
+            for part in re.split(r"[.!?:;]+", spoken)
+            if part.strip()
         ]
         spoken_rows: list[Detail] = []
         for index, token in enumerate(spoken_words):
             label = compact_word_boundary(token[:1].upper() + token[1:], 24)
-            detail = _word_window(spoken_words, index, 42) or label
+            local_tokens, local_index = _sentence_span(spoken_sentences, token, index, spoken_words)
+            detail = _content_phrase(local_tokens, local_index) or label
             if detail.casefold() == label.casefold():
-                detail = compact_word_boundary(f"{label} step", 42)
+                start = max(0, local_index - 3)
+                detail = _content_phrase(local_tokens, start) or label
             if label.casefold() in used_labels or detail.casefold() in used_details or label.casefold() == detail.casefold():
                 continue
             spoken_rows.append(Detail(label=label, detail=detail))
@@ -484,7 +547,8 @@ def fallback_grounded_visual(scene, source: str) -> Visual:
     quote = ground_verbatim_quote("", spoken, source)
     if len(quote.strip()) < 12 or quote not in str(source or ""):
         raise ValueError("missing verbatim source passage")
-    rows = source_passage_rows(spoken, quote)
+    quote_for_rows = spoken if _metadata_brief(quote) else quote
+    rows = source_passage_rows(spoken, quote_for_rows)
     concept = compact_word_boundary(str(scene.get("headline") or rows[0].label), 46)
     if len(concept) < 3:
         concept = "Source passage"

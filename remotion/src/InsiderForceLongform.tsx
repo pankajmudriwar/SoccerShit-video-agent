@@ -624,8 +624,11 @@ const Shot = ({
                     <span
                       style={{
                         overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
+                        display: "-webkit-box",
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: "vertical",
+                        whiteSpace: "normal",
+                        overflowWrap: "break-word",
                         maxWidth: cardW - 72,
                       }}
                     >
@@ -876,9 +879,9 @@ const Shot = ({
                 left: 94,
                 top: 562 + j * 68,
                 maxWidth: 740,
-                whiteSpace: "nowrap",
+                whiteSpace: "normal",
                 overflow: "hidden",
-                textOverflow: "ellipsis",
+                overflowWrap: "break-word",
                 fontFamily: "Arial, sans-serif",
                 color,
                 fontSize: Math.min(40, 1080 / Math.max(1, word.length)),

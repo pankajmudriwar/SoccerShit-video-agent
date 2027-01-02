@@ -118,6 +118,8 @@ def inspect_scene(props: Dict[str, Any], scene: Dict[str, Any], index: int) -> L
         issues.append(f"scene {index} title exceeds {CONCEPT_LIMIT} characters")
     if len(concept.split()) > 8:
         issues.append(f"scene {index} title is a sentence")
+    if generic_concept(concept, str(scene.get("archetype") or "")):
+        issues.append(f"scene {index} title is a generic component name")
     quote = str(visual.get("quote") or "")
     for row_index, row in enumerate(visual.get("rows") or []):
         label = str(row.get("label") or "")
@@ -128,11 +130,11 @@ def inspect_scene(props: Dict[str, Any], scene: Dict[str, Any], index: int) -> L
             issues.append(f"scene {index} row {row_index} detail does not fit")
         if sentence_like(detail) or sentence_like(label):
             issues.append(f"scene {index} row {row_index} shows a full sentence")
+        if incomplete_detail(detail) or detail.casefold().endswith(" detail") or detail.casefold().endswith(" step"):
+            issues.append(f"scene {index} row {row_index} detail is incomplete")
         if midword_slice(detail, quote) or midword_slice(label, quote):
             issues.append(f"scene {index} row {row_index} clips a word")
-        if visual.get("objective") == "Show the verified source passage for this scene" and label.casefold() in {
-            "long-form", "story", "title", "news", "google", "outline", "format",
-        }:
+        if metadata_label(label) or metadata_label(detail):
             issues.append(f"scene {index} row {row_index} uses a metadata label")
     if not beat_progress_changes(scene):
         issues.append(f"scene {index} visual does not progress across micro-beats")
@@ -184,18 +186,29 @@ def repair_props(props: Dict[str, Any]) -> Dict[str, Any]:
             scene["headline"] = concept
         if visual.get("layout") == "native":
             continue
-        visual["concept"] = _short_label(visual.get("concept") or scene.get("headline") or "Scene", CONCEPT_LIMIT)
+        concept = str(visual.get("concept") or scene.get("headline") or "Scene")
+        if generic_concept(concept, str(scene.get("archetype") or "")):
+            concept = headline or concept
+        visual["concept"] = _short_label(concept, CONCEPT_LIMIT)
         quote = str(visual.get("quote") or "")
         rebuild = visual.get("objective") == "Show the verified source passage for this scene" or any(
-            midword_slice(str(row.get("detail") or ""), quote) or midword_slice(str(row.get("label") or ""), quote)
+            midword_slice(str(row.get("detail") or ""), quote)
+            or midword_slice(str(row.get("label") or ""), quote)
+            or metadata_label(str(row.get("label") or ""))
+            or metadata_label(str(row.get("detail") or ""))
+            or incomplete_detail(str(row.get("detail") or ""))
             for row in visual.get("rows") or []
         )
-        if rebuild and quote:
-            from worker.longform_semantic import source_passage_rows
+        if rebuild:
+            from worker.longform_semantic import _metadata_brief, source_passage_rows
+            passage = spoken if _metadata_brief(quote) or not quote else quote
             try:
-                visual["rows"] = [row.model_dump() for row in source_passage_rows(spoken, quote)]
+                visual["rows"] = [row.model_dump() for row in source_passage_rows(spoken, passage)]
             except ValueError:
-                pass
+                try:
+                    visual["rows"] = [row.model_dump() for row in source_passage_rows(spoken, spoken)]
+                except ValueError:
+                    pass
         rows = []
         for row in visual.get("rows") or []:
             label = _short_label(row.get("label") or "Label", LABEL_LIMIT)
@@ -219,6 +232,40 @@ def repair_props(props: Dict[str, Any]) -> Dict[str, Any]:
 
 def sentence_like(text: str) -> bool:
     return bool(re.search(r"[.!?]$", str(text or "").strip())) and len(str(text).split()) > 6
+
+
+_METADATA_LABELS = {
+    "long-form", "longform", "story", "title", "format", "outline",
+    "paradox", "hook", "news", "google",
+}
+
+
+def metadata_label(text: str) -> bool:
+    key = " ".join(str(text or "").casefold().split())
+    return key in _METADATA_LABELS or key.replace(" ", "-") in _METADATA_LABELS
+
+
+def incomplete_detail(text: str) -> bool:
+    words = str(text or "").split()
+    if not words:
+        return True
+    if words[-1].isdigit():
+        return True
+    if words[-1].casefold() in {
+        "a", "an", "the", "and", "or", "of", "to", "for", "with", "from", "in", "on",
+        "within", "during", "across", "despite",
+    }:
+        return True
+    return len(words) > 6
+
+
+def generic_concept(concept: str, archetype: str) -> bool:
+    key = " ".join(str(concept or "").casefold().replace("_", " ").split())
+    arch = " ".join(str(archetype or "").casefold().replace("_", " ").split())
+    return bool(key) and (key == arch or key in {
+        "clash scorecard", "mechanism flow", "editorial headline hook",
+        "evidence press card", "economics chart", "timeline escalation",
+    })
 
 
 def midword_slice(detail: str, quote: str) -> bool:
