@@ -250,6 +250,63 @@ def repair_architecture_rows(visual: Visual, source: str) -> Visual:
     return visual.model_copy(update={"rows": repaired_rows})
 
 
+def expand_quote_for_literal_details(quote: str, details: list[str], source: str) -> str:
+    """Widen a verbatim quote so code/terminal/evidence details that exist in source are covered."""
+    source_text = str(source or "")
+    quote_text = str(quote or "").strip()
+    needed = [str(item or "").strip() for item in details if str(item or "").strip()]
+    if not needed or not source_text:
+        return quote_text
+    missing = [item for item in needed if item not in quote_text and item in source_text]
+    if not missing:
+        return quote_text
+    spans: list[tuple[int, int]] = []
+    for item in missing:
+        idx = source_text.find(item)
+        spans.append((idx, idx + len(item)))
+    if quote_text and quote_text in source_text:
+        q0 = source_text.find(quote_text)
+        spans.append((q0, q0 + len(quote_text)))
+    start = min(item[0] for item in spans)
+    end = max(item[1] for item in spans)
+    excerpt = source_text[start:end].strip()
+    grounded_needed = [item for item in needed if item in source_text]
+    if len(excerpt) >= 12 and excerpt in source_text and all(item in excerpt for item in grounded_needed):
+        return excerpt
+    return quote_text
+
+
+def repair_literal_rows(visual: Visual, source: str) -> Visual:
+    """Replace code/terminal/evidence details that are not literal source excerpts."""
+    if visual.kind not in ("code", "terminal", "evidence"):
+        return visual
+    quote = visual.quote or ""
+    source_text = str(source or "")
+    repaired_rows = []
+    changed = False
+    fallback = ""
+    for token in re.findall(r"[A-Za-z0-9_./:-]{3,}", quote or source_text):
+        if token in quote:
+            fallback = token[:42]
+            break
+    for row in visual.rows:
+        detail = row.detail.strip()
+        if detail and detail in quote:
+            repaired_rows.append(row)
+            continue
+        if detail and detail in source_text:
+            repaired_rows.append(row)
+            continue
+        if not fallback:
+            repaired_rows.append(row)
+            continue
+        repaired_rows.append(row.model_copy(update={"detail": fallback}))
+        changed = True
+    if not changed:
+        return visual
+    return visual.model_copy(update={"rows": repaired_rows})
+
+
 def validate(v, scene, source="", evidence_bundle=None):
     from worker.verified_evidence import build_verified_evidence_bundle, validate_visual_matches_evidence
 
@@ -322,6 +379,15 @@ def attach(scene, v, source="", previous=None, evidence_bundle=None):
         if expanded and expanded != getattr(v, "quote", ""):
             v = v.model_copy(update={"quote": expanded})
         v = repair_architecture_rows(v, effective_source)
+    if getattr(v, "kind", "") in ("code", "terminal", "evidence"):
+        expanded = expand_quote_for_literal_details(
+            getattr(v, "quote", ""),
+            [row.detail for row in getattr(v, "rows", [])],
+            effective_source,
+        )
+        if expanded and expanded != getattr(v, "quote", ""):
+            v = v.model_copy(update={"quote": expanded})
+        v = repair_literal_rows(v, effective_source)
     validate(v, scene, source, evidence_bundle=evidence_bundle)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
     layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")

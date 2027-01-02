@@ -470,6 +470,34 @@ class TestDirectorSemanticAndCompiler(unittest.TestCase):
         self.assertIn("geographic scope", scene["visual"]["quote"].casefold())
         self.assertIn(scene["visual"]["quote"], src)
 
+    def test_semantic_attach_repairs_literal_detail_from_source(self) -> None:
+        from worker.longform_semantic import Visual, attach
+        from worker.verified_evidence import build_verified_evidence_bundle
+
+        src = "Xbox Cloud Gaming sync failed after the January outage. Error code XSYNC-401 appeared in the session log."
+        bundle = build_verified_evidence_bundle(src)
+        scene = {
+            "archetype": "mechanism_flow",
+            "headline": "Sync error",
+            "spoken_text": "Error code XSYNC-401 appeared in the session log.",
+            "micro_beats": [{}, {}],
+        }
+        visual = Visual(
+            kind="evidence",
+            basis="source",
+            quote="Xbox Cloud Gaming sync failed after the January outage.",
+            concept="Sync error",
+            objective="Show the verified session error",
+            rows=[
+                {"label": "Error code", "detail": "XSYNC-401"},
+                {"label": "Session log", "detail": "paraphrased failure"},
+            ],
+        )
+        attach(scene, visual, src, evidence_bundle=bundle)
+        self.assertIn("XSYNC-401", scene["visual"]["quote"])
+        for row in scene["visual"]["rows"]:
+            self.assertIn(row["detail"], scene["visual"]["quote"])
+
     def test_compile_micro_beats_clears_stale_payloads_preserves_motion_and_gates_evidence(self) -> None:
         from worker.compile_micro_beats import (
             compile_micro_beats,
