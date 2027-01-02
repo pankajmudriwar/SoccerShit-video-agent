@@ -21,7 +21,41 @@ PURPOSE = dict(
 )
 
 
-def direct_scene(s, fps, words, attempt=0):
+TRANSITIONS = (
+    "circle_reveal",
+    "diagonal_wipe",
+    "slide_left",
+    "slide_up",
+    "zoom_through",
+    "shutter",
+    "iris",
+    "wipe_right",
+)
+_VALID_PRIMITIVES = {
+    "reveal_element",
+    "camera_punch",
+    "highlight_sweep",
+    "path_pulse",
+    "stat_pop",
+}
+
+
+def _pick_transition(s, prev_transition=None, attempt=0):
+    existing = s.get("transition")
+    if existing in TRANSITIONS and (not prev_transition or existing != prev_transition):
+        return existing
+    arch = s.get("archetype", "")
+    idx = int(s.get("scene_index") or 0)
+    act = int(s.get("act_index") or 0)
+    offset = sum(ord(c) for c in str(arch)) + idx * 3 + act * 5 + int(attempt or 0)
+    for k in range(len(TRANSITIONS)):
+        cand = TRANSITIONS[(offset + k) % len(TRANSITIONS)]
+        if cand != prev_transition:
+            return cand
+    return TRANSITIONS[0]
+
+
+def direct_scene(s, fps, words, attempt=0, prev_transition=None):
     start = s["startFrame"]
     span = s["durationInFrames"] - s["transitionOutFrames"]
     arch = s["archetype"]
@@ -31,9 +65,7 @@ def direct_scene(s, fps, words, attempt=0):
         s["surface"] = (
         "obsidian" if s.get("act_index") in (3, 4) else "cream"
     )
-    s["transition"] = s.get("transition") or (
-        "circle_reveal" if arch in GEOMETRY else "diagonal_wipe"
-    )
+    s["transition"] = _pick_transition(s, prev_transition=prev_transition, attempt=attempt)
     hold = s.get("readingHoldFrames", 0)
     if not 0 <= hold <= min(fps, span // 4) or (
         hold and arch not in ("evidence_press_card", "clash_scorecard")
@@ -59,7 +91,7 @@ def direct_scene(s, fps, words, attempt=0):
             if choices and not attempt
             else max(lo, min(hi, goal))
         )
-    old = s["micro_beats"]
+    old = s.get("micro_beats") or []
     beats, labels = [], []
     for i, t in enumerate(times):
         end = times[i + 1] if i + 1 < n else span - hold
@@ -73,15 +105,33 @@ def direct_scene(s, fps, words, attempt=0):
             and len(cue["phrase"]) <= 28
         ]
         labels.append(max(candidates, key=len, default=focus))
+        prev_beat = old[i] if i < len(old) and isinstance(old[i], dict) else {}
+        prev_prim = prev_beat.get("primitive")
+        primitive = prev_prim if prev_prim in _VALID_PRIMITIVES else ("reveal_element" if i == 0 else "highlight_sweep")
+        prev_cam = prev_beat.get("camera")
+        if (
+            isinstance(prev_cam, dict)
+            and isinstance(prev_cam.get("x"), (int, float))
+            and isinstance(prev_cam.get("y"), (int, float))
+            and isinstance(prev_cam.get("scale"), (int, float))
+        ):
+            camera = dict(x=float(prev_cam["x"]), y=float(prev_cam["y"]), scale=float(prev_cam["scale"]))
+        else:
+            camera = dict(x=0, y=0, scale=1)
+        prev_intensity = prev_beat.get("intensity")
+        intensity = prev_intensity if prev_intensity in ("punch", "breathe") else ("breathe" if i % 2 and i < n - 1 else "punch")
+        if i > 0 and beats[-1]["intensity"] == "breathe" and intensity == "breathe":
+            intensity = "punch"
+        sfx = prev_beat.get("sfx") if prev_beat else None
         beats.append(
             dict(
                 frame=start + t,
                 t_sec=round((start + t) / fps, 4),
                 target_index=i,
-                primitive="reveal_element" if i == 0 else "highlight_sweep",
-                intensity="breathe" if i % 2 and i < n - 1 else "punch",
-                camera=dict(x=0, y=0, scale=1),
-                sfx=old[i].get("sfx") if i < len(old) else None,
+                primitive=primitive,
+                intensity=intensity,
+                camera=camera,
+                sfx=sfx,
             )
         )
     # At the end of a long four-target diagram the last checkpoint completes
@@ -101,7 +151,7 @@ def validate_scene(s, fps):
     if (
         s["archetype"] not in PURPOSE
         or s.get("surface") not in (None,"cream", "obsidian")
-        or s.get("transition") not in ("diagonal_wipe", "circle_reveal")
+        or s.get("transition") not in TRANSITIONS
     ):
         raise ValueError("Invalid direction")
     if not 1 <= len(beats) <= 4 or (s["archetype"] in GEOMETRY | PRO.keys() and len(beats) < 3):

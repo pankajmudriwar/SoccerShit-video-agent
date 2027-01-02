@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import random
+import re
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -96,13 +99,68 @@ def get_genai_client():
     return client
 
 
+import random
+import re
+import time
+
+_UNSET: Any = object()
+_PGRST_MISSING_COL_RE = re.compile(r"could not find the ['\"]([a-zA-Z0-9_]+)['\"] column", re.IGNORECASE)
+_PG_MISSING_COL_RE = re.compile(
+    r"column\s+(?:[a-zA-Z0-9_]+\.)?['\"]?([a-zA-Z0-9_]+)['\"]?\s+(?:of relation\s+[^\s]+\s+)?does not exist",
+    re.IGNORECASE,
+)
+
+
+def _extract_missing_column(err_str: str) -> Optional[str]:
+    m = _PGRST_MISSING_COL_RE.search(err_str) or _PG_MISSING_COL_RE.search(err_str)
+    return m.group(1) if m else None
+
+
+def _is_transient_db_error(exc: Exception) -> bool:
+    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if code is None:
+        resp = getattr(exc, "response", None)
+        code = getattr(resp, "status_code", None) if resp is not None else None
+    try:
+        code_int = int(code) if code is not None else None
+    except (TypeError, ValueError):
+        code_int = None
+    if code_int in (429, 500, 502, 503, 504):
+        return True
+    if code_int is not None and 400 <= code_int < 500:
+        return False
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    low = str(exc).lower()
+    if "pgrst204" in low or "42703" in low or "does not exist" in low:
+        return False
+    return any(
+        tok in low
+        for tok in (
+            "timeout",
+            "timed out",
+            "connection reset",
+            "connection aborted",
+            "broken pipe",
+            "eof occurred",
+            "server disconnected",
+            "remoteprotocolerror",
+            "temporarily unavailable",
+            "bad gateway",
+            "service unavailable",
+            "gateway timeout",
+            "network",
+        )
+    )
+
+
 def update_job_status(
     sb: Any,
     job_id: str,
     status: Optional[str] = None,
     progress_percent: Optional[int] = None,
     step_log: Optional[str] = None,
-    error_message: Optional[str] = None,
+    error_message: Any = _UNSET,
     extra: Optional[Dict[str, Any]] = None,
 ) -> None:
     payload: Dict[str, Any] = {}
@@ -112,7 +170,7 @@ def update_job_status(
         payload["progress_percent"] = max(0, min(100, int(progress_percent)))
     if step_log is not None:
         payload["current_step_log"] = step_log
-    if error_message is not None:
+    if error_message is not _UNSET:
         payload["error_message"] = error_message
     if extra:
         payload.update(extra)
@@ -120,26 +178,55 @@ def update_job_status(
     if not payload:
         return
 
-    try:
-        sb.table("video_jobs").update(payload).eq("id", job_id).execute()
-    except Exception as exc:
-        err_str = str(exc)
-        has_optional = any(col in payload for col in _OPTIONAL_MEMORY_COLUMNS)
-        is_schema_lag = (
-            "PGRST204" in err_str
-            or "does not exist" in err_str
-            or "schema cache" in err_str.lower()
-            or any(col in err_str for col in _OPTIONAL_MEMORY_COLUMNS)
-        )
-        if has_optional and is_schema_lag:
-            print(
-                f"[Worker:{job_id[:8]}] WARNING: Optional anti-repetition columns missing or "
-                f"PostgREST schema cache stale ({err_str[:160]}). Retrying update without them."
+    current_payload = dict(payload)
+    dropped_cols: list[str] = []
+    transient_attempts = 0
+    max_transient_retries = 2
+
+    while current_payload:
+        try:
+            sb.table("video_jobs").update(current_payload).eq("id", job_id).execute()
+            break
+        except Exception as exc:
+            err_str = str(exc)
+            is_schema_lag = (
+                "PGRST204" in err_str
+                or "42703" in err_str
+                or "does not exist" in err_str
+                or "schema cache" in err_str.lower()
             )
-            fallback_payload = {k: v for k, v in payload.items() if k not in _OPTIONAL_MEMORY_COLUMNS}
-            if fallback_payload:
-                sb.table("video_jobs").update(fallback_payload).eq("id", job_id).execute()
-        else:
+            if is_schema_lag:
+                missing_col = _extract_missing_column(err_str)
+                if missing_col and missing_col in current_payload and missing_col in _OPTIONAL_MEMORY_COLUMNS:
+                    print(
+                        f"[Worker:{job_id[:8]}] WARNING: Optional column '{missing_col}' missing or "
+                        f"PostgREST schema cache stale ({err_str[:160]}). Retrying without '{missing_col}'."
+                    )
+                    current_payload.pop(missing_col, None)
+                    dropped_cols.append(missing_col)
+                    if not current_payload:
+                        break
+                    continue
+                if missing_col is None and any(col in current_payload for col in _OPTIONAL_MEMORY_COLUMNS):
+                    print(
+                        f"[Worker:{job_id[:8]}] WARNING: Optional anti-repetition columns missing or "
+                        f"PostgREST schema cache stale ({err_str[:160]}). Retrying update without them."
+                    )
+                    current_payload = {k: v for k, v in current_payload.items() if k not in _OPTIONAL_MEMORY_COLUMNS}
+                    if not current_payload:
+                        break
+                    continue
+                raise
+
+            if transient_attempts < max_transient_retries and _is_transient_db_error(exc):
+                transient_attempts += 1
+                delay = random.uniform(0.2, 0.6) * transient_attempts
+                print(
+                    f"[Worker:{job_id[:8]}] WARNING: Transient DB error on status update "
+                    f"(retry {transient_attempts}/{max_transient_retries} in {delay:.2f}s): {err_str[:140]}"
+                )
+                time.sleep(delay)
+                continue
             raise
 
     print(

@@ -180,21 +180,155 @@ const SceneRouter: React.FC<{ scene: SceneProps }> = ({ scene }) => {
   }
 };
 
-type Shape = { shape: "circle_reveal" | "diagonal_wipe" };
+export const hasValidatedNativePayload = (scene: SceneProps): boolean => {
+  switch (scene.archetype) {
+    case "mechanism_flow":
+      return Array.isArray(scene.nodes) && scene.nodes.length >= 2;
+    case "clash_scorecard":
+      return Array.isArray(scene.rows) && scene.rows.length >= 2;
+    case "evidence_press_card":
+      return (
+        (scene.evidence_mode === "web_capture" &&
+          Boolean(scene.captured_image_path || scene.captured_image_uri)) ||
+        (Boolean(scene.quote_text && scene.quote_text.trim()) &&
+          Boolean(
+            (scene.publication_name && scene.publication_name.trim()) ||
+              (scene.source_url && scene.source_url.trim()),
+          ))
+      );
+    case "economics_chart":
+      return (
+        Array.isArray(scene.series) &&
+        scene.series.length >= 1 &&
+        scene.series.some(
+          (ser) =>
+            (ser.raw_points && ser.raw_points.length >= 2) ||
+            (ser.points && ser.points.length >= 2),
+        )
+      );
+    case "timeline_escalation":
+      return Array.isArray(scene.milestones) && scene.milestones.length >= 2;
+    case "story_metaphor_stage":
+      return Boolean(
+        scene.svg_markup &&
+          scene.svg_markup.includes("<svg") &&
+          !/preview\s+only|legacy\s+friction/i.test(scene.svg_markup),
+      );
+    case "editorial_headline_hook":
+      return Boolean(
+        scene.headline &&
+          scene.headline.trim() &&
+          !/preview\s+only/i.test(scene.headline),
+      );
+    default:
+      return false;
+  }
+};
+
+export const computeFullCanvasRatio = (
+  scenes: SceneProps[],
+  motion?: LongformProps["motion"],
+): number => {
+  if (!scenes.length) return 0;
+  const fullCount = scenes.filter((scene, idx) => {
+    if (scene.blenderClip) return true;
+    if (Object.hasOwn(library, scene.archetype)) return true;
+    if (geometric(scene)) return true;
+    if (hasValidatedNativePayload(scene)) return true;
+    if (scene.visual?.layout === "full") return true;
+    if (motion?.[idx] && !scene.surface) return true;
+    return false;
+  }).length;
+  return fullCount / scenes.length;
+};
+
+type TransitionShape =
+  | "circle_reveal"
+  | "diagonal_wipe"
+  | "slide_left"
+  | "slide_up"
+  | "zoom_through"
+  | "shutter"
+  | "iris"
+  | "wipe_right"
+  | "morph";
+
+const TRANSITION_CYCLE: TransitionShape[] = [
+  "slide_left",
+  "wipe_right",
+  "circle_reveal",
+  "diagonal_wipe",
+  "zoom_through",
+  "shutter",
+  "slide_up",
+  "iris",
+];
+
+type Shape = { shape: TransitionShape };
 const Reveal = ({
   children,
   presentationDirection,
   presentationProgress: t,
   passedProps: { shape },
 }: TransitionPresentationComponentProps<Shape>) => {
-  const clip =
-    shape === "circle_reveal"
-      ? `circle(${100 * t}% at 50% 50%)`
-      : `polygon(0 0,${120 * t}% 0,${120 * t - 20}% 100%,0 100%)`;
+  const entering = presentationDirection === "entering";
+  if (!entering) {
+    const exitScale = shape === "zoom_through" ? 1 + 0.08 * t : 1;
+    const exitOpacity = shape === "morph" ? Math.max(0, 1 - t) : 1;
+    return (
+      <AbsoluteFill
+        style={{
+          transform: exitScale !== 1 ? `scale(${exitScale.toFixed(3)})` : undefined,
+          opacity: exitOpacity,
+        }}
+      >
+        {children}
+      </AbsoluteFill>
+    );
+  }
+
+  let clipPath: string | undefined;
+  let transform: string | undefined;
+  let opacity = 1;
+  switch (shape) {
+    case "circle_reveal":
+      clipPath = `circle(${(105 * t).toFixed(2)}% at 50% 50%)`;
+      break;
+    case "iris":
+      clipPath = `circle(${(100 * t).toFixed(2)}% at 50% 48%)`;
+      transform = `scale(${(1.04 - 0.04 * t).toFixed(3)})`;
+      break;
+    case "diagonal_wipe":
+      clipPath = `polygon(0 0,${(120 * t).toFixed(2)}% 0,${(120 * t - 20).toFixed(2)}% 100%,0 100%)`;
+      break;
+    case "wipe_right":
+      clipPath = `inset(0 ${((1 - t) * 100).toFixed(2)}% 0 0)`;
+      break;
+    case "shutter": {
+      const half = ((1 - t) * 50).toFixed(2);
+      clipPath = `inset(${half}% 0 ${half}% 0)`;
+      break;
+    }
+    case "slide_left":
+      transform = `translate3d(${((1 - t) * 100).toFixed(2)}%, 0, 0)`;
+      break;
+    case "slide_up":
+      transform = `translate3d(0, ${((1 - t) * 100).toFixed(2)}%, 0)`;
+      break;
+    case "zoom_through":
+      transform = `scale(${(0.92 + 0.08 * t).toFixed(3)})`;
+      opacity = Math.min(1, t * 1.4);
+      break;
+    case "morph":
+      transform = `scale(${(0.96 + 0.04 * t).toFixed(3)})`;
+      opacity = t;
+      break;
+    default:
+      clipPath = `circle(${(100 * t).toFixed(2)}% at 50% 50%)`;
+      break;
+  }
   return (
-    <AbsoluteFill
-      style={{ clipPath: presentationDirection === "entering" ? clip : "none" }}
-    >
+    <AbsoluteFill style={{ clipPath, transform, opacity }}>
       {children}
     </AbsoluteFill>
   );
@@ -219,12 +353,15 @@ const Shot = ({
   shot,
   theme,
   sceneIndex,
+  brand,
 }: {
   theme?: LongformProps["themePreset"];
   s: SceneProps;
   shot: NonNullable<LongformProps["motion"]>[number];
   sceneIndex: number;
+  brand?: string;
 }) => {
+  const brandLabel = (brand || "FetchUp").trim() || "FetchUp";
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { i, t } = phase(s, f);
@@ -278,30 +415,6 @@ const Shot = ({
       <AbsoluteFill
         style={{ background: c.background, color: c.ink, fontFamily: c.font }}
       >
-        {/* Top y=0 progress bar lives outside CameraRig25D so it never clips */}
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            right: 0,
-            height: 5,
-            background: dark
-              ? "rgba(248, 250, 252, 0.12)"
-              : "rgba(15, 23, 42, 0.08)",
-            zIndex: 5,
-          }}
-        >
-          <div
-            style={{
-              height: "100%",
-              width: `${Math.min(100, Math.max(1, u * 100)).toFixed(2)}%`,
-              background: c.accent,
-              opacity: 0.92,
-            }}
-          />
-        </div>
-
         <CameraRig25D
           sceneStartFrame={s.startFrame}
           durationInFrames={s.durationInFrames}
@@ -341,7 +454,7 @@ const Shot = ({
                 }}
               />
               <span>
-                FetchUp　/　{v.kind.toUpperCase()}　/　{v.basis.toUpperCase()}
+                {brandLabel}　/　{v.kind.toUpperCase()}　/　{v.basis.toUpperCase()}
               </span>
             </div>
             {/* Section divider rule */}
@@ -657,7 +770,7 @@ const Shot = ({
                 transform: `scaleY(${dividerDraw.toFixed(3)})`,
               }}
             />
-            <span>FetchUp</span>
+            <span>{brandLabel}</span>
           </div>
           <div
             style={{
@@ -742,9 +855,16 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
   const scenes = props.scenes ?? [];
   const slideFromRight = slide({ direction: "from-right" });
   const wipeFromLeft = wipe({ direction: "from-left" });
+  const fullCanvasRatio =
+    props.full_canvas_ratio ?? computeFullCanvasRatio(scenes, props.motion);
+
+  let prevTransitionShape: TransitionShape | null = null;
 
   return (
-    <AbsoluteFill style={{ opacity: 1 }}>
+    <AbsoluteFill
+      style={{ opacity: 1 }}
+      data-full-canvas-ratio={fullCanvasRatio.toFixed(2)}
+    >
       {/* Visual Stage Layer */}
       <TransitionSeries>
         {scenes.map((source, idx) => {
@@ -758,11 +878,25 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
           const outFrames = Math.max(0, scene.transitionOutFrames ?? 0);
           const hasNext = idx < scenes.length - 1 && outFrames > 0;
           const shot = props.motion?.[idx];
+          const chosenShape: TransitionShape =
+            scene.transition && scene.transition !== prevTransitionShape
+              ? scene.transition
+              : TRANSITION_CYCLE.find(
+                  (cand, cIdx) =>
+                    cIdx >= idx % TRANSITION_CYCLE.length &&
+                    cand !== prevTransitionShape,
+                ) ?? TRANSITION_CYCLE[idx % TRANSITION_CYCLE.length];
+          prevTransitionShape = chosenShape;
           const presentation = scene.transition
-            ? { component: Reveal, props: { shape: scene.transition } }
-            : idx % 2 === 0
+            ? { component: Reveal, props: { shape: chosenShape } }
+            : chosenShape === "slide_left"
               ? slideFromRight
-              : wipeFromLeft;
+              : chosenShape === "wipe_right"
+                ? wipeFromLeft
+                : { component: Reveal, props: { shape: chosenShape } };
+          const useNativeScene =
+            hasValidatedNativePayload(scene) &&
+            !(scene.visual?.layout === "full" && scene.archetype === "story_metaphor_stage" && !scene.svg_markup);
 
           return (
             <React.Fragment
@@ -809,12 +943,45 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
                     >
                       <Geometry scene={scene} theme={props.themePreset} />
                     </CameraRig25D>
+                  ) : useNativeScene ? (
+                    <CameraRig25D
+                      sceneStartFrame={scene.startFrame}
+                      durationInFrames={scene.durationInFrames}
+                      microBeats={scene.micro_beats}
+                      sceneIndex={idx}
+                      transitionMode={pickCameraMode(scene, idx)}
+                      maxRotateDeg={1.4}
+                      driftPx={6}
+                      dollyScale={0.016}
+                    >
+                      <CameraRig
+                        sceneStartFrame={scene.startFrame}
+                        microBeats={scene.micro_beats}
+                      >
+                        {scene.surface === "obsidian" ? (
+                          <AbsoluteFill
+                            style={{
+                              background: "#F7F5F0",
+                              borderRadius: 28,
+                              boxShadow:
+                                "0 28px 60px -20px rgba(0, 0, 0, 0.55), 0 8px 20px -6px rgba(0, 0, 0, 0.3)",
+                              transform: "scale(.91)",
+                            }}
+                          >
+                            <SceneRouter scene={scene} />
+                          </AbsoluteFill>
+                        ) : (
+                          <SceneRouter scene={scene} />
+                        )}
+                      </CameraRig>
+                    </CameraRig25D>
                   ) : shot ? (
                     <Shot
                       s={scene}
                       shot={shot}
                       theme={props.themePreset}
                       sceneIndex={idx}
+                      brand={props.brand}
                     />
                   ) : (
                     <CameraRig25D

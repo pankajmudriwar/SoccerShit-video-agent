@@ -70,7 +70,23 @@ class AIScriptWriter:
     ) -> Dict[str, Any]:
         """
         Generates a crisp short-form script. Uses Gemini if available, otherwise adapts template.
+        Routes both live and fallback paths through the shared Priority 2 opening_hooks engine.
         """
+        try:
+            from worker.opening_hooks import (
+                first_sentence,
+                generate_and_select_hooks,
+                is_weak_opening,
+                replace_first_sentence,
+            )
+        except ImportError:
+            from opening_hooks import (  # type: ignore
+                first_sentence,
+                generate_and_select_hooks,
+                is_weak_opening,
+                replace_first_sentence,
+            )
+
         if self.api_key:
             try:
                 from google import genai
@@ -80,12 +96,23 @@ class AIScriptWriter:
                     f"Create a high-retention script for topic: '{topic}' in niche '{niche}'.\n"
                     f"Target length: {target_duration_seconds} seconds of spoken speech (approx 35-65 words).\n"
                     f"Format requirements:\n"
-                    f"1. Hook (0-3s): Open immediately with a concrete problem, cost contrast, or real repo payoff. NO greetings or fluff.\n"
+                    f"1. Hooks (0-3s): Provide 3 distinct openings from DIFFERENT hook types "
+                    f"(contradiction, problem_solution, visual_experiment, unexpected_verified_result, before_after, "
+                    f"hidden_mechanism, story_led, live_demo, open_question). Open immediately with a concrete problem, "
+                    f"contrast, or verified payoff. NO greetings, NO fabricated stats.\n"
                     f"2. Mechanism/Escalation (3-15s): Fast pacing with concrete specifics.\n"
                     f"3. Payoff (15-20s): Crisp concrete takeaway or next step.\n"
-                    f"Strict bans: ZERO comment-bait fluff ('comment below', 'wait till the end', 'stop scrolling', 'save this before you forget', 'drop your thoughts', 'like and subscribe'). ZERO hashtags in HOOK_TITLE.\n"
+                    f"Strict bans: ZERO generic openings ('In today's fast-paced world', 'Imagine a world where', "
+                    f"'This changes everything', 'Here's what nobody tells you', 'Did you know', 'Ever wondered', "
+                    f"'Let's talk about', 'Mind-blowing', 'Most people don't know', 'You need to see this', "
+                    f"'Welcome back', 'In today's video'). ZERO comment-bait fluff ('comment below', 'wait till the end', "
+                    f"'stop scrolling', 'save this before you forget', 'drop your thoughts', 'like and subscribe'). "
+                    f"ZERO hashtags in HOOK_TITLE.\n"
                     f"Return format exactly as:\n"
                     f"HOOK_TITLE: <clean 3-6 word title, zero hashtags, no spam caps>\n"
+                    f"HOOK_1: <hook_type> | <crisp <=10-word opening>\n"
+                    f"HOOK_2: <hook_type> | <crisp <=10-word opening>\n"
+                    f"HOOK_3: <hook_type> | <crisp <=10-word opening>\n"
                     f"SCRIPT: <full narration text without timestamps or stage directions>\n"
                 )
                 response = client.models.generate_content(
@@ -95,23 +122,53 @@ class AIScriptWriter:
                 text = response.text or ""
                 hook_title = topic[:55].strip() or "Key Breakdown"
                 script_text = topic
+                parsed_hooks: List[Dict[str, str]] = []
                 for line in text.split("\n"):
-                    if line.startswith("HOOK_TITLE:"):
-                        hook_title = line.replace("HOOK_TITLE:", "").replace("#", "").strip()
-                    elif line.startswith("SCRIPT:"):
-                        script_text = line.replace("SCRIPT:", "").strip()
+                    stripped = line.strip()
+                    if stripped.startswith("HOOK_TITLE:"):
+                        hook_title = stripped.replace("HOOK_TITLE:", "", 1).replace("#", "").strip()
+                    elif stripped.startswith(("HOOK_1:", "HOOK_2:", "HOOK_3:")):
+                        raw_h = stripped.split(":", 1)[1].strip()
+                        if "|" in raw_h:
+                            htype, htext = [part.strip() for part in raw_h.split("|", 1)]
+                        else:
+                            htype, htext = "", raw_h
+                        if htext:
+                            parsed_hooks.append({"text": htext, "hook_type": htype})
+                    elif stripped.startswith("SCRIPT:"):
+                        script_text = stripped.replace("SCRIPT:", "", 1).strip()
+
+                final_script = script_text if len(script_text) > 10 else text.strip()
+                opening = first_sentence(final_script)
+                if opening:
+                    parsed_hooks.append({"text": opening, "hook_type": ""})
+                hook_sel = generate_and_select_hooks(
+                    parsed_hooks,
+                    source_text=f"{topic}. {final_script}",
+                    format_mode="short_9x16",
+                    topic=hook_title,
+                )
+                winner = str(hook_sel.get("selected_hook") or "").strip()
+                if winner and (is_weak_opening(opening) or not opening):
+                    final_script = replace_first_sentence(final_script, winner)
+                chosen_title = hook_title if hook_title and not is_weak_opening(hook_title) else (winner or hook_title)
+                chosen_hook = winner or chosen_title
 
                 return {
-                    "title": hook_title,
-                    "hook": hook_title,
-                    "script": script_text if len(script_text) > 10 else text.strip(),
+                    "title": chosen_title.replace("#", "").strip(),
+                    "hook": chosen_hook,
+                    "script": final_script,
                     "preset": "reelshort_suspense" if niche == "drama" else "hormozi_viral",
                     "tags": [niche.capitalize(), "Shorts", "Breakdown", "Explainer"],
+                    "hook_candidates": [c["line"] for c in (hook_sel.get("candidates") or []) if c.get("line")][:3],
+                    "selected_hook_type": hook_sel.get("selected_hook_type", ""),
+                    "selected_hook_reason": hook_sel.get("selected_hook_reason", ""),
+                    "hook_selection": hook_sel,
                 }
             except Exception as e:
                 print(f"[AIScriptWriter] Gemini API fallback: {e}")
 
-        lower = topic.lower()
+        lower = (topic or "").lower()
         if any(w in lower for w in ["phone", "tech", "setting", "app", "pc", "battery"]):
             base = VIRAL_TEMPLATES["tech_secret"].copy()
         elif any(w in lower for w in ["money", "rich", "wealth", "business", "dollar", "crypto"]):
@@ -121,15 +178,44 @@ class AIScriptWriter:
         else:
             base = VIRAL_TEMPLATES["billionaire_heir"].copy()
 
-        if topic and topic != base["hook"]:
-            clean_topic = " ".join(topic.replace("#", "").split())
+        clean_topic = " ".join((topic or "").replace("#", "").split())
+        fallback_candidates: List[Dict[str, str]] = []
+        if clean_topic:
+            fallback_candidates.append({"text": clean_topic, "hook_type": ""})
+        fallback_candidates.append({"text": base["hook"], "hook_type": ""})
+        script_first = first_sentence(base["script"])
+        if script_first:
+            fallback_candidates.append({"text": script_first, "hook_type": ""})
+
+        source_blob = f"{clean_topic}. {base['script']}".strip(". ") if clean_topic else base["script"]
+        hook_sel = generate_and_select_hooks(
+            fallback_candidates,
+            source_text=source_blob,
+            format_mode="short_9x16",
+            topic=base["title"] if not clean_topic or is_weak_opening(clean_topic) else clean_topic,
+        )
+        winner = str(hook_sel.get("selected_hook") or "").strip()
+
+        if clean_topic and not is_weak_opening(clean_topic) and clean_topic != base["hook"]:
             words = clean_topic.split()
             clamped = []
             for w in words:
                 if len(" ".join(clamped + [w])) > 42:
                     break
                 clamped.append(w)
-            base["hook"] = clean_topic
             base["title"] = " ".join(clamped) or clean_topic[:42].strip()
+            base["hook"] = clean_topic
+        elif is_weak_opening(base["hook"]) and winner:
+            base["hook"] = winner
+        elif winner and is_weak_opening(clean_topic):
+            base["hook"] = winner
 
+        if is_weak_opening(first_sentence(base["script"])) and winner:
+            base["script"] = replace_first_sentence(base["script"], winner)
+
+        base["hook_candidates"] = [c["line"] for c in (hook_sel.get("candidates") or []) if c.get("line")][:3]
+        base["selected_hook_type"] = hook_sel.get("selected_hook_type", "")
+        base["selected_hook_reason"] = hook_sel.get("selected_hook_reason", "")
+        base["hook_selection"] = hook_sel
         return base
+

@@ -108,7 +108,8 @@ export const SceneSchema = z
     cta:z.enum(['review','try']).optional(),
     entries:z.array(z.object({label:z.string().trim().min(1).max(38),value:z.number().finite().positive().optional(),year:z.number().int().min(1000).max(9999).optional(),forecast:z.boolean().optional()})).optional(),
     surface: z.enum(["cream", "obsidian"]).optional(),
-    transition: z.enum(["diagonal_wipe", "circle_reveal"]).optional(),
+    transition: z.enum(["diagonal_wipe", "circle_reveal", "slide_left", "slide_up", "zoom_through", "shutter", "iris", "wipe_right", "morph"]).optional(),
+    scene_signature: z.string().optional(),
     repair: count.max(2).optional(),
     readingHoldFrames: count.optional(),
     focusWords: z.array(z.string()).optional(),
@@ -252,7 +253,7 @@ export const SceneSchema = z
  const k=s.archetype,a=s.entries??[];
  if(['radial_map','ranked_pillars','live_code_tdd','scrubbing_timeline_ruler','animated_cta_card'].includes(k)){
  const invalid=s.micro_beats.length<3||s.micro_beats.length>4||s.micro_beats.some((b,i)=>b.target_index!==i||b.frame<s.startFrame||b.frame>=s.startFrame+s.durationInFrames-s.transitionOutFrames||(i>0&&b.frame<=s.micro_beats[i-1].frame))||
- (k!=='animated_cta_card'&&(a.length<3||a.length>(k==='radial_map'?11:4)))||
+ (k!=='animated_cta_card'&&(a.length<(k==='ranked_pillars'?2:3)||a.length>(k==='radial_map'?11:4)))||
  (k==='radial_map'&&a.some(e=>e.label.length>12))||
  (k==='ranked_pillars'&&a.some((e,i)=>!e.value||e.label.length>12||i>0&&e.value>a[i-1].value!))||
  (k==='scrubbing_timeline_ruler'&&a.some((e,i)=>!e.year||e.label.length>32||i>0&&(e.year<a[i-1].year!||a[i-1].forecast&&!e.forecast)));
@@ -312,7 +313,7 @@ export const PropsSchema = z.object({
         chapter: z.string(),
         seed: z.number().int(),
         camera: z.enum(["orbit", "push", "drift", "snap", "crane"]),
-        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe", "cut", "none"]),
+        transition: z.enum(["iris", "shutter", "slide", "zoom", "wipe", "cut", "none", "morph"]),
         cue: z.number().min(0).max(1),
         start: z.number(),
         duration: z.number().positive(),
@@ -332,6 +333,7 @@ export const PropsSchema = z.object({
     )
     .optional(),
   brand: z.string().optional(),
+  full_canvas_ratio: z.number().min(0).max(1).optional(),
   illustrations: z
     .array(
       z.object({

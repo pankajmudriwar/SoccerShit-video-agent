@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dispatchGitHubWorkflow, type DispatchEventType } from "@/lib/github";
 import { startRenderJob } from "@/lib/jobDispatch";
 import { createSupabaseJobStore } from "@/lib/jobDispatchStore";
+import { ACTIVE_NON_TERMINAL_STATUSES } from "@/lib/staleJobReaper";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 export async function POST(request: NextRequest) {
@@ -20,7 +21,11 @@ export async function POST(request: NextRequest) {
     const voicePreset = body?.voicePreset?.trim();
     const videoCanvas = body?.videoCanvas === "dark_studio" ? "dark_studio" : body?.videoCanvas === "light_studio" ? "light_studio" : undefined;
     const eventType: DispatchEventType =
-      body?.eventType === "upload_video" ? "upload_video" : "render_video";
+      body?.eventType === "upload_video"
+        ? "upload_video"
+        : body?.eventType === "render_longform"
+          ? "render_longform"
+          : "render_video";
 
     if (!jobId) {
       return NextResponse.json({ error: "jobId is required." }, { status: 400 });
@@ -31,12 +36,27 @@ export async function POST(request: NextRequest) {
     if (eventType === "upload_video") {
       const { data: job, error: fetchErr } = await sb
         .from("video_jobs")
-        .select("id, status, video_storage_path, storyboard_json")
+        .select("id, status, yt_video_id, video_storage_path, storyboard_json")
         .eq("id", jobId)
         .single();
 
       if (fetchErr || !job) {
         return NextResponse.json({ error: "Job not found." }, { status: 404 });
+      }
+
+      const curStatus = String(job.status || "").trim().toLowerCase();
+      if (ACTIVE_NON_TERMINAL_STATUSES.has(curStatus)) {
+        return NextResponse.json(
+          { error: `Job is already active in state '${curStatus}'.` },
+          { status: 409 }
+        );
+      }
+
+      if (job.yt_video_id) {
+        return NextResponse.json(
+          { error: "This job has already been uploaded to YouTube." },
+          { status: 409 }
+        );
       }
 
       if (!job.video_storage_path) {
@@ -46,12 +66,16 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      await sb.from("video_jobs").update({
+      const { error: updateErr } = await sb.from("video_jobs").update({
         status: "uploading",
         progress_percent: 91,
         current_step_log: "Dispatched YouTube upload workflow...",
         error_message: null,
       }).eq("id", jobId);
+
+      if (updateErr) {
+        return NextResponse.json({ error: updateErr.message }, { status: 500 });
+      }
 
       const dispatch = await dispatchGitHubWorkflow("upload_video", jobId, renderStyle);
       if (!dispatch.ok) {

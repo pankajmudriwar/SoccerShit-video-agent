@@ -156,11 +156,12 @@ def reset_router_state() -> None:
 
 
 def get_model_telemetry() -> Dict[str, Any]:
-    return {
-        "primary_model": _TELEMETRY.get("primary_model") or "",
-        "models_used": list(_TELEMETRY.get("models_used") or []),
-        "fallback_events": list(_TELEMETRY.get("fallback_events") or []),
-    }
+    with _STATE_LOCK:
+        return {
+            "primary_model": _TELEMETRY.get("primary_model") or "",
+            "models_used": list(_TELEMETRY.get("models_used") or []),
+            "fallback_events": list(_TELEMETRY.get("fallback_events") or []),
+        }
 
 
 def get_role_cascade(role: str) -> List[str]:
@@ -227,22 +228,99 @@ def _strips_sampling_params(model_name: str) -> bool:
     return any(low.startswith(p) for p in ("gemini-3.6", "gemini-3.7", "gemini-3.8", "gemini-3.9", "gemini-3-flash"))
 
 
+def _extract_http_code(exc: Exception) -> Optional[int]:
+    raw = getattr(exc, "status_code", None)
+    if raw is None:
+        raw = getattr(exc, "code", None)
+    if raw is None:
+        resp = getattr(exc, "response", None)
+        if resp is not None:
+            raw = getattr(resp, "status_code", None)
+    try:
+        return int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_retry_after_sec(exc: Exception, cap_sec: float = 30.0) -> Optional[float]:
+    headers = getattr(exc, "headers", None)
+    if not headers:
+        resp = getattr(exc, "response", None)
+        headers = getattr(resp, "headers", None) if resp is not None else None
+    if not headers or not hasattr(headers, "items"):
+        return None
+    val = None
+    for k, v in headers.items():
+        if str(k).lower() == "retry-after":
+            val = str(v).strip()
+            break
+    if not val:
+        return None
+    try:
+        return max(0.0, min(cap_sec, float(val)))
+    except ValueError:
+        pass
+    try:
+        from datetime import datetime, timezone
+        from email.utils import parsedate_to_datetime
+
+        dt = parsedate_to_datetime(val)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        return max(0.0, min(cap_sec, delta))
+    except Exception:
+        return None
+
+
 def _classify_error_reason(exc: Exception) -> str:
-    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
-    low = str(exc).lower()
-    if code == 400 or "400" in low or "invalid_argument" in low or "not supported" in low:
+    code = _extract_http_code(exc)
+    if code == 401:
+        return "401_unauthenticated"
+    if code == 400:
         return "400_bad_request"
-    if code == 403 or "403" in low or "permission_denied" in low:
+    if code == 403:
         return "403_permission_denied"
-    if code == 404 or "404" in low or "not_found" in low:
+    if code == 404:
         return "404_not_found"
-    if code == 429 or "429" in low or "resource_exhausted" in low or "quota" in low or "rate limit" in low or "rate_limit" in low or "too many requests" in low:
+    if code == 429:
         return "429_rate_or_quota"
-    if isinstance(exc, TimeoutError) or "timed out" in low or "timeout" in low or "deadline exceeded" in low:
-        return "timeout"
-    if code == 503 or "503" in low or "unavailable" in low or "high demand" in low:
+    if code == 503:
         return "503_transient"
-    if code == 500 or "500" in low or "internal" in low:
+    if code in (500, 502, 504):
+        return "500_transient"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+
+    low = str(exc).lower()
+    if (
+        re.search(r"\b401\b", low)
+        or "unauthenticated" in low
+        or "invalid api key" in low
+        or "api key not valid" in low
+        or "invalid_api_key" in low
+    ):
+        return "401_unauthenticated"
+    if re.search(r"\b400\b", low) or "invalid_argument" in low or "not supported" in low:
+        return "400_bad_request"
+    if re.search(r"\b403\b", low) or "permission_denied" in low:
+        return "403_permission_denied"
+    if re.search(r"\b404\b", low) or "not_found" in low:
+        return "404_not_found"
+    if (
+        re.search(r"\b429\b", low)
+        or "resource_exhausted" in low
+        or "quota" in low
+        or "rate limit" in low
+        or "rate_limit" in low
+        or "too many requests" in low
+    ):
+        return "429_rate_or_quota"
+    if "timed out" in low or "timeout" in low or "deadline exceeded" in low:
+        return "timeout"
+    if re.search(r"\b503\b", low) or "unavailable" in low or "high demand" in low:
+        return "503_transient"
+    if re.search(r"\b50[024]\b", low) or "internal" in low:
         return "500_transient"
     return f"error_{type(exc).__name__}"
 
@@ -266,10 +344,11 @@ def summarize_failure_breakdown(errors: List[str]) -> Dict[str, int]:
 
 
 def _record_success(model: str, primary: str) -> None:
-    if not _TELEMETRY["primary_model"]:
-        _TELEMETRY["primary_model"] = primary
-    if model not in _TELEMETRY["models_used"]:
-        _TELEMETRY["models_used"].append(model)
+    with _STATE_LOCK:
+        if not _TELEMETRY["primary_model"]:
+            _TELEMETRY["primary_model"] = primary
+        if model not in _TELEMETRY["models_used"]:
+            _TELEMETRY["models_used"].append(model)
 
 
 def record_fallback_event(from_model: str, to_model: str, reason: str, scene: Optional[str] = None) -> None:
@@ -280,7 +359,8 @@ def record_fallback_event(from_model: str, to_model: str, reason: str, scene: Op
     }
     if scene:
         ev["scene"] = scene
-    _TELEMETRY["fallback_events"].append(ev)
+    with _STATE_LOCK:
+        _TELEMETRY["fallback_events"].append(ev)
 
 
 def _record_fallback(from_model: str, to_model: str, reason: str) -> None:
@@ -373,7 +453,26 @@ def call_with_fallback(
     gemini_schema = _simplify_schema(schema_dict) if schema_dict else None
     errors: List[str] = []
     _TRANSIENT_REASONS = {"503_transient", "500_transient", "429_rate_or_quota"}
+    _FAST_FAIL_REASONS = ("401_unauthenticated",)
+    _NON_FALLBACK_INTER_REASONS = (
+        "401_unauthenticated",
+        "403_permission_denied",
+        "404_not_found",
+        "429_rate_or_quota",
+        "503_transient",
+        "500_transient",
+        "timeout",
+    )
     last_tried_model = primary
+    auth_failed = False
+
+    def _build_http_options(types_mod: Any) -> Any:
+        if hasattr(types_mod, "HttpOptions"):
+            try:
+                return types_mod.HttpOptions(timeout=int(max(1.0, float(timeout_sec)) * 1000))
+            except Exception:
+                return None
+        return None
 
     for round_idx in range(max_rounds):
         now = time.monotonic()
@@ -396,6 +495,7 @@ def call_with_fallback(
             break
 
         round_reasons: List[str] = []
+        round_retry_after: Optional[float] = None
 
         for idx, model in enumerate(available):
             last_tried_model = model
@@ -405,12 +505,16 @@ def call_with_fallback(
                 if use_google_search:
                     from google.genai import types
 
+                    gs_cfg: Dict[str, Any] = {
+                        "tools": [types.Tool(google_search=types.GoogleSearch())],
+                    }
+                    http_opts = _build_http_options(types)
+                    if http_opts is not None:
+                        gs_cfg["http_options"] = http_opts
                     resp = active_client.models.generate_content(
                         model=model,
                         contents=f"{system_instruction}\n\n{user_input}",
-                        config=types.GenerateContentConfig(
-                            tools=[types.Tool(google_search=types.GoogleSearch())],
-                        ),
+                        config=types.GenerateContentConfig(**gs_cfg),
                     )
                     with _STATE_LOCK:
                         _CONSECUTIVE_TRANSIENT_FAILS.pop(model, None)
@@ -427,6 +531,7 @@ def call_with_fallback(
                             filtered_sampling[k] = sampling_params[k]
 
                 # Try Interactions API first
+                saved_thinking_cfg: Any = None
                 try:
                     kwargs: Dict[str, Any] = {
                         "model": model,
@@ -442,7 +547,7 @@ def call_with_fallback(
                     raw_text = _strip_json_fences(getattr(interaction, "output_text", "") or "")
                 except Exception as inter_exc:
                     reason = _classify_error_reason(inter_exc)
-                    if reason in ("403_permission_denied", "404_not_found", "429_rate_or_quota", "503_transient", "500_transient", "timeout"):
+                    if reason in _NON_FALLBACK_INTER_REASONS:
                         raise inter_exc
                     # Interactions unavailable -> standard generate_content
                     from google.genai import types
@@ -456,9 +561,13 @@ def call_with_fallback(
                     think_lvl = get_thinking_level(model, role=role, thinking_override=thinking_level)
                     if think_lvl and hasattr(types, "ThinkingConfig"):
                         try:
-                            cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=think_lvl)
+                            saved_thinking_cfg = types.ThinkingConfig(thinking_level=think_lvl)
+                            cfg_kwargs["thinking_config"] = saved_thinking_cfg
                         except Exception:
                             pass
+                    http_opts = _build_http_options(types)
+                    if http_opts is not None:
+                        cfg_kwargs["http_options"] = http_opts
                     resp = active_client.models.generate_content(
                         model=model,
                         contents=f"{system_instruction}\n\n{user_input}",
@@ -500,7 +609,7 @@ def call_with_fallback(
                                 retry_raw = _strip_json_fences(getattr(retry_inter, "output_text", "") or "")
                             except Exception as retry_inter_exc:
                                 r_reason = _classify_error_reason(retry_inter_exc)
-                                if r_reason in ("403_permission_denied", "404_not_found", "429_rate_or_quota", "503_transient", "500_transient", "timeout"):
+                                if r_reason in _NON_FALLBACK_INTER_REASONS:
                                     raise retry_inter_exc
                                 from google.genai import types
                                 r_cfg: Dict[str, Any] = {
@@ -509,6 +618,18 @@ def call_with_fallback(
                                 }
                                 if filtered_sampling:
                                     r_cfg.update(filtered_sampling)
+                                if saved_thinking_cfg is not None:
+                                    r_cfg["thinking_config"] = saved_thinking_cfg
+                                else:
+                                    think_lvl = get_thinking_level(model, role=role, thinking_override=thinking_level)
+                                    if think_lvl and hasattr(types, "ThinkingConfig"):
+                                        try:
+                                            r_cfg["thinking_config"] = types.ThinkingConfig(thinking_level=think_lvl)
+                                        except Exception:
+                                            pass
+                                http_opts = _build_http_options(types)
+                                if http_opts is not None:
+                                    r_cfg["http_options"] = http_opts
                                 retry_resp = active_client.models.generate_content(
                                     model=model,
                                     contents=f"{system_instruction}\n\n{fix_prompt}",
@@ -531,10 +652,18 @@ def call_with_fallback(
                 reason = _classify_error_reason(exc)
                 errors.append(f"{model}: {reason} ({str(exc)[:100]})")
                 round_reasons.append(reason)
+                if reason in _FAST_FAIL_REASONS:
+                    auth_failed = True
+                    _record_fallback(model, "none", reason)
+                    print(f"[LLMRouter:{role}] {model} hit {reason}; failing fast without exhausting cascade.")
+                    break
+                retry_after = _extract_retry_after_sec(exc, cap_sec=30.0) if reason in ("429_rate_or_quota", "503_transient") else None
+                if retry_after is not None:
+                    round_retry_after = retry_after if round_retry_after is None else max(round_retry_after, retry_after)
                 with _STATE_LOCK:
                     if reason in ("403_permission_denied", "404_not_found"):
                         _UNAVAILABLE_MODELS.add(model)
-                    elif reason in ("503_transient", "429_rate_or_quota", "timeout"):
+                    elif reason in ("503_transient", "500_transient", "429_rate_or_quota", "timeout"):
                         cnt = _CONSECUTIVE_TRANSIENT_FAILS.get(model, 0) + 1
                         _CONSECUTIVE_TRANSIENT_FAILS[model] = cnt
                         if cnt >= TRANSIENT_CIRCUIT_THRESHOLD:
@@ -543,12 +672,17 @@ def call_with_fallback(
                             print(f"[LLMRouter:{role}] Circuit breaker: {model} hit {cnt}x {reason}; cooling down {int(TRANSIENT_COOLDOWN_SEC)}s.")
                 _record_fallback(model, next_model, reason)
                 print(f"[LLMRouter:{role}] {model} -> {next_model} ({reason})")
-                if reason == "503_transient" and idx + 1 < len(available):
-                    _sleep(random.uniform(0.8, 1.8))
+                if idx + 1 < len(available):
+                    if retry_after is not None:
+                        _sleep(retry_after)
+                    elif reason == "503_transient":
+                        _sleep(random.uniform(0.8, 1.8))
                 continue
 
+        if auth_failed:
+            break
         # Fail fast if every attempted model hit 429 quota/rate exhaustion or all models are now cooling down
-        if round_reasons and all(r == "429_rate_or_quota" for r in round_reasons):
+        if round_reasons and all(r == "429_rate_or_quota" for r in round_reasons) and round_retry_after is None:
             break
         now_after = time.monotonic()
         with _STATE_LOCK:
@@ -558,11 +692,21 @@ def call_with_fallback(
             )
         # Retry another round only if all failures in this round were transient (503/500/429) and healthy models remain
         if still_ready and round_idx < max_rounds - 1 and round_reasons and all(r in _TRANSIENT_REASONS for r in round_reasons):
-            wait_sec = random.uniform(6.0, 10.0) if round_idx == 0 else random.uniform(16.0, 24.0)
+            if round_retry_after is not None:
+                wait_sec = min(30.0, round_retry_after)
+            else:
+                wait_sec = random.uniform(6.0, 10.0) if round_idx == 0 else random.uniform(16.0, 24.0)
             print(f"[LLMRouter:{role}] All models hit transient capacity; backoff round {round_idx + 2}/{max_rounds} in {wait_sec * backoff_scale:.1f}s...")
             _sleep(wait_sec)
             continue
         break
+
+    if auth_failed:
+        detail = " | ".join(errors[-2:])
+        raise RuntimeError(
+            f"Gemini authentication failed (401_unauthenticated). Check GEMINI_API_KEY configuration. "
+            f"Role '{role}': {detail}"
+        )
 
     # Optional zero-cost text backup via GROQ_API_KEY
     if not use_google_search and role in ("story_writer", "fast_utility", "motion_coder") and os.getenv("GROQ_API_KEY", "").strip():

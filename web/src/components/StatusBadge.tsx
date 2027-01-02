@@ -28,6 +28,10 @@ const STATUS_META: Record<
     label: "Rendering",
     badgeClass: "bg-orange-50 text-[#C2410C] border-orange-200",
   },
+  processing: {
+    label: "Processing",
+    badgeClass: "bg-indigo-50 text-[#4338CA] border-indigo-200",
+  },
   qa_check: {
     label: "QA Check",
     badgeClass: "bg-amber-50 text-amber-800 border-amber-200",

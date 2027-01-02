@@ -8,15 +8,19 @@ export const EditorialHookScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
   const globalFrame = scene.startFrame + localFrame;
   const mbs = scene.micro_beats;
 
-  const parseNum = (raw: string | undefined, fallback: number): number => {
+  const parseNumStrict = (raw: string | undefined): number | null => {
     const cleaned = String(raw || "").replace(/[^0-9.\-]/g, "");
+    if (!cleaned) return null;
     const parsed = Number.parseFloat(cleaned);
-    return Number.isFinite(parsed) ? parsed : fallback;
+    return Number.isFinite(parsed) ? parsed : null;
   };
 
-  const startNum = parseNum(scene.start_num, 200);
-  const endNum = parseNum(scene.end_num, 0);
-  const unit = (scene.unit || "$/mo").trim();
+  const parsedStart = parseNumStrict(scene.start_num);
+  const parsedEnd = parseNumStrict(scene.end_num);
+  const hasOdometer = parsedStart !== null && parsedEnd !== null && parsedEnd !== 0;
+  const startNum = parsedStart ?? 0;
+  const endNum = parsedEnd ?? 0;
+  const unit = (scene.unit || "").trim();
   const emphasis = (scene.emphasis_text || "").trim();
   const badgeText = (scene.badge_text || "INVESTIGATION").trim();
 
@@ -51,6 +55,17 @@ export const EditorialHookScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
       : 1;
 
   const activeStep = getActiveMicroBeatIndex(mbs, globalFrame);
+  const beatFrame = mbs[Math.max(0, activeStep)]?.frame ?? scene.startFrame;
+  const beatProg = spring({
+    frame: Math.max(0, globalFrame - beatFrame),
+    fps,
+    config: { damping: 16, stiffness: 140, mass: 0.85 },
+  });
+  const drift = Math.sin(localFrame / Math.max(8, fps * 0.55)) * 10;
+  const underline = interpolate(localFrame, [0, Math.max(12, fps)], [0.18, 1], {
+    extrapolateRight: "clamp",
+  });
+  const accentShift = interpolate(beatProg, [0, 1], [0, 18]);
 
   return (
     <div
@@ -64,6 +79,7 @@ export const EditorialHookScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
         alignItems: "center",
         gap: 34,
         opacity: 1,
+        transform: `translateY(${drift.toFixed(2)}px) scale(${(1 + beatProg * 0.012).toFixed(4)})`,
       }}
     >
       {/* Top stamp badge */}
@@ -79,7 +95,7 @@ export const EditorialHookScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
           letterSpacing: "0.08em",
           padding: "12px 26px",
           borderRadius: 999,
-          transform: `scale(${interpolate(badgeScale, [0, 1], [0.92, 1.04]).toFixed(3)})`,
+          transform: `scale(${interpolate(badgeScale, [0, 1], [0.92, 1.04]).toFixed(3)}) translateX(${accentShift.toFixed(2)}px)`,
           boxShadow: "0 8px 18px rgba(15, 23, 42, 0.14)",
         }}
       >
@@ -122,6 +138,15 @@ export const EditorialHookScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
           >
             {scene.headline}
           </div>
+          <div
+            style={{
+              width: `${Math.round(underline * 100)}%`,
+              maxWidth: 520,
+              height: 8,
+              borderRadius: 999,
+              backgroundColor: PALETTE.terracotta,
+            }}
+          />
 
           {emphasis && (
             <div
@@ -198,52 +223,93 @@ export const EditorialHookScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
           )}
         </div>
 
-        {/* Numeric spring odometer card */}
-        <div
-          style={{
-            backgroundColor: PALETTE.paper,
-            border: `2px solid ${activeStep >= 1 ? PALETTE.indigo : PALETTE.border}`,
-            borderRadius: 26,
-            padding: "46px 40px",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 12,
-          }}
-        >
+        {/* Kinetic accent panel keeps the opening moving when no grounded metric exists. */}
+        {!hasOdometer && (
           <div
             style={{
-              fontSize: 18,
-              fontWeight: 800,
-              letterSpacing: "0.1em",
-              color: PALETTE.indigo,
+              backgroundColor: PALETTE.paper,
+              border: `2px solid ${PALETTE.border}`,
+              borderRadius: 26,
+              padding: "46px 40px",
+              minHeight: 280,
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "center",
+              gap: 18,
             }}
           >
-            MEASURED DELTA
+            {[0, 1, 2].map((idx) => {
+              const rowProg = spring({
+                frame: Math.max(0, localFrame - idx * 6),
+                fps,
+                config: { damping: 18, stiffness: 130, mass: 0.8 },
+              });
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    height: 18,
+                    width: `${Math.round(42 + rowProg * (38 - idx * 8))}%`,
+                    borderRadius: 999,
+                    backgroundColor: idx === activeStep % 3 ? PALETTE.indigo : PALETTE.border,
+                    transform: `translateX(${(rowProg * 16).toFixed(2)}px)`,
+                  }}
+                />
+              );
+            })}
           </div>
+        )}
+
+        {/* Numeric spring odometer card (only when grounded numbers exist) */}
+        {hasOdometer && (
           <div
             style={{
-              fontSize: 122,
-              fontWeight: 900,
-              lineHeight: 0.96,
-              letterSpacing: "-0.04em",
-              color: PALETTE.ink,
-              fontVariantNumeric: "tabular-nums",
+              backgroundColor: PALETTE.paper,
+              border: `2px solid ${activeStep >= 1 ? PALETTE.indigo : PALETTE.border}`,
+              borderRadius: 26,
+              padding: "46px 40px",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 12,
             }}
           >
-            {currentNum}
+            <div
+              style={{
+                fontSize: 18,
+                fontWeight: 800,
+                letterSpacing: "0.1em",
+                color: PALETTE.indigo,
+              }}
+            >
+              MEASURED DELTA
+            </div>
+            <div
+              style={{
+                fontSize: 122,
+                fontWeight: 900,
+                lineHeight: 0.96,
+                letterSpacing: "-0.04em",
+                color: PALETTE.ink,
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {currentNum}
+            </div>
+            {unit && (
+              <div
+                style={{
+                  fontSize: 30,
+                  fontWeight: 800,
+                  color: PALETTE.terracotta,
+                }}
+              >
+                {unit}
+              </div>
+            )}
           </div>
-          <div
-            style={{
-              fontSize: 30,
-              fontWeight: 800,
-              color: PALETTE.terracotta,
-            }}
-          >
-            {unit}
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

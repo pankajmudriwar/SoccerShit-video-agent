@@ -992,7 +992,15 @@ export const IsometricTechDiagram: React.FC<IsometricTechDiagramProps> = ({
     );
   }
 
-  if (MEMORY_KEYWORDS.test(joinedText) && rows.length >= 2) {
+  const explicitNonMemoryKind = [
+    "comparison",
+    "evidence",
+    "history",
+    "code",
+    "terminal",
+    "process",
+  ].includes(kind);
+  if (!explicitNonMemoryKind && MEMORY_KEYWORDS.test(joinedText) && rows.length >= 2) {
     return (
       <IsometricMemoryStack
         title={headline}

@@ -469,6 +469,8 @@ class LongformBlueprintSchema(BaseModel):
     yt_title: str
     yt_description: str
     yt_tags: List[str] = Field(default_factory=list)
+    hook_candidates: List[str] = Field(default_factory=list)
+    selected_hook_type: str = ""
     acts: List[LongformBlueprintAct] = Field(min_length=3, max_length=6)
 
 
@@ -761,8 +763,14 @@ def lint_conversational_chapter(
         except ImportError:
             from opening_hooks import assess_hook_stakes_payoff
         opening_check = assess_hook_stakes_payoff(full_text)
-        if not opening_check["no_filler"]:
+        if not opening_check.get("no_filler"):
             issues.append("weak_hook_filler")
+        if not opening_check.get("has_hook"):
+            issues.append("missing_hook")
+        if not opening_check.get("has_stakes"):
+            issues.append("missing_stakes")
+        if not opening_check.get("has_payoff"):
+            issues.append("missing_payoff")
 
     if role == "benefits_catch_roadmap":
         spec_m = _SPECULATIVE_ROADMAP_RE.search(full_text)
@@ -813,6 +821,9 @@ def audit_retention_structure(
 
     act1_text = " ".join(str(b.get("spoken_text") or "") for b in (chapters[0].get("beats") or [])) if chapters else ""
     hook_check = assess_hook_stakes_payoff(act1_text)
+    hook_score = sum(
+        bool(hook_check.get(k)) for k in ("no_filler", "has_hook", "has_stakes", "has_payoff")
+    )
     full_text = " ".join(
         str(b.get("spoken_text") or "")
         for ch in chapters
@@ -829,12 +840,16 @@ def audit_retention_structure(
     return {
         "act_count": len(chapters),
         "hook_stakes_payoff": hook_check,
+        "hook_score": hook_score,
         "implementation_step": {"ok": impl_ok, "reason": impl_reason, "act_index": impl_idx},
         "speculative_predictions": spec_hits,
         "cross_act_repeats": len(cross_repeats),
         "ungrounded_dramatic_stats": dramatic_stats,
         "ok": bool(
-            hook_check["no_filler"]
+            hook_check.get("no_filler")
+            and hook_check.get("has_hook")
+            and hook_check.get("has_stakes")
+            and hook_check.get("has_payoff")
             and impl_ok
             and not spec_hits
             and not cross_repeats
@@ -919,9 +934,33 @@ def _clean_phrase(text: str, max_words: int = 4, max_chars: int = 28) -> str:
 
 
 def _convert_to_editorial_archetype(beat: Dict[str, Any], target_arch: ArchetypeV5) -> None:
-    """Convert beat to `target_arch` using its own real headline/sublabel/metrics (never sentence slicing)."""
-    headline = sanitize_spoken_and_title(str(beat.get("headline") or "Key Market Shift"))
+    """Convert beat to `target_arch` while clearing stale incompatible payloads from prior archetypes."""
+    prev_arch = str(beat.get("archetype") or "")
     sublabel = sanitize_spoken_and_title(str(beat.get("sublabel") or "Structural Impact"))
+    keep_map: Dict[str, set[str]] = {
+        "mechanism_flow": {"nodes", "flow_mode", "metric_before", "metric_after"},
+        "clash_scorecard": {"rows", "left_title", "right_title", "verdict_text"},
+        "economics_chart": {"series", "y_unit", "y_max", "y_min", "x_labels", "peak_label", "peak_value", "alert_callout"},
+        "timeline_escalation": {"milestones"},
+        "story_metaphor_stage": {"svg_markup", "metaphor_caption"},
+        "evidence_press_card": {"source_url", "focus_box", "captured_image_path", "captured_image_uri", "publication_name", "quote_text", "highlight_phrase", "callout_label"},
+        "editorial_headline_hook": {"start_num", "end_num", "unit", "emphasis_text", "badge_text"},
+        "waffle_grid": {"totalCount", "before", "after", "geometry_evidence"},
+        "icon_array_analogy": {"totalCount", "idleCount", "icon", "iconType", "beforeLabel", "afterLabel", "geometry_evidence"},
+        "parallel_track": {"tracks", "unit", "geometry_evidence"},
+        "isometric_stack": {"items", "variant", "geometry_evidence"},
+    }
+    all_arch_fields = (
+        "nodes", "rows", "series", "milestones", "svg_markup", "source_url",
+        "before", "after", "tracks", "items", "start_num", "end_num", "unit",
+        "focus_box", "totalCount", "idleCount", "icon", "iconType", "variant",
+        "geometry_evidence", "beforeLabel", "afterLabel", "entries", "visual",
+    )
+    if prev_arch != target_arch:
+        keep = keep_map.get(target_arch, set())
+        for field in all_arch_fields:
+            if field not in keep:
+                beat.pop(field, None)
     beat["archetype"] = target_arch
     beat["focus_box"] = None
     if target_arch != "evidence_press_card":
@@ -1341,6 +1380,68 @@ def align_beats_and_cues_to_whisper(
     }
 
 
+def _hook_score_for_beats(beats: List[Dict[str, Any]]) -> int:
+    text = " ".join(str(b.get("spoken_text") or "") for b in beats)
+    try:
+        from worker.opening_hooks import assess_hook_stakes_payoff
+    except ImportError:
+        from opening_hooks import assess_hook_stakes_payoff
+    check = assess_hook_stakes_payoff(text)
+    return sum(bool(check.get(k)) for k in ("no_filler", "has_hook", "has_stakes", "has_payoff"))
+
+
+def _safe_select_opening_hook(
+    title: str,
+    source_text: str,
+    instructions: str,
+    candidates: List[str],
+) -> Tuple[List[str], str, str]:
+    """Call Track B's opening_hooks.generate_and_select_hooks safely when present."""
+    import inspect
+
+    try:
+        from worker import opening_hooks as oh
+    except ImportError:
+        import opening_hooks as oh  # type: ignore
+    fn = getattr(oh, "generate_and_select_hooks", None)
+    if not callable(fn):
+        return list(candidates or []), "", ""
+    try:
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        kwargs: Dict[str, Any] = {}
+        for name, val in (
+            ("title", title),
+            ("topic", title),
+            ("source_text", source_text),
+            ("source", source_text),
+            ("instructions", instructions),
+            ("candidates", candidates),
+            ("hook_candidates", candidates),
+            ("format_mode", "long_16x9"),
+        ):
+            if name in params:
+                kwargs[name] = val
+        res = fn(**kwargs)
+    except Exception as exc:
+        print(f"[LongformDirector] Non-fatal generate_and_select_hooks warning: {type(exc).__name__}: {exc}")
+        return list(candidates or []), "", ""
+    if isinstance(res, dict):
+        raw_cands = res.get("candidates") or res.get("hook_candidates") or candidates or []
+        out_cands: List[str] = []
+        for x in raw_cands:
+            if isinstance(x, dict):
+                txt = str(x.get("line") or x.get("text") or "").strip()
+            else:
+                txt = str(x or "").strip()
+            if txt:
+                out_cands.append(txt)
+        hook_type = str(res.get("selected_hook_type") or res.get("hook_type") or "")
+        selected_line = str(res.get("selected_hook") or res.get("selected") or "")
+        return out_cands, hook_type, selected_line
+    return list(candidates or []), "", ""
+
+
 def direct_longform_storyboard(
     genai_client: Any,
     source_text: str,
@@ -1348,20 +1449,31 @@ def direct_longform_storyboard(
     pitch: Optional[Dict[str, Any]] = None,
     target_duration_min: int = 6,
     voice_preset: str = "fenrir_investigative",
+    evidence_bundle: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
-    InsiderForce 6-Act Documentary Director (5.5-6.5 min, 32-44 beats, 7 editorial archetypes).
+    InsiderForce 6-Act Documentary Director (5.5-6.5 min, 32-44 beats, diverse editorial archetypes).
     Raises RuntimeError if LLM calls fail.
     """
+    effective_source = (
+        evidence_bundle.combined_source_text()
+        if (evidence_bundle is not None and hasattr(evidence_bundle, "combined_source_text"))
+        else str(source_text or "")
+    )
+    source_slice = effective_source[:9000]
     target_mins = int((pitch or {}).get("target_duration_min") or target_duration_min or 6)
     target_mins = max(5, min(7, target_mins))
     wpm_target = 162 if (voice_preset or "").strip() == "puck_energetic" else 150
     target_words = max(820, min(980, target_mins * wpm_target))
     min_words = 800
-    clean_urls = extract_clean_urls(f"{source_text}\n{instructions}")
+    clean_urls = extract_clean_urls(f"{effective_source}\n{instructions}")
 
     fetchup_guide_url = next((u for u in clean_urls if "fetchup.xyz" in u.lower()), "")
-    source_commands = extract_source_commands_and_snippets(source_text)
+    source_commands = (
+        [c.command for c in evidence_bundle.verified_commands if getattr(c, "command", "")]
+        if (evidence_bundle is not None and hasattr(evidence_bundle, "verified_commands") and evidence_bundle.verified_commands)
+        else extract_source_commands_and_snippets(effective_source)
+    )
     arc_lines = "\n".join(f"- {entry['instruction']}" for entry in SIX_ACT_RETENTION_ARC)
 
     bp_sys = (
@@ -1371,6 +1483,7 @@ def direct_longform_storyboard(
         "Act 4 How to Implement (180-270s, MANDATORY source-grounded CLI/config/code step), "
         "Act 5 Benefits + The Catch (+ optional verified roadmap ONLY if in source), "
         "Act 6 Actionable End (last 20s: one 2-minute test + 1 crisp takeaway). "
+        "Provide 3 sharp `hook_candidates` and `selected_hook_type` for Act 1. "
         "Write yt_title around a concrete technology and an actual viewer decision. "
         "Use thumbnail text that adds a second clue without repeating the title. "
         "Never invent numbers, dramatic stats (+2400%, $5,000/mo, 10x), speculative AI predictions, or ungrounded commands. "
@@ -1382,21 +1495,31 @@ def direct_longform_storyboard(
         f"{arc_lines}\n\n"
         f"Verified source URLs:\n{json.dumps(clean_urls)}\n\n"
         f"Extracted source commands/config/flags:\n{json.dumps(source_commands[:12])}\n\n"
-        f"Source brief:\n{source_text[:5500]}\n\n"
+        f"Source brief:\n{source_slice}\n\n"
         f"Director instructions:\n{instructions[:1000] or '(none)'}\n"
     )
     bp: LongformBlueprintSchema = _call_llm_with_retry(bp_sys, bp_user, LongformBlueprintSchema, attempts=2)
+    hook_candidates, selected_hook_type, selected_hook_line = _safe_select_opening_hook(
+        bp.title, effective_source, instructions, list(bp.hook_candidates or [])
+    )
+    selected_hook_type = selected_hook_type or str(bp.selected_hook_type or "")
 
-    act_schema, choices = _act_contract(source_text[:3800])
+    act_schema, choices = _act_contract(source_slice)
     numeric_rules = {
         "waffle_grid": "waffle_grid needs a sourced totalCount 1–100 and distinct before and after within that total.",
         "icon_array_analogy": "icon_array_analogy requires totalCount 12–40, idleCount 0 through totalCount, iconType (chef, chip, user, server or node), optional kicker, beforeLabel and afterLabel (1–24 characters each).",
         "parallel_track": "parallel_track requires 3–4 durations with positive segments and common unit.",
     }
     act_sys = (
-        "You write crisp developer-focused investigative documentary narration paired with editorial motion archetypes: "
-        "editorial_headline_hook, story_metaphor_stage (with safe inline SVG viewBox='0 0 880 420' containing 3-4 data-cue='0..3' groups), "
-        "mechanism_flow, evidence_press_card (press_quote or web_capture), economics_chart, clash_scorecard, timeline_escalation. "
+        "You write crisp developer-focused investigative documentary narration paired with diverse specialized motion archetypes: "
+        "editorial_headline_hook, mechanism_flow (populate 2-4 grounded nodes), clash_scorecard (populate 2-4 grounded rows with distinct left_val/right_val), "
+        "evidence_press_card (press_quote with verbatim quote_text+publication_name or web_capture with real source_url), "
+        "economics_chart (populate grounded series+x_labels+y_unit from real numbers only), "
+        "timeline_escalation (populate 2-4 real milestones; use 4-digit historical years when available for scrubbing_timeline_ruler), "
+        "story_metaphor_stage (safe inline SVG viewBox='0 0 880 420' containing 3-4 data-cue='0..3' groups), "
+        "waffle_grid, icon_array_analogy, parallel_track, and isometric_stack. "
+        "Actively vary archetypes across every act so grounded data unlocks specialized scenes including radial_map (3-11 short network nodes), "
+        "ranked_pillars (2-4 ranked metrics), live_code_tdd (3-4 verbatim test lines with assert), and scrubbing_timeline_ruler (3-4 historical years). "
         "Only select archetypes from the supplied enum. Geometry headlines must be 1–60 characters. "
         "isometric_stack REQUIRES variant='layers' or 'radar_rings' AND items, a list of 3–4 distinct "
         "verbatim names from the source (maximum 24 characters each). Never select a geometric scene "
@@ -1435,7 +1558,14 @@ def direct_longform_storyboard(
                 role_note += f"Optional guide URL you MAY reference (without speaking raw https://): {fetchup_guide_url}\n"
             else:
                 role_note += "Do NOT mention or promise a fetchup.xyz guide link (none was supplied).\n"
-        hook_note = "Beat 1 MUST be 'editorial_headline_hook' with a concise concrete hook (<= 43 chars ideal, no 'Welcome back'). Leave numbers blank unless present in the source. " if idx == 0 else ""
+        hook_note = (
+            "Beat 1 MUST be 'editorial_headline_hook' with a concise concrete hook (<= 43 chars ideal, no 'Welcome back') "
+            "delivering concrete pain/paradox (hook), viewer impact (stakes), and exact promised takeaway (payoff). "
+            "Leave numbers blank unless present in the source. "
+            if idx == 0 else ""
+        )
+        if idx == 0 and selected_hook_line:
+            hook_note += f"Preferred opening angle: {selected_hook_line[:180]}\n"
         url_note = (
             f"You MAY use 1 'evidence_press_card' with evidence_mode='web_capture' and source_url='{act_bp.assigned_source_url}'."
             if act_bp.assigned_source_url
@@ -1458,7 +1588,7 @@ def direct_longform_storyboard(
             f"Write 3-7 tightly paced visual beats (6-12s each, ~24-34 words per beat, totaling {words_per_act - 15} to {words_per_act + 15} words). Prefer 5-7 when the source supports it.\n"
             "Every beat MUST have 2-4 verbatim cue_phrases with sequential target_index (0, 1, 2, 3). "
             "NEVER use consecutive identical archetypes. NEVER include raw http:// or https:// in spoken_text.\n\n"
-            f"Source brief:\n{source_text[:3800]}"
+            f"Source brief:\n{source_slice}"
         )
         act_beats: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, act_user, act_schema, attempts=2)
         beats_dicts = [b.model_dump() for b in act_beats.beats]
@@ -1467,7 +1597,7 @@ def direct_longform_storyboard(
             beats_dicts,
             act_index=idx,
             total_acts=len(bp.acts),
-            source_text=source_text,
+            source_text=effective_source,
             instructions=instructions,
         )
         repeats = repeated_lines(beats_dicts, prior)
@@ -1476,21 +1606,33 @@ def direct_longform_storyboard(
         cross_hits = detect_cross_act_repeats({"chapters": [*chapters_out, {"beats": beats_dicts}]})
         if cross_hits:
             issues.append(f"Remove repeated cross-act analogies/frameworks/stat tiers: {[h['key'] for h in cross_hits[:3]]}")
+        hook_issue_keys = {"weak_hook_filler", "missing_hook", "missing_stakes", "missing_payoff"}
+        only_hook_issues = bool(idx == 0 and issues and all(iss in hook_issue_keys for iss in issues))
         rewrite_budget = 3 if repeats else 1
         for rewrite_attempt in range(rewrite_budget if issues else 0):
             try:
+                prev_hook_score = _hook_score_for_beats(beats_dicts) if idx == 0 else 0
                 rw_user = (
                     f"{role_note}"
                     f"Rewrite these beats as crisp developer documentary narration fixing ({', '.join(issues)}), "
                     f"keeping all facts and ~{words_per_act} total words. "
                     f"Do not reuse earlier openings, analogies, frameworks, stat tier tables, or recap previous acts.\n"
-                    f"Continue after {continuity}. Ground all claims in {source_text[:3800]}\nBeats:\n{json.dumps(beats_dicts, ensure_ascii=False)}"
+                    f"Continue after {continuity}. Ground all claims in {source_slice}\nBeats:\n{json.dumps(beats_dicts, ensure_ascii=False)}"
                 )
                 rw: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, rw_user, act_schema, attempts=2)
                 candidate = [b.model_dump() for b in rw.beats]
+                if only_hook_issues:
+                    new_hook_score = _hook_score_for_beats(candidate)
+                    if new_hook_score > prev_hook_score:
+                        beats_dicts = candidate
+                    break
                 if repeats and repeated_lines(candidate, prior) and rewrite_attempt + 1 < rewrite_budget:
                     beats_dicts = candidate
                     continue
+                if idx == 0 and any(iss in hook_issue_keys for iss in issues):
+                    new_hook_score = _hook_score_for_beats(candidate)
+                    if new_hook_score < prev_hook_score and not repeats and not cross_hits:
+                        break
                 beats_dicts = candidate
                 break
             except Exception as rw_exc:
@@ -1508,7 +1650,7 @@ def direct_longform_storyboard(
 
     # Bounded Act 4 mandatory implementation check & single-pass repair (no infinite retry loops)
     impl_warning: Optional[str] = None
-    impl_ok, impl_reason, impl_idx = validate_implementation_act(chapters_out, source_text)
+    impl_ok, impl_reason, impl_idx = validate_implementation_act(chapters_out, effective_source)
     if not impl_ok:
         impl_ch = chapters_out[impl_idx]
         repair_user = (
@@ -1518,14 +1660,14 @@ def direct_longform_storyboard(
             "Do NOT invent commands or use boilerplate daemons (systemd/pm2/nano .env). Keep 3-7 beats.\n"
             f"Verified source commands/flags/snippets: {json.dumps(source_commands[:12])}\n"
             f"Current beats:\n{json.dumps(impl_ch['beats'], ensure_ascii=False)}\n\n"
-            f"Source brief:\n{source_text[:3800]}"
+            f"Source brief:\n{source_slice}"
         )
         try:
             repaired_impl: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, repair_user, act_schema, attempts=1)
             impl_ch["beats"] = [b.model_dump() for b in repaired_impl.beats]
         except Exception as impl_exc:
             print(f"[LongformDirector] Act {impl_idx + 1} implementation repair warning: {impl_exc}")
-        impl_ok, impl_reason, _ = validate_implementation_act(chapters_out, source_text)
+        impl_ok, impl_reason, _ = validate_implementation_act(chapters_out, effective_source)
         if not impl_ok:
             if source_commands:
                 raise ValueError(
@@ -1549,7 +1691,7 @@ def direct_longform_storyboard(
                 f"concrete economic math or architectural cause-and-effect from the source brief. "
                 "Do NOT repeat analogies, 3-step frameworks, or stat tier tables from other acts.\n"
                 f"Current beats:\n{json.dumps(ch_cur['beats'], ensure_ascii=False)}\n\n"
-                f"Source brief:\n{source_text[:3500]}"
+                f"Source brief:\n{source_slice}"
             )
             try:
                 expanded: LongformActBeatsV5Schema = _call_llm_with_retry(act_sys, exp_user, act_schema, attempts=1)
@@ -1568,7 +1710,7 @@ def direct_longform_storyboard(
         "format_mode": "long_16x9",
         "engine_version": "longform_v5_insiderforce",
         "target_duration_min": target_mins,
-        "visual_world": "context_mode",
+        "visual_world": "editorial_v5",
         "hero_tool_name": bp.hero_tool_name,
         "hero_domain": bp.hero_domain,
         "thumbnail_metric": bp.thumbnail_metric,
@@ -1577,8 +1719,13 @@ def direct_longform_storyboard(
         "yt_title": bp.yt_title,
         "yt_description": bp.yt_description,
         "yt_tags": bp.yt_tags,
+        "hook_candidates": hook_candidates,
+        "selected_hook_type": selected_hook_type,
+        "selected_hook_line": selected_hook_line,
         "chapters": chapters_out,
     }
+    if evidence_bundle is not None and getattr(evidence_bundle, "source_sha256", ""):
+        sb_dict["source_sha256"] = evidence_bundle.source_sha256
     if impl_warning:
         sb_dict["implementation_warning"] = impl_warning
     from worker.longform_resilience import (
@@ -1590,24 +1737,24 @@ def direct_longform_storyboard(
     assert_no_storyboard_corruption(sb_dict)
     strip_cross_act_repeats(sb_dict, protect_act_indices={impl_act_idx})
     try:
-        repair_repeated_chapters(sb_dict, source_text, act_sys=act_sys, act_schema=act_schema)
+        repair_repeated_chapters(sb_dict, effective_source, act_sys=act_sys, act_schema=act_schema)
     except (ValueError, RuntimeError) as rep_exc:
         print(f"[LongformDirector] Recovering non-corrupt chapter repeat/floor error before abort: {str(rep_exc)[:220]}")
-        recover_director_validation_errors(sb_dict, source_text=source_text, error_msg=str(rep_exc))
+        recover_director_validation_errors(sb_dict, source_text=effective_source, error_msg=str(rep_exc))
 
     try:
-        _validate_directed_geometry(sb_dict["chapters"], source_text)
+        _validate_directed_geometry(sb_dict["chapters"], effective_source)
         out_sb = _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
     except (ValueError, RuntimeError) as dir_exc:
         print(f"[LongformDirector] Recovering non-corrupt director scene validation error before abort: {str(dir_exc)[:220]}")
-        recover_director_validation_errors(sb_dict, source_text=source_text, error_msg=str(dir_exc))
+        recover_director_validation_errors(sb_dict, source_text=effective_source, error_msg=str(dir_exc))
         try:
-            _validate_directed_geometry(sb_dict["chapters"], source_text)
+            _validate_directed_geometry(sb_dict["chapters"], effective_source)
         except (ValueError, RuntimeError) as geo_exc:
             print(f"[LongformDirector] Swapping remaining geometry beats to safe full-canvas fallback: {str(geo_exc)[:180]}")
-            recover_director_validation_errors(sb_dict, source_text=source_text, error_msg=str(geo_exc))
+            recover_director_validation_errors(sb_dict, source_text=effective_source, error_msg=str(geo_exc))
         out_sb = _finalize_timing_estimates(_enforce_v5_editorial_rules(sb_dict))
-    out_sb["retention_audit"] = audit_retention_structure(out_sb, source_text=source_text, instructions=instructions)
+    out_sb["retention_audit"] = audit_retention_structure(out_sb, source_text=effective_source, instructions=instructions)
     return out_sb
 
 
@@ -1629,7 +1776,7 @@ def _chapter_repeat_rewrite(chapters, source_text, act_sys, act_schema):
                 act_sys or "Rewrite repeated documentary narration with new source-backed details.",
                 "Replace repeated or emptied beats with new details from the source. "
                 "Do not add filler, recap lines, or template sentences. Keep 3-8 beats.\n"
-                f"Repeated: {chapter_repeats[:4]}\nSource:\n{str(source_text)[:3800]}\n"
+                f"Repeated: {chapter_repeats[:4]}\nSource:\n{str(source_text)[:9000]}\n"
                 f"Beats:\n{json.dumps(chapter_beats, ensure_ascii=False)}",
                 act_schema,
                 attempts=2,
@@ -1659,7 +1806,7 @@ def repair_repeated_chapters(storyboard, source_text, act_sys="", act_schema=Non
     min_words = MIN_SCRIPT_WORDS
     if act_schema is None and source_text:
         try:
-            act_schema, _ = _act_contract(str(source_text)[:3800])
+            act_schema, _ = _act_contract(str(source_text)[:9000])
         except Exception:
             act_schema = None
 

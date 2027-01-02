@@ -4,18 +4,60 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+HOOK_TYPES: Tuple[str, ...] = (
+    "contradiction",
+    "problem_solution",
+    "visual_experiment",
+    "unexpected_verified_result",
+    "before_after",
+    "hidden_mechanism",
+    "story_led",
+    "live_demo",
+    "open_question",
+)
+
 WEAK_OPENING_RE = re.compile(
     r"^\s*(?:"
-    r"hey(?:\s+guys|\s+everyone|\s+there)?|hi(?:\s+guys|\s+everyone)?|hello(?:\s+everyone)?|"
+    r"hey(?:\s+guys|\s+everyone|\s+there|\s+folks)?|hi(?:\s+guys|\s+everyone|\s+there)?|hello(?:\s+everyone|\s+there)?|"
     r"alright(?:\s+guys|\s+everyone)?|what'?s\s+up(?:\s+guys|\s+everyone)?|"
     r"good\s+(?:morning|afternoon|evening)|"
-    r"welcome(?:\s+back)?|welcome to|in this (?:video|short|guide)|"
-    r"in\s+today'?s\s+(?:video|episode|guide|deep\s+dive)|today(?:\s+we|\s+i)|"
-    r"if\s+you'?re\s+new\s+here|let'?s\s+(?:dive\s+in|jump\s+right\s+in|get\s+into\s+it|get\s+started)|"
+    r"welcome(?:\s+back)?|welcome\s+to|in\s+this\s+(?:video|short|guide|episode|deep\s+dive)|"
+    r"in\s+today'?s\s+(?:video|episode|guide|deep\s+dive|fast[\s-]+paced\s+world|world)|"
+    r"today(?:\s+we|\s+i|\s+let'?s)|"
+    r"if\s+you'?re\s+new\s+here|let'?s\s+(?:dive\s+in|jump\s+right\s+in|get\s+into\s+it|get\s+started|talk\s+about)|"
+    r"let\s+us\s+talk\s+about|"
     r"so\s+(?:today|basically|first)\b|"
-    r"don't skip|do not skip|wait till the end|wait until the end|stop scrolling|"
-    r"you won't believe|listen carefully|this is important|before we (?:start|begin)|"
-    r"let me (?:show|tell)|smash (?:that )?like"
+    r"don'?t\s+skip|do\s+not\s+skip|wait\s+till\s+the\s+end|wait\s+until\s+the\s+end|stop\s+scrolling|"
+    r"you\s+won'?t\s+believe|listen\s+carefully|this\s+is\s+important|before\s+we\s+(?:start|begin)|"
+    r"let\s+me\s+(?:show|tell)|smash\s+(?:that\s+)?like|"
+    r"did\s+you\s+know|(?:have\s+you\s+)?ever\s+wondered|"
+    r"imagine\s+a\s+world\s+where|"
+    r"this\s+changes\s+everything|"
+    r"here'?s\s+what\s+nobody\s+tells\s+you|here\s+is\s+what\s+nobody\s+tells\s+you|"
+    r"most\s+people\s+don'?t\s+know|you\s+need\s+to\s+see\s+this"
+    r")\b",
+    re.I,
+)
+GENERIC_OPENING_RE = re.compile(
+    r"\b(?:"
+    r"in\s+today'?s\s+fast[\s-]+paced\s+world|"
+    r"imagine\s+a\s+world\s+where|"
+    r"this\s+changes\s+everything|"
+    r"here(?:'s|\s+is)\s+what\s+nobody\s+tells\s+you|"
+    r"did\s+you\s+know|"
+    r"(?:have\s+you\s+)?ever\s+wondered|"
+    r"let(?:'s|\s+us)\s+talk\s+about|"
+    r"mind[\s-]+blowing|"
+    r"most\s+people\s+don'?t\s+know|"
+    r"you\s+need\s+to\s+see\s+this|"
+    r"welcome\s+back|"
+    r"in\s+today'?s\s+video|"
+    r"stop\s+scrolling|"
+    r"wait\s+(?:till|until)\s+the\s+end|"
+    r"this\s+will\s+blow\s+your\s+mind|"
+    r"nobody\s+is\s+talking\s+about|"
+    r"secret\s+they\s+don'?t\s+want\s+you\s+to\s+know|"
+    r"game[\s-]+changer"
     r")\b",
     re.I,
 )
@@ -23,6 +65,33 @@ GENERIC_WARNING_RE = re.compile(
     r"^\s*(?:warning|caution|alert|attention|important)\s*[:!\-]",
     re.I,
 )
+_WEAK_SHORT_WORDS = frozenset({
+    "hello", "hi", "hey", "welcome", "stop", "yo", "sup", "alright", "guys", "everyone", "folks", "wait",
+})
+_UNGROUNDED_DRAMA_RE = re.compile(
+    r"\b(?:destroyed|obliterated|dead\s+forever|killed\s+forever|miracle|guaranteed|"
+    r"never\s+buy\s+again|breaks?\s+the\s+internet|shattered\s+everything|shocking\s+truth|"
+    r"100%\s+free\s+forever|unbelievable|mind[\s-]+blowing)\b",
+    re.I,
+)
+_CURIOSITY_RE = re.compile(
+    r"\b(?:why|how|actually|turns\s+out|instead|without|only|still|but|yet|before|after|"
+    r"hidden|silently|wrong|missing|half|trap|catch|breaks?|broke|fail\w*|crash\w*|vs\.?|versus)\b|\?",
+    re.I,
+)
+_VISUAL_NOUN_RE = re.compile(
+    r"\b(?:terminal|log\w*|database|photo\w*|gpu\w*|vram|memory|ram|bill\w*|screen|chip\w*|"
+    r"card\w*|file\w*|backup\w*|deploy\w*|server\w*|container\w*|pod\w*|split|slider|toggle|"
+    r"diff|chart|button|benchmark\w*|browser|port|docker|kubectl|latency|cloud|code|api|app|"
+    r"phone|laptop|cache|packet\w*|disk|table|query|sql|cpu|token\w*|lock|key\w*)\b|\$|%",
+    re.I,
+)
+_STOPWORDS = frozenset({
+    "the", "and", "for", "you", "your", "with", "from", "that", "this", "are", "was", "were",
+    "have", "has", "had", "will", "can", "into", "onto", "about", "then", "than", "they", "them",
+    "their", "what", "when", "where", "which", "who", "how", "why", "its", "it's", "not", "but",
+    "just", "very", "more", "most", "some", "any", "all", "out", "our", "one", "two", "now", "use",
+})
 HOOK_SIGNAL_RE = re.compile(
     r"\b(?:fail\w*|broke\w*|broken|crash\w*|bug|error|overflow|oom|timeout|slow\w*|lag\w*|"
     r"cost\w*|bill\w*|burn\w*|waste\w*|leak\w*|limit\w*|cap\w*|missing|only\s+half|wrong|"
@@ -93,12 +162,19 @@ def is_weak_opening(line: str) -> bool:
     text = _clean(line)
     if not text:
         return True
-    if WEAK_OPENING_RE.search(text) or GENERIC_WARNING_RE.search(text):
+    stripped = text.strip(" \t\r\n.,!?;:—–-\"'“”‘’…")
+    if not stripped:
         return True
-    words = WORD_RE.findall(text)
-    if len(words) <= 2 and text.lower() in {"hello", "hi", "hey", "welcome", "stop"}:
+    if WEAK_OPENING_RE.search(stripped) or GENERIC_OPENING_RE.search(stripped) or GENERIC_WARNING_RE.search(text):
+        return True
+    words = [w.strip(".,!?;:—–-\"'“”‘’…") for w in WORD_RE.findall(stripped)]
+    words = [w for w in words if w]
+    if not words:
+        return True
+    if len(words) <= 2 and all(w.lower() in _WEAK_SHORT_WORDS for w in words):
         return True
     return False
+
 
 
 def source_backed_hook(source_text: str, fallback: str = "") -> str:
@@ -668,3 +744,513 @@ def inspect_opening_images(frames: Sequence[Any], times: Optional[Sequence[float
 
 def boxes_overlap(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float], pad: float = 4.0) -> bool:
     return not (a[2] + pad <= b[0] or b[2] + pad <= a[0] or a[3] + pad <= b[1] or b[3] + pad <= a[1])
+
+
+_NUMBER_TOKEN_RE = re.compile(r"\$?\d+(?:,\d{3})*(?:\.\d+)?%?")
+_HYPE_ADJ_RE = re.compile(
+    r"\b(?:insane|crazy|unbelievable|shocking|epic|legendary|ultimate|revolutionary|jaw[\s-]+dropping)\b",
+    re.I,
+)
+_HOOK_TYPE_ALIASES: Dict[str, str] = {
+    "contradiction": "contradiction",
+    "contrarian": "contradiction",
+    "problem_solution": "problem_solution",
+    "problem": "problem_solution",
+    "solution": "problem_solution",
+    "visual_experiment": "visual_experiment",
+    "experiment": "visual_experiment",
+    "unexpected_verified_result": "unexpected_verified_result",
+    "verified_result": "unexpected_verified_result",
+    "result": "unexpected_verified_result",
+    "before_after": "before_after",
+    "comparison": "before_after",
+    "hidden_mechanism": "hidden_mechanism",
+    "mechanism": "hidden_mechanism",
+    "reveal": "hidden_mechanism",
+    "story_led": "story_led",
+    "story": "story_led",
+    "live_demo": "live_demo",
+    "demo": "live_demo",
+    "open_question": "open_question",
+    "question": "open_question",
+}
+_TIE_TYPE_PRIORITY = {
+    "contradiction": 9,
+    "unexpected_verified_result": 8,
+    "problem_solution": 7,
+    "hidden_mechanism": 6,
+    "before_after": 5,
+    "visual_experiment": 4,
+    "live_demo": 3,
+    "story_led": 2,
+    "open_question": 1,
+}
+
+
+def _word_count(text: str) -> int:
+    return len([w for w in WORD_RE.findall(_clean(text)) if any(ch.isalnum() for ch in w)])
+
+
+def _content_tokens(text: str) -> List[str]:
+    out: List[str] = []
+    for raw in WORD_RE.findall(_clean(text).lower()):
+        tok = raw.strip(".,!?;:—–-\"'“”‘’()[]")
+        if len(tok) >= 3 and tok not in _STOPWORDS and any(ch.isalnum() for ch in tok):
+            out.append(tok)
+    return out
+
+
+def _normalize_number_core(tok: str) -> str:
+    return tok.replace(",", "").lstrip("$").rstrip("%").strip()
+
+
+def _ungrounded_numbers(line: str, source_text: str) -> List[str]:
+    if not _clean(source_text):
+        return []
+    src_norm = _clean(source_text).replace(",", "").lower()
+    src_cores = {_normalize_number_core(m.group(0)) for m in _NUMBER_TOKEN_RE.finditer(src_norm)}
+    missing: List[str] = []
+    for m in _NUMBER_TOKEN_RE.finditer(_clean(line)):
+        raw = m.group(0)
+        core = _normalize_number_core(raw)
+        if not core:
+            continue
+        # Allow a bare integer/decimal if the exact numeric token appears in source
+        if core in src_cores:
+            continue
+        if re.search(rf"(?<!\d){re.escape(core)}(?!\d)", src_norm):
+            continue
+        missing.append(raw)
+    return missing
+
+
+def infer_hook_type(line: str, explicit_type: str = "") -> str:
+    """Normalize an explicit hook_type or classify deterministically into HOOK_TYPES."""
+    raw_key = re.sub(r"[^a-z0-9_]+", "_", str(explicit_type or "").strip().lower()).strip("_")
+    if raw_key in _HOOK_TYPE_ALIASES:
+        return _HOOK_TYPE_ALIASES[raw_key]
+    txt = _clean(line)
+    if txt.endswith("?"):
+        return "open_question"
+    low = txt.lower()
+    if re.search(r"\b(?:before|after|replaced?|instead\s+of|vs\.?|versus|switched\s+from)\b", low):
+        return "before_after"
+    if re.search(r"\b(?:actually|turns\s+out|not\s+|don'?t|stop\s+|myth|opposite|wrong|yet|but\s+only|only\s+half)\b", low):
+        return "contradiction"
+    if re.search(r"\b(?:watch|experiment|side\s+by\s+side|measured?|benchmark|ran\s+both|tested?)\b", low):
+        return "visual_experiment"
+    if re.search(r"\b(?:demo|run\s+|command|kubectl|docker|terminal|output|stdout|logs?)\b", low):
+        return "live_demo"
+    if re.search(r"\b(?:hidden|under\s+the\s+hood|silently|behind|secretly|internal|truncat\w*|evict\w*|leak\w*|because)\b", low):
+        return "hidden_mechanism"
+    if re.search(r"\b(?:when\s+|years?\s+ago|fired|founded|built\s+this|hours?\s+later|in\s+20\d\d|started\s+with)\b", low):
+        return "story_led"
+    if re.search(r"\d+%|\$\d+|\d+x\b|\b(?:result\w*|dropped?|cut\s+|saved?|faster|slower)\b", low):
+        return "unexpected_verified_result"
+    return "problem_solution"
+
+
+def score_hook_candidate(
+    line: str,
+    source_text: str = "",
+    hook_type: str = "",
+    max_words: int = 12,
+    format_mode: str = "short_9x16",
+) -> Dict[str, Any]:
+    """Score a single opening hook candidate (0..100) across 6 retention/grounding dimensions."""
+    cleaned = _clean(line)
+    resolved_type = infer_hook_type(cleaned, hook_type)
+    is_longform = str(format_mode or "short_9x16").strip().lower() in {"long_16x9", "longform", "long"}
+    effective_max = 22 if (is_longform and max_words == 12) else max(4, int(max_words))
+    ideal_max = 22 if is_longform else min(effective_max, 10)
+    hard_max = 30 if is_longform else max(effective_max + 6, 16)
+
+    rejected: List[str] = []
+    if not cleaned:
+        return {
+            "line": "",
+            "hook_type": resolved_type,
+            "score": 0,
+            "breakdown": {
+                "relevance": 0,
+                "curiosity": 0,
+                "clarity": 0,
+                "visual_potential": 0,
+                "factual_accuracy": 0,
+                "pacing_fit": 0,
+            },
+            "rejected_reasons": ["empty"],
+        }
+
+    wc = _word_count(cleaned)
+    if is_weak_opening(cleaned):
+        rejected.append("generic_or_weak_opening")
+    if wc < 3:
+        rejected.append("too_short")
+    elif wc > hard_max:
+        rejected.append("too_long")
+
+    missing_nums = _ungrounded_numbers(cleaned, source_text)
+    if missing_nums:
+        rejected.append(f"ungrounded_number:{','.join(missing_nums[:3])}")
+
+    src_low = _clean(source_text).lower()
+    drama_hits = [m.group(0) for m in _UNGROUNDED_DRAMA_RE.finditer(cleaned) if m.group(0).lower() not in src_low]
+    if drama_hits:
+        rejected.append(f"ungrounded_dramatic_claim:{','.join(dict.fromkeys(h.lower() for h in drama_hits))}")
+
+    # 1. Relevance (0..20)
+    hook_toks = _content_tokens(cleaned)
+    if src_low and hook_toks:
+        src_toks = set(_content_tokens(source_text))
+        overlap = sum(1 for t in hook_toks if t in src_toks)
+        ratio = overlap / max(1, len(set(hook_toks)))
+        named_bonus = 2 if any(
+            w[:1].isupper() and w.lower() in src_low and len(w) >= 3
+            for w in WORD_RE.findall(cleaned)[1:]
+        ) else 0
+        relevance = min(20, int(round(4 + 16 * ratio)) + named_bonus)
+        if overlap == 0:
+            relevance = min(relevance, 4)
+    elif hook_toks:
+        relevance = 14
+    else:
+        relevance = 2
+
+    # 2. Curiosity (0..20)
+    cur_hits = len(_CURIOSITY_RE.findall(cleaned))
+    sig_hits = len(HOOK_SIGNAL_RE.findall(cleaned))
+    curiosity = 5 + min(10, cur_hits * 4) + min(5, sig_hits * 3)
+    if "generic_or_weak_opening" in rejected:
+        curiosity = min(curiosity, 4)
+    curiosity = max(0, min(20, curiosity))
+
+    # 3. Clarity (0..15)
+    clarity = 12
+    if cleaned[-1:] in ".!?":
+        clarity += 2
+    if len(cleaned) <= (145 if is_longform else 82):
+        clarity += 1
+    avg_wlen = sum(len(w) for w in WORD_RE.findall(cleaned)) / max(1, wc)
+    if avg_wlen > 7.2:
+        clarity -= 3
+    if len(re.findall(r"[,;:]", cleaned)) > 2:
+        clarity -= 3
+    clarity = max(0, min(15, clarity))
+
+    # 4. Visual potential (0..15)
+    vis_hits = len(set(m.group(0).lower() for m in _VISUAL_NOUN_RE.finditer(cleaned)))
+    visual_potential = min(15, 5 + vis_hits * 4) if vis_hits else 5
+
+    # 5. Factual accuracy (0..20)
+    factual_accuracy = 20
+    if missing_nums:
+        factual_accuracy = 0
+    if drama_hits:
+        factual_accuracy = max(0, factual_accuracy - 15)
+    hype_hits = [m.group(0) for m in _HYPE_ADJ_RE.finditer(cleaned) if m.group(0).lower() not in src_low]
+    if hype_hits:
+        factual_accuracy = max(0, factual_accuracy - min(10, 5 * len(hype_hits)))
+
+    # 6. Pacing fit (0..10)
+    if is_longform:
+        if 8 <= wc <= ideal_max:
+            pacing_fit = 10
+        elif 6 <= wc <= 7 or ideal_max < wc <= 25:
+            pacing_fit = 7
+        elif 4 <= wc <= 5 or 25 < wc <= 28:
+            pacing_fit = 4
+        else:
+            pacing_fit = 2
+    else:
+        if 4 <= wc <= ideal_max:
+            pacing_fit = 10
+        elif ideal_max < wc <= max(effective_max, 12):
+            pacing_fit = 8
+        elif 12 < wc <= 14:
+            pacing_fit = 5
+        elif wc == 3:
+            pacing_fit = 6
+        else:
+            pacing_fit = 2
+
+    breakdown = {
+        "relevance": relevance,
+        "curiosity": curiosity,
+        "clarity": clarity,
+        "visual_potential": visual_potential,
+        "factual_accuracy": factual_accuracy,
+        "pacing_fit": pacing_fit,
+    }
+    total = max(0, min(100, sum(breakdown.values())))
+    hard_flags = ("generic_or_weak_opening", "ungrounded_number", "ungrounded_dramatic_claim", "empty")
+    if any(r.startswith(hard_flags) for r in rejected):
+        total = min(total, 29)
+    elif rejected:
+        total = min(total, 49)
+
+    return {
+        "line": cleaned,
+        "hook_type": resolved_type,
+        "score": total,
+        "breakdown": breakdown,
+        "rejected_reasons": rejected,
+    }
+
+
+def _extract_source_sentences(source_text: str) -> List[str]:
+    out: List[str] = []
+    seen = set()
+    for raw_line in re.split(r"[\n\r]+", source_text or ""):
+        cleaned_line = _clean(raw_line).strip(" -•*\t")
+        if not cleaned_line:
+            continue
+        for sent in SENTENCE_RE.split(cleaned_line):
+            s = sent.strip(" -•*\t")
+            if not s or is_weak_opening(s) or _word_count(s) < 4:
+                continue
+            key = _norm_phrase(s)
+            if key and key not in seen:
+                seen.add(key)
+                out.append(s)
+    return out
+
+
+def _trim_clause(sentence: str, max_words: int) -> str:
+    words = sentence.split()
+    if len(words) <= max_words:
+        return sentence.rstrip(".,;: ")
+    trimmed = " ".join(words[:max_words]).rstrip(".,;: ")
+    while trimmed and trimmed.split()[-1].lower().strip(".,;:") in _HEADLINE_DANGLING_STOPWORDS:
+        parts = trimmed.split()[:-1]
+        trimmed = " ".join(parts).rstrip(".,;: ")
+    return trimmed
+
+
+def _synthesize_source_hook_candidates(
+    source_text: str,
+    topic: str,
+    format_mode: str,
+    existing_norm_lines: set[str],
+    existing_types: set[str],
+) -> List[Dict[str, str]]:
+    """Deterministically build source-grounded candidates across distinct HOOK_TYPES (zero invented facts)."""
+    is_longform = str(format_mode or "short_9x16").strip().lower() in {"long_16x9", "longform", "long"}
+    target_words = 20 if is_longform else 10
+    sentences = _extract_source_sentences(source_text)
+    if not sentences and _clean(topic) and not is_weak_opening(topic):
+        sentences = [_clean(topic)]
+    out: List[Dict[str, str]] = []
+
+    def _add(text: str, htype: str) -> None:
+        clean_t = _clean(text)
+        if not clean_t or is_weak_opening(clean_t):
+            return
+        norm_t = _norm_phrase(clean_t)
+        if not norm_t or norm_t in existing_norm_lines:
+            return
+        if htype in existing_types:
+            return
+        if _ungrounded_numbers(clean_t, source_text or topic):
+            return
+        existing_norm_lines.add(norm_t)
+        existing_types.add(htype)
+        out.append({"text": clean_t, "hook_type": htype})
+
+    # 1. Prefer distinct complete sentences from source_text directly.
+    for sent in sentences:
+        if len(existing_types) >= 3:
+            break
+        fitted = sent if _word_count(sent) <= (22 if is_longform else 12) else (_trim_clause(sent, target_words) + ".")
+        inferred = infer_hook_type(fitted)
+        if inferred in existing_types:
+            # Assign the best semantically compatible unused type only from real source cues.
+            if re.search(r"\d+%|\$\d+|\d+x\b", fitted) and "unexpected_verified_result" not in existing_types:
+                inferred = "unexpected_verified_result"
+            elif re.search(r"\b(before|after|vs\.?|versus|replace|instead)\b", fitted, re.I) and "before_after" not in existing_types:
+                inferred = "before_after"
+            elif re.search(r"\b(because|behind|hidden|silently|writes|stores|logs|runs)\b", fitted, re.I) and "hidden_mechanism" not in existing_types:
+                inferred = "hidden_mechanism"
+            elif re.search(r"\b(fail|broke|crash|missing|stop|error|slow|cost)\b", fitted, re.I) and "problem_solution" not in existing_types:
+                inferred = "problem_solution"
+        _add(fitted, inferred)
+
+    # 2. If source had fewer than 3 usable sentences, create minimal grounded re-framings of the anchor sentence/topic.
+    anchor = ""
+    if sentences:
+        anchor = sentences[0]
+    elif _clean(topic) and not is_weak_opening(topic):
+        anchor = _clean(topic)
+    if anchor and len(existing_types) < 3:
+        core_clause = _trim_clause(anchor, 8 if not is_longform else 14).rstrip(".!?")
+        core_lower = core_clause[:1].lower() + core_clause[1:] if len(core_clause) > 1 and not core_clause[:2].isupper() else core_clause
+        if _word_count(core_clause) >= 3:
+            fallbacks: List[Tuple[str, str]] = [
+                ("problem_solution", f"{core_clause}."),
+                ("hidden_mechanism", f"What actually drives {core_lower}?" if not core_lower.endswith("?") else core_lower),
+                ("open_question", f"Why does {core_lower}?" if not re.match(r"^(why|what|how|don't|stop|before|after)\b", core_lower, re.I) else f"Have you checked: {core_lower}?"),
+                ("contradiction", f"Wait — {core_lower}."),
+                ("before_after", f"Before assuming it works: {core_lower}."),
+                ("visual_experiment", f"Look closely at {core_lower}."),
+                ("live_demo", f"Trace this step: {core_lower}."),
+                ("story_led", f"It started when {core_lower}."),
+            ]
+            for ftype, ftext in fallbacks:
+                if len(existing_types) >= 3:
+                    break
+                # Keep grounded framing concise and free of banned openings.
+                if _word_count(ftext) > (24 if is_longform else 13):
+                    ftext = _trim_clause(ftext, target_words) + ("?" if ftype == "open_question" else ".")
+                _add(ftext, ftype)
+
+    return out
+
+
+def _coerce_candidate(item: Any) -> Tuple[str, str, str, str]:
+    if isinstance(item, str):
+        return _clean(item), "", "", ""
+    if isinstance(item, dict):
+        text = _clean(item.get("text") or item.get("line") or item.get("hook") or "")
+        htype = str(item.get("hook_type") or item.get("type") or "")
+        visual = _clean(item.get("visual_idea") or "")
+        reason = _clean(item.get("reason") or "")
+        return text, htype, visual, reason
+    text = _clean(getattr(item, "text", None) or getattr(item, "line", None) or "")
+    htype = str(getattr(item, "hook_type", "") or "")
+    visual = _clean(getattr(item, "visual_idea", "") or "")
+    reason = _clean(getattr(item, "reason", "") or "")
+    return text, htype, visual, reason
+
+
+def generate_and_select_hooks(
+    candidates: Sequence[Any],
+    source_text: str = "",
+    instructions: str = "",
+    format_mode: str = "short_9x16",
+    topic: str = "",
+) -> Dict[str, Any]:
+    """Ensure >=3 distinct source-grounded hook candidates across HOOK_TYPES, score them, and select the winner."""
+    exact = extract_exact_opening(instructions, source_text)
+    max_words = 22 if str(format_mode or "short_9x16").strip().lower() in {"long_16x9", "longform", "long"} else 12
+
+    normalized_inputs: List[Dict[str, str]] = []
+    seen_norm: set[str] = set()
+    valid_types: set[str] = set()
+
+    if exact:
+        exact_norm = _norm_phrase(exact)
+        seen_norm.add(exact_norm)
+        ex_type = infer_hook_type(exact)
+        valid_types.add(ex_type)
+        normalized_inputs.append({"text": exact, "hook_type": ex_type, "visual_idea": "", "reason": "exact_user_override", "is_exact": "1"})
+
+    for raw in (candidates or []):
+        text, htype, visual, reason = _coerce_candidate(raw)
+        if not text:
+            continue
+        norm_t = _norm_phrase(text)
+        if not norm_t or norm_t in seen_norm:
+            continue
+        seen_norm.add(norm_t)
+        resolved_t = infer_hook_type(text, htype)
+        normalized_inputs.append({"text": text, "hook_type": resolved_t, "visual_idea": visual, "reason": reason, "is_exact": ""})
+        if not is_weak_opening(text) and not _ungrounded_numbers(text, source_text):
+            valid_types.add(resolved_t)
+
+    # Guarantee at least 3 distinct valid HOOK_TYPES using strictly source-grounded candidates.
+    if len(valid_types) < 3:
+        synth = _synthesize_source_hook_candidates(
+            source_text=source_text,
+            topic=topic,
+            format_mode=format_mode,
+            existing_norm_lines=seen_norm,
+            existing_types=valid_types,
+        )
+        for s_item in synth:
+            normalized_inputs.append({
+                "text": s_item["text"],
+                "hook_type": s_item["hook_type"],
+                "visual_idea": "",
+                "reason": "source_grounded_synthesis",
+                "is_exact": "",
+            })
+
+    scored: List[Dict[str, Any]] = []
+    for idx, entry in enumerate(normalized_inputs):
+        sc = score_hook_candidate(
+            entry["text"],
+            source_text=source_text,
+            hook_type=entry["hook_type"],
+            max_words=max_words,
+            format_mode=format_mode,
+        )
+        if entry.get("visual_idea"):
+            sc["visual_idea"] = entry["visual_idea"]
+        if entry.get("reason"):
+            sc["candidate_reason"] = entry["reason"]
+        sc["_order"] = idx
+        sc["_is_exact"] = bool(entry.get("is_exact"))
+        scored.append(sc)
+
+    if not scored:
+        fallback_line = _clean(topic) or _clean(first_sentence(source_text))
+        sc = score_hook_candidate(fallback_line, source_text=source_text, max_words=max_words, format_mode=format_mode)
+        sc["_order"] = 0
+        sc["_is_exact"] = False
+        scored.append(sc)
+
+    ranked = sorted(
+        scored,
+        key=lambda c: (
+            1 if c.get("_is_exact") else 0,
+            0 if c["rejected_reasons"] else 1,
+            c["score"],
+            _TIE_TYPE_PRIORITY.get(c["hook_type"], 0),
+            -c["_order"],
+        ),
+        reverse=True,
+    )
+    winner = ranked[0]
+    for c in ranked:
+        c.pop("_order", None)
+        c.pop("_is_exact", None)
+
+    bd = winner["breakdown"]
+    bd_summary = (
+        f"rel={bd['relevance']} cur={bd['curiosity']} cla={bd['clarity']} "
+        f"vis={bd['visual_potential']} acc={bd['factual_accuracy']} pac={bd['pacing_fit']}"
+    )
+    if exact:
+        reason_str = f"Exact user-specified opening preserved verbatim ({winner['hook_type']}, {winner['score']}/100: {bd_summary})."
+    else:
+        reason_str = f"{winner['hook_type']} ({winner['score']}/100: {bd_summary})"
+        if winner.get("candidate_reason") and winner["candidate_reason"] != "source_grounded_synthesis":
+            reason_str = f"{reason_str} — {winner['candidate_reason']}"
+
+    return {
+        "selected_hook": winner["line"],
+        "selected_hook_type": winner["hook_type"],
+        "selected_hook_reason": reason_str,
+        "selected_score": winner["score"],
+        "format_mode": format_mode,
+        "exact_override": bool(exact),
+        "candidates": ranked,
+    }
+
+
+def select_best_hook(
+    candidates: Sequence[Any],
+    source_text: str = "",
+    instructions: str = "",
+    format_mode: str = "short_9x16",
+    topic: str = "",
+) -> Dict[str, Any]:
+    """Shared Shorts & Long-Form helper delegating to generate_and_select_hooks()."""
+    return generate_and_select_hooks(
+        candidates=candidates,
+        source_text=source_text,
+        instructions=instructions,
+        format_mode=format_mode,
+        topic=topic,
+    )
+

@@ -796,6 +796,19 @@ OPTIONAL RELATED TECHNOLOGY GUIDES:
 
 Generate the complete TechArticleDraft JSON now."""
 
+    repair_feedback = str(job.get("_repair_feedback") or "").strip()
+    if repair_feedback:
+        prev_draft = job.get("_previous_draft")
+        prev_block = (
+            f"\n\nPREVIOUS REJECTED DRAFT:\n{json.dumps(prev_draft, ensure_ascii=False)[:6000]}"
+            if prev_draft
+            else ""
+        )
+        user_input += (
+            f"\n\nCORRECTION REQUIRED — FIX EVERY VIOLATION BELOW USING ONLY raw_excerpt AND SUPPLIED LINKS:\n"
+            f"{repair_feedback[:2500]}{prev_block}"
+        )
+
     draft: TechArticleDraft = call_with_fallback(
         role="story_writer",
         system_instruction=system_instruction,
@@ -807,7 +820,8 @@ Generate the complete TechArticleDraft JSON now."""
     capture = job.get('_private_candidate')
     if callable(capture):
         capture(draft)
-    validate_guide(draft, dossier, related_articles)
+    if not job.get("_defer_validation"):
+        validate_guide(draft, dossier, related_articles)
     return draft
 
 

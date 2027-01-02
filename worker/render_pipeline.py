@@ -285,9 +285,20 @@ def compile_qa_and_render(
     html_path = hf_dir / "index.html"
     qa_dir = work_dir / "qa_frames"
 
+    hook_selection = getattr(storyboard, "hook_selection", None)
     sb_dict = storyboard.model_dump() if hasattr(storyboard, "model_dump") else storyboard
     sb_dict["watermark"] = watermark
     sb_meta = sb_dict.setdefault("meta", {})
+    sb_meta["format_mode"] = "short_9x16"
+    if not hook_selection:
+        hook_selection = sb_dict.get("hook_selection") or sb_meta.get("hook_selection") or active_job_meta.get("hook_selection")
+    if hook_selection:
+        sb_meta["hook_selection"] = hook_selection
+        print(
+            "[HookEngine] Shorts storyboard hook "
+            f"{hook_selection.get('selected_hook_type') or 'unknown'} "
+            f"candidates={len(hook_selection.get('candidates') or [])}"
+        )
     for mk in ("bgm_preset", "voice_preset", "video_canvas"):
         if active_job_meta.get(mk) and not sb_meta.get(mk):
             sb_meta[mk] = active_job_meta[mk]
@@ -298,6 +309,7 @@ def compile_qa_and_render(
     previous_plan=sb_dict.get("motion_plan") or {}
     import time as motion_clock
     planned_at=motion_clock.monotonic()
+    is_context_mode = sb_dict.get("visual_world") == "context_mode"
     if resume_visuals:
         from worker.fetchup_motion import history,repair_headings
         past=history(sb,job_id)
@@ -383,8 +395,9 @@ def compile_qa_and_render(
     cap_dir = hf_dir / "assets" / "captures"
     first_logo = next(iter(sorted(logo_dir.glob("*"))), None) if logo_dir.exists() else None
     cap_list = sorted(cap_dir.glob("*.jpg"))[:3] if cap_dir.exists() else []
+    cover_source_text = str(sb_dict.get("source_text") or active_job.get("raw_text") or "")
     cover_meta = ({"ok": False, "cover_archetype": "context_mode", "cover_model": "rendered_frame"}
-                  if sb_dict.get("visual_world") == "context_mode" else generate_shorts_cover_with_meta(
+                  if is_context_mode else generate_shorts_cover_with_meta(
         out_jpg=poster_jpg,
         hook_title=sb_dict.get("title") or (scenes_list_pre[0].get("headline") if scenes_list_pre else "TECH BREAKDOWN"),
         badge_text=(scenes_list_pre[0].get("eyebrow") if scenes_list_pre else "AI TOOL PLAYBOOK") or "AI TOOL PLAYBOOK",
@@ -394,6 +407,7 @@ def compile_qa_and_render(
         github_stars=str(first_item.get("github_stars") or ""),
         visual_world=str(sb_dict.get("visual_world") or ""),
         script_text=" ".join(str(s.get("spoken_text", "")) for s in scenes_list_pre),
+        source_text=cover_source_text,
     ))
     has_poster = bool(cover_meta.get("ok")) and poster_jpg.exists()
     cover_src_rel: Optional[str] = None
@@ -613,6 +627,23 @@ def compile_qa_and_render(
             )
         poster_public_url = sb.storage.from_("job-exports").get_public_url(poster_storage_path)
 
+    cover_candidates_meta = [dict(c) for c in (cover_meta.get("candidates_meta") or []) if isinstance(c, dict)]
+    for idx, c_meta in enumerate(cover_candidates_meta[:3], start=1):
+        c_local = Path(str(c_meta.get("path") or ""))
+        if not c_local.exists():
+            continue
+        c_storage = f"{job_id}/cover_cand_{idx}.jpg"
+        try:
+            with open(c_local, "rb") as cf:
+                sb.storage.from_("job-exports").upload(
+                    path=c_storage,
+                    file=cf.read(),
+                    file_options={"content-type": "image/jpeg", "upsert": "true"},
+                )
+            c_meta["storage_path"] = c_storage
+        except Exception as cand_exc:
+            print(f"[RenderPipeline] Note: Could not upload candidate preview {c_storage} ({type(cand_exc).__name__}).")
+
     timings["total_sec"] = round(
         float(timings.get("script_sec", 0.0))
         + float(timings.get("tts_sec", 0.0))
@@ -620,9 +651,38 @@ def compile_qa_and_render(
         + (_time.monotonic() - t_pipeline_start),
         2,
     )
+    sb_dict["meta"]["format_mode"] = "short_9x16"
     sb_dict["meta"]["timings"] = timings
     sb_dict["meta"]["cover_archetype"] = cover_meta.get("cover_archetype", "swiss_magazine_minimal")
     sb_dict["meta"]["cover_model"] = cover_meta.get("cover_model", "playwright_html")
+    if cover_candidates_meta:
+        sb_dict["meta"]["cover_candidates"] = cover_candidates_meta
+        print(
+            "[ThumbnailEngine] Shorts candidates="
+            f"{len(cover_candidates_meta)} "
+            f"winner={cover_meta.get('cover_archetype') or ''} "
+            f"subject={cover_meta.get('subject_name') or 'none'} "
+            f"source={cover_meta.get('asset_source') or 'illustration'}"
+        )
+    motion_plan = sb_dict.get("motion_plan") or {}
+    sim_report = motion_plan.get("similarity_report") or {}
+    if sim_report:
+        print(
+            "[VisualFingerprint] Shorts "
+            f"max_similarity={sim_report.get('max_similarity')} "
+            f"too_repetitive={sim_report.get('too_repetitive')} "
+            f"violations={sim_report.get('violations') or []}"
+        )
+    if cover_meta.get("asset_license"):
+        sb_dict["meta"]["cover_asset_license"] = cover_meta["asset_license"]
+    if cover_meta.get("subject_name"):
+        sb_dict["meta"]["cover_subject"] = cover_meta["subject_name"]
+    if cover_meta.get("asset_source"):
+        sb_dict["meta"]["cover_asset_source"] = cover_meta["asset_source"]
+    if cover_meta.get("asset_credit"):
+        sb_dict["meta"]["cover_asset_credit"] = cover_meta["asset_credit"]
+    if hook_selection:
+        sb_dict["meta"]["hook_selection"] = hook_selection
     sb_dict["meta"]["model_telemetry"] = get_model_telemetry()
     if sb_dict.get("opening_metaphor"):
         sb_dict["meta"]["opening_metaphor"] = sb_dict["opening_metaphor"]

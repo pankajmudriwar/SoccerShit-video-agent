@@ -288,6 +288,41 @@ def _words_in_window(words: Sequence[Dict[str, Any]], start_sec: float, end_sec:
     return " ".join(picked).strip()
 
 
+_ARCHETYPE_OWNED_FIELDS: Dict[str, Tuple[str, ...]] = {
+    "mechanism_flow": ("nodes", "flow_mode", "metric_before", "metric_after"),
+    "clash_scorecard": ("rows", "left_title", "right_title", "verdict_text"),
+    "economics_chart": ("series", "y_unit", "y_max", "y_min", "x_labels", "peak_label", "peak_value", "alert_callout"),
+    "timeline_escalation": ("milestones",),
+    "story_metaphor_stage": ("svg_markup", "metaphor_caption"),
+    "evidence_press_card": ("source_url", "focus_box", "captured_image_path", "captured_image_uri", "publication_name", "quote_text", "highlight_phrase", "callout_label"),
+    "editorial_headline_hook": ("start_num", "end_num", "unit", "emphasis_text", "badge_text"),
+    "waffle_grid": ("totalCount", "before", "after", "geometry_evidence"),
+    "icon_array_analogy": ("totalCount", "idleCount", "icon", "iconType", "beforeLabel", "afterLabel", "geometry_evidence"),
+    "parallel_track": ("tracks", "unit", "geometry_evidence"),
+    "isometric_stack": ("items", "variant", "geometry_evidence"),
+    "radial_map": ("entries",),
+    "ranked_pillars": ("entries",),
+    "live_code_tdd": ("entries",),
+    "scrubbing_timeline_ruler": ("entries",),
+    "animated_cta_card": ("entries", "cta"),
+}
+_ALL_ARCHETYPE_SPECIFIC_FIELDS: Tuple[str, ...] = tuple(
+    dict.fromkeys(f for fields in _ARCHETYPE_OWNED_FIELDS.values() for f in fields)
+)
+
+
+def _clear_stale_archetype_payloads(scene: Dict[str, Any], new_arch: str) -> None:
+    """Remove payloads belonging to another archetype when splitting or swapping scenes."""
+    keep = set(_ARCHETYPE_OWNED_FIELDS.get(new_arch, ()))
+    for field in _ALL_ARCHETYPE_SPECIFIC_FIELDS:
+        if field not in keep:
+            scene.pop(field, None)
+    scene.pop("visual", None)
+    if new_arch != "evidence_press_card":
+        scene["source_url"] = ""
+        scene["focus_box"] = None
+
+
 def _split_scenes_to_four_to_six_seconds(
     chapters: Sequence[Dict[str, Any]],
     words: Sequence[Dict[str, Any]],
@@ -373,9 +408,8 @@ def _split_scenes_to_four_to_six_seconds(
                     prev_seg_arch = raw_segments[-1].get("archetype") if raw_segments else base_arch
                     alt_arch = next((a for a in _ARCHETYPE_CYCLE if a != prev_seg_arch and a != base_arch), _ARCHETYPE_CYCLE[p_i % len(_ARCHETYPE_CYCLE)])
                     seg["archetype"] = alt_arch
+                    _clear_stale_archetype_payloads(seg, alt_arch)
                     seg["evidence_mode"] = "press_quote" if alt_arch == "evidence_press_card" else seg.get("evidence_mode", "press_quote")
-                    seg["source_url"] = ""
-                    seg["focus_box"] = None
                     w_slice = _words_in_window(words, seg["start_sec"], seg["end_sec"])
                     if w_slice:
                         seg["spoken_text"] = w_slice
@@ -410,12 +444,12 @@ def _split_scenes_to_four_to_six_seconds(
             next_a = scenes[i + 1].get("archetype") if i + 1 < len(scenes) else None
             alt = next((a for a in _ARCHETYPE_CYCLE if a != prev_a and a != next_a), _ARCHETYPE_CYCLE[i % len(_ARCHETYPE_CYCLE)])
             scenes[i]["archetype"] = alt
-            if alt != "evidence_press_card":
-                scenes[i]["source_url"] = ""
-                scenes[i]["focus_box"] = None
+            _clear_stale_archetype_payloads(scenes[i], alt)
 
     # Ensure Act 1 Scene 0 stays editorial_headline_hook
-    scenes[0]["archetype"] = "editorial_headline_hook"
+    if scenes[0].get("archetype") != "editorial_headline_hook":
+        scenes[0]["archetype"] = "editorial_headline_hook"
+        _clear_stale_archetype_payloads(scenes[0], "editorial_headline_hook")
     return scenes, act_bounds, acts_meta
 
 
@@ -482,6 +516,7 @@ def compile_micro_beats(
     words: Optional[Sequence[Dict[str, Any]]] = None,
     fps: Optional[int] = None,
     finale_hold_sec: float = 0.65,
+    evidence_bundle: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Compile deterministic Remotion v4 `props.json` with transition-safe frame geometry,
@@ -520,7 +555,9 @@ def compile_micro_beats(
             clone["end_sec"] = total_dur_sec
             clone["stinger"] = None
             prev_a = str(last_s.get("archetype") or "timeline_escalation")
-            clone["archetype"] = next((a for a in _ARCHETYPE_CYCLE if a != prev_a), "clash_scorecard")
+            new_arch = next((a for a in _ARCHETYPE_CYCLE if a != prev_a), "clash_scorecard")
+            clone["archetype"] = new_arch
+            _clear_stale_archetype_payloads(clone, new_arch)
             clone["cue_events"] = []
             w_slice = _words_in_window(clean_words, clone["start_sec"], clone["end_sec"])
             if w_slice:
@@ -565,6 +602,7 @@ def compile_micro_beats(
     prev_camera: Dict[str, float] = {"x": 0.0, "y": 0.0, "scale": 1.0}
     last_global_t = 0.0
     step_counter = 0
+    evidence_issues: List[str] = []
     hook_contradiction_t = _find_contradiction_time(clean_words, resolved_fps)
 
     min_b2_f = int(1.5 * resolved_fps)
@@ -768,7 +806,12 @@ def compile_micro_beats(
         if sc.get("reading_hold") and sc["archetype"] in ("clash_scorecard","evidence_press_card"):
             sc["readingHoldFrames"]=min(round(.65*resolved_fps),(sc["durationInFrames"]-sc["transitionOutFrames"])//4)
         sanitize_scene_visual_and_screenshots(sc)
-        direct_scene(sc, resolved_fps, clean_words)
+        if evidence_bundle is not None:
+            ev_notes = _enforce_scene_evidence_gate(sc, s_idx, evidence_bundle)
+            if ev_notes:
+                evidence_issues.extend(ev_notes)
+        prev_trans = scenes[s_idx - 1].get("transition") if s_idx > 0 else None
+        direct_scene(sc, resolved_fps, clean_words, prev_transition=prev_trans)
 
     _fallback_invalid_geometry_scenes(scenes, resolved_fps, clean_words)
 
@@ -796,6 +839,8 @@ def compile_micro_beats(
             "bgm_drop_times": [hook_contradiction_t, round(act5_start + 0.35, 3)],
         },
     }
+    if evidence_issues:
+        props["evidence_validation_issues"] = evidence_issues
 
     # Keep the final subtitle visible during the existing silent outro; no word is retimed.
     if props["caption_groups"] and 0 < total_dur_sec-props["caption_groups"][-1]["end_sec"] <= 1.2:
@@ -803,6 +848,68 @@ def compile_micro_beats(
         props["caption_groups"][-1]["end_sec"]=total_dur_sec
     validate_micro_beats(props)
     return props
+
+
+def _enforce_scene_evidence_gate(scene: Dict[str, Any], s_idx: int, evidence_bundle: Any) -> List[str]:
+    """Pre-render evidence gate: log and strip/downgrade ungrounded visual payloads cleanly."""
+    from worker.verified_evidence import validate_visual_matches_evidence
+
+    issues = validate_visual_matches_evidence(scene, evidence_bundle)
+    if not issues:
+        return []
+    print(f"[CompileMicroBeats] Scene {s_idx} failed evidence gate ({len(issues)} issues): {issues[:4]}")
+    joined = " ".join(issues)
+    # Repair first, then fail closed if the scene still contradicts verified evidence.
+    if "visual." in joined:
+        scene.pop("visual", None)
+    if "nodes[" in joined:
+        scene.pop("nodes", None)
+    if "rows[" in joined or "duplicate_row_comparison" in joined:
+        scene.pop("rows", None)
+    if "series[" in joined or "chart_" in joined:
+        scene.pop("series", None)
+    if "milestones[" in joined:
+        scene.pop("milestones", None)
+    if "svg_markup" in joined:
+        scene.pop("svg_markup", None)
+    if "start_num" in joined or "end_num" in joined:
+        scene.pop("start_num", None)
+        scene.pop("end_num", None)
+    if "metric_before" in joined or "metric_after" in joined:
+        scene.pop("metric_before", None)
+        scene.pop("metric_after", None)
+    if "peak_value" in joined:
+        scene.pop("peak_value", None)
+    if ":code" in joined or "unverified_code_or_command:code" in joined:
+        scene.pop("code", None)
+    if "entries[" in joined:
+        scene.pop("entries", None)
+    if any(k in joined for k in ("items[", "tracks[", "duplicate_before_after")):
+        arch = "story_metaphor_stage"
+        scene["archetype"] = arch
+        _clear_stale_archetype_payloads(scene, arch)
+    scene["evidence_stripped"] = True
+    scene["evidence_violations"] = issues[:12]
+    remaining = validate_visual_matches_evidence(scene, evidence_bundle)
+    if remaining:
+        raise ValueError(
+            f"Scene {s_idx} failed evidence gate after repair: {remaining[:4]}"
+        )
+    print(f"[CompileMicroBeats] Scene {s_idx} evidence gate repaired by stripping ungrounded payloads.")
+    return [f"scene[{s_idx}]:{iss}" for iss in issues]
+
+
+def compute_visual_fingerprint(props_or_storyboard: Dict[str, Any]) -> Dict[str, Any]:
+    """Delegate canonical visual fingerprint calculation to `worker.fetchup_motion`."""
+    from worker.fetchup_motion import build_visual_fingerprint
+    return build_visual_fingerprint(props_or_storyboard)
+
+
+def compute_structural_similarity(fp_a: Dict[str, Any], fp_b: Dict[str, Any]) -> float:
+    """Delegate structural fingerprint similarity scoring to `worker.fetchup_motion`."""
+    from worker.fetchup_motion import compare_visual_fingerprints
+    report = compare_visual_fingerprints(fp_a, [fp_b])
+    return float(report.get("max_similarity") or 0.0)
 
 
 def _fallback_invalid_geometry_scenes(

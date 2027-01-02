@@ -243,7 +243,7 @@ jobs:
 
               def _patch(body_dict):
                   patch_req = urllib.request.Request(
-                      f"{sb_url}/rest/v1/video_jobs?id=eq.{job_id}",
+                      f"{sb_url}/rest/v1/video_jobs?id=eq.{job_id}&status=eq.{cur_status}",
                       data=json.dumps(body_dict).encode("utf-8"),
                       headers=headers,
                       method="PATCH",
@@ -316,6 +316,61 @@ jobs:
           python -u -m worker.main \
             --job-id "$GUIDE_JOB_ID" \
             --action "publish-wp"
+
+      - name: Record Companion Failure State without Overwriting Video Job
+        if: (failure() || cancelled()) && env.GUIDE_JOB_ID != '' && !startsWith(env.GUIDE_JOB_ID, 'wp-')
+        env:
+          GH_JOB_STATUS: ${{ job.status }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_REPO: ${{ github.repository }}
+          GH_SERVER_URL: ${{ github.server_url }}
+        shell: bash
+        run: |
+          python - << 'PY'
+          import json, os
+          from datetime import datetime, timezone
+          try:
+              from worker.config import get_supabase_admin
+              from worker.editorial_review import storage
+          except Exception as exc:
+              print(f"[WP-Cleanup] Skipping lifecycle cleanup ({type(exc).__name__}).")
+              raise SystemExit(0)
+
+          jid = (os.environ.get("GUIDE_JOB_ID") or "").strip()
+          gh_status = (os.environ.get("GH_JOB_STATUS") or "failure").strip().lower()
+          repo = (os.environ.get("GH_REPO") or "").strip()
+          run_id = (os.environ.get("GH_RUN_ID") or "").strip()
+          srv = (os.environ.get("GH_SERVER_URL") or "https://github.com").strip().rstrip("/")
+          run_url = f"{srv}/{repo}/actions/runs/{run_id}" if (repo and run_id) else ""
+          if not jid:
+              raise SystemExit(0)
+          try:
+              bucket = storage(get_supabase_admin())
+              key = f"{jid}/lifecycle.json"
+              try:
+                  state = json.loads(bucket.download(key))
+              except Exception:
+                  state = {"mode": "manual", "events": []}
+              events = state.get("events") or []
+              last_state = (events[-1].get("state") or "") if events else ""
+              if state.get("url") or last_state in ("editorial_hold", "article_published", "completed", "social_publishing_ready"):
+                  print(f"[WP-Cleanup] Preserving terminal/held companion state '{last_state or 'published'}'.")
+                  raise SystemExit(0)
+              msg = f"Companion workflow {gh_status}." + (f" Run: {run_url}" if run_url else "")
+              state.update(
+                  error=msg[:480],
+                  failure_class="workflow_cancelled" if gh_status == "cancelled" else "workflow_failure",
+                  article="private preview" if state.get("revision") else "failed",
+                  wordpress="verification pending" if state.get("wordpress") == "publishing" else state.get("wordpress", "not published"),
+              )
+              state["events"] = (events + [{"at": datetime.now(timezone.utc).isoformat(), "state": "failed", "reason": msg[:480]}])[-48:]
+              bucket.upload(key, json.dumps(state, ensure_ascii=False).encode("utf-8"), file_options={"content-type": "application/json", "cache-control": "0", "upsert": "true"})
+              print(f"[WP-Cleanup] Recorded companion cleanup state for {jid}.")
+          except SystemExit:
+              raise
+          except Exception as exc:
+              print(f"[WP-Cleanup] Warning: {type(exc).__name__}")
+          PY
 
   finalize_failure:
     needs: [execute-job]

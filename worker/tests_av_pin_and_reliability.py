@@ -27,6 +27,9 @@ def _install_optional_stubs() -> None:
     if "requests" not in sys.modules:
         m = types.ModuleType("requests")
         m.RequestException = Exception
+        m.Timeout = type("Timeout", (TimeoutError,), {})
+        m.ConnectionError = type("ConnectionError", (ConnectionError,), {})
+        m.Response = object
         m.get = lambda *a, **k: None
         m.post = lambda *a, **k: None
         sys.modules["requests"] = m
@@ -80,6 +83,7 @@ class TestFactEvidenceMerge(unittest.TestCase):
     def setUpClass(cls):
         _install_optional_stubs()
         import sys
+        cls._added_stubs = []
         for mod_name in ("worker.config", "worker.compile_micro_beats", "worker.ingest", "worker.longform_audio", "worker.longform_director", "worker.longform_qa", "worker.longform_renderer", "worker.longform_illustrations", "worker.longform_recovery", "worker.longform_resilience", "worker.longform_motion"):
             if mod_name not in sys.modules:
                 stub = types.ModuleType(mod_name)
@@ -95,10 +99,22 @@ class TestFactEvidenceMerge(unittest.TestCase):
                     "record_failure": None, "reuse_prepared": None, "stage_asset": None, "still_or_broken_motion": None,
                     "assert_no_storyboard_corruption": None, "check_source_script": None, "read_source_evidence": None,
                     "extract_frames": None, "longform_motion": None, "probe_duration": None,
+                    "reset_router_state": lambda: None,
+                    "save_stage_checkpoint": lambda *a, **k: None,
+                    "write_checkpoint": lambda *a, **k: None,
+                    "reusable_prep": lambda *a, **k: False,
                 })
                 sys.modules[mod_name] = stub
+                cls._added_stubs.append(mod_name)
         from worker import longform_pipeline
         cls.lp = longform_pipeline
+
+    @classmethod
+    def tearDownClass(cls):
+        import sys
+        for mod_name in getattr(cls, "_added_stubs", ()):
+            sys.modules.pop(mod_name, None)
+        sys.modules.pop("worker.longform_pipeline", None)
 
     def test_google_news_excerpt_falls_back_to_source(self):
         src = "Ollama defaults to 4096 tokens on GPUs with under 24 GiB VRAM. Run ollama ps to inspect the split."

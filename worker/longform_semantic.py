@@ -100,7 +100,26 @@ def find_ungrounded_dramatic_stats(text: str, source: str) -> list[str]:
     return flagged
 
 
-def validate(v,scene,source):
+def _resolve_evidence_source(source: str = "", evidence_bundle: Any = None) -> tuple[str, Any]:
+    if evidence_bundle is not None and hasattr(evidence_bundle, "combined_source_text"):
+        return evidence_bundle.combined_source_text(), evidence_bundle
+    return str(source or ""), None
+
+
+_UNITLESS_NUMERIC_WORD_RE = re.compile(
+    r"(?i)\b(?:(?:one|two|three|four|five|six|seven|eight|nine)[\s-]+hundred(?:[\s-]+(?:and[\s-]+)?)?)?"
+    r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?\b"
+    r"|\b(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\b"
+)
+_EXPLICIT_UNIT_RE = re.compile(
+    r"(?i)(?:[KMGT]i?B|gibibytes?|gigabytes?|mebibytes?|megabytes?|ms|milliseconds?|sec(?:onds?)?|s|min(?:utes?)?|hrs?|hours?|%|percent|\$|usd|tokens?|context|edits/s|req/s|fps|hz|ghz|k|m|b|x|×)\b"
+)
+
+
+def validate(v, scene, source="", evidence_bundle=None):
+    from worker.verified_evidence import build_verified_evidence_bundle, validate_visual_matches_evidence
+
+    effective_source, bundle = _resolve_evidence_source(source, evidence_bundle)
     if not scene["spoken_text"].strip():
         raise ValueError("missing narration")
     labels=set()
@@ -108,7 +127,7 @@ def validate(v,scene,source):
     literal=v.kind in ("code","terminal","evidence")
     if v.kind in ("architecture","metric","comparison","code","terminal","history","evidence") and v.basis!="source":
         raise ValueError("source required for "+v.kind)
-    if v.basis=="source" and (len(v.quote.strip())<12 or v.quote not in source):
+    if v.basis=="source" and (len(v.quote.strip())<12 or v.quote not in effective_source):
         raise ValueError("missing verbatim source passage")
     for row in v.rows:
         key=row.label.strip().casefold()
@@ -120,6 +139,10 @@ def validate(v,scene,source):
         for field in [row.label] + ([] if literal else [row.detail]):
             if re.fullmatch(r"(?i)(?:the|with|without|and|from|then|one|just|it|this|a|node ?\d+|step ?\d+|placeholder|tbd|lorem.*)",field.strip()) or field.endswith(("…","...")):
                 raise ValueError("fragment or placeholder "+field)
+        if v.kind in ("metric", "comparison", "architecture"):
+            for txt in (row.label, row.detail):
+                if _UNITLESS_NUMERIC_WORD_RE.search(txt) and not _EXPLICIT_UNIT_RE.search(txt):
+                    raise ValueError("unitless numeric-word label "+txt)
         if literal and row.detail not in v.quote:
             raise ValueError("literal absent from evidence")
         if v.kind=="architecture" and key not in v.quote.casefold():
@@ -132,10 +155,22 @@ def validate(v,scene,source):
     _bad_concept = (v.concept or "").strip()
     if _bad_concept == scene.get("archetype") or _bad_concept in {"editorial_headline_hook","mechanism_flow","clash_scorecard","evidence_press_card","economics_chart","timeline_escalation","story_metaphor_stage"} or re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+){2,}", _bad_concept):
         raise ValueError("internal snake_case identifier used as concept: "+v.concept)
+    if effective_source.strip():
+        active_bundle = bundle if bundle is not None else build_verified_evidence_bundle(effective_source)
+        ev_issues = validate_visual_matches_evidence(
+            {
+                "archetype": scene.get("archetype"),
+                "headline": scene.get("headline") or "",
+                "visual": v.model_dump(),
+            },
+            active_bundle,
+        )
+        if ev_issues:
+            raise ValueError("evidence validation failed: " + "; ".join(ev_issues[:3]))
 
 
-def attach(scene,v,source,previous=None):
-    validate(v,scene,source)
+def attach(scene, v, source="", previous=None, evidence_bundle=None):
+    validate(v, scene, source, evidence_bundle=evidence_bundle)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
     layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")
     visual_data = v.model_dump()
@@ -148,8 +183,9 @@ def attach(scene,v,source,previous=None):
     return layout
 
 
-def plan(props,source):
+def plan(props, source="", evidence_bundle=None):
     from worker.longform_director import _call_llm_with_retry
+    effective_source, bundle = _resolve_evidence_source(source, evidence_bundle)
     previous=None
     for start in range(0,len(props["scenes"]),8):
         scenes=props["scenes"][start:start+8]
@@ -164,14 +200,14 @@ def plan(props,source):
                 "For metrics put exact value and unit in detail and condition in label. Never compare unrelated tests. "
                 "Code, terminal output and quotations must be literal excerpts. No invented results. "
                 "Respect native components. For illustrative takeaways omit numbers and use an empty quote.",
-                json.dumps(context)+"\nEvidence only:\n"+source[:10000],Batch,attempts=1)
+                json.dumps(context)+"\nEvidence only:\n"+effective_source[:15000],Batch,attempts=1)
             if len(batch.visuals)!=len(pending):
                 errors={i:"incorrect visual count" for i in pending}
                 continue
             errors={}
             for i,v in zip(pending,batch.visuals):
                 try:
-                    previous=attach(scenes[i],v,source,previous)
+                    previous=attach(scenes[i],v,effective_source,previous,evidence_bundle=bundle)
                 except ValueError as e:
                     errors[i]=str(e)
             pending=list(errors)
@@ -363,11 +399,12 @@ def _append_dramatic_stat_findings(issues: list[Finding], storyboard: dict, sour
     return out
 
 
-def review_story(storyboard, source):
+def review_story(storyboard, source="", evidence_bundle=None):
     """Fail before TTS only on unresolved critical factual defects; log minor warnings without aborting."""
-    review = _run_fact_check(storyboard, source)
-    issues = _normalize_review_issues(list(review.issues or []), storyboard, source)
-    issues = _append_dramatic_stat_findings(issues, storyboard, source)
+    effective_source, _ = _resolve_evidence_source(source, evidence_bundle)
+    review = _run_fact_check(storyboard, effective_source)
+    issues = _normalize_review_issues(list(review.issues or []), storyboard, effective_source)
+    issues = _append_dramatic_stat_findings(issues, storyboard, effective_source)
     critical = [f for f in issues if f.severity == "critical"]
     minor = [f for f in issues if f.severity == "minor"]
     print(f"[LongformSemantic] review_story: preflight_critical_count={len(critical)} preflight_minor_count={len(minor)}")
@@ -380,11 +417,12 @@ def review_story(storyboard, source):
     return review
 
 
-def collect_review_issues(storyboard, source):
+def collect_review_issues(storyboard, source="", evidence_bundle=None):
     """Return every factual finding with normalized severity ('critical' | 'minor')."""
-    review = _run_fact_check(storyboard, source)
-    issues = _normalize_review_issues(list(review.issues or []), storyboard, source)
-    return _append_dramatic_stat_findings(issues, storyboard, source)
+    effective_source, _ = _resolve_evidence_source(source, evidence_bundle)
+    review = _run_fact_check(storyboard, effective_source)
+    issues = _normalize_review_issues(list(review.issues or []), storyboard, effective_source)
+    return _append_dramatic_stat_findings(issues, storyboard, effective_source)
 
 
 def _phrase_supported(value, spoken):
@@ -556,7 +594,7 @@ _REPAIR_PROMPT = (
 )
 
 
-def repair_reviewed_narration(storyboard, source, rounds=2):
+def repair_reviewed_narration(storyboard, source="", rounds=2, evidence_bundle=None):
     """Run severity-tiered factual preflight and up to 2 targeted repair passes; abort ONLY on unresolved critical issues."""
     from worker.longform_director import _call_llm_with_retry
     from worker.longform_illustrations import MIN_CHAPTER_BEATS
@@ -569,7 +607,7 @@ def repair_reviewed_narration(storyboard, source, rounds=2):
         rewrites: list[BeatRewrite] = Field(default_factory=list)
 
     max_rounds = max(1, min(2, int(rounds)))
-    source_str = str(source or "")
+    source_str, _ = _resolve_evidence_source(source, evidence_bundle)
     repair_rounds_used = 0
     needs_final_check = False
 

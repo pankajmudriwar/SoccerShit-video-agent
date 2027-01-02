@@ -4,10 +4,9 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Loader2, RefreshCw, RotateCcw, Square } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ACTIVE_NON_TERMINAL_STATUSES } from "@/lib/staleJobReaper";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import type { VideoJob } from "@/lib/types";
-
-const NON_ACTIVE_STATUSES = new Set(["awaiting_review", "published", "failed", "cancelled"]);
 
 export default function JobsQueuePage() {
   const [jobs, setJobs] = useState<VideoJob[]>([]);
@@ -95,12 +94,14 @@ export default function JobsQueuePage() {
     setBusyJobId(job.id);
     setActionError(null);
     try {
+      const meta = (job.storyboard_json as { meta?: { format_mode?: string } } | null)?.meta;
+      const isLongform = meta?.format_mode === "long_16x9";
       const res = await fetch("/api/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           jobId: job.id,
-          eventType: "render_video",
+          eventType: isLongform ? "render_longform" : "render_video",
           renderStyle: job.render_style,
         }),
       });
@@ -214,7 +215,7 @@ export default function JobsQueuePage() {
                       <span className="font-mono font-bold text-[#111111]">
                         {job.progress_percent}%
                       </span>
-                      {!NON_ACTIVE_STATUSES.has(job.status) && (
+                      {ACTIVE_NON_TERMINAL_STATUSES.has(String(job.status || "").toLowerCase()) && (
                         <button
                           type="button"
                           disabled={busyJobId === job.id}
