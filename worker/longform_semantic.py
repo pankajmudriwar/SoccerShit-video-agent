@@ -179,6 +179,77 @@ def ground_verbatim_quote(quote: str, spoken: str, source: str) -> str:
     return quote_text
 
 
+def expand_quote_for_architecture_labels(quote: str, labels: list[str], source: str) -> str:
+    """Widen a verbatim quote so architecture labels that exist in source are covered."""
+    source_text = str(source or "")
+    quote_text = str(quote or "").strip()
+    needed = [str(lab or "").strip() for lab in labels if str(lab or "").strip()]
+    if not needed or not source_text:
+        return quote_text
+    missing = [lab for lab in needed if lab.casefold() not in quote_text.casefold()]
+    if not missing:
+        return quote_text
+    low = source_text.casefold()
+    spans: list[tuple[int, int]] = []
+    for lab in missing:
+        idx = low.find(lab.casefold())
+        if idx < 0:
+            return quote_text
+        spans.append((idx, idx + len(lab)))
+    if quote_text and quote_text in source_text:
+        q0 = source_text.find(quote_text)
+        spans.append((q0, q0 + len(quote_text)))
+    start = min(item[0] for item in spans)
+    end = max(item[1] for item in spans)
+    left = source_text.rfind(".", 0, start)
+    right = source_text.find(".", end)
+    start = 0 if left < 0 else left + 1
+    end = len(source_text) if right < 0 else right + 1
+    excerpt = source_text[start:end].strip()
+    if (
+        len(excerpt) >= 12
+        and excerpt in source_text
+        and all(lab.casefold() in excerpt.casefold() for lab in needed)
+    ):
+        return excerpt
+    return quote_text
+
+
+def repair_architecture_rows(visual: Visual, source: str) -> Visual:
+    """Keep architecture labels grounded in the quote or verified source."""
+    if visual.kind != "architecture":
+        return visual
+    source_text = str(source or "")
+    quote = visual.quote
+    used = {row.label.strip().casefold() for row in visual.rows}
+    repaired_rows = []
+    changed = False
+    source_terms = [
+        term for term in re.findall(r"[A-Za-z][A-Za-z0-9+./-]{2,}", quote or source_text)
+        if term.casefold() not in {"the", "and", "for", "with", "from", "that", "this"}
+    ]
+    for row in visual.rows:
+        label = row.label.strip()
+        if label.casefold() in quote.casefold() or label.casefold() in source_text.casefold():
+            repaired_rows.append(row)
+            continue
+        replacement = ""
+        for term in source_terms:
+            candidate = term[:24]
+            if candidate.casefold() not in used and candidate.casefold() != row.detail.strip().casefold():
+                replacement = candidate
+                break
+        if not replacement:
+            repaired_rows.append(row)
+            continue
+        used.add(replacement.casefold())
+        repaired_rows.append(row.model_copy(update={"label": replacement}))
+        changed = True
+    if not changed:
+        return visual
+    return visual.model_copy(update={"rows": repaired_rows})
+
+
 def validate(v, scene, source="", evidence_bundle=None):
     from worker.verified_evidence import build_verified_evidence_bundle, validate_visual_matches_evidence
 
@@ -242,6 +313,15 @@ def attach(scene, v, source="", previous=None, evidence_bundle=None):
         )
         if grounded and grounded != getattr(v, "quote", ""):
             v = v.model_copy(update={"quote": grounded})
+    if getattr(v, "kind", "") == "architecture":
+        expanded = expand_quote_for_architecture_labels(
+            getattr(v, "quote", ""),
+            [row.label for row in getattr(v, "rows", [])],
+            effective_source,
+        )
+        if expanded and expanded != getattr(v, "quote", ""):
+            v = v.model_copy(update={"quote": expanded})
+        v = repair_architecture_rows(v, effective_source)
     validate(v, scene, source, evidence_bundle=evidence_bundle)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
     layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")
@@ -284,6 +364,27 @@ def plan(props, source="", evidence_bundle=None):
                     errors[i]=str(e)
             pending=list(errors)
             if not pending:break
+        if pending:
+            # Batch planners sometimes return the wrong visual count. Retry leftovers one scene at a time.
+            still_pending=[]
+            for i in pending:
+                context=[dict(id=start+i,component=scenes[i]["archetype"],speech=scenes[i]["spoken_text"],error=errors.get(i))]
+                try:
+                    batch=_call_llm_with_retry(
+                        "Return one explanatory visual per passage in order. Never tokenize the headline or speech. "
+                        "Each row is a meaningful progressive state, with a concise technical label and its role, relation or consequence. "
+                        "Use actual terms from the source. Quote one verbatim source passage for factual data. "
+                        "For metrics put exact value and unit in detail and condition in label. Never compare unrelated tests. "
+                        "Code, terminal output and quotations must be literal excerpts. No invented results. "
+                        "Respect native components. For illustrative takeaways omit numbers and use an empty quote.",
+                        json.dumps(context)+"\nEvidence only:\n"+effective_source[:15000],Batch,attempts=1)
+                    if len(batch.visuals)!=1:
+                        raise ValueError("incorrect visual count")
+                    previous=attach(scenes[i],batch.visuals[0],effective_source,previous,evidence_bundle=bundle)
+                except Exception as scene_exc:
+                    errors[i]=str(scene_exc)
+                    still_pending.append(i)
+            pending=still_pending
         if pending:
             raise ValueError(f"Scene {start+pending[0]} visual: {errors[pending[0]]}")
 

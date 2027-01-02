@@ -440,6 +440,36 @@ class TestDirectorSemanticAndCompiler(unittest.TestCase):
         attach(scene, visual, src, evidence_bundle=bundle)
         self.assertIn(scene["visual"]["quote"], src)
 
+    def test_semantic_attach_repairs_architecture_label_from_source(self) -> None:
+        from worker.longform_semantic import Visual, attach
+        from worker.verified_evidence import build_verified_evidence_bundle
+
+        src = (
+            "Xbox Cloud Gaming sync failed after the January outage. "
+            "The geographic scope of the failure covered multiple regions."
+        )
+        bundle = build_verified_evidence_bundle(src)
+        scene = {
+            "archetype": "mechanism_flow",
+            "headline": "Outage scope",
+            "spoken_text": "The geographic scope of the failure covered multiple regions.",
+            "micro_beats": [{}, {}],
+        }
+        visual = Visual(
+            kind="architecture",
+            basis="source",
+            quote="Xbox Cloud Gaming sync failed after the January outage.",
+            concept="Outage scope",
+            objective="Show the verified failure scope",
+            rows=[
+                {"label": "geographic scope", "detail": "multiple regions"},
+                {"label": "Xbox Cloud", "detail": "sync failed"},
+            ],
+        )
+        attach(scene, visual, src, evidence_bundle=bundle)
+        self.assertIn("geographic scope", scene["visual"]["quote"].casefold())
+        self.assertIn(scene["visual"]["quote"], src)
+
     def test_compile_micro_beats_clears_stale_payloads_preserves_motion_and_gates_evidence(self) -> None:
         from worker.compile_micro_beats import (
             compile_micro_beats,
