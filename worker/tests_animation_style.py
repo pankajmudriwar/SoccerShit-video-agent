@@ -25,7 +25,11 @@ class AnimationStyleTests(unittest.TestCase):
     def test_short_labels_stay_within_three_words(self):
         label = short_label("The sync protocol failed across the live service")
         self.assertLessEqual(len(label.split()), 3)
+        self.assertLessEqual(len(label), 28)
         self.assertNotIn("The", label.split()[:1])
+        long = short_label("speculation confirmed primary immediately atomic transactions")
+        self.assertLessEqual(len(long), 28)
+        self.assertLessEqual(len(long.split()), 3)
 
     def test_planner_grounds_labels_and_varies_scene_types(self):
         evidence = "Xbox Live sync protocol failed for 6 hours after a server timeout."

@@ -83,6 +83,9 @@ def short_label(text: str, fallback: str = "Signal") -> str:
         if len(picked) == 3:
             break
     label = " ".join(picked).strip()
+    if len(label) > 28:
+        clipped = label[:28].rsplit(" ", 1)[0].strip()
+        label = clipped or label[:28].strip()
     return label or fallback
 
 
