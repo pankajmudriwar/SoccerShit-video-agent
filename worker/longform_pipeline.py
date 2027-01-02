@@ -392,6 +392,10 @@ def prepare_longform_job(
         print(f"[LongformWorker:{job_id[:8]}] Semantic plan warning (applying safe full-canvas fallback): {str(plan_exc)[:200]}")
         props, scene_warn_3 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=1)
         scene_warn_2.extend(scene_warn_3)
+    from worker.longform_progression import sanitize_props_focus_words
+    repaired_focus = sanitize_props_focus_words(props)
+    if repaired_focus:
+        print(f"[LongformWorker:{job_id[:8]}] Restored unit-bearing focus labels on scenes {repaired_focus[:8]}")
     if scene_warn_1 or scene_warn_2:
         storyboard.setdefault("meta", {})["scene_repair_warnings"] = (scene_warn_1 + scene_warn_2)[:12]
     thumb_path = out_dir / "thumbnail.jpg"
@@ -521,6 +525,26 @@ def stitch_qa_and_upload_longform_job(
         subprocess.run(["node",str(stitch_script),"--props",str(props_path),
                         "--chunks-dir",str(chunks_dir),"--audio",str(master_wav),
                         "--out",str(final_mp4)],check=True,capture_output=True,text=True,timeout=600)
+
+    from worker.longform_progression import chunks_for_scenes, sanitize_props_focus_words
+    repaired_focus = sanitize_props_focus_words(props)
+    if repaired_focus:
+        count = len(list(chunks_dir.glob("chunk_*.mp4")))
+        targets = chunks_for_scenes(props, repaired_focus, count)
+        print(f"[LongformQA:{job_id[:8]}] Re-rendering chunks {targets} after restoring unit-bearing focus labels on scenes {repaired_focus[:8]}")
+        props_path.write_text(json.dumps(props), encoding="utf-8")
+        from worker.longform_preflight import preflight
+        props = preflight(props_path)
+        if (prep_dir/"evidence").is_dir():
+            shutil.copytree(prep_dir/"evidence", ROOT_DIR/"remotion/public/evidence", dirs_exist_ok=True)
+        if (prep_dir/"clips").is_dir():
+            shutil.copytree(prep_dir/"clips", ROOT_DIR/"remotion/public/clips", dirs_exist_ok=True)
+        for index in targets:
+            temp = chunks_dir / f"replacement-focus-{index}.mp4"
+            subprocess.run(["node", str(stitch_script.with_name("render-chunk.mjs")),
+                            "--props", str(props_path), "--chunk-index", str(index),
+                            "--total-chunks", str(count), "--out", str(temp)], check=True, timeout=2400)
+            temp.replace(chunks_dir / f"chunk_{index}.mp4")
 
     stitch()
     import time

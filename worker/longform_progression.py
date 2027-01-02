@@ -4,6 +4,25 @@ import math
 import re
 from worker.longform_toolkit import PRO
 
+_NUMBER_WORD_RE = re.compile(
+    r"^(?:\d[\d,]*(?:\.\d+)?|"
+    r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)"
+    r"(?:-(?:one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million))*)$",
+    re.IGNORECASE,
+)
+_METRIC_UNIT_WORDS = {
+    "k", "m", "gb", "gib", "mb", "mib", "tb", "tib",
+    "gig", "gigs", "gigabyte", "gigabytes",
+    "token", "tokens", "percent", "%",
+    "minute", "minutes", "second", "seconds", "hour", "hours",
+}
+_BARE_METRIC_WORDS = {"token", "tokens", "thousand", "hundred", "million", "k"}
+_METRIC_JOIN_WORDS = {"or", "to", "and", "more", "under", "over"}
+
 GEOMETRY = {"waffle_grid", "icon_array_analogy", "parallel_track", "isometric_stack"}
 PURPOSE = dict(
     editorial_headline_hook="hook",
@@ -64,15 +83,7 @@ def direct_scene(s, fps, words, attempt=0):
     for i, t in enumerate(times):
         end = times[i + 1] if i + 1 < n else span - hold
         tokens = [w.strip(".,;:?!") for f, w in local if t <= f < end]
-        focus = max((w for w in tokens if w and w not in labels), key=len, default="")
-        candidates = [
-            cue["phrase"]
-            for cue in s.get("cue_phrases", [])
-            if cue.get("phrase")
-            and cue["phrase"].lower() in " ".join(tokens).lower()
-            and len(cue["phrase"]) <= 28
-        ]
-        labels.append(max(candidates, key=len, default=focus))
+        labels.append(pick_metric_aware_focus(tokens, labels, s.get("cue_phrases") or []))
         beats.append(
             dict(
                 frame=start + t,
@@ -92,6 +103,220 @@ def direct_scene(s, fps, words, attempt=0):
         repair=attempt,
         progression=["establish", "change", "result", "complete result"][:n],
     )
+    sanitize_scene_focus_words(s)
+
+
+def _clean_token(word: str) -> str:
+    return str(word or "").strip(".,;:?!")
+
+
+def _is_number_word(word: str) -> bool:
+    return bool(_NUMBER_WORD_RE.match(_clean_token(word)))
+
+
+def _is_metric_unit(word: str) -> bool:
+    token = _clean_token(word).lower()
+    return token in _METRIC_UNIT_WORDS or bool(re.fullmatch(r"\d+k", token))
+
+
+def is_unitless_metric_label(label: str) -> bool:
+    """True when on-screen text is a bare number or number-word with no unit."""
+    words = [_clean_token(part) for part in re.findall(r"[A-Za-z0-9%+-]+", str(label or ""))]
+    words = [w for w in words if w]
+    if not words:
+        return True
+    has_number = any(_is_number_word(w) or any(ch.isdigit() for ch in w) for w in words)
+    has_unit = any(_is_metric_unit(w) for w in words)
+    return has_number and not has_unit
+
+
+_SCALE_WORDS = {"hundred", "thousand", "million"}
+
+
+def expand_metric_phrase(tokens: list[str], start: int) -> str:
+    """Keep a spoken number attached to its scale and unit words."""
+    cleaned = [_clean_token(w) for w in tokens if _clean_token(w)]
+    if start < 0 or start >= len(cleaned):
+        return ""
+    while start > 0 and _is_number_word(cleaned[start]) and _is_number_word(cleaned[start - 1]):
+        start -= 1
+    phrase = [cleaned[start]]
+    idx = start + 1
+    while idx < len(cleaned):
+        nxt = cleaned[idx]
+        low = nxt.lower()
+        if _is_number_word(nxt) or _is_metric_unit(nxt) or low in _METRIC_JOIN_WORDS:
+            phrase.append(nxt)
+            idx += 1
+            continue
+        break
+    return " ".join(phrase)
+
+
+def pick_metric_aware_focus(tokens, used, cue_phrases) -> str:
+    """Prefer cue phrases or unit-bearing metric spans over bare number words."""
+    cleaned = [_clean_token(w) for w in tokens if _clean_token(w)]
+    used_set = {str(item) for item in used if item}
+    joined = " ".join(cleaned).lower()
+    candidates = [
+        str(cue.get("phrase") or "").strip()
+        for cue in cue_phrases
+        if cue.get("phrase")
+        and str(cue.get("phrase")).lower() in joined
+        and len(str(cue.get("phrase"))) <= 28
+        and not is_unitless_metric_label(str(cue.get("phrase")))
+    ]
+    if candidates:
+        unused = [c for c in candidates if c not in used_set]
+        pool = unused or candidates
+        return max(pool, key=len)
+
+    phrases: list[str] = []
+    idx = 0
+    while idx < len(cleaned):
+        word = cleaned[idx]
+        if _is_number_word(word):
+            phrases.append(expand_metric_phrase(cleaned, idx))
+            idx += max(1, len(phrases[-1].split()))
+            continue
+        phrases.append(word)
+        idx += 1
+
+    ranked = [
+        phrase
+        for phrase in phrases
+        if phrase
+        and phrase not in used_set
+        and phrase.lower() not in _METRIC_UNIT_WORDS
+        and not is_unitless_metric_label(phrase)
+    ]
+    if ranked:
+        return max(ranked, key=len)
+    fallback = [w for w in cleaned if w and w not in used_set]
+    return max(fallback, key=len, default="")
+
+
+def row_focus_labels(scene, count: int) -> list[str] | None:
+    rows = [row for row in (scene.get("rows") or []) if isinstance(row, dict)]
+    if not rows or count <= 0:
+        return None
+    labels: list[str] = []
+    for i in range(count):
+        row = rows[min(i, len(rows) - 1)]
+        left = str(row.get("left_val") or "").strip()
+        right = str(row.get("right_val") or "").strip()
+        label = str(row.get("label") or "").strip()
+        text = " ".join(part for part in (left, right) if part) or label
+        if text:
+            labels.append(text[:28])
+    return labels or None
+
+
+def _needs_metric_repair(label: str) -> bool:
+    text = str(label or "").strip()
+    if not text:
+        return False
+    return is_unitless_metric_label(text) or text.lower() in _BARE_METRIC_WORDS
+
+
+def _compact_label(text: str, limit: int = 42) -> str:
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    cut = clean[:limit].rsplit(" ", 1)[0].strip()
+    compacted = cut or clean[:limit]
+    if _needs_metric_repair(compacted) and not _needs_metric_repair(clean):
+        return clean
+    return compacted
+
+
+def _expand_label_from_spoken(label: str, spoken: str) -> str:
+    tokens = [_clean_token(w) for w in str(spoken or "").split() if _clean_token(w)]
+    needle = _clean_token(label).lower()
+    label_words = [_clean_token(part) for part in str(label or "").split() if _clean_token(part)]
+    number_in_label = next((part for part in label_words if _is_number_word(part) or any(ch.isdigit() for ch in part)), "")
+    for idx, word in enumerate(tokens):
+        if word.lower() == needle or (number_in_label and word.lower() == number_in_label.lower()):
+            start = idx
+            phrase = expand_metric_phrase(tokens, start) if _is_number_word(word) else word
+            if number_in_label and label_words and label_words[0].lower() != word.lower():
+                phrase = f"{' '.join(label_words[:-1])} {phrase}".strip()
+            if phrase and not _needs_metric_repair(phrase):
+                return _compact_label(phrase)
+        if needle and needle in word.lower() and not number_in_label:
+            if word and not _needs_metric_repair(word):
+                return _compact_label(word)
+    # Bare unit such as "tokens": attach the nearest preceding number phrase.
+    if needle in _BARE_METRIC_WORDS or needle.endswith("token") or needle.endswith("tokens"):
+        grounded = []
+        for idx, word in enumerate(tokens):
+            if _is_number_word(word):
+                phrase = expand_metric_phrase(tokens, idx)
+                if phrase and not _needs_metric_repair(phrase):
+                    grounded.append(phrase)
+        preferred = [phrase for phrase in grounded if needle.rstrip("s") in phrase.lower() or needle in phrase.lower()]
+        pick = (preferred or grounded)
+        if pick:
+            return _compact_label(pick[-1] if preferred else pick[0])
+    return ""
+
+
+def sanitize_scene_focus_words(scene) -> bool:
+    """Repair unitless metric bullets without rewriting already grounded labels."""
+    current = [str(item) for item in (scene.get("focusWords") or [])]
+    count = len(scene.get("micro_beats") or current)
+    if count <= 0:
+        return False
+    labels = list(current[:count])
+    while len(labels) < count:
+        labels.append("")
+    if not any(_needs_metric_repair(item) for item in labels):
+        return False
+
+    spoken = str(scene.get("spoken_text") or "")
+    row_labels = row_focus_labels(scene, count) or []
+    repaired: list[str] = []
+    for idx, label in enumerate(labels):
+        if not _needs_metric_repair(label):
+            repaired.append(label)
+            continue
+        expanded = _expand_label_from_spoken(label, spoken)
+        if expanded:
+            repaired.append(expanded)
+            continue
+        if idx < len(row_labels) and row_labels[idx] and not _needs_metric_repair(row_labels[idx]):
+            repaired.append(_compact_label(row_labels[idx]))
+            continue
+        repaired.append(label)
+    scene["focusWords"] = repaired
+    return scene["focusWords"] != current
+
+
+def sanitize_props_focus_words(props) -> list[int]:
+    changed: list[int] = []
+    for idx, scene in enumerate(props.get("scenes") or []):
+        if sanitize_scene_focus_words(scene):
+            changed.append(idx)
+    return changed
+
+
+def chunks_for_scenes(props, scene_indexes, count: int) -> list[int]:
+    from worker.compile_micro_beats import plan_transition_safe_chunks
+
+    if not scene_indexes or not count:
+        return []
+    ranges = plan_transition_safe_chunks(
+        props["durationInFrames"], count, props.get("transition_windows") or []
+    )
+    chunks = set()
+    for idx in scene_indexes:
+        scene = props["scenes"][idx]
+        chunks.update(
+            k
+            for k, (start, end) in enumerate(ranges)
+            if scene["startFrame"] <= end and scene["startFrame"] + scene["durationInFrames"] > start
+        )
+    return sorted(chunks)
 
 
 def validate_scene(s, fps):
