@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 PIPELINE_SCHEMA_VERSION = "v3.0"
 # Chunk pictures depend on the renderer. Bump when scene drawing changes so resume
 # re-renders chunks while script, TTS, and prepare checkpoints stay reusable.
-RENDERER_REVISION = "longform-visual-qa-6"
+RENDERER_REVISION = "longform-visual-qa-8"
 CHECKPOINT_BUCKET = "job-exports"
 CHECKPOINT_PRIVATE_BUCKET = "job-inputs"
 CHECKPOINT_DEDICATED_BUCKET = "job-checkpoints"

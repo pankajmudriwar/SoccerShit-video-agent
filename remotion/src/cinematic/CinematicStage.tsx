@@ -167,10 +167,13 @@ export const CinematicStage: React.FC<{
   spec: CinematicSpec;
   palette?: CinematicPalette;
   durationInFrames: number;
-}> = ({ spec, palette, durationInFrames }) => {
+  transitionOutFrames?: number;
+}> = ({ spec, palette, durationInFrames, transitionOutFrames = 0 }) => {
+  const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
   const colors = palette || FALLBACK;
   const labels = (spec.labels || []).slice(0, 2);
+  const labelsVisible = frame < Math.max(1, durationInFrames - Math.max(0, transitionOutFrames));
   return (
     <AbsoluteFill style={{ background: colors.bg }}>
       <ThreeCanvas width={width} height={height} style={{ width, height }}>
@@ -192,12 +195,13 @@ export const CinematicStage: React.FC<{
           }}
         />
       ) : null}
+      {labelsVisible ? (
       <div
         style={{
           position: "absolute",
           left: 48,
           right: 48,
-          top: height > width ? 160 : 64,
+          top: height > width ? 168 : 118,
           display: "flex",
           flexDirection: "column",
           alignItems: "flex-start",
@@ -226,7 +230,8 @@ export const CinematicStage: React.FC<{
           </div>
         ))}
       </div>
-      {spec.metric ? (
+      ) : null}
+      {labelsVisible && spec.metric ? (
         <div
           style={{
             position: "absolute",
