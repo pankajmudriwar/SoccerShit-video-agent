@@ -8,6 +8,7 @@ from worker.animation_style import (
     build_short_props,
     choose_palette,
     inspect_cinematic,
+    keyword_caption_groups,
     normalize_style,
     plan_cinematic_scene,
     resolve_animation_style,
@@ -23,14 +24,32 @@ class AnimationStyleTests(unittest.TestCase):
         self.assertEqual(resolve_animation_style({"animation_style": "3d_cinematic"}, {}), "3d_cinematic")
         self.assertEqual(normalize_style("nope"), "mixed")
 
-    def test_short_labels_stay_within_three_words(self):
+    def test_short_labels_are_complete_whole_word_phrases(self):
         label = short_label("The sync protocol failed across the live service")
-        self.assertLessEqual(len(label.split()), 3)
-        self.assertLessEqual(len(label), 28)
+        self.assertGreaterEqual(len(label.split()), 2)
+        self.assertLessEqual(len(label.split()), 4)
+        self.assertLessEqual(len(label), 42)
         self.assertNotIn("The", label.split()[:1])
+        self.assertTrue(all(word.isalpha() or word[:1].isdigit() for word in label.split()))
         long = short_label("speculation confirmed primary immediately atomic transactions")
-        self.assertLessEqual(len(long), 28)
-        self.assertLessEqual(len(long.split()), 3)
+        self.assertLessEqual(len(long), 42)
+        self.assertLessEqual(len(long.split()), 4)
+        self.assertNotIn("synchronizatio", long)
+
+    def test_contractions_and_spoken_filler_are_stripped(self):
+        first = short_label("failure. You'll see exactly how this systemic breakdown occurred.")
+        second = short_label("nationwide We'll trace exact")
+        third = short_label("When player synchronization failed")
+        self.assertNotIn("ll", first.lower().split())
+        self.assertNotIn("You", first.split())
+        self.assertGreaterEqual(len(first.split()), 2)
+        self.assertLessEqual(len(first.split()), 4)
+        self.assertNotIn("ll", second.lower().split())
+        self.assertNotIn("We", second.split())
+        self.assertIn("nationwide", second.lower())
+        self.assertNotIn("synchronizatio", third.split())
+        self.assertIn("synchronization", third)
+        self.assertNotIn("When", third.split())
 
     def test_planner_grounds_labels_and_varies_scene_types(self):
         evidence = "Xbox Live sync protocol failed for 6 hours after a server timeout."
@@ -48,8 +67,9 @@ class AnimationStyleTests(unittest.TestCase):
             "timeline_corridor", "globe", "concept_metaphor",
         })
         self.assertNotEqual(first["camera"], second["camera"])
-        self.assertTrue(all(len(label.split()) <= 3 for label in first["labels"]))
-        self.assertTrue(any(term.lower() in evidence.lower() for term in first["labels"]))
+        self.assertTrue(all(2 <= len(label.split()) <= 4 for label in first["labels"]))
+        self.assertTrue(any(any(word.lower() in evidence.lower() for word in label.split()) for label in first["labels"]))
+        self.assertFalse(any("ll" in label.lower().split() for label in first["labels"]))
 
     def test_palette_avoids_recent_video(self):
         first = choose_palette("video-1")
@@ -88,9 +108,79 @@ class AnimationStyleTests(unittest.TestCase):
         self.assertEqual(normalize_style("motion_graphics"), "motion_graphics")
         self.assertEqual(resolve_animation_style({"storyboard_json": {"meta": {"animation_style": "motion_graphics"}}}, {}), "motion_graphics")
 
+    def test_longform_captions_become_short_keyword_phrases(self):
+        groups = [
+            {
+                "start_sec": 0.1,
+                "end_sec": 1.92,
+                "words": [
+                    {"w": "Six", "start": 0.1, "end": 0.4},
+                    {"w": "hours", "start": 0.4, "end": 0.7},
+                    {"w": "of", "start": 0.7, "end": 0.9},
+                    {"w": "downtime", "start": 0.9, "end": 1.3},
+                    {"w": "and", "start": 1.3, "end": 1.5},
+                    {"w": "a", "start": 1.5, "end": 1.92},
+                ],
+            },
+            {
+                "start_sec": 6.07,
+                "end_sec": 7.53,
+                "words": [
+                    {"w": "You'll", "start": 6.07, "end": 6.4},
+                    {"w": "see", "start": 6.4, "end": 6.7},
+                    {"w": "exactly", "start": 6.7, "end": 7.1},
+                    {"w": "how", "start": 7.1, "end": 7.3},
+                    {"w": "this", "start": 7.3, "end": 7.53},
+                ],
+            },
+        ]
+        rewritten = keyword_caption_groups(groups)
+        first = " ".join(word["w"] for word in rewritten[0]["words"])
+        second = " ".join(word["w"] for word in rewritten[1]["words"])
+        self.assertEqual(first, "Six hours downtime")
+        self.assertNotIn("You'll", second)
+        self.assertNotIn("ll", second.lower().split())
+        self.assertGreaterEqual(len(second.split()), 2)
+        self.assertLessEqual(len(second.split()), 4)
+        props = {
+            "width": 1920,
+            "height": 1080,
+            "caption_groups": groups,
+            "scenes": [
+                {"headline": "Xbox outage", "spoken_text": "failure. You'll see exactly how this systemic breakdown occurred."},
+                {"headline": "Nationwide", "spoken_text": "nationwide We'll trace exact"},
+            ],
+        }
+        apply_cinematic_plan(props, evidence="Xbox Live sync protocol outage lasted 6 hours", seed_key="8458")
+        report = inspect_cinematic(props)
+        self.assertTrue(report["pass"], report["issues"])
+        captions = [" ".join(word["w"] for word in group["words"]) for group in props["caption_groups"]]
+        self.assertTrue(all(2 <= len(caption.split()) <= 4 for caption in captions))
+        self.assertFalse(any("You'll" in caption or "We'll" in caption for caption in captions))
+        labels = [label for scene in props["scenes"] for label in scene["cinematic"]["labels"]]
+        self.assertFalse(any("ll" in label.lower().split() for label in labels))
+        self.assertTrue(all(2 <= len(label.split()) <= 4 for label in labels))
+
+    def test_short_captions_stay_spoken_lines(self):
+        props = build_short_props(
+            {
+                "title": "Xbox sync",
+                "caption_groups": [{"start_sec": 0, "end_sec": 1.2, "words": [{"w": "You'll"}, {"w": "see"}, {"w": "the"}, {"w": "sync"}, {"w": "fail"}]}],
+                "scenes": [{"headline": "Sync failed", "start_sec": 0, "end_sec": 2.4, "narration": "Xbox sync failed"}],
+            },
+            evidence="Xbox Live sync failed",
+            seed_key="short-1",
+        )
+        spoken = " ".join(word["w"] for word in props["caption_groups"][0]["words"])
+        self.assertEqual(spoken, "You'll see the sync fail")
+
     def test_resume_reseals_the_current_remotion_lockfile(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8")
         resume = workflow.split("Restore Prepared Checkpoint when Resuming", 1)[1].split("Prepare Micro-Beats", 1)[0]
+        stage = (Path(__file__).resolve().parents[1] / "remotion" / "src" / "cinematic" / "CinematicStage.tsx").read_text(encoding="utf-8")
+        self.assertIn("slice(0, 2)", stage)
+        self.assertIn('flexDirection: "column"', stage)
+        self.assertIn('whiteSpace: "nowrap"', stage)
         self.assertIn("cp remotion/package-lock.json longform_prep/package-lock.json", resume)
         self.assertLess(
             resume.index("cp remotion/package-lock.json longform_prep/package-lock.json"),

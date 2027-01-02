@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 PIPELINE_SCHEMA_VERSION = "v3.0"
 # Chunk pictures depend on the renderer. Bump when scene drawing changes so resume
 # re-renders chunks while script, TTS, and prepare checkpoints stay reusable.
-RENDERER_REVISION = "longform-visual-qa-5"
+RENDERER_REVISION = "longform-visual-qa-6"
 CHECKPOINT_BUCKET = "job-exports"
 CHECKPOINT_PRIVATE_BUCKET = "job-inputs"
 CHECKPOINT_DEDICATED_BUCKET = "job-checkpoints"
@@ -141,7 +141,12 @@ def visual_is_shorter_narration(visual: str, narration: str) -> bool:
     if not visual_tokens or not spoken_tokens or len(visual_tokens) > len(spoken_tokens):
         return False
     span = len(visual_tokens)
-    return any(spoken_tokens[i : i + span] == visual_tokens for i in range(len(spoken_tokens) - span + 1))
+    if any(spoken_tokens[i : i + span] == visual_tokens for i in range(len(spoken_tokens) - span + 1)):
+        return True
+    if not (2 <= len(visual_tokens) <= 4):
+        return False
+    spoken = set(spoken_tokens)
+    return all(token in spoken for token in visual_tokens)
 
 
 def drop_shorter_form_issues(issues: Sequence[str]) -> List[str]:

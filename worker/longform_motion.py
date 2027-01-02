@@ -180,10 +180,15 @@ def analyse(frames, props=None, step=0.25, interval=2, nominal=1.5):
             part = [
                 r for r in group if b["frame"] < round(r["t"] * fps) <= nxt["frame"]
             ]
+            cinematic = bool(s.get("cinematic")) or props.get("animation_style") == "3d_cinematic"
             expects_focus = (
-                bool(s.get("focusWords", [])[b["target_index"]])
-                if s.get("focusWords")
-                else False
+                False
+                if cinematic
+                else (
+                    bool(s.get("focusWords", [])[b["target_index"]])
+                    if s.get("focusWords")
+                    else False
+                )
             )
             count = sum(r["target" if expects_focus else "active"] for r in part)
             beats.append(
