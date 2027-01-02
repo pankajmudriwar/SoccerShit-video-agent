@@ -32,7 +32,7 @@ MATCH = {'lens':'camera|lens','tree':'repo|github|directory|file','request':'res
          'fan':'branch|parallel|multiple','diff':'before|after|difference','editor':'code|python',
          'lock':'security|token|access','scope':'monitor|signal','bridge':'bridge|connect',
          'chain':'agent|pipeline|flow','detail':'feature','rank':'rank','counter':'count'}
-TRANS = ['iris','slide','wipe','zoom','shutter']
+TRANS = ['iris','slide','wipe','zoom','shutter','morph']
 CAM = ['orbit','drift','push','snap','crane']
 def seed(x):
     return int(hashlib.sha256(str(x).encode()).hexdigest()[:7],16)
@@ -209,7 +209,10 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         return {k:len(set(re.findall(p,v.lower()))) for k,p in PATTERNS.items() if valid or k!='data'}
     suitability=score(title+' '+text)
     for k,n in score(title).items():suitability[k]+=n*3
-    suitability['type']+=.6
+    # Kinetic type is a rare punchline, never the default visual world.
+    suitability['type']-=.85
+    for visual in ('iso','hud','product','documentary'):
+        suitability[visual]+=.35
     counted=Counter(h['primary'] for h in past)
     candidates=sorted(suitability,key=lambda k:suitability[k]-counted[k]*.23-1.8*bool(past and past[0]['primary']==k),reverse=True)
     primary=candidates[0]
@@ -229,12 +232,21 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         # Keep the opening anchored to the selected topic. Let the story change worlds.
         if not i:local[primary]+=2
         if i and len(words(line))>25 and local.get("iso"):local["iso"]+=.75
-        if h and "urgent" in h.tone.lower():local["type"]+=.6
-        if i and i%4==3:local['type']+=1
+        if h and "urgent" in h.tone.lower():local["type"]+=.25
+        # At most one kinetic-type beat, and only as a mid-video punchline.
+        if i and i==max(1,len(scenes)//2) and local.get('type',0)>0:
+            local['type']+=.45
         family=max(local,key=local.get)
+        if family=='type' and i not in (0, max(1,len(scenes)//2), len(scenes)-1):
+            family=max((k for k in local if k!='type'),key=local.get)
         if family=='data' and not any(x['display'] in line or x['label'] in line for x in metrics):
             family=max((k for k in local if k!='data'),key=local.get)
         if valid and local.get('data',0) and any(x['display'] in line for x in metrics):family='data'
+        if i and layout:
+            prev_family=layout[-1].split('/')[0]
+            if family==prev_family and family not in ('data','dev'):
+                alts=[k for k in ('iso','hud','documentary','product') if k!=prev_family]
+                family=max(alts, key=lambda k: local.get(k,0)+(0.35 if k==support else 0)+(seed((job_id,i,k))%17)/100)
         command=next((cmd for cmd in facts.get('commands',[]) if cmd in line and cmd in excerpt and len(cmd)<=26),'')
         if facts.get('source')=='https://git-scm.com/docs/git-stash':
             spoken=re.sub(r'\bdash\s+u\b','-u',line.lower())
@@ -264,11 +276,21 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
                 if cl and cl not in noun_terms:
                     noun_terms.append(cl)
         distinct_labels=list(dict.fromkeys(hint_clean+noun_terms))
+        # Pad from passage words so diagrams can render without inventing facts.
+        if len(distinct_labels)<3:
+            for w in words(headline+' '+line+' '+title):
+                cl=_clean_structured_label(w,14)
+                if cl and cl not in distinct_labels:
+                    distinct_labels.append(cl)
+                if len(distinct_labels)>=3:
+                    break
         has_structured_labels=len(distinct_labels)>=3
         if not distinct_labels:
             fb=compact_word_boundary(headline,14) or 'Focus'
             distinct_labels=[fb]
-        labels=(distinct_labels[:3]*3)[:3]
+        while len(distinct_labels)<3:
+            distinct_labels.append(distinct_labels[-1])
+        labels=distinct_labels[:3]
         key=seed((job_id,i,attempt))
         purpose=h.purpose if h else ('hook' if not i else 'conclusion' if i==len(scenes)-1 else {'iso':'process','dev':'code','product':'product','data':'comparison','hud':'evidence'}.get(family,'result'))
         options=list(LIB[family].split())
@@ -290,15 +312,19 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
             if allowed_dev:
                 options=allowed_dev
             else:
-                # Fallback to clean kinetic typography instead of fake code/diff/tree slots
-                family='type'
-                options=['poster','hinge','dial']
+                # Keep a process diagram instead of fake code or a kinetic-type collapse.
+                family='iso' if (local.get('iso',0)+0.2)>=local.get('hud',0) else 'hud'
+                options=list(LIB[family].split())
         elif family in ('iso','hud','documentary') and not has_structured_labels:
-            # Beat lacks 3 clean structured noun/label items -> clean kinetic typography fallback
-            family='type'
-            options=['poster','hinge','dial']
-        if family=='type' and not has_structured_labels:
-            options=[o for o in options if o not in ('strip','stack')] or ['poster','dial']
+            # Labels were padded from the passage; keep the diagram family.
+            options=list(LIB[family].split())
+        if family=='type':
+            type_used=sum(1 for item in layout if str(item).startswith('type/'))
+            if type_used>=1:
+                family='iso' if local.get('iso',0)>=local.get('hud',0) else 'hud'
+                options=list(LIB[family].split())
+            elif not has_structured_labels:
+                options=[o for o in options if o not in ('strip','stack')] or ['poster','dial']
         if i==0 and past:
             filtered=[k for k in options if family+'/'+k!=past[0]['opening']]
             if filtered:options=filtered
@@ -330,7 +356,8 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         camera=min(CAM,key=lambda x:recent_camera.count(x)+2*bool(shots and shots[-1]['camera']==x)+seed((key,x))%100/100)
         emphasis=(h.emphasis if h and h.emphasis and h.emphasis in line else labels[0])
         shots.append(dict(component=component,labels=labels,headline=headline,chapter=purpose,seed=key,
-            purpose=purpose,camera=camera,transition=cut,typography='stagger' if family=='type' else 'editorial',
+            purpose=purpose,camera=camera,transition=cut,typography='stagger' if family=='type' else 'diagram',
+            motionFirst=family!='type',
             emphasis=emphasis,cue=cue,start=st,duration=dur,
             open=not i,
             tone=h.tone[:35] if h else 'explanatory',metrics=metrics if family=='data' else [],
