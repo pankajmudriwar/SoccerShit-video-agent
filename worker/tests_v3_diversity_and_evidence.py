@@ -697,6 +697,8 @@ class TestRemotionV3Invariants(unittest.TestCase):
         self.assertIn("brandLabel", lf_src)
         self.assertNotIn("<span>FetchUp</span>", lf_src)
         self.assertLess(lf_src.index("useNativeScene ?"), lf_src.index(") : shot ? ("))
+        self.assertIn("semanticVisual", lf_src)
+        self.assertIn('scene.visual?.layout !== "native"', lf_src)
         self.assertNotIn("Top y=0 progress bar lives outside CameraRig25D", lf_src)
         self.assertIn("TRANSITION_CYCLE", lf_src)
 

@@ -1,5 +1,5 @@
 import { Pro, library } from "./scenes/Pro";
-import { resolveTheme, checkTextContrast } from "./theme";
+import { resolveTheme, checkTextContrast, contrastRatio, readableInk } from "./theme";
 import { IllustratedStory } from "./IllustratedStory";
 import React from "react";
 import { paint } from "./fetchup.js";
@@ -234,6 +234,7 @@ export const computeFullCanvasRatio = (
     if (scene.blenderClip) return true;
     if (Object.hasOwn(library, scene.archetype)) return true;
     if (geometric(scene)) return true;
+    if (scene.visual && scene.visual.layout !== "native") return true;
     if (hasValidatedNativePayload(scene)) return true;
     if (scene.visual?.layout === "full") return true;
     if (motion?.[idx] && !scene.surface) return true;
@@ -392,6 +393,17 @@ const Shot = ({
       ? Math.min(76, 2600 / Math.max(1, v.concept.length))
       : Math.min(60, 1450 / Math.max(1, v.concept.length));
     const cardBg = dark ? "#102036" : "#FFFFFF";
+    const cardInk = readableInk(c.ink, cardBg);
+    const cardAccent = contrastRatio(c.accent, cardBg) >= 4.5 ? c.accent : readableInk(c.accent, cardBg);
+    const titleText =
+      /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(String(v.concept || "").trim())
+        ? s.headline
+        : v.concept;
+    const titleSize = Math.min(
+      heading,
+      wide ? 68 : 52,
+      Math.max(28, (wide ? 1680 : 640) / Math.max(8, String(titleText || "").length) * 1.55),
+    );
     const cardShadow = dark
       ? "0 18px 34px -16px rgba(0, 0, 0, 0.65), 0 4px 10px -2px rgba(0, 0, 0, 0.35)"
       : "0 18px 34px -16px rgba(15, 23, 42, 0.22), 0 4px 10px -2px rgba(15, 23, 42, 0.08)";
@@ -482,29 +494,39 @@ const Shot = ({
                 top: wide ? 156 : 172,
                 width: wide ? 1700 : 660,
                 fontWeight: 800,
-                fontSize: heading,
-                lineHeight: 1.07,
+                fontSize: titleSize,
+                lineHeight: 1.08,
                 letterSpacing: "-0.02em",
                 overflowWrap: "break-word",
+                overflow: "hidden",
+                display: "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+                maxHeight: titleSize * 2.3,
+                color: readableInk(c.ink, c.background),
                 opacity: headOpacity,
                 transform: `translate3d(0px, ${headY.toFixed(2)}px, 0px)`,
               }}
             >
-              {/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(String(v.concept || "").trim())
-                ? s.headline
-                : v.concept}
+              {titleText}
             </div>
           </Plane25D>
 
           {/* Layered 2.5D row cards strictly clear of bottom KaraokeCaptions safe zone */}
           {v.rows.map(({ label, detail }, j) => {
+            const beatCount = Math.max(1, s.micro_beats.length);
             const reveal = Math.min(
               1,
               Math.max(
                 0.08,
-                ((i + t) / Math.max(1, s.micro_beats.length)) * rowCount - j,
+                ((i + t) / beatCount) * rowCount - j,
               ),
             );
+            const activeRow = Math.min(
+              rowCount - 1,
+              Math.floor(((i + Math.min(0.999, t)) * rowCount) / beatCount),
+            );
+            const beatFill = j === activeRow ? Math.max(0.08, t) : reveal;
             const x = horizontal ? 110 + width * j : wide ? 110 : 826;
             const y = horizontal
               ? 318
@@ -538,7 +560,7 @@ const Shot = ({
                     padding: horizontal ? "22px 24px" : "14px 22px",
                     boxSizing: "border-box",
                     boxShadow: cardShadow,
-                    opacity: Math.min(1, reveal * 4.5),
+                    opacity: Math.min(1, Math.max(0.92, reveal * 4.5)),
                     transform: `translate3d(0px, ${enterLift.toFixed(2)}px, 0px)`,
                   }}
                 >
@@ -551,19 +573,40 @@ const Shot = ({
                       height: 5,
                       borderRadius: "0 0 6px 6px",
                       background: c.accent,
-                      transform: `scaleX(${reveal.toFixed(3)})`,
+                      transform: `scaleX(${beatFill.toFixed(3)})`,
                       transformOrigin: "left center",
                     }}
                   />
                   <div
                     style={{
+                      position: "absolute",
+                      left: 18,
+                      right: 18,
+                      bottom: 10,
+                      height: 8,
+                      borderRadius: 999,
+                      background: c.border,
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${Math.round(beatFill * 100)}%`,
+                        height: "100%",
+                        background: cardAccent,
+                      }}
+                    />
+                  </div>
+                  <div
+                    style={{
                       display: "flex",
                       alignItems: "center",
                       gap: 10,
-                      fontSize: horizontal
-                        ? Math.min(28, ((cardW - 60) * 1.35) / Math.max(1, label.length))
-                        : 25,
-                      color: c.accent,
+                      fontSize: Math.min(
+                        horizontal ? 28 : 25,
+                        ((cardW - 72) * 1.45) / Math.max(1, label.length),
+                      ),
+                      color: cardAccent,
                       fontWeight: 700,
                       letterSpacing: "0.02em",
                       paddingTop: horizontal ? 8 : 2,
@@ -578,7 +621,16 @@ const Shot = ({
                         background: c.accent,
                       }}
                     />
-                    <span>{label}</span>
+                    <span
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        maxWidth: cardW - 72,
+                      }}
+                    >
+                      {label}
+                    </span>
                   </div>
                   <div
                     style={{
@@ -593,8 +645,14 @@ const Shot = ({
                           : size,
                       fontWeight: 700,
                       lineHeight: 1.14,
+                      color: cardInk,
                       whiteSpace: code ? "pre-wrap" : "normal",
                       overflowWrap: code ? "anywhere" : "break-word",
+                      overflow: "hidden",
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      maxHeight: horizontal ? 92 : 64,
                     }}
                   >
                     {detail}
@@ -894,7 +952,9 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
               : chosenShape === "wipe_right"
                 ? wipeFromLeft
                 : { component: Reveal, props: { shape: chosenShape } };
+          const semanticVisual = Boolean(scene.visual) && scene.visual?.layout !== "native";
           const useNativeScene =
+            !semanticVisual &&
             hasValidatedNativePayload(scene) &&
             !(scene.visual?.layout === "full" && scene.archetype === "story_metaphor_stage" && !scene.svg_markup);
 

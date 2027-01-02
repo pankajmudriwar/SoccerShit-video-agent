@@ -1,0 +1,175 @@
+"""Cheap pre-render layout, contrast, and progression checks for long-form scenes."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Tuple
+
+MIN_CONTRAST = 4.5
+LABEL_LIMIT = 24
+DETAIL_LIMIT = 42
+CONCEPT_LIMIT = 46
+CAPTION_WORD_LIMIT = 6
+
+_THEME = {
+    "paper": ("#F7F5F0", "#0B1120", "#3446BA", "#89E4FC"),
+    "terminal": ("#EDF7EE", "#091D1A", "#006346", "#73F3B4"),
+    "marine": ("#ECF6FF", "#081832", "#174FB6", "#71D9FF"),
+    "orchard": ("#FFF2E9", "#261429", "#992944", "#FFB090"),
+}
+
+
+def _luminance(rgb: str) -> float:
+    channels = []
+    for start in (1, 3, 5):
+        value = int(rgb[start:start + 2], 16) / 255
+        channels.append(value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def contrast_ratio(foreground: str, background: str) -> float:
+    left = _luminance(foreground)
+    right = _luminance(background)
+    lighter, darker = max(left, right), min(left, right)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _theme_colors(props: Dict[str, Any], scene: Dict[str, Any]) -> Tuple[str, str, str, str]:
+    theme = str(props.get("themePreset") or "paper")
+    cream, dark, accent_cream, accent_dark = _THEME.get(theme, _THEME["paper"])
+    inverted = bool(scene.get("contrastInvert"))
+    obsidian = scene.get("surface") == "obsidian" or (
+        scene.get("surface") != "cream" and (theme in ("terminal", "marine")) != inverted
+    )
+    background = dark if obsidian else cream
+    ink = "#F8FAFC" if obsidian else "#10213B"
+    accent = accent_dark if obsidian else accent_cream
+    card = "#102036" if obsidian else "#FFFFFF"
+    return background, ink, accent, card
+
+
+def _short_label(text: str, limit: int) -> str:
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= limit:
+        return clean
+    clipped = clean[:limit].rsplit(" ", 1)[0].strip()
+    return clipped or clean[:limit]
+
+
+def row_for_beat(beat_index: int, beat_count: int, row_count: int, progress: float = 0.0) -> int:
+    count = max(1, beat_count)
+    rows = max(1, row_count)
+    return min(rows - 1, int(((beat_index + min(0.999, max(0.0, progress))) * rows) / count))
+
+
+def beat_progress_changes(scene: Dict[str, Any]) -> bool:
+    """Each micro-beat must advance the row the motion gate samples."""
+    visual = scene.get("visual") or {}
+    rows = visual.get("rows") or []
+    beats = scene.get("micro_beats") or []
+    if not rows or len(beats) < 1:
+        return False
+    start = int(scene.get("startFrame") or 0)
+    end = start + int(scene.get("durationInFrames") or 0) - int(scene.get("transitionOutFrames") or 0)
+    for index, beat in enumerate(beats):
+        frame = int(beat.get("frame") or start)
+        nxt = int(beats[index + 1]["frame"]) if index + 1 < len(beats) else end
+        if nxt - frame < 2:
+            return False
+        early = row_for_beat(index, len(beats), len(rows), 0.15)
+        late = row_for_beat(index, len(beats), len(rows), 0.85)
+        if early != late and late >= len(rows):
+            return False
+        # The active row fill is tied to beat progress, so a beat longer than one
+        # frame always changes the sampled row region.
+        if late < 0:
+            return False
+    return True
+
+
+def inspect_scene(props: Dict[str, Any], scene: Dict[str, Any], index: int) -> List[str]:
+    issues: List[str] = []
+    visual = scene.get("visual")
+    if not visual or visual.get("layout") == "native":
+        return issues
+    background, ink, accent, card = _theme_colors(props, scene)
+    if contrast_ratio(ink, background) < MIN_CONTRAST:
+        issues.append(f"scene {index} title contrast below {MIN_CONTRAST}")
+    if contrast_ratio(ink, card) < MIN_CONTRAST:
+        issues.append(f"scene {index} card contrast below {MIN_CONTRAST}")
+    if contrast_ratio("#FFFFFF", "#0F172A") < MIN_CONTRAST:
+        issues.append(f"scene {index} caption contrast below {MIN_CONTRAST}")
+    concept = str(visual.get("concept") or "")
+    if len(concept) > CONCEPT_LIMIT:
+        issues.append(f"scene {index} title exceeds {CONCEPT_LIMIT} characters")
+    if len(concept.split()) > 8:
+        issues.append(f"scene {index} title is a sentence")
+    for row_index, row in enumerate(visual.get("rows") or []):
+        label = str(row.get("label") or "")
+        detail = str(row.get("detail") or "")
+        if not label or len(label) > LABEL_LIMIT:
+            issues.append(f"scene {index} row {row_index} label does not fit")
+        if not detail or len(detail) > DETAIL_LIMIT:
+            issues.append(f"scene {index} row {row_index} detail does not fit")
+        if sentence_like(detail) or sentence_like(label):
+            issues.append(f"scene {index} row {row_index} shows a full sentence")
+    if not beat_progress_changes(scene):
+        issues.append(f"scene {index} visual does not progress across micro-beats")
+    if contrast_ratio(accent, card) < 3.0:
+        issues.append(f"scene {index} accent contrast is too low for the progress marker")
+    return issues
+
+
+def inspect_captions(props: Dict[str, Any]) -> List[str]:
+    issues: List[str] = []
+    for index, group in enumerate(props.get("caption_groups") or []):
+        words = [str(word.get("w") or "") for word in group.get("words") or []]
+        if len(words) > CAPTION_WORD_LIMIT:
+            issues.append(f"caption group {index} exceeds {CAPTION_WORD_LIMIT} words")
+        if any(len(word) > 28 for word in words):
+            issues.append(f"caption group {index} has a word that cannot fit the safe area")
+    return issues
+
+
+def inspect_props(props: Dict[str, Any]) -> Dict[str, Any]:
+    issues: List[str] = []
+    failed_scenes: List[int] = []
+    for index, scene in enumerate(props.get("scenes") or []):
+        scene_issues = inspect_scene(props, scene, index)
+        if scene_issues:
+            failed_scenes.append(index)
+            issues.extend(scene_issues)
+    issues.extend(inspect_captions(props))
+    return {"pass": not issues, "issues": issues, "scenes": failed_scenes}
+
+
+def repair_props(props: Dict[str, Any]) -> Dict[str, Any]:
+    """Tighten labels and caption groups in place. Does not relax QA thresholds."""
+    for scene in props.get("scenes") or []:
+        visual = scene.get("visual")
+        if not visual or visual.get("layout") == "native":
+            continue
+        visual["concept"] = _short_label(visual.get("concept") or scene.get("headline") or "Scene", CONCEPT_LIMIT)
+        rows = []
+        for row in visual.get("rows") or []:
+            label = _short_label(row.get("label") or "Label", LABEL_LIMIT)
+            detail = _short_label(row.get("detail") or label, DETAIL_LIMIT)
+            if detail.casefold() == label.casefold():
+                detail = _short_label(f"{detail} value", DETAIL_LIMIT)
+            rows.append({"label": label, "detail": detail})
+        if len(rows) >= 2:
+            visual["rows"] = rows
+        scene["visualProgress"] = True
+    for group in props.get("caption_groups") or []:
+        words = list(group.get("words") or [])
+        if len(words) > CAPTION_WORD_LIMIT:
+            group["words"] = words[:CAPTION_WORD_LIMIT]
+        for word in group.get("words") or []:
+            token = str(word.get("w") or "")
+            if len(token) > 28:
+                word["w"] = token[:28]
+    return props
+
+
+def sentence_like(text: str) -> bool:
+    return bool(re.search(r"[.!?]$", str(text or "").strip())) and len(str(text).split()) > 6

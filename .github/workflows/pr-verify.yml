@@ -127,7 +127,8 @@ jobs:
             worker/tests_av_pin_and_reliability.py \
             worker/tests_v3_reliability.py \
             worker/tests_v3_hooks_thumbnails.py \
-            worker/tests_v3_diversity_and_evidence.py
+            worker/tests_v3_diversity_and_evidence.py \
+            worker/tests_longform_layout_qa.py
 
       - name: Verify no workflow contains a schedule trigger
         run: |
