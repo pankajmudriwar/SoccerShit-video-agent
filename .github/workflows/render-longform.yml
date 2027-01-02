@@ -31,7 +31,7 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     outputs:
       action: ${{ steps.params.outputs.action }}
       job_id: ${{ steps.params.outputs.job_id }}
