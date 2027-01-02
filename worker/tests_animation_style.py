@@ -181,6 +181,9 @@ class AnimationStyleTests(unittest.TestCase):
         self.assertIn("slice(0, 2)", stage)
         self.assertIn('flexDirection: "column"', stage)
         self.assertIn('whiteSpace: "nowrap"', stage)
+        schema = (Path(__file__).resolve().parents[1] / "remotion" / "src" / "types.ts").read_text(encoding="utf-8")
+        self.assertIn("labels: z.array(z.string().max(42)).max(3)", schema)
+        self.assertNotIn("labels: z.array(z.string().max(28)).max(3)", schema)
         self.assertIn("cp remotion/package-lock.json longform_prep/package-lock.json", resume)
         self.assertLess(
             resume.index("cp remotion/package-lock.json longform_prep/package-lock.json"),
