@@ -982,6 +982,7 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
                       spec={scene.cinematic}
                       palette={props.cinematic_palette}
                       durationInFrames={scene.durationInFrames}
+                      transitionOutFrames={scene.transitionOutFrames ?? 0}
                     />
                   ) : scene.blenderClip ? (
                     <BlenderHybridScene scene={scene} theme={props.themePreset} />
