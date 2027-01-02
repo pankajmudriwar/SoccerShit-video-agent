@@ -31,6 +31,9 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_CLIP_BYTES = 15 * 1024 * 1024
 _PROTECTED_ARCHETYPES = frozenset({"evidence_press_card", "animated_cta_card"})
 _PREFERRED_ARCHETYPES = frozenset({"mechanism_flow", "isometric_stack", "story_metaphor_stage"})
+# Existing tech-3d-clips-v1 entries omit orientation; treat those as landscape.
+DEFAULT_CLIP_ORIENTATION = "16:9"
+_VALID_ORIENTATIONS = frozenset({"16:9", "9:16"})
 
 # Rich keyword hints complementing manifest `tags`/`keywords` (kept lowercase).
 _BUILTIN_KEYWORD_HINTS: Dict[str, Tuple[str, ...]] = {
@@ -92,12 +95,16 @@ def _validate_manifest_entry(entry: Any) -> Optional[Dict[str, Any]]:
         dur = 4.0
     if dur <= 0.1 or dur > 60.0:
         dur = 4.0
+    raw_orientation = str(entry.get("orientation") or DEFAULT_CLIP_ORIENTATION).strip()
+    if raw_orientation not in _VALID_ORIENTATIONS:
+        return None
     return {
         **entry,
         "clip_id": clip_id,
         "sha256": sha,
         "url": url,
         "duration_sec": dur,
+        "orientation": raw_orientation,
     }
 
 
@@ -149,7 +156,12 @@ def select_clip_matches(
     if not scenes or not manifest_clips or max_clips <= 0:
         return []
 
-    valid_entries = [e for raw in manifest_clips if (e := _validate_manifest_entry(raw)) is not None]
+    # Long-Form stays on landscape clips. Vertical Shorts entries are ignored here.
+    valid_entries = [
+        e
+        for raw in manifest_clips
+        if (e := _validate_manifest_entry(raw)) is not None and e.get("orientation") == "16:9"
+    ]
     if not valid_entries:
         return []
 
@@ -184,6 +196,43 @@ def select_clip_matches(
 
     chosen.sort(key=lambda item: item[0])
     return chosen
+
+
+def score_text_for_clip(text: str, entry: Dict[str, Any]) -> int:
+    """Keyword score for a free-text blob against one validated manifest entry."""
+    scene = {"headline": text, "spoken_text": text, "sublabel": "", "purpose": "", "act_title": "", "kicker": ""}
+    return _score_scene_for_clip(scene, entry)
+
+
+def select_shorts_hook_clip(
+    topic_text: str,
+    manifest_clips: List[Dict[str, Any]],
+    *,
+    min_score: int = 2,
+) -> Optional[Tuple[Dict[str, Any], int]]:
+    """Pick one Shorts hook clip: keyword-matched 9:16 first, else 16:9 crop fallback.
+
+    Returns `(entry, score)` or None when nothing clears `min_score`.
+    """
+    valid_entries = [e for raw in manifest_clips if (e := _validate_manifest_entry(raw)) is not None]
+    if not valid_entries or not str(topic_text or "").strip():
+        return None
+
+    def _best(orientation: str) -> Optional[Tuple[Dict[str, Any], int]]:
+        ranked: List[Tuple[int, str, Dict[str, Any]]] = []
+        for entry in valid_entries:
+            if entry.get("orientation") != orientation:
+                continue
+            score = score_text_for_clip(topic_text, entry)
+            if score >= min_score:
+                ranked.append((score, entry["clip_id"], entry))
+        if not ranked:
+            return None
+        ranked.sort(key=lambda item: (-item[0], item[1]))
+        score, _clip_id, entry = ranked[0]
+        return entry, score
+
+    return _best("9:16") or _best("16:9")
 
 
 def fetch_manifest(

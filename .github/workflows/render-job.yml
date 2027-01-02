@@ -61,6 +61,7 @@ jobs:
       LOGO_CACHE_DIR: ~/.cache/reelshort-logos
       PRODUCER_LOW_MEMORY_MODE: "false"
       JOB_RENDER_STYLE: ${{ github.event.client_payload.render_style || '' }}
+      SHORTS_CLIP_LIBRARY_ENABLED: ${{ vars.SHORTS_CLIP_LIBRARY_ENABLED || 'true' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
