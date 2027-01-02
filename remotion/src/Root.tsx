@@ -2,6 +2,31 @@ import React from "react";
 import { Composition } from "remotion";
 import { InsiderForceLongform } from "./InsiderForceLongform";
 import { compositionMetadata, PropsSchema, type LongformProps } from "./types";
+import { ShortCinematic, type ShortCinematicProps } from "./cinematic/ShortCinematic";
+
+const SHORT_DEFAULT: ShortCinematicProps = {
+  fps: 30,
+  width: 1080,
+  height: 1920,
+  durationInFrames: 90,
+  title: "Hook",
+  scenes: [
+    {
+      startFrame: 0,
+      durationInFrames: 90,
+      cinematic: {
+        scene_type: "hardware_reveal",
+        camera: "push",
+        lighting: "studio_key",
+        palette_id: "obsidian_cyan",
+        labels: ["Xbox", "Sync"],
+        metric: "6",
+        objects: ["Xbox"],
+        seed: 1,
+      },
+    },
+  ],
+};
 
 const DEFAULT_PROPS: LongformProps = {
   fps: 24,
@@ -96,6 +121,7 @@ const DEFAULT_PROPS: LongformProps = {
 
 export const RemotionRoot: React.FC = () => {
   return (
+    <>
     <Composition
       id="InsiderForceLongform"
       component={InsiderForceLongform}
@@ -107,5 +133,21 @@ export const RemotionRoot: React.FC = () => {
       durationInFrames={DEFAULT_PROPS.durationInFrames}
       calculateMetadata={({ props }) => compositionMetadata(props)}
     />
+    <Composition
+      id="FetchUpShortCinematic"
+      component={ShortCinematic}
+      defaultProps={SHORT_DEFAULT}
+      fps={30}
+      width={1080}
+      height={1920}
+      durationInFrames={90}
+      calculateMetadata={({ props }) => ({
+        fps: props.fps || 30,
+        width: props.width || 1080,
+        height: props.height || 1920,
+        durationInFrames: props.durationInFrames || 90,
+      })}
+    />
+    </>
   );
 };

@@ -63,7 +63,7 @@ async function main() {
   const isLinux = process.platform === "linux";
   const chromeOpts = {
     enableMultiProcessOnLinux: true,
-    ...(isLinux ? { gl: "angle", disableWebSecurity: false } : {}),
+    ...(isLinux ? { gl: props.animation_style === "3d_cinematic" ? "swangle" : "angle", disableWebSecurity: false } : {}),
   };
 
   let composition = null;
@@ -89,7 +89,8 @@ async function main() {
         browserExecutable: process.env.CHROME_EXECUTABLE_PATH || null,
         frameRange: [chunk.startFrame, chunk.endFrame],
         outputLocation: outPath,
-        timeoutInMilliseconds: 90000,
+        timeoutInMilliseconds: props.animation_style === "3d_cinematic" ? 180000 : 90000,
+        ...(props.animation_style === "3d_cinematic" ? { concurrency: 1 } : {}),
         ...(binariesDirectory ? { binariesDirectory } : {}),
         chromiumOptions: chromeOpts,
       });

@@ -384,6 +384,105 @@ def compile_qa_and_render(
     )
     shutil.copy2(master_audio_path, hf_dir / "assets" / "voiceover_en_clean.mp3")
 
+    from worker.animation_style import (
+        build_short_props,
+        inspect_cinematic,
+        render_cinematic_short,
+        resolve_animation_style,
+    )
+    animation_style = resolve_animation_style(active_job, active_job_meta)
+    sb_meta["animation_style"] = animation_style
+    if animation_style == "3d_cinematic":
+        evidence = str(sb_dict.get("source_text") or active_job.get("raw_text") or sb_dict.get("title") or "")
+        from worker.animation_style import load_recent_cinematic
+        recent_3d = load_recent_cinematic(sb, job_id)
+        short_props = build_short_props(
+            sb_dict,
+            evidence=evidence,
+            seed_key=job_id,
+            recent_types=recent_3d.get("scene_types") or [],
+            recent_cameras=recent_3d.get("cameras") or [],
+            recent_palettes=recent_3d.get("palettes") or [],
+        )
+        cinematic_report = inspect_cinematic(short_props)
+        if not cinematic_report["pass"]:
+            raise RuntimeError("3D cinematic pre-check failed: " + "; ".join(cinematic_report["issues"][:6]))
+        sb_meta["cinematic_fingerprint"] = short_props.get("cinematic_fingerprint")
+        sb_dict["meta"] = sb_meta
+        sb_path.write_text(json.dumps(sb_dict, indent=2), encoding="utf-8")
+        out_mp4 = work_dir / f"{job_id}.mp4"
+        t_render0 = _time.monotonic()
+        render_cinematic_short(short_props, Path(master_audio_path), out_mp4, work_dir)
+        timings["render_sec"] = round(_time.monotonic() - t_render0, 2)
+        from worker.fetchup_motion import history, inspect_frames
+        past = history(sb, job_id, format_mode="short_9x16")
+        if not inspect_frames(out_mp4, sb_dict, past):
+            raise ValueError("3D cinematic Short failed the motion or diversity check.")
+        from worker.qa_gate import run_pre_publish_qa
+        qa_report = run_pre_publish_qa(
+            mp4_path=out_mp4,
+            master_audio_path=master_audio_path,
+            assets_dir=hf_dir / "assets",
+            tts_engine="",
+            storyboard=sb_dict,
+        )
+        if not qa_report.get("passed"):
+            raise RuntimeError("3D cinematic Short failed pre-publish QA: " + "; ".join((qa_report.get("failures") or qa_report.get("warnings") or [])[:4]))
+        sb_meta["qa_report"] = qa_report
+        sb_dict["meta"] = sb_meta
+        # Continue through the existing upload path by marking visual QA as passed.
+        qa_passed = True
+        failures = []
+        # Jump is not available; fall through is unsafe. Upload inline below.
+        from worker.delivery import verify_export
+        file_size_mb = enforce_mp4_size_limit(out_mp4, max_mb=MAX_UPLOAD_MB)
+        video_storage_path = f"{job_id}/video.mp4"
+        with open(out_mp4, "rb") as vf:
+            sb.storage.from_("job-exports").upload(
+                path=video_storage_path,
+                file=vf.read(),
+                file_options={"content-type": "video/mp4", "upsert": "true"},
+            )
+        video_public_url = sb.storage.from_("job-exports").get_public_url(video_storage_path)
+        thumb_png = work_dir / f"{job_id}_thumb.png"
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", "0.4", "-i", str(out_mp4), "-vframes", "1", str(thumb_png)],
+            capture_output=True,
+            text=True,
+        )
+        thumb_public_url = None
+        if thumb_png.exists():
+            thumb_storage_path = f"{job_id}/thumb.png"
+            with open(thumb_png, "rb") as tf:
+                sb.storage.from_("job-exports").upload(
+                    path=thumb_storage_path,
+                    file=tf.read(),
+                    file_options={"content-type": "image/png", "upsert": "true"},
+                )
+            thumb_public_url = sb.storage.from_("job-exports").get_public_url(thumb_storage_path)
+        update_job_status(
+            sb,
+            job_id,
+            status="awaiting_review",
+            progress_percent=95,
+            step_log="3D cinematic Short ready for review (QA Passed).",
+            extra={
+                "storyboard_json": sb_dict,
+                "video_storage_path": video_storage_path,
+                "video_public_url": video_public_url,
+                "thumbnail_public_url": thumb_public_url,
+            },
+        )
+        return {
+            "ok": True,
+            "video_storage_path": video_storage_path,
+            "video_public_url": video_public_url,
+            "thumbnail_public_url": thumb_public_url,
+            "qa_report": qa_report,
+            "upload_size_mb": file_size_mb,
+            "sha256": verify_export(out_mp4),
+        }
+
     from worker.llm_router import get_model_telemetry
     from worker.thumbnail_designer import generate_shorts_cover_with_meta
 

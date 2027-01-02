@@ -99,7 +99,10 @@ def build_visual_fingerprint(board_or_props):
         else (obj.get('shots') if isinstance(obj.get('shots'), list) else (motion_plan.get('shots') or []))
     )
 
-    archetypes = [str(sc.get('archetype') or sc.get('visual_grammar') or '') for sc in scenes if isinstance(sc, dict)]
+    archetypes = [
+        str(((sc.get('cinematic') or {}).get('scene_type') if isinstance(sc.get('cinematic'), dict) else '') or sc.get('archetype') or sc.get('visual_grammar') or '')
+        for sc in scenes if isinstance(sc, dict)
+    ]
     components = [str(sh.get('component') or '') for sh in shots if isinstance(sh, dict)]
     if not components and isinstance(obj.get('layout'), list):
         components = [str(x) for x in obj['layout']]
@@ -115,8 +118,11 @@ def build_visual_fingerprint(board_or_props):
         for idx, sc in enumerate(scenes):
             if not isinstance(sc, dict):
                 continue
+            cinematic = sc.get('cinematic') if isinstance(sc.get('cinematic'), dict) else None
             v_layout = (sc.get('visual') or {}).get('layout') if isinstance(sc.get('visual'), dict) else None
-            if v_layout:
+            if cinematic and cinematic.get('scene_type'):
+                layouts.append(str(cinematic.get('scene_type')))
+            elif v_layout:
                 layouts.append(str(v_layout))
             elif idx < len(components) and components[idx]:
                 layouts.append(components[idx].split('/')[0])
@@ -130,8 +136,11 @@ def build_visual_fingerprint(board_or_props):
         cameras = [_camera_bucket(sh.get('camera')) for sh in shots if isinstance(sh, dict)]
     elif scenes:
         for sc in scenes:
+            cinematic = sc.get('cinematic') if isinstance(sc, dict) and isinstance(sc.get('cinematic'), dict) else None
             mbs = sc.get('micro_beats') if isinstance(sc, dict) else None
-            if isinstance(mbs, list) and mbs:
+            if cinematic and cinematic.get('camera'):
+                cameras.append(_camera_bucket(cinematic.get('camera')))
+            elif isinstance(mbs, list) and mbs:
                 cameras.append(_camera_bucket(mbs[min(1, len(mbs) - 1)].get('camera')))
             else:
                 cameras.append('static')

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { reapStaleJobs } from "@/lib/staleJobReaper";
 import { resolveBlenderJobConfig } from "@/lib/blender3d";
-import type { PublishMode, RenderStyle, SourceType, VideoJob } from "@/lib/types";
+import type { AnimationStyle, PublishMode, RenderStyle, SourceType, VideoJob } from "@/lib/types";
+import { normalizeAnimationStyle } from "@/lib/animationStyle";
 
 const ALLOWED_EXTS = new Set([".txt", ".md", ".pdf", ".docx"]);
 const VALID_RENDER_STYLES = new Set<RenderStyle>(["auto", "swiss_studio", "cinematic_flux"]);
@@ -68,6 +69,7 @@ export async function POST(request: NextRequest) {
     let rawBlenderStyle: unknown;
     let rawBlenderQuality: unknown;
     let rawBlenderMax3dSec: unknown;
+    let animationStyle: AnimationStyle = "mixed";
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -91,6 +93,7 @@ export async function POST(request: NextRequest) {
       rawBlenderStyle = formData.get("blender_style");
       rawBlenderQuality = formData.get("blender_quality");
       rawBlenderMax3dSec = formData.get("blender_max_3d_sec");
+      animationStyle = normalizeAnimationStyle(formData.get("animation_style"));
       if (Number.isFinite(rawDur) && rawDur >= 2 && rawDur <= 15) {
         targetDurationMin = Math.round(rawDur);
       }
@@ -158,6 +161,7 @@ export async function POST(request: NextRequest) {
         blender_style?: unknown;
         blender_quality?: unknown;
         blender_max_3d_sec?: unknown;
+        animation_style?: unknown;
       };
       sourceType = body.source_type === "file" ? "file" : "text";
       rawText = body.raw_text?.trim() || null;
@@ -175,6 +179,7 @@ export async function POST(request: NextRequest) {
       rawBlenderStyle = body.blender_style;
       rawBlenderQuality = body.blender_quality;
       rawBlenderMax3dSec = body.blender_max_3d_sec;
+      animationStyle = normalizeAnimationStyle(body.animation_style);
       if (body.longform_pitch && typeof body.longform_pitch === "object") {
         longformPitch = body.longform_pitch;
       }
@@ -226,6 +231,7 @@ export async function POST(request: NextRequest) {
           video_canvas: videoCanvas,
           voice_preset: voicePreset,
           format_mode: formatMode,
+          animation_style: animationStyle,
           render_mode: blenderResolved.config.render_mode,
           blender_style: blenderResolved.config.blender_style,
           blender_quality: blenderResolved.config.blender_quality,

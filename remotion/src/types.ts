@@ -135,6 +135,19 @@ export const SceneSchema = z
     beforeLabel: name.optional(),
     afterLabel: name.optional(),
 
+    cinematic: z
+      .object({
+        scene_type: z.string(),
+        camera: z.string(),
+        lighting: z.string(),
+        palette_id: z.string(),
+        labels: z.array(z.string().max(28)).max(3),
+        metric: z.string().max(8),
+        objects: z.array(z.string()).optional(),
+        depth_of_field: z.boolean().optional(),
+        seed: z.number().int(),
+      })
+      .optional(),
     scene_index: z.number().int().optional(),
     act_index: z.number().int().optional(),
     act_title: z.string().optional(),
@@ -333,6 +346,20 @@ export const PropsSchema = z.object({
     )
     .optional(),
   brand: z.string().optional(),
+  animation_style: z.enum(["mixed", "motion_graphics", "3d_cinematic"]).optional(),
+  cinematic_palette: z
+    .object({
+      id: z.string(),
+      bg: z.string(),
+      fog: z.string(),
+      key: z.string(),
+      accent: z.string(),
+      metal: z.string(),
+      ink: z.string(),
+      plate: z.string(),
+    })
+    .optional(),
+  cinematic_fingerprint: z.record(z.any()).optional(),
   full_canvas_ratio: z.number().min(0).max(1).optional(),
   illustrations: z
     .array(

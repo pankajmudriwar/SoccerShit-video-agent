@@ -92,6 +92,7 @@ export async function POST(req: NextRequest) {
           voice_preset: voicePreset,
           bgm_preset: bgmPreset,
           video_canvas: videoCanvas,
+          animation_style: "mixed",
         },
       },
     };

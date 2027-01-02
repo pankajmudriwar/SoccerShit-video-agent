@@ -93,6 +93,7 @@ export async function POST(req: NextRequest) {
         storyboard_json: {
           meta: {
             format_mode: "long_16x9",
+            animation_style: "mixed",
             voice_preset: voicePreset,
             bgm_preset: bgmPreset,
             video_canvas: videoCanvas,

@@ -40,7 +40,7 @@ jobs:
       (github.event_name == 'repository_dispatch' && github.event.action != 'publish_wp_guide') ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'publish-wp')
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 90
     outputs:
       job_id: ${{ steps.params.outputs.job_id }}
 
@@ -127,6 +127,11 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/motion" --ignore-scripts --no-audit --no-fund gsap@3.15.0
           echo "GSAP_RUNTIME_PATH=$RUNNER_TEMP/motion/node_modules/gsap/dist/gsap.min.js" >> "$GITHUB_ENV"
           npx --yes hyperframes@0.9.75 --version
+          if [ -f remotion/package-lock.json ]; then
+            (cd remotion && npm ci)
+          else
+            (cd remotion && npm install)
+          fi
 
       - name: Check private publication permission
         id: release_policy
@@ -138,6 +143,7 @@ jobs:
       - name: Execute Autonomous Worker
         env:
           FETCHUP_SMART_AUTHORIZED: ${{ steps.release_policy.outputs.approved }}
+          ANIMATION_STYLE: ${{ github.event.client_payload.animation_style || '' }}
           WP_USERNAME: ${{ steps.release_policy.outputs.approved == 'owner-enabled' && secrets.WP_USERNAME || '' }}
           WP_APP_PASSWORD: ${{ steps.release_policy.outputs.approved == 'owner-enabled' && secrets.WP_APP_PASSWORD || '' }}
         run: |
