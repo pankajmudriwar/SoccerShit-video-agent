@@ -4,6 +4,7 @@ import { dispatchGitHubWorkflow } from "@/lib/github";
 import { startRenderJob } from "@/lib/jobDispatch";
 import { createSupabaseJobStore } from "@/lib/jobDispatchStore";
 import type { LongformPitch } from "@/lib/types";
+import { normalizeAnimationStyle } from "@/lib/animationStyle";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +43,7 @@ export async function POST(req: NextRequest) {
       voice_preset?: string;
       bgm_preset?: string;
       video_canvas?: string;
+      animation_style?: unknown;
     };
 
     if (body.action === "scout") {
@@ -93,7 +95,7 @@ export async function POST(req: NextRequest) {
         storyboard_json: {
           meta: {
             format_mode: "long_16x9",
-            animation_style: "mixed",
+            animation_style: normalizeAnimationStyle(body.animation_style),
             voice_preset: voicePreset,
             bgm_preset: bgmPreset,
             video_canvas: videoCanvas,

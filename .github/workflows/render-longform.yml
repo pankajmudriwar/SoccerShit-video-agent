@@ -168,6 +168,13 @@ jobs:
             python -u -m worker.animation_style apply-prep \
               --prep-dir longform_prep \
               --job-id "${{ steps.params.outputs.job_id }}"
+          # The checkpoint lockfile was sealed against the renderer that prepared it.
+          # Resume renders with the current checkout, so reseal the lockfile just installed.
+          if [ ! -f remotion/package-lock.json ]; then
+            echo "Current Remotion lockfile was not generated before resume." >&2
+            exit 1
+          fi
+          cp remotion/package-lock.json longform_prep/package-lock.json
           # apply-prep rewrites props.json, so the checkpoint seal must be refreshed.
           (cd longform_prep && sha256sum package-lock.json props.json > render.sha256)
 

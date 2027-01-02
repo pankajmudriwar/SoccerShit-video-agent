@@ -13,7 +13,7 @@ import type {
   RenderStyle,
   SourceType,
 } from "@/lib/types";
-import { ANIMATION_STYLE_OPTIONS } from "@/lib/animationStyle";
+import { AnimationStylePicker } from "@/components/AnimationStylePicker";
 import { Blender3DCreatePanel } from "@/components/Blender3DControls";
 import {
   DEFAULT_BLENDER_MAX_3D_SEC,
@@ -164,6 +164,8 @@ export default function CreatePage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6" noValidate>
+          <AnimationStylePicker value={animationStyle} onChange={setAnimationStyle} />
+
           {/* Input Source Toggle */}
           <fieldset>
             <legend className="mb-2 text-sm font-bold text-[#111111]">
@@ -309,7 +311,7 @@ export default function CreatePage() {
           {/* Visual Engine Style Segmented Selector */}
           <fieldset>
             <legend className="mb-2 text-sm font-bold text-[#111111]">
-              Visual Engine Style
+              Illustration style
             </legend>
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -363,30 +365,6 @@ export default function CreatePage() {
                 ? "Context Mode pairs illustrated scenes with word-synced captions. Auto also uses this style for Shorts."
                 : "Long-form videos use Context Mode in widescreen with animated diagrams and timed captions."}
             </p>
-          </fieldset>
-
-          <fieldset>
-            <legend className="mb-1.5 text-sm font-bold text-[#111111] dark:text-[#F8FAFC]">
-              Animation Style
-            </legend>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {ANIMATION_STYLE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setAnimationStyle(opt.value)}
-                  aria-pressed={animationStyle === opt.value}
-                  className={`flex min-h-[72px] flex-col items-start justify-center rounded-2xl border px-3 py-2 text-left transition ${
-                    animationStyle === opt.value
-                      ? "border-[#111111] bg-[#111111] text-white"
-                      : "border-black/10 bg-[#FAFAFA] text-[#4B5563]"
-                  }`}
-                >
-                  <span className="text-xs font-extrabold">{opt.label}</span>
-                  <span className="text-[10px] font-semibold opacity-75">{opt.description}</span>
-                </button>
-              ))}
-            </div>
           </fieldset>
 
           {/* Format Mode Toggle (Defaults to Short 9:16) */}
