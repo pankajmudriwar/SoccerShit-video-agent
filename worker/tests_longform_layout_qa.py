@@ -79,6 +79,20 @@ class LongformLayoutQaTests(unittest.TestCase):
         captions = (ROOT / "remotion" / "src" / "components" / "KaraokeCaptions.tsx").read_text(encoding="utf-8")
         self.assertIn("captionFontSize", captions)
         self.assertIn("SAFE_INSET", captions)
+        self.assertNotIn("start_sec - 0.04", captions)
+        self.assertIn("visibleUntil", captions)
+
+    def test_caption_holds_until_the_next_line_starts(self):
+        from worker.longform_layout_qa import caption_text_at
+        props = {
+            "caption_groups": [
+                {"start_sec": 7.53, "end_sec": 9.07, "words": [{"w": "systemic"}, {"w": "breakdown"}, {"w": "occurred."}]},
+                {"start_sec": 9.48, "end_sec": 11.53, "words": [{"w": "Behind"}, {"w": "the"}, {"w": "headlines,"}]},
+            ]
+        }
+        self.assertEqual(caption_text_at(props, 9.458), "systemic breakdown occurred.")
+        self.assertEqual(caption_text_at(props, 9.48), "Behind the headlines,")
+        captions = (ROOT / "remotion" / "src" / "components" / "KaraokeCaptions.tsx").read_text(encoding="utf-8")
         self.assertIn("overflowWrap", captions)
 
     def test_contrast_meets_wcag_floor(self):
@@ -103,6 +117,54 @@ class LongformLayoutQaTests(unittest.TestCase):
             self.assertLessEqual(len(row.label), 24)
             self.assertLessEqual(len(row.detail), 42)
             self.assertLessEqual(len(row.detail.split()), 6)
+        for row in visual.rows:
+            self.assertFalse(row.detail.startswith("box "))
+            self.assertFalse(row.label[:1].islower())
+
+    def test_fallback_rows_keep_whole_words_from_a_story_title(self):
+        scene = {
+            "spoken_text": "Six hours of downtime and a single sync error triggered the second major Xbox",
+            "headline": "Xbox Outage: 2Nd Major Failure",
+        }
+        source = (
+            "Long-Form Story Title: Xbox Outage: 2nd Major Failure, 6 Hours, 1 Sync Error - shattered.io\n\n"
+            "Format: systemic_shift_documentary (6 min)\n\n"
+            "Paradox Hook: Everyone saw the headline about Xbox Outage: 2nd Major Failure, 6 Hours, 1 Sync Error - shattere, but the mechanism underneath works differently."
+        )
+        visual = fallback_grounded_visual(scene, source)
+        blob = " ".join(f"{row.label} {row.detail}" for row in visual.rows)
+        self.assertNotIn("m Story", blob)
+        self.assertFalse(any(row.detail.startswith("box ") or row.label.startswith("box ") for row in visual.rows))
+        self.assertTrue(any("Sync" in row.label or "Sync" in row.detail or "Hours" in row.detail for row in visual.rows))
+        props = {
+            "themePreset": "marine",
+            "scenes": [_scene(
+                spoken_text=scene["spoken_text"],
+                headline=scene["headline"],
+                visual={
+                    "concept": visual.concept,
+                    "objective": visual.objective,
+                    "kind": "process",
+                    "layout": "full",
+                    "basis": "source",
+                    "quote": visual.quote,
+                    "rows": [
+                        {"label": "Story", "detail": "m Story Title: Xbox Outage: 2nd Major Fail"},
+                        {"label": "Xbox", "detail": "box Outage: 2nd Major Failure, 6 Hours, 1"},
+                    ],
+                },
+            )],
+            "caption_groups": [{"start_sec": 0.1, "end_sec": 1.2, "words": [{"w": "Six"}, {"w": "hours"}]}],
+        }
+        report = inspect_props(props)
+        self.assertFalse(report["pass"])
+        repaired = repair_props(props)
+        repaired_blob = " ".join(
+            f"{row['label']} {row['detail']}" for row in repaired["scenes"][0]["visual"]["rows"]
+        )
+        self.assertNotIn("m Story", repaired_blob)
+        self.assertFalse(any(str(row["detail"]).startswith("box ") for row in repaired["scenes"][0]["visual"]["rows"]))
+        self.assertTrue(inspect_props(repaired)["pass"])
 
     def test_cta_title_follows_spoken_takeaway(self):
         props = {
@@ -146,7 +208,7 @@ class LongformLayoutQaTests(unittest.TestCase):
     def test_stale_chunks_require_renderer_revision(self):
         source = (ROOT / "worker" / "longform_recovery.py").read_text(encoding="utf-8")
         self.assertIn("renderer_revision", source)
-        self.assertEqual(RENDERER_REVISION, "longform-visual-qa-2")
+        self.assertEqual(RENDERER_REVISION, "longform-visual-qa-3")
         self.assertIn('meta.get("renderer_revision") != RENDERER_REVISION', source)
 
 

@@ -34,7 +34,11 @@ export const KaraokeCaptions: React.FC<{
   let activeGroup: CaptionGroup | null = null;
   for (let i = 0; i < captionGroups.length; i++) {
     const g = captionGroups[i];
-    if (t >= g.start_sec - 0.04 && t <= g.end_sec + 0.14) {
+    const nextStart = captionGroups[i + 1]?.start_sec;
+    // Hold the current line until the next line starts. A lead-in would paint
+    // the following scene's caption on this scene's last QA sample.
+    const visibleUntil = nextStart ?? g.end_sec + 0.35;
+    if (t >= g.start_sec && t < visibleUntil) {
       activeGroup = g;
       break;
     }

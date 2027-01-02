@@ -475,7 +475,8 @@ class TestVisionQACaptionHardening(unittest.TestCase):
                 {"start_sec": 4.0, "end_sec": 5.0, "words": []},
             ]
         }
-        self.assertTrue(is_caption_scheduled(props, 0.97))
+        self.assertFalse(is_caption_scheduled(props, 0.97))
+        self.assertTrue(is_caption_scheduled(props, 1.0))
         self.assertTrue(is_caption_scheduled(props, 2.0))
         self.assertTrue(is_caption_scheduled(props, 3.12))
         self.assertFalse(is_caption_scheduled(props, 0.5))

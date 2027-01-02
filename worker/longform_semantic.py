@@ -363,39 +363,129 @@ def validate(v, scene, source="", evidence_bundle=None):
             raise ValueError("evidence validation failed: " + "; ".join(ev_issues[:3]))
 
 
+_FALLBACK_META = frozenset({
+    "long-form", "longform", "story", "title", "format", "paradox", "hook",
+    "outline", "reference", "primary", "source", "google", "news", "act",
+    "systemic", "shift", "documentary", "shattered", "everyone", "headline",
+    "underneath", "differently", "question", "actually", "broke",
+    "shifted", "behind", "unspoken", "catch", "separate", "confirmed",
+})
+
+
+def _fallback_tokens(text: str) -> list[str]:
+    return re.findall(r"[A-Za-z0-9][A-Za-z0-9+./'-]*", str(text or ""))
+
+
+def _word_window(tokens: list[str], start: int, limit: int, max_words: int = 6) -> str:
+    chosen: list[str] = []
+    for token in tokens[start:]:
+        key = token.casefold()
+        if chosen and (key in _FALLBACK_META or "." in token or token.lower().startswith("http")):
+            break
+        candidate = " ".join(chosen + [token])
+        if len(candidate) > limit or len(chosen) >= max_words:
+            break
+        chosen.append(token)
+    return " ".join(chosen)
+
+
+def source_passage_rows(spoken: str, quote: str) -> list[Detail]:
+    """Build short whole-word labels from a source passage. Never slice mid-word."""
+    from worker.verified_evidence import _LABEL_STOPWORDS
+
+    usable_lines = []
+    for line in str(quote or "").splitlines() or [quote]:
+        stripped = line.strip()
+        if stripped and stripped[0].islower():
+            continue
+        usable_lines.append(stripped)
+    quote_tokens = [
+        token for token in _fallback_tokens(" ".join(usable_lines) or quote)
+        if len(token) > 1 or token.isdigit()
+    ]
+    spoken_tokens = {token.casefold() for token in _fallback_tokens(spoken) if len(token) >= 3}
+    ranked: list[tuple[int, int, str]] = []
+    seen: set[str] = set()
+    for index, token in enumerate(quote_tokens):
+        key = token.casefold()
+        if len(token) < 3 or key in _LABEL_STOPWORDS or key in _FALLBACK_META or key in seen:
+            continue
+        if token[0].isdigit() or "." in token or token.lower().startswith("http") or "/" in token:
+            continue
+        seen.add(key)
+        score = 2 if key in spoken_tokens else 0
+        if any(key in spoken_token or spoken_token in key for spoken_token in spoken_tokens):
+            score += 1
+        ranked.append((-score, index, token))
+    ranked.sort()
+    if any(item[0] < 0 for item in ranked) and sum(1 for item in ranked if item[0] < 0) >= 2:
+        ranked = [item for item in ranked if item[0] < 0]
+    rows: list[Detail] = []
+    used_labels: set[str] = set()
+    used_details: set[str] = set()
+    for _score, index, token in ranked:
+        label = compact_word_boundary(token[:1].upper() + token[1:], 24)
+        if not label or label.casefold() in used_labels:
+            continue
+        detail = _word_window(quote_tokens, index, 42)
+        if not detail or detail.casefold() == label.casefold() or detail.casefold() in used_details:
+            previous = index - 1
+            if previous >= 0 and quote_tokens[previous].casefold() not in _LABEL_STOPWORDS:
+                detail = _word_window(quote_tokens, previous, 42)
+            else:
+                detail = compact_word_boundary(f"{label} detail", 42)
+        if not detail or detail.casefold() == label.casefold() or detail.casefold() in used_details:
+            continue
+        if detail.casefold() in used_labels:
+            continue
+        rows.append(Detail(label=label, detail=detail))
+        used_labels.add(label.casefold())
+        used_details.add(detail.casefold())
+        if len(rows) >= 4:
+            break
+    overlap_rows = sum(
+        1 for row in rows
+        if any(token.casefold() in spoken_tokens for token in _fallback_tokens(row.label))
+    )
+    if len(rows) < 2 or overlap_rows < 2:
+        spoken_words = [
+            token for token in _fallback_tokens(spoken)
+            if len(token) >= 3 and token.casefold() not in _LABEL_STOPWORDS
+        ]
+        spoken_rows: list[Detail] = []
+        for index, token in enumerate(spoken_words):
+            label = compact_word_boundary(token[:1].upper() + token[1:], 24)
+            detail = _word_window(spoken_words, index, 42) or label
+            if detail.casefold() == label.casefold():
+                detail = compact_word_boundary(f"{label} step", 42)
+            if label.casefold() in used_labels or detail.casefold() in used_details or label.casefold() == detail.casefold():
+                continue
+            spoken_rows.append(Detail(label=label, detail=detail))
+            used_labels.add(label.casefold())
+            used_details.add(detail.casefold())
+            if len(spoken_rows) >= 2:
+                break
+        if spoken_rows:
+            overlapping = [
+                row for row in rows
+                if any(token.casefold() in spoken_tokens for token in _fallback_tokens(row.label))
+            ]
+            rows = (spoken_rows + overlapping)[:4]
+            if len(rows) < 2:
+                rows = spoken_rows[:4]
+    if len(rows) < 2:
+        raise ValueError("source passage has no readable labels")
+    return rows
+
+
 def fallback_grounded_visual(scene, source: str) -> Visual:
     """Build a source-grounded visual when the planner returns an unusable payload."""
     spoken = str(scene.get("spoken_text") or "")
     quote = ground_verbatim_quote("", spoken, source)
     if len(quote.strip()) < 12 or quote not in str(source or ""):
         raise ValueError("missing verbatim source passage")
-    from worker.verified_evidence import _LABEL_STOPWORDS
-
-    terms: list[str] = []
-    for term in re.findall(r"[A-Za-z][A-Za-z0-9+./-]{2,}", quote):
-        if term.casefold() in _LABEL_STOPWORDS:
-            continue
-        if term.casefold() not in {item.casefold() for item in terms}:
-            terms.append(term[:24])
-        if len(terms) >= 4:
-            break
-    if len(terms) < 2:
-        mid = max(12, len(quote) // 2)
-        terms = [quote[:24].strip() or "Source passage", quote[mid:mid + 24].strip() or "Verified excerpt"]
-    rows = []
-    used_details: set[str] = set()
-    for idx, term in enumerate(terms[:4]):
-        words = quote.split()
-        start = min(len(words) - 1, idx * 2) if words else 0
-        detail = " ".join(words[start:start + 4]).strip() or quote[:42]
-        detail = detail[:42].strip()
-        if detail.casefold() == term.casefold() or detail.casefold() in used_details:
-            detail = quote[idx: idx + 28].strip() or quote[:28]
-            if detail.casefold() == term.casefold() or detail.casefold() in used_details:
-                detail = f"{quote[:20].strip()} excerpt"[:42]
-        used_details.add(detail.casefold())
-        rows.append(Detail(label=term[:24], detail=detail[:42]))
-    concept = compact_word_boundary(str(scene.get("headline") or terms[0]), 46)
+    rows = source_passage_rows(spoken, quote)
+    concept = compact_word_boundary(str(scene.get("headline") or rows[0].label), 46)
     if len(concept) < 3:
         concept = "Source passage"
     return Visual(
