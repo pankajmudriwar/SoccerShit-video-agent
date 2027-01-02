@@ -975,7 +975,7 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
                 >
                   {scene.blenderClip ? (
                     <BlenderHybridScene scene={scene} theme={props.themePreset} />
-                  ) : Object.hasOwn(library, scene.archetype) ? (
+                  ) : !semanticVisual && Object.hasOwn(library, scene.archetype) ? (
                     <CameraRig25D
                       sceneStartFrame={scene.startFrame}
                       durationInFrames={scene.durationInFrames}
