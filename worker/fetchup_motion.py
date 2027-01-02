@@ -300,12 +300,10 @@ def compare_visual_fingerprints(candidate, recent, threshold=0.72):
 
 def history(sb, job_id, format_mode=''):
     """Fetch last 20 completed videos filtered by status and format_mode."""
-    query = sb.table('video_jobs').select('id,status,format_mode,storyboard_json').neq('id', job_id)
+    query = sb.table('video_jobs').select('id,status,storyboard_json').neq('id', job_id)
     if hasattr(query, 'in_'):
         query = query.in_('status', list(_COMPLETED_STATUSES))
-    if format_mode and hasattr(query, 'eq'):
-        query = query.eq('format_mode', format_mode)
-    rows = query.order('created_at', desc=True).limit(30 if format_mode else 20).execute().data or []
+    rows = query.order('created_at', desc=True).limit(60 if format_mode else 20).execute().data or []
     result = []
     for r in rows:
         if not isinstance(r, dict):
@@ -314,7 +312,8 @@ def history(sb, job_id, format_mode=''):
         if status and status not in _COMPLETED_STATUSES:
             continue
         board = r.get('storyboard_json') or {}
-        row_fmt = str(r.get('format_mode') or board.get('format_mode') or '').strip()
+        meta = board.get('meta') if isinstance(board.get('meta'), dict) else {}
+        row_fmt = str(r.get('format_mode') or board.get('format_mode') or meta.get('format_mode') or 'short_9x16').strip()
         if format_mode and row_fmt != format_mode:
             continue
         motion = board.get('motion_plan') or {}
@@ -703,7 +702,9 @@ def inspect_frames(file,board,past):
 def direct(sb,job,title,scenes,attempt=0,evidence_bundle=None):
     from worker.companion import Companion
     audience=str(job.get("instructions") or "Technology readers")
-    fmt=str(job.get('format_mode') or (job.get('storyboard_json') or {}).get('format_mode') or '').strip()
+    sb_j = job.get('storyboard_json') or {}
+    sb_m = sb_j.get('meta') if isinstance(sb_j.get('meta'), dict) else {}
+    fmt=str(job.get('format_mode') or sb_j.get('format_mode') or sb_m.get('format_mode') or '').strip()
     past=history(sb,job['id'],format_mode=fmt)
     hints=suggest(title,scenes,audience)
     if evidence_bundle is not None and hasattr(evidence_bundle, 'to_facts_dict'):

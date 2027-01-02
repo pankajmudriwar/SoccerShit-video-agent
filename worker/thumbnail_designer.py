@@ -166,7 +166,7 @@ def fetch_recent_cover_archetypes(limit: int = 4, format_mode: str = "short_9x16
         fetch_n = min(32, max(limit * 4, 12))
         res = (
             sb.table("video_jobs")
-            .select("storyboard_json, format_mode")
+            .select("storyboard_json")
             .in_("status", ["awaiting_review", "uploading", "published"])
             .order("created_at", desc=True)
             .limit(fetch_n)

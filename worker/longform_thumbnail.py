@@ -133,7 +133,7 @@ def fetch_recent_longform_cover_archetypes(sb: Any, exclude_job_id: str = "", li
     try:
         res = (
             sb.table("video_jobs")
-            .select("id, format_mode, storyboard_json")
+            .select("id, storyboard_json")
             .in_("status", ["awaiting_review", "uploading", "published"])
             .order("created_at", desc=True)
             .limit(fetch_n)
