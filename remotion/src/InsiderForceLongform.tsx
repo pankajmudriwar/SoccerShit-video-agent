@@ -267,6 +267,15 @@ const TRANSITION_CYCLE: TransitionShape[] = [
 ];
 
 type Shape = { shape: TransitionShape };
+const CinematicCrossfade = ({
+  children,
+  presentationDirection,
+  presentationProgress: t,
+}: TransitionPresentationComponentProps<Record<string, never>>) => {
+  const opacity = presentationDirection === "entering" ? t : 1 - t;
+  return <AbsoluteFill style={{ opacity }}>{children}</AbsoluteFill>;
+};
+
 const Reveal = ({
   children,
   presentationDirection,
@@ -949,13 +958,16 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
                     cand !== prevTransitionShape,
                 ) ?? TRANSITION_CYCLE[idx % TRANSITION_CYCLE.length];
           prevTransitionShape = chosenShape;
-          const presentation = scene.transition
-            ? { component: Reveal, props: { shape: chosenShape } }
-            : chosenShape === "slide_left"
-              ? slideFromRight
-              : chosenShape === "wipe_right"
-                ? wipeFromLeft
-                : { component: Reveal, props: { shape: chosenShape } };
+          const presentation =
+            props.animation_style === "3d_cinematic"
+              ? { component: CinematicCrossfade, props: {} }
+              : scene.transition
+                ? { component: Reveal, props: { shape: chosenShape } }
+                : chosenShape === "slide_left"
+                  ? slideFromRight
+                  : chosenShape === "wipe_right"
+                    ? wipeFromLeft
+                    : { component: Reveal, props: { shape: chosenShape } };
           const semanticVisual = Boolean(scene.visual) && scene.visual?.layout !== "native";
           const useNativeScene =
             !semanticVisual &&
@@ -969,6 +981,14 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
               <TransitionSeries.Sequence
                 durationInFrames={scene.durationInFrames}
               >
+                {props.animation_style === "3d_cinematic" && scene.cinematic ? (
+                  <CinematicStage
+                    spec={scene.cinematic}
+                    palette={props.cinematic_palette}
+                    durationInFrames={scene.durationInFrames}
+                    transitionOutFrames={scene.transitionOutFrames ?? 0}
+                  />
+                ) : (
                 <PaperCanvas
                   surface={scene.surface}
                   background={
@@ -977,14 +997,7 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
                       : undefined
                   }
                 >
-                  {props.animation_style === "3d_cinematic" && scene.cinematic ? (
-                    <CinematicStage
-                      spec={scene.cinematic}
-                      palette={props.cinematic_palette}
-                      durationInFrames={scene.durationInFrames}
-                      transitionOutFrames={scene.transitionOutFrames ?? 0}
-                    />
-                  ) : scene.blenderClip ? (
+                  {scene.blenderClip ? (
                     <BlenderHybridScene scene={scene} theme={props.themePreset} />
                   ) : !semanticVisual && Object.hasOwn(library, scene.archetype) ? (
                     <CameraRig25D
@@ -1088,6 +1101,7 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
                     </CameraRig25D>
                   )}
                 </PaperCanvas>
+                )}
               </TransitionSeries.Sequence>
 
               {hasNext && (
@@ -1109,7 +1123,7 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
       </TransitionSeries>
 
       {/* Static HUD Overlay Layer OUTSIDE CameraRig (zero caption clipping) */}
-      <ActStinger scenes={scenes} durationInFrames={props.durationInFrames} />
+      <ActStinger scenes={scenes} durationInFrames={props.durationInFrames} actsMeta={props.acts_meta} />
       <KaraokeCaptions captionGroups={props.caption_groups ?? []} />
     </AbsoluteFill>
   );

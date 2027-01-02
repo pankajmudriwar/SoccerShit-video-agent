@@ -5,7 +5,8 @@ import { PALETTE, type SceneProps } from "../types";
 export const ActStinger: React.FC<{
   scenes: SceneProps[];
   durationInFrames: number;
-}> = ({ scenes, durationInFrames }) => {
+  actsMeta?: Array<{ act_index: number; title: string; short_stinger_title?: string; start_sec: number; end_sec: number }>;
+}> = ({ scenes, durationInFrames, actsMeta }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const tSec = frame / fps;
@@ -20,13 +21,35 @@ export const ActStinger: React.FC<{
     }
   }
 
-  const stinger = curScene?.stinger;
-  const localSec = curScene ? tSec - curScene.start_sec : 99;
-  const showStinger = Boolean(stinger && curScene && (curScene.act_index ?? 1) >= 2 && localSec >= 0 && localSec <= 1.25);
+  const orderedActs = [...(actsMeta || [])].sort((a, b) => a.start_sec - b.start_sec);
+  let actNumber = 0;
+  let actTitle = "";
+  let actStart = 0;
+  for (let i = 0; i < orderedActs.length; i++) {
+    if (tSec + 0.001 >= orderedActs[i].start_sec) {
+      actNumber = i + 1;
+      actTitle = orderedActs[i].short_stinger_title || orderedActs[i].title;
+      actStart = orderedActs[i].start_sec;
+    }
+  }
+  const hasActs = orderedActs.length > 0;
+  const stinger = hasActs
+    ? actNumber >= 2
+      ? { badge: `ACT ${String(actNumber).padStart(2, "0")}`, title: actTitle || curScene?.stinger?.title || "" }
+      : null
+    : curScene?.stinger;
+  const localSec = hasActs
+    ? tSec - actStart
+    : curScene
+      ? tSec - curScene.start_sec
+      : 99;
+  const showStinger = hasActs
+    ? Boolean(stinger && actNumber >= 2 && localSec >= 0 && localSec <= 1.25)
+    : Boolean(stinger && curScene && (curScene.act_index ?? 1) >= 2 && localSec >= 0 && localSec <= 1.25);
 
   const slideProg = showStinger
     ? spring({
-        frame: Math.max(0, frame - (curScene?.startFrame ?? 0)),
+        frame: Math.max(0, frame - Math.round((hasActs ? actStart : curScene?.start_sec ?? 0) * fps)),
         fps,
         config: { damping: 20, stiffness: 190, mass: 0.8 },
       })
@@ -69,8 +92,8 @@ export const ActStinger: React.FC<{
         <div
           style={{
             position: "absolute",
-            top: 34,
-            left: 56,
+            top: 78,
+            left: 64,
             display: "inline-flex",
             alignItems: "center",
             gap: 14,
@@ -113,8 +136,8 @@ export const ActStinger: React.FC<{
         <div
           style={{
             position: "absolute",
-            top: 34,
-            right: 56,
+            top: 78,
+            right: 64,
             backgroundColor: PALETTE.ink,
             color: "#FFFFFF",
             fontSize: 20,

@@ -37,6 +37,10 @@ VISION_QA_PROMPT = (
     "subset of the spoken line. Short keyword captions of two to four words are valid; "
     "do not require the full spoken sentence on screen. Ignore changes in background color, "
     "word highlights, and legitimate repeated objects as their state changes.\n"
+    "6. For a 3D scene, the picture must depict the spoken claim. Reject generic abstract "
+    "blocks, slabs, rings, or spheres when the narration names a console, server, packet, "
+    "queue, lock, validator, clock, outage, or player. Reject black rectangular or circular "
+    "voids, grey planes, overlapping scenes, and act labels clipped at the top edge.\n"
     'Respond ONLY with strict JSON: {"pass": boolean, "issues": ["short issue string", ...]}. '
     'If all 8 frames pass these checks, return {"pass": true, "issues": []}.'
 )

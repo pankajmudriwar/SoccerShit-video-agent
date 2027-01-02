@@ -146,6 +146,18 @@ export const SceneSchema = z
         objects: z.array(z.string()).optional(),
         depth_of_field: z.boolean().optional(),
         seed: z.number().int(),
+        entities: z
+          .array(z.object({ kind: z.string(), role: z.string().optional() }))
+          .min(1)
+          .max(4)
+          .optional(),
+        action: z.string().optional(),
+        primary: z.string().optional(),
+        template_id: z.string().optional(),
+        narration: z.string().optional(),
+        start_sec: z.number().optional(),
+        end_sec: z.number().optional(),
+        cue: z.number().min(0).max(1).optional(),
       })
       .optional(),
     scene_index: z.number().int().optional(),
