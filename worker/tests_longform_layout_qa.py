@@ -205,6 +205,18 @@ class LongformLayoutQaTests(unittest.TestCase):
         longform = (ROOT / "remotion" / "src" / "InsiderForceLongform.tsx").read_text(encoding="utf-8")
         self.assertIn("!semanticVisual && Object.hasOwn(library, scene.archetype)", longform)
 
+    def test_layout_repair_stages_clips_before_rerender(self):
+        pipeline = (ROOT / "worker" / "longform_pipeline.py").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8")
+        self.assertIn("def stage_prep_media", pipeline)
+        self.assertLess(
+            pipeline.index("stage_prep_media(prep_dir)"),
+            pipeline.index('f"layout-repair-{chunk_index}.mp4"'),
+        )
+        stitch = workflow.split("stitch_and_upload:", 1)[1]
+        self.assertIn("longform_prep/clips", stitch)
+        self.assertLess(stitch.index("longform_prep/clips"), stitch.index("stitch-qa-upload"))
+
     def test_stale_chunks_require_renderer_revision(self):
         source = (ROOT / "worker" / "longform_recovery.py").read_text(encoding="utf-8")
         self.assertIn("renderer_revision", source)
