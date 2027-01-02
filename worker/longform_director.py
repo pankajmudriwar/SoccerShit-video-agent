@@ -1721,6 +1721,7 @@ def direct_longform_storyboard(
         "yt_tags": bp.yt_tags,
         "hook_candidates": hook_candidates,
         "selected_hook_type": selected_hook_type,
+        "selected_hook_line": selected_hook_line,
         "chapters": chapters_out,
     }
     if evidence_bundle is not None and getattr(evidence_bundle, "source_sha256", ""):

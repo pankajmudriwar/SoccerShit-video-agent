@@ -294,6 +294,11 @@ def compile_qa_and_render(
         hook_selection = sb_dict.get("hook_selection") or sb_meta.get("hook_selection") or active_job_meta.get("hook_selection")
     if hook_selection:
         sb_meta["hook_selection"] = hook_selection
+        print(
+            "[HookEngine] Shorts storyboard hook "
+            f"{hook_selection.get('selected_hook_type') or 'unknown'} "
+            f"candidates={len(hook_selection.get('candidates') or [])}"
+        )
     for mk in ("bgm_preset", "voice_preset", "video_canvas"):
         if active_job_meta.get(mk) and not sb_meta.get(mk):
             sb_meta[mk] = active_job_meta[mk]
@@ -652,6 +657,22 @@ def compile_qa_and_render(
     sb_dict["meta"]["cover_model"] = cover_meta.get("cover_model", "playwright_html")
     if cover_candidates_meta:
         sb_dict["meta"]["cover_candidates"] = cover_candidates_meta
+        print(
+            "[ThumbnailEngine] Shorts candidates="
+            f"{len(cover_candidates_meta)} "
+            f"winner={cover_meta.get('cover_archetype') or ''} "
+            f"subject={cover_meta.get('subject_name') or 'none'} "
+            f"source={cover_meta.get('asset_source') or 'illustration'}"
+        )
+    motion_plan = sb_dict.get("motion_plan") or {}
+    sim_report = motion_plan.get("similarity_report") or {}
+    if sim_report:
+        print(
+            "[VisualFingerprint] Shorts "
+            f"max_similarity={sim_report.get('max_similarity')} "
+            f"too_repetitive={sim_report.get('too_repetitive')} "
+            f"violations={sim_report.get('violations') or []}"
+        )
     if cover_meta.get("asset_license"):
         sb_dict["meta"]["cover_asset_license"] = cover_meta["asset_license"]
     if cover_meta.get("subject_name"):

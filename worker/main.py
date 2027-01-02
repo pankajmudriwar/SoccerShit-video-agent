@@ -9,6 +9,7 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -267,7 +268,48 @@ def process_render_job(job_id: str) -> None:
         from worker.companion import Companion
         companion = Companion(sb,job)
         source_text = companion.begin(source_text)
-        script = pass1_generate_script(genai_client, source_text, instructions, watermark)
+        ViralScriptOutput = None
+        job_fingerprint = persist_stage_bundle = restore_latest_stage_bundle = None
+        try:
+            from worker.director_agent import ViralScriptOutput
+            from worker.longform_recovery import (
+                job_fingerprint,
+                persist_stage_bundle,
+                restore_latest_stage_bundle,
+            )
+        except Exception as resume_import_exc:
+            print(f"[Worker:{job_id[:8]}] Checkpoint helpers unavailable ({type(resume_import_exc).__name__}).")
+        work_dir.mkdir(parents=True, exist_ok=True)
+        fingerprint = job_fingerprint(job) if job_fingerprint else ""
+        if restore_latest_stage_bundle and fingerprint:
+            restore_latest_stage_bundle(
+                sb, job_id, work_dir, fingerprint, ("directing", "sync", "tts", "script")
+            )
+        script_path = work_dir / "script.json"
+        script = None
+        if script_path.is_file() and ViralScriptOutput is not None:
+            try:
+                payload = json.loads(script_path.read_text(encoding="utf-8"))
+                hook_selection = payload.pop("hook_selection", None) if isinstance(payload, dict) else None
+                script = ViralScriptOutput.model_validate(payload)
+                if hook_selection:
+                    script.hook_selection = hook_selection
+                print(f"[Worker:{job_id[:8]}] Resumed script checkpoint; skipping regeneration.")
+            except Exception as resume_exc:
+                print(f"[Worker:{job_id[:8]}] Script checkpoint unusable ({type(resume_exc).__name__}); regenerating.")
+                script = None
+        if script is None:
+            script = pass1_generate_script(genai_client, source_text, instructions, watermark)
+            if hasattr(script, "model_dump"):
+                payload = script.model_dump()
+                payload["hook_selection"] = getattr(script, "hook_selection", None)
+                script_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                if persist_stage_bundle and fingerprint:
+                    persist_stage_bundle(
+                        sb, job_id, work_dir, fingerprint, "script",
+                        artifacts={"script.json": str(script_path)},
+                        include_patterns=("script.json", "checkpoint_manifest.json"),
+                    )
         stage_timings["script_sec"] = round(_time.monotonic() - t_s0, 2)
 
         if is_job_cancelled(sb, job_id):
@@ -291,12 +333,22 @@ def process_render_job(job_id: str) -> None:
         voice_preset = str(job.get("voice_preset") or job_meta.get("voice_preset") or "fenrir_investigative").strip()
         bgm_preset = str(job.get("bgm_preset") or job_meta.get("bgm_preset") or "auto").strip()
         print(f"[Worker:{job_id[:8]}] Resolved audio presets: voice_preset={voice_preset}, bgm_preset={bgm_preset}")
-        clean_audio = synthesize_and_clean_audio(
-            script.spoken_narration,
-            work_dir,
-            narration_beats=getattr(script, "narration_beats", None),
-            voice_preset=voice_preset,
-        )
+        clean_audio = work_dir / "voiceover_en_clean.mp3"
+        if clean_audio.is_file() and clean_audio.stat().st_size > 0:
+            print(f"[Worker:{job_id[:8]}] Resumed TTS checkpoint; skipping voiceover regeneration.")
+        else:
+            clean_audio = synthesize_and_clean_audio(
+                script.spoken_narration,
+                work_dir,
+                narration_beats=getattr(script, "narration_beats", None),
+                voice_preset=voice_preset,
+            )
+            if persist_stage_bundle and fingerprint:
+                persist_stage_bundle(
+                    sb, job_id, work_dir, fingerprint, "tts",
+                    artifacts={"script.json": str(script_path), "voiceover_en_clean.mp3": str(clean_audio)},
+                    include_patterns=("script.json", "voiceover_en_clean.mp3", "checkpoint_manifest.json"),
+                )
         stage_timings["tts_sec"] = round(_time.monotonic() - t_t0, 2)
 
         if is_job_cancelled(sb, job_id):
@@ -309,7 +361,21 @@ def process_render_job(job_id: str) -> None:
         stage = "whisper_sync"
         update_job_status(sb, job_id, status="syncing", progress_percent=42, step_log="Running faster-whisper + ground-truth script alignment...")
         ts_path = work_dir / "timestamps.json"
-        timestamps_data = extract_word_timestamps(clean_audio, ts_path, canonical_script=script.spoken_narration)
+        if ts_path.is_file() and ts_path.stat().st_size > 0:
+            timestamps_data = json.loads(ts_path.read_text(encoding="utf-8"))
+            print(f"[Worker:{job_id[:8]}] Resumed sync checkpoint; skipping Whisper regeneration.")
+        else:
+            timestamps_data = extract_word_timestamps(clean_audio, ts_path, canonical_script=script.spoken_narration)
+            if persist_stage_bundle and fingerprint:
+                persist_stage_bundle(
+                    sb, job_id, work_dir, fingerprint, "sync",
+                    artifacts={
+                        "script.json": str(script_path),
+                        "voiceover_en_clean.mp3": str(clean_audio),
+                        "timestamps.json": str(ts_path),
+                    },
+                    include_patterns=("script.json", "voiceover_en_clean.mp3", "timestamps.json", "checkpoint_manifest.json"),
+                )
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before storyboarding; halting cleanly.")
@@ -319,15 +385,53 @@ def process_render_job(job_id: str) -> None:
         # 4. AI Visual Direction
         stage = "directing_storyboard"
         update_job_status(sb, job_id, status="directing", progress_percent=54, step_log=f"Directing storyboard (render_style={render_style}) locked to word timestamps...")
-        storyboard = pass2_direct_storyboard(
-            genai_client,
-            script,
-            timestamps_data,
-            instructions,
-            watermark,
-            render_style=render_style,
-            work_dir=work_dir,
-        )
+        storyboard_path = work_dir / "storyboard.json"
+        storyboard = None
+        if storyboard_path.is_file() and storyboard_path.stat().st_size > 0:
+            try:
+                raw_board = json.loads(storyboard_path.read_text(encoding="utf-8"))
+                try:
+                    from worker.scene_artist import BespokeStoryboard
+                    storyboard = BespokeStoryboard.model_validate(raw_board)
+                except Exception:
+                    if isinstance(raw_board, dict) and raw_board.get("scenes"):
+                        storyboard = raw_board
+                    else:
+                        raise
+                print(f"[Worker:{job_id[:8]}] Resumed directing checkpoint; skipping storyboard regeneration.")
+            except Exception as resume_exc:
+                print(f"[Worker:{job_id[:8]}] Directing checkpoint unusable ({type(resume_exc).__name__}); regenerating.")
+                storyboard = None
+        if storyboard is None:
+            storyboard = pass2_direct_storyboard(
+                genai_client,
+                script,
+                timestamps_data,
+                instructions,
+                watermark,
+                render_style=render_style,
+                work_dir=work_dir,
+            )
+            dumped = storyboard.model_dump() if hasattr(storyboard, "model_dump") else storyboard
+            if isinstance(dumped, dict):
+                storyboard_path.write_text(json.dumps(dumped, indent=2), encoding="utf-8")
+                if persist_stage_bundle and fingerprint:
+                    persist_stage_bundle(
+                        sb, job_id, work_dir, fingerprint, "directing",
+                        artifacts={
+                            "script.json": str(script_path),
+                            "voiceover_en_clean.mp3": str(clean_audio),
+                            "timestamps.json": str(ts_path),
+                            "storyboard.json": str(storyboard_path),
+                        },
+                        include_patterns=(
+                            "script.json",
+                            "voiceover_en_clean.mp3",
+                            "timestamps.json",
+                            "storyboard.json",
+                            "checkpoint_manifest.json",
+                        ),
+                    )
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before Playwright render; halting cleanly.")
@@ -464,6 +568,10 @@ def process_render_job(job_id: str) -> None:
             error_message=full_err,
         )
         print(f"[Worker:{job_id[:8]}] Preserving local work_dir for recovery/debugging: {work_dir}")
+        # Keep a finished MP4 if a later metadata/upload stage failed.
+        local_mp4 = work_dir / f"{job_id}.mp4"
+        if local_mp4.is_file() and local_mp4.stat().st_size > 0:
+            print(f"[Worker:{job_id[:8]}] Preserved completed Short export at {local_mp4.name}.")
         raise
     finally:
         if should_cleanup and work_dir.exists():

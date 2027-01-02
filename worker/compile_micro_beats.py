@@ -859,6 +859,7 @@ def _enforce_scene_evidence_gate(scene: Dict[str, Any], s_idx: int, evidence_bun
         return []
     print(f"[CompileMicroBeats] Scene {s_idx} failed evidence gate ({len(issues)} issues): {issues[:4]}")
     joined = " ".join(issues)
+    # Repair first, then fail closed if the scene still contradicts verified evidence.
     if "visual." in joined:
         scene.pop("visual", None)
     if "nodes[" in joined:
@@ -889,6 +890,12 @@ def _enforce_scene_evidence_gate(scene: Dict[str, Any], s_idx: int, evidence_bun
         _clear_stale_archetype_payloads(scene, arch)
     scene["evidence_stripped"] = True
     scene["evidence_violations"] = issues[:12]
+    remaining = validate_visual_matches_evidence(scene, evidence_bundle)
+    if remaining:
+        raise ValueError(
+            f"Scene {s_idx} failed evidence gate after repair: {remaining[:4]}"
+        )
+    print(f"[CompileMicroBeats] Scene {s_idx} evidence gate repaired by stripping ungrounded payloads.")
     return [f"scene[{s_idx}]:{iss}" for iss in issues]
 
 

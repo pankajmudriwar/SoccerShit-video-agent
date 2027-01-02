@@ -41,6 +41,9 @@ from worker.longform_recovery import (
     motion_needs_repair,
     record_failure,
     reusable_prep,
+    persist_stage_bundle,
+    restore_checkpoint_bundle,
+    restore_latest_stage_bundle,
     save_stage_checkpoint,
     still_or_broken_motion,
     write_checkpoint,
@@ -306,6 +309,9 @@ def prepare_longform_job(
 
     from worker.longform_preflight import preflight, compact
     fingerprint = job_fingerprint(job)
+    if not reusable_prep(out_dir, fingerprint):
+        restore_checkpoint_bundle(sb, job_id, out_dir, fingerprint, stage="prepare")
+        restore_latest_stage_bundle(sb, job_id, out_dir, fingerprint, ("tts", "script"))
     if reusable_prep(out_dir, fingerprint):
         props = preflight(out_dir / "props.json")
         storyboard = json.loads((out_dir / "storyboard.json").read_text(encoding="utf-8"))
@@ -352,7 +358,6 @@ def prepare_longform_job(
             }
         )
 
-    update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...", error_message=None)
     source_text = ingest_job_source(sb, job, work_dir)
     genai_client = get_genai_client()
     from worker.companion import Companion
@@ -367,29 +372,50 @@ def prepare_longform_job(
     )
     evidence_bundle_path = out_dir / "evidence_bundle.json"
     save_evidence_bundle(evidence_bundle, evidence_bundle_path)
-    storyboard = direct_longform_storyboard(
-        genai_client,
-        source_text=source_text,
-        instructions=(job.get("instructions") or "").strip(),
-        pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
-        target_duration_min=target_duration_min,
-        voice_preset=voice_preset,
-        evidence_bundle=evidence_bundle,
-    )
+    script_ckpt_path = out_dir / "script_checkpoint.json"
+    resumed_script = False
+    if script_ckpt_path.is_file():
+        try:
+            storyboard = json.loads(script_ckpt_path.read_text(encoding="utf-8"))
+            resumed_script = isinstance(storyboard, dict) and bool(storyboard.get("chapters"))
+        except Exception:
+            resumed_script = False
+    if resumed_script:
+        print(f"[LongformWorker:{job_id[:8]}] Resumed script checkpoint; skipping regeneration.")
+        update_job_status(sb, job_id, status="scripting", progress_percent=18, step_log="Reused finished script from the previous attempt.", error_message=None)
+    else:
+        update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...", error_message=None)
+        storyboard = direct_longform_storyboard(
+            genai_client,
+            source_text=source_text,
+            instructions=(job.get("instructions") or "").strip(),
+            pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
+            target_duration_min=target_duration_min,
+            voice_preset=voice_preset,
+            evidence_bundle=evidence_bundle,
+        )
     from worker.longform_illustrations import _word_count
     evidence_excerpt = str(research_data.get("raw_excerpt") or "")
-    finalize_longform_script(
-        storyboard,
-        source_text,
-        (job.get("instructions") or "").strip(),
-        evidence_excerpt,
-        evidence_bundle=evidence_bundle,
-    )
+    if not resumed_script:
+        finalize_longform_script(
+            storyboard,
+            source_text,
+            (job.get("instructions") or "").strip(),
+            evidence_excerpt,
+            evidence_bundle=evidence_bundle,
+        )
     if storyboard.get("hook_candidates") or storyboard.get("selected_hook_type"):
         storyboard.setdefault("meta", {})["hook_selection"] = {
             "selected_hook_type": str(storyboard.get("selected_hook_type") or ""),
+            "selected_hook": str(storyboard.get("selected_hook_line") or storyboard.get("hook_line") or ""),
             "candidates": list(storyboard.get("hook_candidates") or [])[:5],
         }
+        print(
+            "[HookEngine] Long-form selected "
+            f"{storyboard.get('selected_hook_type') or 'unknown'} "
+            f"candidates={len(storyboard.get('hook_candidates') or [])} "
+            f"line={str(storyboard.get('selected_hook_line') or (storyboard.get('hook_candidates') or [''])[0])[:140]!r}"
+        )
     pf = (storyboard.get("meta") or {}).get("preflight") or {}
     pf_crit = int(pf.get("preflight_critical_count", 0))
     pf_minor = int(pf.get("preflight_minor_count", 0))
@@ -403,9 +429,10 @@ def prepare_longform_job(
     pf_tag = f" (preflight_critical_count={pf_crit}, preflight_minor_count={pf_minor})" if (pf_crit or pf_minor) else ""
     update_job_status(sb,job_id,step_log=("Writing finished."+pf_tag+note)[:200], extra={'generated_script':script})
     companion.prepare(script)
-    script_ckpt_path = out_dir / "script_checkpoint.json"
     script_ckpt_path.write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
-    save_stage_checkpoint(
+    persist_stage_bundle(
+        sb,
+        job_id,
         out_dir,
         fingerprint,
         "script",
@@ -414,24 +441,49 @@ def prepare_longform_job(
             "evidence_bundle.json": str(evidence_bundle_path),
         },
         metadata={"words": words, "selected_hook_type": str(storyboard.get("selected_hook_type") or "")},
-        sb=sb,
-        job_id=job_id,
+        include_patterns=("script_checkpoint.json", "evidence_bundle.json", "checkpoint_manifest.json"),
     )
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")
 
-    update_job_status(sb, job_id, status="audio", progress_percent=28, step_log="Synthesizing narration and aligning chapter cues...")
+    tts_audio_path = out_dir / "voiceover_longform.mp3"
+    tts_words_path = out_dir / "longform_words.json"
+    resumed_tts = (
+        tts_audio_path.is_file()
+        and tts_words_path.is_file()
+        and (out_dir / "tts_checkpoint.json").is_file()
+        and bool(storyboard.get("words") or storyboard.get("chapters"))
+    )
+    if resumed_tts:
+        print(f"[LongformWorker:{job_id[:8]}] Resumed TTS checkpoint; skipping narration regeneration.")
+        update_job_status(sb, job_id, status="audio", progress_percent=36, step_log="Reused finished narration from the previous attempt.", error_message=None)
+        audio_out = {
+            "audio_path": tts_audio_path,
+            "timestamps_path": out_dir / "longform_timestamps.json",
+            "words": json.loads(tts_words_path.read_text(encoding="utf-8")),
+            "duration_sec": storyboard.get("total_duration_sec") or 0.0,
+            "storyboard": storyboard,
+        }
+    else:
+        update_job_status(sb, job_id, status="audio", progress_percent=28, step_log="Synthesizing narration and aligning chapter cues...")
 
-    def chapter_progress(number, total, backup):
-        if is_job_cancelled(sb, job_id):
-            raise RuntimeError("Job cancelled during narration.")
-        action = "Matching backup voice" if backup else "Recording narration"
-        update_job_status(sb, job_id, status="audio", progress_percent=28 + int(12*(number-1)/total),
-                          step_log=f"{action} for chapter {number} of {total}...")
+        def chapter_progress(number, total, backup):
+            if is_job_cancelled(sb, job_id):
+                raise RuntimeError("Job cancelled during narration.")
+            action = "Matching backup voice" if backup else "Recording narration"
+            update_job_status(sb, job_id, status="audio", progress_percent=28 + int(12*(number-1)/total),
+                              step_log=f"{action} for chapter {number} of {total}...")
 
-    audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset,
-                                                   on_chapter=chapter_progress)
-    storyboard = audio_out["storyboard"]
+        audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset,
+                                                       on_chapter=chapter_progress)
+        storyboard = audio_out["storyboard"]
+        if Path(audio_out["audio_path"]).is_file():
+            shutil.copy2(audio_out["audio_path"], tts_audio_path)
+        tts_words_path.write_text(json.dumps(audio_out.get("words") or [], indent=2), encoding="utf-8")
+        ts_src = Path(audio_out.get("timestamps_path") or "")
+        if ts_src.is_file():
+            shutil.copy2(ts_src, out_dir / "longform_timestamps.json")
+        (out_dir / "script_checkpoint.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
     tts_ckpt_path = out_dir / "tts_checkpoint.json"
     tts_ckpt_path.write_text(
         json.dumps(
@@ -444,14 +496,28 @@ def prepare_longform_job(
         ),
         encoding="utf-8",
     )
-    save_stage_checkpoint(
+    persist_stage_bundle(
+        sb,
+        job_id,
         out_dir,
         fingerprint,
         "tts",
-        artifacts={"tts_checkpoint.json": str(tts_ckpt_path)},
+        artifacts={
+            "tts_checkpoint.json": str(tts_ckpt_path),
+            "voiceover_longform.mp3": str(tts_audio_path),
+            "longform_words.json": str(tts_words_path),
+            "script_checkpoint.json": str(out_dir / "script_checkpoint.json"),
+        },
         metadata={"word_count": len(audio_out.get("words") or [])},
-        sb=sb,
-        job_id=job_id,
+        include_patterns=(
+            "tts_checkpoint.json",
+            "voiceover_longform.mp3",
+            "longform_words.json",
+            "longform_timestamps.json",
+            "script_checkpoint.json",
+            "evidence_bundle.json",
+            "checkpoint_manifest.json",
+        ),
     )
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during audio synthesis.")
@@ -504,9 +570,15 @@ def prepare_longform_job(
     try:
         plan(props, fact_evidence, evidence_bundle=evidence_bundle)
     except Exception as plan_exc:
-        print(f"[LongformWorker:{job_id[:8]}] Semantic plan warning (applying safe full-canvas fallback): {str(plan_exc)[:200]}")
+        print(f"[LongformWorker:{job_id[:8]}] Semantic plan repair after: {str(plan_exc)[:200]}")
         props, scene_warn_3 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=1)
         scene_warn_2.extend(scene_warn_3)
+        try:
+            plan(props, fact_evidence, evidence_bundle=evidence_bundle)
+        except Exception as plan_exc2:
+            raise RuntimeError(
+                f"Semantic visual plan failed closed before render: {plan_exc2}"
+            ) from plan_exc2
     if scene_warn_1 or scene_warn_2:
         storyboard.setdefault("meta", {})["scene_repair_warnings"] = (scene_warn_1 + scene_warn_2)[:12]
     thumb_path = out_dir / "thumbnail.jpg"
@@ -524,6 +596,13 @@ def prepare_longform_job(
     sb_meta["cover_archetype"] = str(thumb_res.get("cover_archetype") or "")
     sb_meta["cover_model"] = str(thumb_res.get("cover_model") or "")
     sb_meta["cover_candidates"] = list(thumb_res.get("candidates_meta") or [])
+    print(
+        "[ThumbnailEngine] Long-form candidates="
+        f"{len(sb_meta['cover_candidates'])} "
+        f"winner={sb_meta.get('cover_archetype') or ''} "
+        f"subject={sb_meta.get('cover_subject') or 'none'} "
+        f"source={sb_meta.get('cover_asset_source') or 'illustration'}"
+    )
     sb_meta["cover_asset_license"] = str(thumb_res.get("asset_license") or "")
     sb_meta["cover_subject"] = str(thumb_res.get("subject_name") or "")
     sb_meta["cover_asset_source"] = str(thumb_res.get("asset_source") or "")
@@ -598,6 +677,33 @@ def prepare_longform_job(
         }
     )
     sim_report = compare_visual_fingerprints(visual_fp, past, threshold=0.77)
+    print(
+        "[VisualFingerprint] Long-form "
+        f"max_similarity={sim_report.get('max_similarity')} "
+        f"too_repetitive={sim_report.get('too_repetitive')} "
+        f"violations={sim_report.get('violations') or []} "
+        f"full_canvas_ratio={full_canvas_ratio}"
+    )
+    if sim_report.get("too_repetitive"):
+        print("[VisualFingerprint] Replanning long-form motion after structural repetition.")
+        storyboard["motion_plan"], past = direct(
+            sb, job, storyboard.get("title", ""), props["scenes"], attempt=1, evidence_bundle=evidence_bundle
+        )
+        visual_fp = build_visual_fingerprint(
+            {
+                "scenes": props.get("scenes") or [],
+                "motion": storyboard["motion_plan"].get("shots") or props.get("motion") or [],
+                "opening": (storyboard.get("motion_plan") or {}).get("opening") or "",
+                "primary": (storyboard.get("motion_plan") or {}).get("primary") or "",
+                "transitions": (storyboard.get("motion_plan") or {}).get("transitions") or [],
+                "layout": (storyboard.get("motion_plan") or {}).get("layout") or [],
+            }
+        )
+        sim_report = compare_visual_fingerprints(visual_fp, past, threshold=0.77)
+        if sim_report.get("too_repetitive"):
+            raise RuntimeError(
+                "Repeated visual sequence after replan. Change the brief before rendering."
+            )
     props["full_canvas_ratio"] = full_canvas_ratio
     props["scene_signature"] = str((storyboard.get("motion_plan") or {}).get("signature") or "")
     mp = storyboard.setdefault("motion_plan", {})

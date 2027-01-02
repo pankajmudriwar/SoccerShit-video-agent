@@ -447,6 +447,13 @@ def pass1_generate_script(
     if len(out.hook_candidates) < 3:
         out.hook_candidates = [c["line"] for c in (hook_sel.get("candidates") or []) if c.get("line")][:3]
     out.hook_selection = hook_sel
+    print(
+        "[HookEngine] Shorts selected "
+        f"{hook_sel.get('selected_hook_type') or 'unknown'} "
+        f"score={hook_sel.get('selected_score')} "
+        f"candidates={len(hook_sel.get('candidates') or [])} "
+        f"line={winner_line[:120]!r}"
+    )
     return out
 
 

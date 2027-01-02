@@ -14,9 +14,17 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 PIPELINE_SCHEMA_VERSION = "v3.0"
 CHECKPOINT_BUCKET = "job-exports"
+CHECKPOINT_PRIVATE_BUCKET = "job-inputs"
+CHECKPOINT_DEDICATED_BUCKET = "job-checkpoints"
 CHECKPOINT_MANIFEST_NAME = "checkpoint_manifest.json"
-VALID_CHECKPOINT_STAGES = ("script", "tts", "prepare", "stitched")
+VALID_CHECKPOINT_STAGES = ("script", "tts", "sync", "directing", "prepare", "render", "stitched")
 MAX_CHECKPOINT_BUNDLE_BYTES = 45_000_000
+JOB_INPUTS_MAX_BYTES = 25_000_000
+_CHECKPOINT_READ_BUCKETS = (
+    CHECKPOINT_DEDICATED_BUCKET,
+    CHECKPOINT_PRIVATE_BUCKET,
+    CHECKPOINT_BUCKET,
+)
 PREP_MARKERS = ("props.json", "storyboard.json", "master.wav", "thumbnail.jpg")
 ASSET_PREFIXES = ("evidence/", "clips/", "blender3d/")
 FAILURE_PATH = Path("longform_failure.txt")
@@ -48,6 +56,75 @@ def _is_valid_stage_name(stage: str) -> bool:
 def checkpoint_prefix(job_id: str) -> str:
     clean_id = str(job_id or "").strip().strip("/")
     return f"{clean_id}/checkpoints/"
+
+
+def _exc_text(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}".lower()
+
+
+def _is_mime_rejection(exc: BaseException) -> bool:
+    text = _exc_text(exc)
+    return "invalid_mime_type" in text or "mime type" in text or "415" in text
+
+
+def _is_missing_bucket(exc: BaseException) -> bool:
+    text = _exc_text(exc)
+    return "bucket not found" in text or "not found" in text and "bucket" in text
+
+
+def upload_checkpoint_bytes(
+    sb: Any,
+    path: str,
+    data: bytes,
+    *,
+    media_mp4: bool = False,
+) -> str:
+    """Upload checkpoint bytes using a MIME type the production buckets actually accept.
+
+    Production `job-exports` currently allows only video/mp4, image/png, and image/jpeg.
+    JSON/gzip uploads therefore fail with HTTP 415 unless we fall back to an allowed type
+    or a private bucket. Restore keys off object path, not Content-Type.
+    """
+    payload = bytes(data)
+    attempts: List[tuple[str, str]] = []
+    if media_mp4:
+        attempts.append((CHECKPOINT_BUCKET, "video/mp4"))
+    else:
+        attempts.append((CHECKPOINT_DEDICATED_BUCKET, "application/octet-stream"))
+        if len(payload) <= JOB_INPUTS_MAX_BYTES:
+            attempts.append((CHECKPOINT_PRIVATE_BUCKET, "text/plain"))
+        attempts.append((CHECKPOINT_BUCKET, "application/json"))
+        attempts.append((CHECKPOINT_BUCKET, "application/gzip"))
+        attempts.append((CHECKPOINT_BUCKET, "image/jpeg"))
+    last_exc: Optional[BaseException] = None
+    for bucket_name, mime in attempts:
+        try:
+            sb.storage.from_(bucket_name).upload(
+                path=path,
+                file=payload,
+                file_options={"content-type": mime, "upsert": "true"},
+            )
+            return bucket_name
+        except Exception as exc:
+            last_exc = exc
+            if media_mp4:
+                break
+            continue
+    raise RuntimeError(f"Checkpoint upload failed for {path}: {last_exc}")
+
+
+def download_checkpoint_bytes(sb: Any, path: str) -> bytes:
+    """Download a checkpoint object from the first bucket that still holds it."""
+    last_exc: Optional[BaseException] = None
+    for bucket_name in _CHECKPOINT_READ_BUCKETS:
+        try:
+            raw = sb.storage.from_(bucket_name).download(path)
+            if isinstance(raw, (bytes, bytearray)) and raw:
+                return bytes(raw)
+        except Exception as exc:
+            last_exc = exc
+            continue
+    raise FileNotFoundError(f"Checkpoint object not found: {path} ({last_exc})")
 
 
 def tokens(text: str) -> List[str]:
@@ -278,10 +355,10 @@ def save_stage_checkpoint(
 
     if sb is not None and job_id:
         try:
-            sb.storage.from_(CHECKPOINT_BUCKET).upload(
-                path=f"{checkpoint_prefix(job_id)}manifest.json",
-                file=manifest_path.read_bytes(),
-                file_options={"content-type": "application/json", "upsert": "true"},
+            upload_checkpoint_bytes(
+                sb,
+                f"{checkpoint_prefix(job_id)}manifest.json",
+                manifest_path.read_bytes(),
             )
         except Exception as exc:
             print(f"[Checkpoint:{str(job_id)[:8]}] Non-fatal manifest upload warning ({stage}): {str(exc)[:160]}")
@@ -303,7 +380,7 @@ def load_stage_checkpoint(
     manifest = load_checkpoint_manifest(base)
     if stage not in (manifest.get("stages") or {}) and sb is not None and job_id:
         try:
-            raw = sb.storage.from_(CHECKPOINT_BUCKET).download(f"{checkpoint_prefix(job_id)}manifest.json")
+            raw = download_checkpoint_bytes(sb, f"{checkpoint_prefix(job_id)}manifest.json")
             remote = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
             if isinstance(remote, dict) and isinstance(remote.get("stages"), dict):
                 manifest = remote
@@ -401,7 +478,6 @@ def upload_checkpoint_bundle(
                 tf.add(fp, arcname=rel)
         archive_bytes = buf.getvalue()
         prefix = checkpoint_prefix(job_id)
-        bucket = sb.storage.from_(CHECKPOINT_BUCKET)
 
         manifest = load_checkpoint_manifest(base)
         manifest["schema_version"] = PIPELINE_SCHEMA_VERSION
@@ -410,11 +486,7 @@ def upload_checkpoint_bundle(
         if len(archive_bytes) <= MAX_CHECKPOINT_BUNDLE_BYTES:
             bundle_path = f"{prefix}{stage}.tar.gz"
             archive_sha = hashlib.sha256(archive_bytes).hexdigest()
-            bucket.upload(
-                path=bundle_path,
-                file=archive_bytes,
-                file_options={"content-type": "application/gzip", "upsert": "true"},
-            )
+            upload_checkpoint_bytes(sb, bundle_path, archive_bytes)
             entry = {
                 "stage": stage,
                 "mode": "bundle",
@@ -433,11 +505,7 @@ def upload_checkpoint_bundle(
                 raw = fp.read_bytes()
                 if len(raw) > MAX_CHECKPOINT_BUNDLE_BYTES:
                     raise ValueError(f"Checkpoint file exceeds size budget ({rel}: {len(raw)} bytes)")
-                bucket.upload(
-                    path=f"{prefix}{stage}/{rel}",
-                    file=raw,
-                    file_options={"content-type": "application/octet-stream", "upsert": "true"},
-                )
+                upload_checkpoint_bytes(sb, f"{prefix}{stage}/{rel}", raw)
                 uploaded_files[rel] = file_hashes[rel]
             entry = {
                 "stage": stage,
@@ -453,11 +521,7 @@ def upload_checkpoint_bundle(
         manifest_path = _write_checkpoint_manifest(base, manifest)
         if stage == "prepare":
             write_checkpoint(base, fingerprint, stage="prepare_complete")
-        bucket.upload(
-            path=f"{prefix}manifest.json",
-            file=manifest_path.read_bytes(),
-            file_options={"content-type": "application/json", "upsert": "true"},
-        )
+        upload_checkpoint_bytes(sb, f"{prefix}manifest.json", manifest_path.read_bytes())
         return {"ok": True, "stage": stage, "mode": entry["mode"], "file_count": len(file_hashes)}
     except Exception as exc:
         print(f"[Checkpoint:{str(job_id)[:8]}] Non-fatal upload_checkpoint_bundle failure ({stage}): {str(exc)[:180]}")
@@ -477,8 +541,7 @@ def restore_checkpoint_bundle(
     dest = Path(dest_dir)
     prefix = checkpoint_prefix(job_id)
     try:
-        bucket = sb.storage.from_(CHECKPOINT_BUCKET)
-        raw_manifest = bucket.download(f"{prefix}manifest.json")
+        raw_manifest = download_checkpoint_bytes(sb, f"{prefix}manifest.json")
         manifest = json.loads(raw_manifest.decode("utf-8") if isinstance(raw_manifest, (bytes, bytearray)) else raw_manifest)
         entry = (manifest.get("stages") or {}).get(stage) if isinstance(manifest, dict) else None
         if not isinstance(entry, dict):
@@ -490,7 +553,7 @@ def restore_checkpoint_bundle(
         dest.mkdir(parents=True, exist_ok=True)
         if mode == "bundle":
             bundle_path = str(entry.get("bundle_path") or f"{prefix}{stage}.tar.gz")
-            archive_bytes = bucket.download(bundle_path)
+            archive_bytes = download_checkpoint_bytes(sb, bundle_path)
             if not isinstance(archive_bytes, (bytes, bytearray)) or not archive_bytes:
                 return False
             expected_sha = str(entry.get("bundle_sha256") or "")
@@ -504,7 +567,7 @@ def restore_checkpoint_bundle(
                 clean_rel = str(rel).replace("\\", "/").lstrip("/")
                 if ".." in Path(clean_rel).parts:
                     return False
-                raw = bucket.download(f"{files_prefix}{clean_rel}")
+                raw = download_checkpoint_bytes(sb, f"{files_prefix}{clean_rel}")
                 if not isinstance(raw, (bytes, bytearray)):
                     return False
                 if expected_hash and hashlib.sha256(raw).hexdigest() != expected_hash:
@@ -547,7 +610,6 @@ def upload_chunk_checkpoint(
             return {"ok": False, "chunk_index": idx, "error": f"Chunk size out of range: {size} bytes"}
         digest = _sha256_file(path)
         prefix = f"{checkpoint_prefix(job_id)}chunks/"
-        bucket = sb.storage.from_(CHECKPOINT_BUCKET)
         mp4_key = f"{prefix}chunk_{idx}.mp4"
         meta_key = f"{prefix}chunk_{idx}.json"
         meta = {
@@ -558,16 +620,8 @@ def upload_chunk_checkpoint(
             "size_bytes": size,
             "saved_at": _utc_now_iso(),
         }
-        bucket.upload(
-            path=mp4_key,
-            file=path.read_bytes(),
-            file_options={"content-type": "video/mp4", "upsert": "true"},
-        )
-        bucket.upload(
-            path=meta_key,
-            file=json.dumps(meta, indent=2).encode("utf-8"),
-            file_options={"content-type": "application/json", "upsert": "true"},
-        )
+        upload_checkpoint_bytes(sb, mp4_key, path.read_bytes(), media_mp4=True)
+        upload_checkpoint_bytes(sb, meta_key, json.dumps(meta, indent=2).encode("utf-8"))
         return {"ok": True, "chunk_index": idx, "path": mp4_key, "sha256": digest, "size_bytes": size}
     except Exception as exc:
         print(f"[Checkpoint:{str(job_id)[:8]}] Non-fatal upload_chunk_checkpoint warning (chunk {idx}): {str(exc)[:180]}")
@@ -586,10 +640,8 @@ def restore_chunk_checkpoints(
     dest.mkdir(parents=True, exist_ok=True)
     restored: List[int] = []
     prefix = f"{checkpoint_prefix(job_id)}chunks/"
-    try:
-        bucket = sb.storage.from_(CHECKPOINT_BUCKET)
-    except Exception as exc:
-        print(f"[Checkpoint:{str(job_id)[:8]}] Storage unavailable for chunk restore: {str(exc)[:160]}")
+    if sb is None:
+        print(f"[Checkpoint:{str(job_id)[:8]}] Storage unavailable for chunk restore: missing client")
         return restored
 
     for idx in range(max(0, int(total_chunks))):
@@ -598,13 +650,13 @@ def restore_chunk_checkpoints(
             restored.append(idx)
             continue
         try:
-            raw_meta = bucket.download(f"{prefix}chunk_{idx}.json")
+            raw_meta = download_checkpoint_bytes(sb, f"{prefix}chunk_{idx}.json")
             meta = json.loads(raw_meta.decode("utf-8") if isinstance(raw_meta, (bytes, bytearray)) else raw_meta)
             if not isinstance(meta, dict):
                 continue
             if meta.get("fingerprint") != fingerprint or meta.get("schema_version") != PIPELINE_SCHEMA_VERSION:
                 continue
-            raw_mp4 = bucket.download(f"{prefix}chunk_{idx}.mp4")
+            raw_mp4 = download_checkpoint_bytes(sb, f"{prefix}chunk_{idx}.mp4")
             if not isinstance(raw_mp4, (bytes, bytearray)) or not raw_mp4:
                 continue
             expected_size = int(meta.get("size_bytes") or 0)
@@ -619,6 +671,51 @@ def restore_chunk_checkpoints(
             print(f"[Checkpoint:{str(job_id)[:8]}] Chunk {idx} checkpoint unavailable: {str(exc)[:140]}")
             continue
     return sorted(restored)
+
+
+def persist_stage_bundle(
+    sb: Any,
+    job_id: str,
+    local_dir: Path,
+    fingerprint: str,
+    stage: str,
+    artifacts: Optional[Dict[str, str]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    include_patterns: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Save a local stage checkpoint and upload the matching bundle for later resume."""
+    save_stage_checkpoint(
+        local_dir,
+        fingerprint,
+        stage,
+        artifacts=artifacts,
+        metadata=metadata,
+        sb=sb,
+        job_id=job_id,
+    )
+    return upload_checkpoint_bundle(
+        sb,
+        job_id,
+        local_dir,
+        fingerprint,
+        stage=stage,
+        include_patterns=include_patterns,
+    )
+
+
+def restore_latest_stage_bundle(
+    sb: Any,
+    job_id: str,
+    dest_dir: Path,
+    fingerprint: str,
+    stages: Sequence[str],
+) -> Optional[str]:
+    """Restore the latest matching stage bundle from `stages` (latest first)."""
+    for stage in stages:
+        if restore_checkpoint_bundle(sb, job_id, dest_dir, fingerprint, stage=stage):
+            print(f"[Checkpoint:{str(job_id)[:8]}] Restored {stage} checkpoint bundle.")
+            return stage
+    return None
 
 
 def explain_failure(exc: BaseException) -> str:

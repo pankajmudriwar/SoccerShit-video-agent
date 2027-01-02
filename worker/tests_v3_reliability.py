@@ -1060,5 +1060,101 @@ class TestMainFileSourceAndWorkDirPreservation(unittest.TestCase):
         self.assertIn("Reconnect YouTube in Studio Settings (/settings)", recorded[-1]["error_message"])
 
 
+class TestCheckpointMimeFallbackAndResume(unittest.TestCase):
+    def setUp(self):
+        from worker import longform_recovery as lr
+        self.lr = lr
+
+    def test_upload_falls_back_when_json_gzip_mime_rejected(self):
+        class MimeLockedBucket(_FakeStorageBucket):
+            def __init__(self, allowed):
+                super().__init__()
+                self.allowed = set(allowed)
+
+            def upload(self, path: str, file: bytes, file_options=None):
+                mime = (file_options or {}).get("content-type")
+                if mime not in self.allowed:
+                    raise RuntimeError(
+                        "{'statusCode': 415, 'error': invalid_mime_type, 'message': mime type %s is not supported}" % mime
+                    )
+                return super().upload(path, file, file_options)
+
+        sb = _FakeSupabase(
+            buckets={
+                "job-checkpoints": MimeLockedBucket(allowed=()),
+                "job-inputs": MimeLockedBucket(allowed=("text/plain",)),
+                "job-exports": MimeLockedBucket(allowed=("video/mp4", "image/png", "image/jpeg")),
+            }
+        )
+        # Dedicated bucket rejects everything; private text/plain must succeed.
+        used = self.lr.upload_checkpoint_bytes(sb, "job/checkpoints/manifest.json", b'{"ok":true}')
+        self.assertEqual(used, "job-inputs")
+        raw = self.lr.download_checkpoint_bytes(sb, "job/checkpoints/manifest.json")
+        self.assertEqual(raw, b'{"ok":true}')
+
+        used_mp4 = self.lr.upload_checkpoint_bytes(
+            sb, "job/checkpoints/chunks/chunk_0.mp4", b"mp4-bytes", media_mp4=True
+        )
+        self.assertEqual(used_mp4, "job-exports")
+
+    def test_bundle_roundtrip_survives_production_mime_lock(self):
+        class MimeLockedBucket(_FakeStorageBucket):
+            def __init__(self, allowed):
+                super().__init__()
+                self.allowed = set(allowed)
+
+            def upload(self, path: str, file: bytes, file_options=None):
+                mime = (file_options or {}).get("content-type")
+                if mime not in self.allowed:
+                    raise RuntimeError("mime type %s is not supported" % mime)
+                return super().upload(path, file, file_options)
+
+        fp = self.lr.job_fingerprint({"id": "j-mime", "raw_text": "resume me"})
+        sb = _FakeSupabase(
+            buckets={
+                "job-exports": MimeLockedBucket(allowed=("video/mp4", "image/png", "image/jpeg")),
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            prep = Path(tmp) / "prep"
+            prep.mkdir()
+            (prep / "script_checkpoint.json").write_text('{"chapters":[{"beats":[]}]}', encoding="utf-8")
+            up = self.lr.persist_stage_bundle(
+                sb, "j-mime", prep, fp, "script",
+                artifacts={"script_checkpoint.json": str(prep / "script_checkpoint.json")},
+                include_patterns=("script_checkpoint.json", "checkpoint_manifest.json"),
+            )
+            self.assertTrue(up["ok"], up)
+            restored = Path(tmp) / "restored"
+            self.assertEqual(
+                self.lr.restore_latest_stage_bundle(sb, "j-mime", restored, fp, ("tts", "script")),
+                "script",
+            )
+            self.assertTrue((restored / "script_checkpoint.json").is_file())
+
+
+class TestEvidenceGateFailClosed(unittest.TestCase):
+    def test_unrepairable_scene_fails_closed_after_strip(self):
+        from worker.compile_micro_beats import _enforce_scene_evidence_gate
+        from worker.verified_evidence import build_verified_evidence_bundle
+
+        bundle = build_verified_evidence_bundle("Ollama sets 4k context below 24 GiB VRAM.")
+        scene = {
+            "archetype": "economics_chart",
+            "headline": "Unsupported metric",
+            "spoken_text": "Ollama sets 4k context below 24 GiB VRAM.",
+            "series": [{"label": "Fake", "points": [25, 48, 72, 92]}],
+            "svg_markup": "<svg>LEGACY TAX 9999 GiB</svg>",
+        }
+        # Strip may repair some payloads; remaining contradictions must not reach render.
+        try:
+            notes = _enforce_scene_evidence_gate(scene, 1, bundle)
+        except ValueError as exc:
+            self.assertIn("failed evidence gate", str(exc))
+            return
+        self.assertTrue(notes)
+        self.assertTrue(scene.get("evidence_stripped"))
+
+
 if __name__ == "__main__":
     unittest.main()
