@@ -498,6 +498,23 @@ class TestDirectorSemanticAndCompiler(unittest.TestCase):
         for row in scene["visual"]["rows"]:
             self.assertIn(row["detail"], scene["visual"]["quote"])
 
+    def test_semantic_fallback_visual_is_source_grounded(self) -> None:
+        from worker.longform_semantic import attach, fallback_grounded_visual
+        from worker.verified_evidence import build_verified_evidence_bundle
+
+        src = "Xbox Cloud Gaming sync failed after the January outage. Players could not resume sessions."
+        bundle = build_verified_evidence_bundle(src)
+        scene = {
+            "archetype": "mechanism_flow",
+            "headline": "Sync failure",
+            "spoken_text": "Players could not resume sessions after the outage.",
+            "micro_beats": [{}, {}],
+        }
+        visual = fallback_grounded_visual(scene, src)
+        attach(scene, visual, src, evidence_bundle=bundle)
+        self.assertIn(scene["visual"]["quote"], src)
+        self.assertGreaterEqual(len(scene["visual"]["rows"]), 2)
+
     def test_compile_micro_beats_clears_stale_payloads_preserves_motion_and_gates_evidence(self) -> None:
         from worker.compile_micro_beats import (
             compile_micro_beats,
