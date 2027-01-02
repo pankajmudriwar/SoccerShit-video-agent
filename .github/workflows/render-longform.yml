@@ -472,6 +472,23 @@ jobs:
           TARGET_JOB: ${{ needs.prepare.outputs.job_id }}
         run: python -m worker.release_policy
 
+      - name: Stage Evidence Screenshots into remotion/public
+        if: needs.prepare.outputs.from_stage != 'upload'
+        shell: bash
+        run: |
+          if [ -d longform_prep/evidence ]; then
+            mkdir -p remotion/public/evidence
+            cp -r longform_prep/evidence/* remotion/public/evidence/ || true
+          fi
+          if [ -d longform_prep/clips ]; then
+            mkdir -p remotion/public/clips
+            cp -r longform_prep/clips/* remotion/public/clips/ || true
+          fi
+          if [ -d longform_prep/blender3d ]; then
+            mkdir -p remotion/public/blender3d
+            cp -r longform_prep/blender3d/* remotion/public/blender3d/ || true
+          fi
+
       - name: Stitch Chunks, Run Fail-Closed QA Gate & Upload
         if: needs.prepare.outputs.from_stage != 'upload'
         env:

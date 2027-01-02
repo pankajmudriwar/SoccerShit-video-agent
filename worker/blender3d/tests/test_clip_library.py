@@ -356,8 +356,9 @@ class TestAssetsWorkflowAndSceneContract(unittest.TestCase):
 
     def test_longform_pipeline_stages_clips_for_repair_rerenders(self):
         lp_text = (REPO_ROOT / "worker" / "longform_pipeline.py").read_text(encoding="utf-8")
-        self.assertIn('if (prep_dir/"clips").is_dir():', lp_text)
-        self.assertIn('shutil.copytree(prep_dir/"clips",ROOT_DIR/"remotion/public/clips",dirs_exist_ok=True)', lp_text)
+        self.assertIn("stage_prep_media(prep_dir)", lp_text)
+        self.assertIn('shutil.copytree(source, ROOT_DIR / "remotion" / "public" / name, dirs_exist_ok=True)', lp_text)
+        self.assertLess(lp_text.index("stage_prep_media(prep_dir)"), lp_text.index("layout-repair-"))
 
     def test_colab_notebook_is_valid_json(self):
         nb_path = REPO_ROOT / "notebooks" / "render_3d_clip_library_colab.ipynb"

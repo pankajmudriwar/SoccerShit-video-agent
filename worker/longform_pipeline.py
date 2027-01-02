@@ -53,6 +53,14 @@ from worker.longform_thumbnail import generate_longform_thumbnail_candidates
 from worker.verified_evidence import build_verified_evidence_bundle, save_evidence_bundle
 
 
+def stage_prep_media(prep_dir: Path) -> None:
+    """Copy prepared evidence, clips, and 3D media into Remotion's public folder."""
+    for name in ("evidence", "clips", "blender3d"):
+        source = prep_dir / name
+        if source.is_dir():
+            shutil.copytree(source, ROOT_DIR / "remotion" / "public" / name, dirs_exist_ok=True)
+
+
 def save_github_run_id(sb: Any, job_id: str) -> None:
     raw_run_id = (os.environ.get("GITHUB_RUN_ID") or "").strip()
     if not raw_run_id:
@@ -830,6 +838,7 @@ def stitch_qa_and_upload_longform_job(
             )
         if layout_before["issues"] and not touched:
             touched = set(range(chunk_count))
+        stage_prep_media(prep_dir)
         for chunk_index in sorted(touched):
             temp = chunks_dir / f"layout-repair-{chunk_index}.mp4"
             subprocess.run(
@@ -873,10 +882,7 @@ def stitch_qa_and_upload_longform_job(
         props_path.write_text(json.dumps(props),encoding="utf-8")
         from worker.longform_preflight import preflight
         props = preflight(props_path)
-        if (prep_dir/"evidence").is_dir():
-            shutil.copytree(prep_dir/"evidence",ROOT_DIR/"remotion/public/evidence",dirs_exist_ok=True)
-        if (prep_dir/"clips").is_dir():
-            shutil.copytree(prep_dir/"clips",ROOT_DIR/"remotion/public/clips",dirs_exist_ok=True)
+        stage_prep_media(prep_dir)
         for index in targets:
             temp=chunks_dir/f"replacement-{index}.mp4"
             subprocess.run(["node",str(stitch_script.with_name("render-chunk.mjs")),
