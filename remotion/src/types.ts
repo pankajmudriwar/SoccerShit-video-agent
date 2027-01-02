@@ -141,7 +141,7 @@ export const SceneSchema = z
         camera: z.string(),
         lighting: z.string(),
         palette_id: z.string(),
-        labels: z.array(z.string().max(28)).max(3),
+        labels: z.array(z.string().max(42)).max(3),
         metric: z.string().max(8),
         objects: z.array(z.string()).optional(),
         depth_of_field: z.boolean().optional(),
