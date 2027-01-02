@@ -17,12 +17,14 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
+  AnimationStyle,
   FormatMode,
   LongformPitch,
   YtContentIdea,
   YtStrategyRun,
   YtVideoInsight,
 } from "@/lib/types";
+import { AnimationStylePicker } from "@/components/AnimationStylePicker";
 import {
   StrategyGenerateModal,
   type StrategyGeneratePayload,
@@ -85,6 +87,7 @@ export default function StrategyPage() {
   const [modalIdea, setModalIdea] = useState<StrategyIdeaView | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [formatTab, setFormatTab] = useState<FormatMode>("short_9x16");
+  const [animationStyle, setAnimationStyle] = useState<AnimationStyle>("mixed");
   const [longformPitches, setLongformPitches] = useState<LongformPitchView[]>([]);
   const [scoutingLongform, setScoutingLongform] = useState(false);
   const [longformMsg, setLongformMsg] = useState<string | null>(null);
@@ -242,6 +245,7 @@ export default function StrategyPage() {
             render_style: "swiss_studio",
             publish_mode: "review_before_upload",
             format_mode: "long_16x9",
+            animation_style: animationStyle,
             target_duration_min: targetMins,
             voice_preset: audioPayload.voice_preset,
             bgm_preset: audioPayload.bgm_preset,
@@ -303,6 +307,7 @@ export default function StrategyPage() {
           voice_preset: audioPayload.voice_preset,
           bgm_preset: audioPayload.bgm_preset,
           video_canvas: audioPayload.video_canvas,
+          animation_style: animationStyle,
         }),
       });
       const json = (await res.json()) as {
@@ -410,6 +415,8 @@ export default function StrategyPage() {
           </button>
         ))}
       </div>
+
+      <AnimationStylePicker value={animationStyle} onChange={setAnimationStyle} />
 
       {formatTab === "long_16x9" && (
         <section className="space-y-4">

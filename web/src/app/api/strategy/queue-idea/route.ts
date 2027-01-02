@@ -4,6 +4,7 @@ import { dispatchGitHubWorkflow } from "@/lib/github";
 import { startRenderJob } from "@/lib/jobDispatch";
 import { createSupabaseJobStore } from "@/lib/jobDispatchStore";
 import type { RenderStyle } from "@/lib/types";
+import { normalizeAnimationStyle } from "@/lib/animationStyle";
 
 function isMissingRenderStyleColumn(err: { code?: string; message?: string } | null): boolean {
   if (!err) return false;
@@ -21,6 +22,7 @@ export async function POST(req: NextRequest) {
       bgm_preset?: string;
       video_canvas?: string;
       canvas_mode?: string;
+      animation_style?: unknown;
     };
 
     const ideaId = body.ideaId?.trim();
@@ -92,7 +94,7 @@ export async function POST(req: NextRequest) {
           voice_preset: voicePreset,
           bgm_preset: bgmPreset,
           video_canvas: videoCanvas,
-          animation_style: "mixed",
+          animation_style: normalizeAnimationStyle(body.animation_style),
         },
       },
     };

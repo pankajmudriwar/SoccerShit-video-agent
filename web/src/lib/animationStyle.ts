@@ -20,7 +20,7 @@ export const ANIMATION_STYLE_OPTIONS: Array<{
   {
     value: "3d_cinematic",
     label: "3D cinematic",
-    description: "Lit 3D scenes, camera moves, and short labels.",
+    description: "Lit 3D scenes for nearly every beat, with camera moves and short labels.",
   },
 ];
 

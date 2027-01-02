@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from worker.animation_style import (
     DEFAULT_STYLE,
@@ -86,6 +87,15 @@ class AnimationStyleTests(unittest.TestCase):
     def test_motion_graphics_is_an_explicit_style(self):
         self.assertEqual(normalize_style("motion_graphics"), "motion_graphics")
         self.assertEqual(resolve_animation_style({"storyboard_json": {"meta": {"animation_style": "motion_graphics"}}}, {}), "motion_graphics")
+
+    def test_resume_reseals_the_current_remotion_lockfile(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8")
+        resume = workflow.split("Restore Prepared Checkpoint when Resuming", 1)[1].split("Prepare Micro-Beats", 1)[0]
+        self.assertIn("cp remotion/package-lock.json longform_prep/package-lock.json", resume)
+        self.assertLess(
+            resume.index("cp remotion/package-lock.json longform_prep/package-lock.json"),
+            resume.index("sha256sum package-lock.json props.json > render.sha256"),
+        )
 
 
 if __name__ == "__main__":
