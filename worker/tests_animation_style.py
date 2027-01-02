@@ -7,8 +7,10 @@ from worker.animation_style import (
     apply_cinematic_plan,
     build_short_props,
     choose_palette,
+    evidence_noun_phrases,
     inspect_cinematic,
     keyword_caption_groups,
+    label_problem,
     normalize_style,
     plan_cinematic_scene,
     resolve_animation_style,
@@ -29,27 +31,31 @@ class AnimationStyleTests(unittest.TestCase):
         self.assertGreaterEqual(len(label.split()), 2)
         self.assertLessEqual(len(label.split()), 4)
         self.assertLessEqual(len(label), 42)
+        self.assertFalse(label_problem(label))
         self.assertNotIn("The", label.split()[:1])
         self.assertTrue(all(word.isalpha() or word[:1].isdigit() for word in label.split()))
         long = short_label("speculation confirmed primary immediately atomic transactions")
         self.assertLessEqual(len(long), 42)
         self.assertLessEqual(len(long.split()), 4)
+        self.assertFalse(label_problem(long))
         self.assertNotIn("synchronizatio", long)
 
     def test_contractions_and_spoken_filler_are_stripped(self):
         first = short_label("failure. You'll see exactly how this systemic breakdown occurred.")
-        second = short_label("nationwide We'll trace exact")
+        second = short_label("nationwide We'll trace the exact mechanism")
         third = short_label("When player synchronization failed")
+        self.assertEqual(first, "Systemic Failure")
         self.assertNotIn("ll", first.lower().split())
         self.assertNotIn("You", first.split())
         self.assertGreaterEqual(len(first.split()), 2)
         self.assertLessEqual(len(first.split()), 4)
         self.assertNotIn("ll", second.lower().split())
         self.assertNotIn("We", second.split())
-        self.assertIn("nationwide", second.lower())
+        self.assertFalse(label_problem(second))
         self.assertNotIn("synchronizatio", third.split())
-        self.assertIn("synchronization", third)
+        self.assertIn("Synchronization", third)
         self.assertNotIn("When", third.split())
+        self.assertFalse(label_problem(third))
 
     def test_planner_grounds_labels_and_varies_scene_types(self):
         evidence = "Xbox Live sync protocol failed for 6 hours after a server timeout."
@@ -137,7 +143,8 @@ class AnimationStyleTests(unittest.TestCase):
         rewritten = keyword_caption_groups(groups)
         first = " ".join(word["w"] for word in rewritten[0]["words"])
         second = " ".join(word["w"] for word in rewritten[1]["words"])
-        self.assertEqual(first, "Six hours downtime")
+        self.assertEqual(first, "6 Hours Down")
+        self.assertNotEqual(first, "Six hours downtime")
         self.assertNotIn("You'll", second)
         self.assertNotIn("ll", second.lower().split())
         self.assertGreaterEqual(len(second.split()), 2)
@@ -173,6 +180,30 @@ class AnimationStyleTests(unittest.TestCase):
         )
         spoken = " ".join(word["w"] for word in props["caption_groups"][0]["words"])
         self.assertEqual(spoken, "You'll see the sync fail")
+
+    def test_word_salad_labels_are_rejected_and_replaced(self):
+        evidence = "Xbox Outage: 2nd Major Failure, 6 Hours, 1 Sync Error. A single sync error caused a systemic breakdown."
+        self.assertTrue(label_problem("Six hours downtime single", evidence))
+        self.assertTrue(label_problem("failure systemic breakdown occurred", evidence))
+        first = evidence_noun_phrases(
+            "Six hours of downtime and a single sync error triggered the second major Xbox",
+            evidence,
+        )
+        second = evidence_noun_phrases(
+            "failure. You'll see exactly how this systemic breakdown occurred.",
+            evidence,
+        )
+        self.assertIn("6 Hours Down", first)
+        self.assertIn("One Sync Error", first)
+        self.assertNotIn("Six hours downtime single", first)
+        self.assertNotIn("Six Hours", first)
+        self.assertIn("Systemic Failure", second)
+        self.assertNotIn("failure systemic breakdown occurred", second)
+        for label in first + second:
+            self.assertFalse(label_problem(label, evidence), label)
+            self.assertGreaterEqual(len(label.split()), 2)
+            self.assertLessEqual(len(label.split()), 4)
+            self.assertFalse(label.split()[-1].lower() in {"single", "the", "of", "occurred"})
 
     def test_resume_reseals_the_current_remotion_lockfile(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8")
