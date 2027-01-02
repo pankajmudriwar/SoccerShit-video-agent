@@ -525,6 +525,55 @@ def compile_qa_and_render(
     if not out_mp4.exists():
         raise RuntimeError(f"Rendered MP4 was not produced at {out_mp4}")
 
+    # Opening-hook clip composite. Failures keep the normal SHORTS_MOTION_V2 render.
+    try:
+        from worker.shorts_clip_hook import apply_shorts_hook_clip
+        clip_meta = apply_shorts_hook_clip(
+            storyboard=sb_dict,
+            html_path=html_path,
+            base_mp4=out_mp4,
+            work_dir=work_dir,
+        )
+        if clip_meta.get("matched") and clip_meta.get("path"):
+            try:
+                from worker.longform_recovery import job_fingerprint, persist_stage_bundle
+                fingerprint = job_fingerprint(active_job) if active_job else ""
+                clip_path = Path(str(clip_meta["path"]))
+                sidecar = work_dir / "shorts_hook_clip.json"
+                if fingerprint and clip_path.is_file():
+                    persist_stage_bundle(
+                        sb,
+                        job_id,
+                        work_dir,
+                        fingerprint,
+                        "directing",
+                        artifacts={
+                            "storyboard.json": str(sb_path),
+                            "shorts_hook_clip.json": str(sidecar),
+                            f"clips/{clip_path.name}": str(clip_path),
+                        },
+                        include_patterns=(
+                            "script.json",
+                            "voiceover_en_clean.mp3",
+                            "timestamps.json",
+                            "storyboard.json",
+                            "shorts_hook_clip.json",
+                            "clips/*",
+                            "checkpoint_manifest.json",
+                        ),
+                    )
+            except Exception as ckpt_exc:
+                print(
+                    f"[ShortsClip] Resume checkpoint update skipped ({type(ckpt_exc).__name__}).",
+                    flush=True,
+                )
+    except Exception as clip_exc:
+        print(
+            f"[ShortsClip] Hook clip step failed ({type(clip_exc).__name__}: {clip_exc}); "
+            "keeping SHORTS_MOTION_V2 hook.",
+            flush=True,
+        )
+
     # Enforce < 42 MB Supabase Free-tier upload safety net
     file_size_mb = enforce_mp4_size_limit(out_mp4, max_mb=MAX_UPLOAD_MB)
 
