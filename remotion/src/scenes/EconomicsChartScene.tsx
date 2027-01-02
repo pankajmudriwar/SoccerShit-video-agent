@@ -8,12 +8,46 @@ export const EconomicsChartScene: React.FC<{ scene: SceneProps }> = ({ scene }) 
   const globalFrame = scene.startFrame + localFrame;
   const mbs = scene.micro_beats;
 
-  const yUnit = scene.y_unit || "%";
-  const xLabels = scene.x_labels && scene.x_labels.length > 0 ? scene.x_labels : ["Q1", "Q2", "Q3", "Q4"];
-  const rawSeries =
-    scene.series && scene.series.length > 0
-      ? scene.series
-      : [{ label: scene.headline.slice(0, 20), color: PALETTE.indigo, points: [25, 48, 72, 92], raw_points: [25, 48, 72, 92] }];
+  const yUnit = scene.y_unit || "";
+  const rawSeries = (scene.series ?? []).filter(
+    (s) => (s.raw_points && s.raw_points.length >= 2) || (s.points && s.points.length >= 2),
+  );
+  const xLabels = scene.x_labels && scene.x_labels.length > 0 ? scene.x_labels : [];
+
+  if (rawSeries.length === 0) {
+    return (
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          padding: "98px 110px 172px 110px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          gap: 24,
+        }}
+      >
+        <div
+          style={{
+            backgroundColor: PALETTE.card,
+            border: `2px solid ${PALETTE.border}`,
+            borderRadius: 28,
+            padding: "56px 64px",
+            boxShadow: "0 12px 28px rgba(15, 23, 42, 0.07)",
+          }}
+        >
+          <div style={{ fontSize: 56, fontWeight: 900, letterSpacing: "-0.03em", color: PALETTE.ink }}>
+            {scene.headline}
+          </div>
+          {(scene.alert_callout || scene.sublabel) && (
+            <div style={{ fontSize: 28, fontWeight: 600, color: PALETTE.inkMuted, marginTop: 18 }}>
+              {scene.alert_callout || scene.sublabel}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   // Auto-scale from raw_points -> y_max = max(points) * 1.25 filling 75-85% height
   const allVals = rawSeries.flatMap((s) => (s.raw_points && s.raw_points.length ? s.raw_points : s.points));

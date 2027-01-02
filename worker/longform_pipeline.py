@@ -41,10 +41,13 @@ from worker.longform_recovery import (
     motion_needs_repair,
     record_failure,
     reusable_prep,
+    save_stage_checkpoint,
     still_or_broken_motion,
     write_checkpoint,
 )
-from worker.longform_thumbnail import generate_longform_thumbnail
+from worker.llm_router import reset_router_state
+from worker.longform_thumbnail import generate_longform_thumbnail_candidates
+from worker.verified_evidence import build_verified_evidence_bundle, save_evidence_bundle
 
 
 def save_github_run_id(sb: Any, job_id: str) -> None:
@@ -178,11 +181,69 @@ def remux_audio_with_limiter(final_mp4: Path, master_wav: Optional[Path] = None,
     return final_mp4
 
 
+_NATIVE_LIBRARY_ARCHETYPES = {
+    "radial_map", "ranked_pillars", "live_code_tdd", "scrubbing_timeline_ruler", "animated_cta_card",
+}
+
+
+def _scene_has_validated_native_payload(scene: Dict[str, Any]) -> bool:
+    arch = str(scene.get("archetype") or "")
+    if arch == "mechanism_flow":
+        return isinstance(scene.get("nodes"), list) and len(scene["nodes"]) >= 2
+    if arch == "clash_scorecard":
+        return isinstance(scene.get("rows"), list) and len(scene["rows"]) >= 2
+    if arch == "evidence_press_card":
+        if scene.get("evidence_mode") == "web_capture" and (scene.get("captured_image_path") or scene.get("captured_image_uri")):
+            return True
+        return bool(str(scene.get("quote_text") or "").strip()) and bool(
+            str(scene.get("publication_name") or "").strip() or str(scene.get("source_url") or "").strip()
+        )
+    if arch == "economics_chart":
+        series = scene.get("series") or []
+        return isinstance(series, list) and any(
+            isinstance(ser, dict) and (len(ser.get("raw_points") or []) >= 2 or len(ser.get("points") or []) >= 2)
+            for ser in series
+        )
+    if arch == "timeline_escalation":
+        return isinstance(scene.get("milestones"), list) and len(scene["milestones"]) >= 2
+    if arch == "story_metaphor_stage":
+        markup = str(scene.get("svg_markup") or "")
+        return "<svg" in markup and not re.search(r"preview\s+only|legacy\s+friction", markup, re.I)
+    if arch == "editorial_headline_hook":
+        hl = str(scene.get("headline") or "").strip()
+        return bool(hl) and not re.search(r"preview\s+only", hl, re.I)
+    return False
+
+
+def _compute_full_canvas_ratio(props: Dict[str, Any]) -> float:
+    scenes = props.get("scenes") or []
+    if not scenes:
+        return 0.0
+    motion = props.get("motion") or []
+    full = 0
+    for idx, scene in enumerate(scenes):
+        if not isinstance(scene, dict):
+            continue
+        vis = scene.get("visual") if isinstance(scene.get("visual"), dict) else {}
+        if scene.get("blenderClip"):
+            full += 1
+        elif str(scene.get("archetype") or "") in _NATIVE_LIBRARY_ARCHETYPES:
+            full += 1
+        elif vis.get("layout") == "full":
+            full += 1
+        elif _scene_has_validated_native_payload(scene):
+            full += 1
+        elif idx < len(motion) and motion[idx] and not scene.get("surface"):
+            full += 1
+    return round(full / len(scenes), 3)
+
+
 def finalize_longform_script(
     storyboard: Dict[str, Any],
     source_text: str,
     instructions: str,
     evidence_excerpt: str,
+    evidence_bundle: Any = None,
 ) -> Dict[str, Any]:
     """Apply the opening, repair repeats, then run the fact check last.
 
@@ -198,11 +259,11 @@ def finalize_longform_script(
     apply_opening_to_longform(storyboard, source_text, instructions)
     repair_repeated_chapters(storyboard, source_text)
     apply_opening_to_longform(storyboard, source_text, instructions)
-    repair_reviewed_narration(storyboard, fact_evidence)
+    repair_reviewed_narration(storyboard, fact_evidence, evidence_bundle=evidence_bundle)
     if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
         repair_repeated_chapters(storyboard, source_text)
         apply_opening_to_longform(storyboard, source_text, instructions)
-        repair_reviewed_narration(storyboard, fact_evidence)
+        repair_reviewed_narration(storyboard, fact_evidence, evidence_bundle=evidence_bundle)
         if repeated_lines([b for ch in storyboard["chapters"] for b in ch["beats"]], []):
             raise ValueError(
                 "Repeated narration after chapter repair. Review the script before synthesis."
@@ -238,6 +299,7 @@ def prepare_longform_job(
     job = res.data
     if not job:
         raise RuntimeError(f"Job {job_id} not found.")
+    reset_router_state()
     save_github_run_id(sb, job_id)
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled before prepare_longform_job.")
@@ -257,6 +319,7 @@ def prepare_longform_job(
         update_job_status(
             sb, job_id, status="rendering", progress_percent=45,
             step_log="Reused finished prepare assets from the previous attempt.",
+            error_message=None,
         )
         return {
             "props_path": out_dir / "props.json",
@@ -289,12 +352,21 @@ def prepare_longform_job(
             }
         )
 
-    update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...")
+    update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Writing 6-act InsiderForce documentary script...", error_message=None)
     source_text = ingest_job_source(sb, job, work_dir)
     genai_client = get_genai_client()
     from worker.companion import Companion
     companion=Companion(sb,job)
     source_text=companion.begin(source_text)
+    research_data = companion.get("research.json") or {}
+    primary_url = str(research_data.get("evidence_url") or job.get("source_url") or job_meta.get("source_url") or "").strip()
+    evidence_bundle = build_verified_evidence_bundle(
+        source_text,
+        research_data=research_data,
+        primary_url=primary_url,
+    )
+    evidence_bundle_path = out_dir / "evidence_bundle.json"
+    save_evidence_bundle(evidence_bundle, evidence_bundle_path)
     storyboard = direct_longform_storyboard(
         genai_client,
         source_text=source_text,
@@ -302,15 +374,22 @@ def prepare_longform_job(
         pitch=job_meta.get("longform_pitch") if isinstance(job_meta.get("longform_pitch"), dict) else None,
         target_duration_min=target_duration_min,
         voice_preset=voice_preset,
+        evidence_bundle=evidence_bundle,
     )
     from worker.longform_illustrations import _word_count
-    evidence_excerpt = (companion.get("research.json") or {}).get("raw_excerpt") or ""
+    evidence_excerpt = str(research_data.get("raw_excerpt") or "")
     finalize_longform_script(
         storyboard,
         source_text,
         (job.get("instructions") or "").strip(),
         evidence_excerpt,
+        evidence_bundle=evidence_bundle,
     )
+    if storyboard.get("hook_candidates") or storyboard.get("selected_hook_type"):
+        storyboard.setdefault("meta", {})["hook_selection"] = {
+            "selected_hook_type": str(storyboard.get("selected_hook_type") or ""),
+            "candidates": list(storyboard.get("hook_candidates") or [])[:5],
+        }
     pf = (storyboard.get("meta") or {}).get("preflight") or {}
     pf_crit = int(pf.get("preflight_critical_count", 0))
     pf_minor = int(pf.get("preflight_minor_count", 0))
@@ -324,6 +403,20 @@ def prepare_longform_job(
     pf_tag = f" (preflight_critical_count={pf_crit}, preflight_minor_count={pf_minor})" if (pf_crit or pf_minor) else ""
     update_job_status(sb,job_id,step_log=("Writing finished."+pf_tag+note)[:200], extra={'generated_script':script})
     companion.prepare(script)
+    script_ckpt_path = out_dir / "script_checkpoint.json"
+    script_ckpt_path.write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
+    save_stage_checkpoint(
+        out_dir,
+        fingerprint,
+        "script",
+        artifacts={
+            "script_checkpoint.json": str(script_ckpt_path),
+            "evidence_bundle.json": str(evidence_bundle_path),
+        },
+        metadata={"words": words, "selected_hook_type": str(storyboard.get("selected_hook_type") or "")},
+        sb=sb,
+        job_id=job_id,
+    )
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during scripting.")
 
@@ -339,6 +432,27 @@ def prepare_longform_job(
     audio_out = synthesize_longform_chapters_audio(storyboard, work_dir, voice_preset=voice_preset,
                                                    on_chapter=chapter_progress)
     storyboard = audio_out["storyboard"]
+    tts_ckpt_path = out_dir / "tts_checkpoint.json"
+    tts_ckpt_path.write_text(
+        json.dumps(
+            {
+                "duration_sec": audio_out.get("duration_sec") or storyboard.get("total_duration_sec") or 0.0,
+                "word_count": len(audio_out.get("words") or []),
+                "voice_preset": voice_preset,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    save_stage_checkpoint(
+        out_dir,
+        fingerprint,
+        "tts",
+        artifacts={"tts_checkpoint.json": str(tts_ckpt_path)},
+        metadata={"word_count": len(audio_out.get("words") or [])},
+        sb=sb,
+        job_id=job_id,
+    )
     if is_job_cancelled(sb, job_id):
         raise RuntimeError("Job cancelled during audio synthesis.")
 
@@ -346,10 +460,10 @@ def prepare_longform_job(
         _capture_verified_evidence(storyboard, out_dir / "evidence")
 
     from worker.longform_resilience import validate_and_repair_scene_visuals
-    props = compile_micro_beats(storyboard, words=audio_out.get("words"))
+    props = compile_micro_beats(storyboard, words=audio_out.get("words"), evidence_bundle=evidence_bundle)
     props, scene_warn_1 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=2)
     from worker.fetchup_motion import direct
-    storyboard['motion_plan'],past=direct(sb,job,storyboard.get("title",""),props['scenes'])
+    storyboard['motion_plan'],past=direct(sb,job,storyboard.get("title",""),props['scenes'],evidence_bundle=evidence_bundle)
     from worker.opening_hooks import clamp_headline, prepare_opening_board
     # The hook owns its full spoken sentence. Keep the compact title separately.
     opening = storyboard["motion_plan"]["shots"][0]
@@ -374,7 +488,8 @@ def prepare_longform_job(
     from worker.longform_toolkit import direct_toolkit
     from worker.companion import Companion
     evidence=Companion(sb,job).get("research.json") or {}
-    storyboard["motion_plan"]["toolkit"]=direct_toolkit(props,storyboard.get("title",""),str(job.get("instructions")),past,evidence.get("raw_excerpt") or "")
+    fact_evidence = evidence_bundle.combined_source_text() or str(evidence.get("raw_excerpt") or "")
+    storyboard["motion_plan"]["toolkit"]=direct_toolkit(props,storyboard.get("title",""),str(job.get("instructions")),past,fact_evidence)
     props, scene_warn_2 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=2)
     if storyboard.get("visual_world") == "context_mode":
         props["illustrations"] = illustrated_shots(storyboard)
@@ -387,7 +502,7 @@ def prepare_longform_job(
         if segment:
             scene["spoken_text"] = segment
     try:
-        plan(props, evidence.get("raw_excerpt") or "")
+        plan(props, fact_evidence, evidence_bundle=evidence_bundle)
     except Exception as plan_exc:
         print(f"[LongformWorker:{job_id[:8]}] Semantic plan warning (applying safe full-canvas fallback): {str(plan_exc)[:200]}")
         props, scene_warn_3 = validate_and_repair_scene_visuals(props, validate_fn=validate_micro_beats, max_retries=1)
@@ -395,7 +510,24 @@ def prepare_longform_job(
     if scene_warn_1 or scene_warn_2:
         storyboard.setdefault("meta", {})["scene_repair_warnings"] = (scene_warn_1 + scene_warn_2)[:12]
     thumb_path = out_dir / "thumbnail.jpg"
-    generate_longform_thumbnail(thumb_path, storyboard)
+    ev_dir = out_dir / "evidence"
+    capture_paths = sorted(ev_dir.glob("*.png")) if ev_dir.is_dir() else []
+    thumb_res = generate_longform_thumbnail_candidates(
+        thumb_path,
+        storyboard,
+        source_text=fact_evidence,
+        capture_paths=capture_paths,
+        sb=sb,
+    )
+    sb_meta = storyboard.setdefault("meta", {})
+    sb_meta["job_id"] = job_id
+    sb_meta["cover_archetype"] = str(thumb_res.get("cover_archetype") or "")
+    sb_meta["cover_model"] = str(thumb_res.get("cover_model") or "")
+    sb_meta["cover_candidates"] = list(thumb_res.get("candidates_meta") or [])
+    sb_meta["cover_asset_license"] = str(thumb_res.get("asset_license") or "")
+    sb_meta["cover_subject"] = str(thumb_res.get("subject_name") or "")
+    sb_meta["cover_asset_source"] = str(thumb_res.get("asset_source") or "")
+    sb_meta["cover_asset_credit"] = str(thumb_res.get("asset_credit") or "")
 
     master_wav = out_dir / "master.wav"
     audio_meta = mix_longform_master_audio(
@@ -453,17 +585,62 @@ def prepare_longform_job(
         except Exception as clip_exc:
             print(f"[LongformWorker:{job_id[:8]}] Clip library matcher warning (leaving props untouched): {str(clip_exc)[:200]}")
 
+    from worker.fetchup_motion import build_visual_fingerprint, compare_visual_fingerprints
+    full_canvas_ratio = _compute_full_canvas_ratio(props)
+    visual_fp = build_visual_fingerprint(
+        {
+            "scenes": props.get("scenes") or [],
+            "motion": props.get("motion") or [],
+            "opening": (storyboard.get("motion_plan") or {}).get("opening") or "",
+            "primary": (storyboard.get("motion_plan") or {}).get("primary") or "",
+            "transitions": (storyboard.get("motion_plan") or {}).get("transitions") or [],
+            "layout": (storyboard.get("motion_plan") or {}).get("layout") or [],
+        }
+    )
+    sim_report = compare_visual_fingerprints(visual_fp, past, threshold=0.77)
+    props["full_canvas_ratio"] = full_canvas_ratio
+    props["scene_signature"] = str((storyboard.get("motion_plan") or {}).get("signature") or "")
+    mp = storyboard.setdefault("motion_plan", {})
+    mp["visual_fingerprint"] = visual_fp
+    mp["similarity_report"] = sim_report
+    mp["full_canvas_ratio"] = full_canvas_ratio
+    mp["themePreset"] = str(mp.get("themePreset") or mp.get("primary") or "")
+
     import time
     from worker.llm_router import get_model_telemetry
-    storyboard.setdefault('meta',{}).update(model_telemetry=get_model_telemetry(),render_started_at=time.time())
+    storyboard.setdefault('meta',{}).update(
+        model_telemetry=get_model_telemetry(),
+        render_started_at=time.time(),
+        full_canvas_ratio=full_canvas_ratio,
+        similarity_report=sim_report,
+    )
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
     props = preflight(props_path)
     storyboard["motion_plan"]["shots"] = props["motion"]
     (out_dir / "storyboard.json").write_text(json.dumps(storyboard, indent=2), encoding="utf-8")
     write_checkpoint(out_dir, fingerprint)
-
     total_chunks = 1 if float(props.get("total_duration_sec") or 0.0) <= 90.0 else 6
+    save_stage_checkpoint(
+        out_dir,
+        fingerprint,
+        "prepare",
+        artifacts={
+            "props.json": str(props_path),
+            "storyboard.json": str(out_dir / "storyboard.json"),
+            "master.wav": str(master_wav),
+            "thumbnail.jpg": str(thumb_path),
+            "evidence_bundle.json": str(evidence_bundle_path),
+        },
+        metadata={
+            "total_chunks": total_chunks,
+            "full_canvas_ratio": full_canvas_ratio,
+            "max_similarity": sim_report.get("max_similarity", 0.0),
+        },
+        sb=sb,
+        job_id=job_id,
+    )
+
     chunk_matrix = list(range(total_chunks))
 
     if github_output_path:
@@ -514,6 +691,10 @@ def stitch_qa_and_upload_longform_job(
     props = json.loads(props_path.read_text(encoding="utf-8"))
     storyboard = json.loads(sb_path.read_text(encoding="utf-8"))
     total_dur = float(props.get("total_duration_sec") or 0.0)
+
+    save_github_run_id(sb, job_id)
+    if is_job_cancelled(sb, job_id):
+        raise RuntimeError("Job cancelled before stitch_qa_and_upload_longform_job.")
 
     final_mp4 = prep_dir / "final_16x9.mp4"
     stitch_script = ROOT_DIR / "remotion" / "scripts" / "stitch-chunks.mjs"
@@ -607,8 +788,8 @@ def stitch_qa_and_upload_longform_job(
     if vision_res["pass"] and any("visual" in s for s in props["scenes"]):
         from worker.longform_qa import check_scene_panels
         vision_res = check_scene_panels(final_mp4, props)
-    from worker.fetchup_motion import history,inspect_frames
-    diverse=not storyboard.get("motion_plan") or inspect_frames(final_mp4,storyboard,history(sb,job_id))
+    from worker.fetchup_motion import history, inspect_frames
+    diverse = not storyboard.get("motion_plan") or inspect_frames(final_mp4, storyboard, history(sb, job_id, format_mode="long_16x9"))
     all_issues: List[str] = list(motion_res.get("issues") or []) + list(audio_res.get("issues") or []) + list(vision_res.get("issues") or [])
     deterministic_ok = bool(motion_res.get("pass")) and bool(audio_res.get("pass")) and bool(diverse)
     vision_transient_only = (not bool(vision_res.get("pass"))) and bool(vision_res.get("transient_error")) and deterministic_ok
@@ -625,6 +806,19 @@ def stitch_qa_and_upload_longform_job(
         "vision_qa": vision_res,
         "issues": all_issues,
     }
+    try:
+        job_row = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data or {"id": job_id}
+        save_stage_checkpoint(
+            prep_dir,
+            job_fingerprint(job_row),
+            "stitched",
+            artifacts={"final_16x9.mp4": str(final_mp4)},
+            metadata={"qa_passed": qa_passed, "upload_size_mb": round(final_mb, 2)},
+            sb=sb,
+            job_id=job_id,
+        )
+    except Exception as ckpt_exc:
+        print(f"[LongformQA:{job_id[:8]}] Non-fatal stitched checkpoint warning: {str(ckpt_exc)[:120]}")
 
     if vision_transient_only:
         print(f"[LongformQA:{job_id[:8]}] WARNING: Vision QA transient timeout/error; preserving finished render as 1-day review artifact + awaiting_review ({all_issues[:2]}).")
@@ -649,8 +843,8 @@ def stitch_qa_and_upload_longform_job(
         meta["qa_report"] = qa_report
         storyboard["meta"] = meta
         issues_summary = "; ".join(all_issues)[:500] or "Unknown QA failure"
-        failure = explain_failure(RuntimeError(f"QA Gate Failed (fail-closed): {issues_summary}"))
-        record_failure(RuntimeError(failure))
+        raw_qa_exc = RuntimeError(f"QA Gate Failed (fail-closed): {issues_summary}")
+        failure = record_failure(raw_qa_exc)
         update_job_status(
             sb,
             job_id,
@@ -660,6 +854,9 @@ def stitch_qa_and_upload_longform_job(
             extra={"storyboard_json": storyboard},
         )
         raise RuntimeError(failure)
+
+    if is_job_cancelled(sb, job_id):
+        raise RuntimeError("Job cancelled before uploading final long-form export.")
 
     video_storage_path = f"{job_id}/video_16x9.mp4"
     thumb_storage_path = f"{job_id}/thumb_16x9.jpg"
@@ -681,7 +878,40 @@ def stitch_qa_and_upload_longform_job(
             )
         thumb_public_url = sb.storage.from_("job-exports").get_public_url(thumb_storage_path)
 
+    # Upload candidate thumbnails and QA contact sheet privately (never call get_public_url).
+    cand_storage_paths: List[str] = []
+    for idx in range(1, 4):
+        cand_local = prep_dir / f"thumb_cand_{idx}.jpg"
+        if cand_local.is_file():
+            cand_remote = f"{job_id}/thumb_cand_{idx}.jpg"
+            try:
+                with open(cand_local, "rb") as cf:
+                    sb.storage.from_("job-exports").upload(
+                        path=cand_remote,
+                        file=cf.read(),
+                        file_options={"content-type": "image/jpeg", "upsert": "true"},
+                    )
+                cand_storage_paths.append(cand_remote)
+            except Exception as up_exc:
+                print(f"[LongformQA:{job_id[:8]}] Non-fatal candidate thumbnail upload warning: {str(up_exc)[:120]}")
+
+    if qa_sheet.is_file():
+        try:
+            with open(qa_sheet, "rb") as qf:
+                sb.storage.from_("job-exports").upload(
+                    path=f"{job_id}/qa_contact_sheet.jpg",
+                    file=qf.read(),
+                    file_options={"content-type": "image/jpeg", "upsert": "true"},
+                )
+        except Exception as qs_exc:
+            print(f"[LongformQA:{job_id[:8]}] Non-fatal contact sheet upload warning: {str(qs_exc)[:120]}")
+
     meta = dict(storyboard.get("meta") or {})
+    if cand_storage_paths and isinstance(meta.get("cover_candidates"), list):
+        for idx, c_entry in enumerate(meta["cover_candidates"]):
+            if isinstance(c_entry, dict) and idx < len(cand_storage_paths):
+                c_entry["storage_path"] = cand_storage_paths[idx]
+    mp = storyboard.get("motion_plan") if isinstance(storyboard.get("motion_plan"), dict) else {}
     meta.update({
         "format_mode": "long_16x9",
         "engine_version": "remotion_v4_insiderforce",
@@ -689,6 +919,8 @@ def stitch_qa_and_upload_longform_job(
         "upload_size_mb": round(final_mb, 2),
         "qa_report": qa_report,
         "chapter_timestamps_text": storyboard.get("chapter_timestamps_text", ""),
+        "full_canvas_ratio": props.get("full_canvas_ratio", meta.get("full_canvas_ratio")),
+        "similarity_report": mp.get("similarity_report") or meta.get("similarity_report"),
     })
     storyboard["meta"] = meta
 
@@ -697,6 +929,23 @@ def stitch_qa_and_upload_longform_job(
     yt_desc = description(storyboard.get("yt_description") or "")
     if chapters_block and chapters_block not in yt_desc:
         yt_desc = f"{yt_desc}\n\nChapters:\n{chapters_block}".strip()
+
+    transitions_list = [str(t) for t in (mp.get("transitions") or []) if t]
+    extra_fields: Dict[str, Any] = {
+        "storyboard_json": storyboard,
+        "video_storage_path": video_storage_path,
+        "video_public_url": video_public_url,
+        "thumbnail_public_url": thumb_public_url,
+        "yt_title": str(storyboard.get("yt_title") or storyboard.get("title") or "")[:100],
+        "yt_description": yt_desc,
+        "yt_tags": storyboard.get("yt_tags") or ["Tech Strategy", "Documentary", "FetchUp"],
+    }
+    if mp.get("themePreset") or mp.get("primary"):
+        extra_fields["theme_id"] = str(mp.get("themePreset") or mp.get("primary"))[:64]
+    if transitions_list:
+        extra_fields["transition_pack"] = ",".join(dict.fromkeys(transitions_list))[:120]
+    if mp.get("signature"):
+        extra_fields["scene_signature"] = str(mp.get("signature"))[:120]
 
     update_job_status(
         sb,
@@ -708,15 +957,8 @@ def stitch_qa_and_upload_longform_job(
             if vision_transient_only
             else "Long-Form Remotion v4 ready for review (QA Passed)."
         ),
-        extra={
-            "storyboard_json": storyboard,
-            "video_storage_path": video_storage_path,
-            "video_public_url": video_public_url,
-            "thumbnail_public_url": thumb_public_url,
-            "yt_title": str(storyboard.get("yt_title") or storyboard.get("title") or "")[:100],
-            "yt_description": yt_desc,
-            "yt_tags": storyboard.get("yt_tags") or ["Tech Strategy", "Documentary", "FetchUp"],
-        },
+        error_message=None,
+        extra=extra_fields,
     )
     from worker.companion import Companion
     job=sb.table('video_jobs').select('*').eq('id',job_id).single().execute().data

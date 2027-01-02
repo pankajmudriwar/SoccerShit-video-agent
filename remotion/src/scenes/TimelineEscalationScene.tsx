@@ -9,14 +9,43 @@ export const TimelineEscalationScene: React.FC<{ scene: SceneProps }> = ({ scene
   const mbs = scene.micro_beats;
 
   const milestones = (
-    scene.milestones && scene.milestones.length >= 2
-      ? scene.milestones
-      : [
-          { stage_label: "Phase 1", title: scene.headline, detail: scene.sublabel || "Initial shift", is_inflection: false },
-          { stage_label: "Phase 2", title: "Margin Pressure", detail: "Scaling bottleneck", is_inflection: true },
-          { stage_label: "Phase 3", title: "New Equilibrium", detail: "Structural winner", is_inflection: false },
-        ]
+    scene.milestones && scene.milestones.length >= 2 ? scene.milestones : []
   ).slice(0, 4);
+
+  if (milestones.length < 2) {
+    return (
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          padding: "98px 110px 172px 110px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          gap: 24,
+        }}
+      >
+        <div
+          style={{
+            backgroundColor: PALETTE.card,
+            border: `2px solid ${PALETTE.border}`,
+            borderRadius: 28,
+            padding: "56px 64px",
+            boxShadow: "0 12px 28px rgba(15, 23, 42, 0.07)",
+          }}
+        >
+          <div style={{ fontSize: 56, fontWeight: 900, letterSpacing: "-0.03em", color: PALETTE.ink }}>
+            {scene.headline}
+          </div>
+          {scene.sublabel && (
+            <div style={{ fontSize: 28, fontWeight: 600, color: PALETTE.inkMuted, marginTop: 18 }}>
+              {scene.sublabel}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const spineStart = mbs[0]?.frame ?? scene.startFrame;
   const spineProg = spring({

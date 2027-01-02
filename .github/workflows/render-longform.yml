@@ -23,6 +23,27 @@ on:
         required: false
         default: ""
         type: string
+      from_stage:
+        description: "Optional starting stage for resuming a failed run"
+        required: false
+        default: "prepare"
+        type: choice
+        options:
+          - prepare
+          - render
+          - render-chunk
+          - qa
+          - upload
+      chunk_index:
+        description: "Optional chunk index when from_stage is render-chunk"
+        required: false
+        default: ""
+        type: string
+      resume_run_id:
+        description: "Optional previous GitHub Actions run ID to restore artifacts from"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: viral-longform-${{ github.event.action || github.event_name }}-${{ github.event.client_payload.job_id || github.event.inputs.job_id || github.run_id }}
@@ -35,8 +56,11 @@ jobs:
     outputs:
       action: ${{ steps.params.outputs.action }}
       job_id: ${{ steps.params.outputs.job_id }}
-      total_chunks: ${{ steps.prep_worker.outputs.total_chunks || '1' }}
-      chunk_matrix: ${{ steps.prep_worker.outputs.chunk_matrix || '[0]' }}
+      from_stage: ${{ steps.params.outputs.from_stage }}
+      chunk_index: ${{ steps.params.outputs.chunk_index }}
+      resume_run_id: ${{ steps.params.outputs.resume_run_id }}
+      total_chunks: ${{ steps.prep_meta.outputs.total_chunks || steps.prep_worker.outputs.total_chunks || '1' }}
+      chunk_matrix: ${{ steps.prep_meta.outputs.chunk_matrix || steps.prep_worker.outputs.chunk_matrix || '[0]' }}
 
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -58,9 +82,15 @@ jobs:
         run: |
           echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
           echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+          echo "from_stage=$FROM_STAGE" >> "$GITHUB_OUTPUT"
+          echo "chunk_index=$CHUNK_INDEX" >> "$GITHUB_OUTPUT"
+          echo "resume_run_id=$RESUME_RUN_ID" >> "$GITHUB_OUTPUT"
         env:
           JOB_ID: ${{ github.event.client_payload.job_id || inputs.job_id || '' }}
           ACTION: ${{ github.event.action == 'scout_longform_trends' && 'scout-longform' || inputs.action || 'render-longform' }}
+          FROM_STAGE: ${{ github.event.client_payload.from_stage || inputs.from_stage || 'prepare' }}
+          CHUNK_INDEX: ${{ github.event.client_payload.chunk_index || inputs.chunk_index || '' }}
+          RESUME_RUN_ID: ${{ github.event.client_payload.resume_run_id || inputs.resume_run_id || '' }}
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -74,8 +104,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r worker/requirements.txt
 
-      - name: Install Playwright Chromium & FFmpeg (render-longform only)
-        if: steps.params.outputs.action == 'render-longform'
+      - name: Install Playwright Chromium & FFmpeg (prepare stage only)
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage == 'prepare'
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
           playwright install chromium
@@ -93,17 +123,18 @@ jobs:
 
       - name: Check private publication permission
         id: release_policy
-        if: github.ref == 'refs/heads/main' && steps.params.outputs.action == 'render-longform'
+        if: github.ref == 'refs/heads/main' && steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage == 'prepare'
         env:
           TARGET_JOB: ${{ steps.params.outputs.job_id }}
         run: python -m worker.release_policy
 
       - uses: actions/setup-node@v4
-        if: steps.params.outputs.action == 'render-longform'
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage != 'upload'
         with:
           node-version: "22"
+
       - name: Install production schema dependencies
-        if: steps.params.outputs.action == 'render-longform'
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage != 'upload'
         run: |
           cd remotion
           if [ -f package-lock.json ]; then
@@ -113,11 +144,27 @@ jobs:
             npm install
           fi
 
+      - name: Restore Prepared Checkpoint when Resuming
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage != 'prepare'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_PAT || github.token }}
+        run: |
+          mkdir -p longform_prep
+          if python -u -m worker.longform_recovery restore-prep --job-id "${{ steps.params.outputs.job_id }}" --prep-dir longform_prep; then
+            echo "Restored prep checkpoint from Supabase Storage."
+          elif [ -n "${{ steps.params.outputs.resume_run_id }}" ]; then
+            gh run download "${{ steps.params.outputs.resume_run_id }}" -n "longform-prep-${{ steps.params.outputs.job_id }}" -D longform_prep
+          else
+            echo "No persisted prep checkpoint available for resume." >&2
+            exit 1
+          fi
+
       - name: Prepare Micro-Beats, Master Audio & Thumbnail
         env:
           FETCHUP_SMART_AUTHORIZED: ${{ steps.release_policy.outputs.approved }}
         id: prep_worker
-        if: steps.params.outputs.action == 'render-longform'
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage == 'prepare'
         shell: bash
         run: |
           python -u -m worker.longform_pipeline prepare \
@@ -125,12 +172,46 @@ jobs:
             --out-dir longform_prep
 
       - name: Seal validated props and dependency versions
-        if: steps.params.outputs.action == 'render-longform'
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage == 'prepare'
         run: |
           node remotion/scripts/preflight.mjs longform_prep/props.json
           cp remotion/package-lock.json longform_prep/
           cd longform_prep
           sha256sum package-lock.json props.json > render.sha256
+
+      - name: Resolve Chunk Matrix for Resumed Stages
+        id: prep_meta
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage != 'prepare'
+        shell: bash
+        env:
+          REQ_FROM_STAGE: ${{ steps.params.outputs.from_stage }}
+          REQ_CHUNK_INDEX: ${{ steps.params.outputs.chunk_index }}
+        run: |
+          python - << 'PY'
+          import json, os
+          from pathlib import Path
+          props = json.loads(Path("longform_prep/props.json").read_text(encoding="utf-8"))
+          dur = float(props.get("total_duration_sec") or 0.0)
+          total_chunks = 1 if dur <= 90.0 else 6
+          from_stage = os.environ.get("REQ_FROM_STAGE", "prepare")
+          raw_idx = os.environ.get("REQ_CHUNK_INDEX", "").strip()
+          if from_stage == "render-chunk" and raw_idx.isdigit():
+              idx = int(raw_idx)
+              matrix = [idx] if 0 <= idx < total_chunks else list(range(total_chunks))
+          else:
+              matrix = list(range(total_chunks))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"total_chunks={total_chunks}\n")
+              out.write(f"chunk_matrix={json.dumps(matrix)}\n")
+          PY
+
+      - name: Persist Prepared Checkpoint to Supabase Storage
+        if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage == 'prepare'
+        shell: bash
+        run: |
+          python -u -m worker.longform_recovery upload-prep \
+            --job-id "${{ steps.params.outputs.job_id }}" \
+            --prep-dir longform_prep || true
 
       - name: Upload Prepared Long-Form Assets
         if: steps.params.outputs.action == 'render-longform'
@@ -142,33 +223,75 @@ jobs:
 
       - name: Mark Job Failed on Prepare Error/Cancellation
         if: (failure() || cancelled()) && steps.params.outputs.action == 'render-longform' && steps.params.outputs.job_id != ''
+        env:
+          GH_JOB_STATUS: ${{ job.status }}
         shell: bash
         run: |
           python - << 'PY'
-          import os, requests
+          import json, os, urllib.error, urllib.request
+          from datetime import datetime, timezone
           from pathlib import Path
-          url = os.environ.get("SUPABASE_URL", "").rstrip("/")
-          key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+          url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+          key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
           jid = "${{ steps.params.outputs.job_id }}"
+          gh_status = (os.environ.get("GH_JOB_STATUS") or "").strip().lower()
           reason = Path("longform_failure.txt").read_text(encoding="utf-8").strip() if Path("longform_failure.txt").exists() else "Long-form prepare failed. Retry this job after checking the Actions log."
-          if url and key and jid:
-              requests.patch(
-                  f"{url}/rest/v1/video_jobs?id=eq.{jid}",
-                  headers={"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                  json={"status": "failed", "current_step_log": reason[:500], "error_message": reason[:600]},
-                  timeout=15,
-              )
+          if not (url and key and jid):
+              raise SystemExit(0)
+          headers = {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Prefer": "return=minimal"}
+          try:
+              req = urllib.request.Request(f"{url}/rest/v1/video_jobs?id=eq.{jid}&select=status", headers=headers)
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  rows = json.loads(resp.read().decode("utf-8") or "[]")
+              if not rows:
+                  raise SystemExit(0)
+              cur_status = (rows[0].get("status") or "").strip().lower()
+              if cur_status in ("cancelled", "awaiting_review", "published", "failed"):
+                  print(f"[PrepareCleanup] Job {jid} already in '{cur_status}'; leaving untouched.")
+                  raise SystemExit(0)
+              target_status = "cancelled" if gh_status == "cancelled" else "failed"
+              payload = {"status": target_status, "current_step_log": reason[:500], "error_message": reason[:600]}
+              if target_status == "cancelled":
+                  payload["cancelled_at"] = datetime.now(timezone.utc).isoformat()
+              def _patch(body_dict):
+                  p = urllib.request.Request(
+                      f"{url}/rest/v1/video_jobs?id=eq.{jid}&status=eq.{cur_status}",
+                      data=json.dumps(body_dict).encode("utf-8"),
+                      headers=headers,
+                      method="PATCH",
+                  )
+                  with urllib.request.urlopen(p, timeout=15):
+                      pass
+              try:
+                  _patch(payload)
+              except urllib.error.HTTPError as he:
+                  if he.code in (400, 404) and "cancelled_at" in payload:
+                      payload.pop("cancelled_at", None)
+                      _patch(payload)
+                  else:
+                      raise
+          except SystemExit:
+              raise
+          except Exception as exc:
+              print(f"[PrepareCleanup] Warning: {exc}")
           PY
 
   render_chunks:
     needs: prepare
-    if: needs.prepare.outputs.action == 'render-longform'
+    if: >-
+      needs.prepare.outputs.action == 'render-longform' &&
+      needs.prepare.outputs.from_stage != 'qa' &&
+      needs.prepare.outputs.from_stage != 'upload'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         chunk_index: ${{ fromJson(needs.prepare.outputs.chunk_matrix) }}
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
 
     steps:
       - name: Checkout repository
@@ -178,6 +301,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Set up Python 3.11 (for chunk checkpoints)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install checkpoint client dependency
+        run: pip install supabase python-dotenv
 
       - name: Download Prepared Long-Form Assets
         uses: actions/download-artifact@v4
@@ -203,6 +335,20 @@ jobs:
             mkdir -p remotion/public/clips
             cp -r longform_prep/clips/* remotion/public/clips/ || true
           fi
+          if [ -d longform_prep/blender3d ]; then
+            mkdir -p remotion/public/blender3d
+            cp -r longform_prep/blender3d/* remotion/public/blender3d/ || true
+          fi
+
+      - name: Restore Existing Chunk Checkpoint if Available
+        if: needs.prepare.outputs.from_stage == 'render'
+        shell: bash
+        run: |
+          mkdir -p longform_chunks
+          python -u -m worker.longform_recovery restore-chunks \
+            --job-id "${{ needs.prepare.outputs.job_id }}" \
+            --chunks-dir longform_chunks \
+            --total-chunks "${{ needs.prepare.outputs.total_chunks }}" || true
 
       - name: Render Transition-Safe Remotion Chunk ${{ matrix.chunk_index }}
         shell: bash
@@ -219,6 +365,14 @@ jobs:
               --out "$chunk"
           fi
 
+      - name: Persist Rendered Chunk Checkpoint to Supabase Storage
+        shell: bash
+        run: |
+          python -u -m worker.longform_recovery upload-chunk \
+            --job-id "${{ needs.prepare.outputs.job_id }}" \
+            --chunk-index "${{ matrix.chunk_index }}" \
+            --chunk-path "longform_chunks/chunk_${{ matrix.chunk_index }}.mp4" || true
+
       - name: Upload Rendered Chunk Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -228,7 +382,11 @@ jobs:
 
   stitch_and_upload:
     needs: [prepare, render_chunks]
-    if: needs.prepare.outputs.action == 'render-longform'
+    if: >-
+      always() &&
+      needs.prepare.outputs.action == 'render-longform' &&
+      needs.prepare.result == 'success' &&
+      (needs.render_chunks.result == 'success' || needs.render_chunks.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -244,6 +402,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Node.js 22
+        if: needs.prepare.outputs.from_stage != 'upload'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -257,17 +416,31 @@ jobs:
 
       - name: Install FFmpeg & Python QA Dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          if [ "${{ needs.prepare.outputs.from_stage }}" != "upload" ]; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
           python -m pip install --upgrade pip
           pip install -r worker/requirements.txt
 
+      - name: Upload-Only Resume to YouTube
+        if: needs.prepare.outputs.from_stage == 'upload'
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+        run: |
+          python -u worker/main.py \
+            --job-id "${{ needs.prepare.outputs.job_id }}" \
+            --action upload-only
+
       - name: Download Prepared Assets
+        if: needs.prepare.outputs.from_stage != 'upload'
         uses: actions/download-artifact@v4
         with:
           name: longform-prep-${{ needs.prepare.outputs.job_id }}
           path: longform_prep
 
       - name: Verify sealed input and reproduce dependencies
+        if: needs.prepare.outputs.from_stage != 'upload'
         run: |
           (cd longform_prep && sha256sum -c render.sha256)
           cp longform_prep/package-lock.json remotion/
@@ -275,25 +448,37 @@ jobs:
           node remotion/scripts/preflight.mjs longform_prep/props.json
 
       - name: Download All Chunks
+        if: needs.prepare.outputs.from_stage != 'upload' && needs.render_chunks.result == 'success'
         uses: actions/download-artifact@v4
         with:
           pattern: longform-chunk-${{ needs.prepare.outputs.job_id }}-*
           merge-multiple: true
           path: longform_chunks
 
+      - name: Restore Missing Chunk Checkpoints from Supabase Storage
+        if: needs.prepare.outputs.from_stage != 'upload'
+        shell: bash
+        run: |
+          mkdir -p longform_chunks
+          python -u -m worker.longform_recovery restore-chunks \
+            --job-id "${{ needs.prepare.outputs.job_id }}" \
+            --chunks-dir longform_chunks \
+            --total-chunks "${{ needs.prepare.outputs.total_chunks }}" || true
+
       - name: Check private publication permission
         id: release_policy
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && needs.prepare.outputs.from_stage != 'upload' && success()
         env:
           TARGET_JOB: ${{ needs.prepare.outputs.job_id }}
         run: python -m worker.release_policy
 
       - name: Stitch Chunks, Run Fail-Closed QA Gate & Upload
+        if: needs.prepare.outputs.from_stage != 'upload'
         env:
           FETCHUP_SMART_AUTHORIZED: ${{ steps.release_policy.outputs.approved }}
           WP_URL: ${{ secrets.WP_URL || vars.WP_URL || 'https://www.fetchup.xyz' }}
-          WP_USERNAME: ${{ secrets.WP_USERNAME }}
-          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          WP_USERNAME: ${{ steps.release_policy.outputs.approved == 'owner-enabled' && secrets.WP_USERNAME || '' }}
+          WP_APP_PASSWORD: ${{ steps.release_policy.outputs.approved == 'owner-enabled' && secrets.WP_APP_PASSWORD || '' }}
           WP_TLS_INSECURE: ${{ secrets.WP_TLS_INSECURE || vars.WP_TLS_INSECURE || 'false' }}
           WP_PUBLISH_STATUS: ${{ secrets.WP_PUBLISH_STATUS || 'draft' }}
         shell: bash
@@ -305,7 +490,7 @@ jobs:
             --artifacts-dir longform_qa_failed
 
       - name: Upload 1-Day Review or Debug QA Artifact
-        if: always()
+        if: always() && needs.prepare.outputs.from_stage != 'upload'
         uses: actions/upload-artifact@v4
         with:
           name: longform-qa-failed-${{ needs.prepare.outputs.job_id }}
@@ -314,24 +499,59 @@ jobs:
           retention-days: 1
 
       - name: Mark Job Failed on Stitch/QA Error
-        if: failure() && needs.prepare.outputs.job_id != ''
+        if: (failure() || cancelled()) && needs.prepare.outputs.job_id != ''
+        env:
+          GH_JOB_STATUS: ${{ job.status }}
         shell: bash
         run: |
           python - << 'PY'
-          import os, requests
+          import json, os, urllib.error, urllib.request
+          from datetime import datetime, timezone
           from pathlib import Path
-          url = os.environ.get("SUPABASE_URL", "").rstrip("/")
-          key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+          url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+          key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
           jid = "${{ needs.prepare.outputs.job_id }}"
+          gh_status = (os.environ.get("GH_JOB_STATUS") or "").strip().lower()
           reason = Path("longform_failure.txt").read_text(encoding="utf-8").strip() if Path("longform_failure.txt").exists() else "Long-form stitch or QA failed. Inspect the QA artifact, then retry this job."
           print(reason)
-          if url and key and jid:
-              requests.patch(
-                  f"{url}/rest/v1/video_jobs?id=eq.{jid}",
-                  headers={"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                  json={"status": "failed", "current_step_log": reason[:500], "error_message": reason[:600]},
-                  timeout=15,
-              )
+          if not (url and key and jid):
+              raise SystemExit(0)
+          headers = {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Prefer": "return=minimal"}
+          try:
+              req = urllib.request.Request(f"{url}/rest/v1/video_jobs?id=eq.{jid}&select=status", headers=headers)
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  rows = json.loads(resp.read().decode("utf-8") or "[]")
+              if not rows:
+                  raise SystemExit(0)
+              cur_status = (rows[0].get("status") or "").strip().lower()
+              if cur_status in ("cancelled", "awaiting_review", "published", "failed"):
+                  print(f"[StitchCleanup] Job {jid} already in '{cur_status}'; leaving untouched.")
+                  raise SystemExit(0)
+              target_status = "cancelled" if gh_status == "cancelled" else "failed"
+              payload = {"status": target_status, "current_step_log": reason[:500], "error_message": reason[:600]}
+              if target_status == "cancelled":
+                  payload["cancelled_at"] = datetime.now(timezone.utc).isoformat()
+              def _patch(body_dict):
+                  p = urllib.request.Request(
+                      f"{url}/rest/v1/video_jobs?id=eq.{jid}&status=eq.{cur_status}",
+                      data=json.dumps(body_dict).encode("utf-8"),
+                      headers=headers,
+                      method="PATCH",
+                  )
+                  with urllib.request.urlopen(p, timeout=15):
+                      pass
+              try:
+                  _patch(payload)
+              except urllib.error.HTTPError as he:
+                  if he.code in (400, 404) and "cancelled_at" in payload:
+                      payload.pop("cancelled_at", None)
+                      _patch(payload)
+                  else:
+                      raise
+          except SystemExit:
+              raise
+          except Exception as exc:
+              print(f"[StitchCleanup] Warning: {exc}")
           PY
 
   finalize_failure:
@@ -478,4 +698,5 @@ jobs:
           except Exception as exc:
               print(f"[Finalizer] Warning: failed to update Supabase ({exc}).")
           PY
+
 

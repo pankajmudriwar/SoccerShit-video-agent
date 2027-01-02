@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySignedToken } from "@/lib/auth";
+import { resolveAppOrigin } from "@/lib/origin";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 interface OAuthStatePayload extends Record<string, unknown> {
@@ -13,8 +14,7 @@ export async function GET(request: NextRequest) {
   const stateParam = searchParams.get("state");
   const oauthError = searchParams.get("error");
 
-  const baseFallback =
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") || request.nextUrl.origin;
+  const baseFallback = resolveAppOrigin(request);
 
   if (oauthError) {
     return NextResponse.redirect(`${baseFallback}/settings?yt_error=${encodeURIComponent(oauthError)}`);

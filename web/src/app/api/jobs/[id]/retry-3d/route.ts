@@ -4,23 +4,19 @@ import {
   extractBlenderMeta,
   isBlender3DEnabled,
 } from "@/lib/blender3d";
+import { dispatchGitHubWorkflow } from "@/lib/github";
+import { resolveRenderEventType } from "@/lib/jobDispatch";
+import { isAllowedOrigin } from "@/lib/origin";
+import { ACTIVE_NON_TERMINAL_STATUSES } from "@/lib/staleJobReaper";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-const ACTIVE_JOB_STATUSES = new Set([
-  "scripting",
-  "audio",
-  "syncing",
-  "directing",
-  "rendering",
-  "qa_check",
-  "strategizing",
-  "uploading",
-]);
-
 export async function POST(request: NextRequest, context: RouteContext) {
   try {
+    if (!isAllowedOrigin(request)) {
+      return NextResponse.json({ error: "Origin mismatch." }, { status: 403 });
+    }
     if (!isBlender3DEnabled()) {
       return NextResponse.json(
         { error: "Blender 3D engine is currently disabled (BLENDER3D_ENABLED !== \"true\")." },
@@ -54,7 +50,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: "Job not found." }, { status: 404 });
     }
 
-    if (ACTIVE_JOB_STATUSES.has(String(job.status || ""))) {
+    if (ACTIVE_NON_TERMINAL_STATUSES.has(String(job.status || "").trim().toLowerCase())) {
       return NextResponse.json(
         { error: `Job is currently active (${job.status}). Wait or halt before retrying a 3D scene.` },
         { status: 409 }
@@ -96,8 +92,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const { data: updated, error: updateErr } = await sb
       .from("video_jobs")
       .update({
+        status: "queued",
+        progress_percent: 5,
+        error_message: null,
         storyboard_json: nextStoryboard,
-        current_step_log: `Marked 3D scene "${targetShotId}" for retry (preserving cached shots).`,
+        current_step_log: `Dispatched retry for 3D scene "${targetShotId}" (preserving cached shots)...`,
       })
       .eq("id", id)
       .select("*")
@@ -110,9 +109,34 @@ export async function POST(request: NextRequest, context: RouteContext) {
       );
     }
 
+    const eventType = resolveRenderEventType(nextStoryboard);
+    const dispatch = await dispatchGitHubWorkflow(
+      eventType,
+      id,
+      String(job.render_style || "auto"),
+      eventType === "render_longform" ? { from_stage: "prepare" } : undefined
+    );
+    if (!dispatch.ok) {
+      const { data: reverted } = await sb
+        .from("video_jobs")
+        .update({
+          status: "failed",
+          error_message: dispatch.message,
+          current_step_log: `Failed to dispatch 3D retry for "${targetShotId}".`,
+        })
+        .eq("id", id)
+        .select("*")
+        .maybeSingle();
+      return NextResponse.json(
+        { error: dispatch.message, job: reverted || updated },
+        { status: 502 }
+      );
+    }
+
     return NextResponse.json({
       ok: true,
       retry_3d_shot_id: targetShotId,
+      eventType,
       job: updated,
     });
   } catch (err) {

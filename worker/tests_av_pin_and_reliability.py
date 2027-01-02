@@ -27,6 +27,9 @@ def _install_optional_stubs() -> None:
     if "requests" not in sys.modules:
         m = types.ModuleType("requests")
         m.RequestException = Exception
+        m.Timeout = type("Timeout", (TimeoutError,), {})
+        m.ConnectionError = type("ConnectionError", (ConnectionError,), {})
+        m.Response = object
         m.get = lambda *a, **k: None
         m.post = lambda *a, **k: None
         sys.modules["requests"] = m

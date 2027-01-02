@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isAllowedOrigin } from "@/lib/origin";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { cancelWorkflowRun, findActiveRenderRunId } from "@/lib/github";
 
 type RouteContext = { params: Promise<{ id: string }> };
+
+const TERMINAL_STATUSES = new Set(["published", "failed", "cancelled"]);
 
 function isMissingCancelColumns(err: { code?: string; message?: string } | null): boolean {
   if (!err) return false;
@@ -11,8 +14,11 @@ function isMissingCancelColumns(err: { code?: string; message?: string } | null)
   return code === "PGRST204" || code === "42703" || msg.includes("cancelled_at");
 }
 
-export async function POST(_request: NextRequest, context: RouteContext) {
+export async function POST(request: NextRequest, context: RouteContext) {
   try {
+    if (!isAllowedOrigin(request)) {
+      return NextResponse.json({ error: "Origin mismatch." }, { status: 403 });
+    }
     const { id } = await context.params;
     const sb = getSupabaseAdmin();
 
@@ -29,6 +35,14 @@ export async function POST(_request: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
     }
 
+    const curStatus = String(existing.status || "").trim().toLowerCase();
+    if (TERMINAL_STATUSES.has(curStatus)) {
+      return NextResponse.json(
+        { error: `Job is already in terminal state '${curStatus}' and cannot be cancelled.`, job: existing },
+        { status: 409 }
+      );
+    }
+
     const baseUpdate = {
       status: "cancelled",
       error_message: "Halted by user",
@@ -42,22 +56,30 @@ export async function POST(_request: NextRequest, context: RouteContext) {
         cancelled_at: new Date().toISOString(),
       })
       .eq("id", id)
+      .eq("status", existing.status)
       .select("*")
-      .single();
+      .maybeSingle();
 
     if (updateRes.error && isMissingCancelColumns(updateRes.error)) {
       updateRes = await sb
         .from("video_jobs")
         .update(baseUpdate)
         .eq("id", id)
+        .eq("status", existing.status)
         .select("*")
-        .single();
+        .maybeSingle();
     }
 
-    if (updateRes.error || !updateRes.data) {
+    if (updateRes.error) {
       return NextResponse.json(
-        { error: updateRes.error?.message ?? "Failed to cancel job" },
+        { error: updateRes.error.message ?? "Failed to cancel job" },
         { status: 500 }
+      );
+    }
+    if (!updateRes.data) {
+      return NextResponse.json(
+        { error: "Job state changed concurrently; refresh and check its status." },
+        { status: 409 }
       );
     }
 

@@ -59,19 +59,319 @@ def suggest(title, scenes, audience):
         print('[Direction] deterministic fallback:',type(exc).__name__)
     return []
 
-def history(sb, job_id):
-    rows=sb.table('video_jobs').select('id,storyboard_json').neq('id',job_id).order('created_at',desc=True).limit(18).execute().data
-    result=[]
+_COMPLETED_STATUSES = ('awaiting_review', 'uploading', 'published')
+
+
+def _camera_bucket(cam):
+    if isinstance(cam, str):
+        return cam.strip().lower() or 'static'
+    if isinstance(cam, dict):
+        x = float(cam.get('x') or 0.0)
+        y = float(cam.get('y') or 0.0)
+        sc = float(cam.get('scale') or 1.0)
+        if abs(x) < 10 and abs(y) < 10 and abs(sc - 1.0) < 0.03:
+            return 'static'
+        dx = 'left' if x < -25 else ('right' if x > 25 else 'center')
+        dy = 'up' if y < -12 else ('down' if y > 12 else 'mid')
+        dz = 'zoom_in' if sc >= 1.09 else ('drift' if sc > 1.02 else 'flat')
+        return f'{dx}_{dy}_{dz}'
+    return 'static'
+
+
+def _motion_structure_sig(scene, shot=None):
+    mbs = scene.get('micro_beats') if isinstance(scene, dict) else None
+    if isinstance(mbs, list) and mbs:
+        prims = [str(m.get('primitive') or '') for m in mbs if isinstance(m, dict)]
+        return '|'.join(p for p in prims if p) or 'none'
+    if isinstance(shot, dict):
+        return f"{shot.get('purpose') or 'shot'}:{shot.get('camera') or 'static'}:{round(float(shot.get('cue') or 0.5), 1)}"
+    return str((scene or {}).get('purpose') or 'default')
+
+
+def build_visual_fingerprint(board_or_props):
+    """Build canonical structural visual fingerprint from props, storyboard, or motion plan."""
+    obj = board_or_props if isinstance(board_or_props, dict) else {}
+    motion_plan = obj.get('motion_plan') if isinstance(obj.get('motion_plan'), dict) else {}
+    scenes = obj.get('scenes') if isinstance(obj.get('scenes'), list) else []
+    shots = (
+        obj.get('motion')
+        if isinstance(obj.get('motion'), list) and obj.get('motion')
+        else (obj.get('shots') if isinstance(obj.get('shots'), list) else (motion_plan.get('shots') or []))
+    )
+
+    archetypes = [str(sc.get('archetype') or sc.get('visual_grammar') or '') for sc in scenes if isinstance(sc, dict)]
+    components = [str(sh.get('component') or '') for sh in shots if isinstance(sh, dict)]
+    if not components and isinstance(obj.get('layout'), list):
+        components = [str(x) for x in obj['layout']]
+    if not components and isinstance(motion_plan.get('layout'), list):
+        components = [str(x) for x in motion_plan['layout']]
+
+    scene_sequence = list(archetypes) if any(archetypes) else list(components)
+    if not archetypes and components:
+        archetypes = list(components)
+
+    layouts = []
+    if scenes:
+        for idx, sc in enumerate(scenes):
+            if not isinstance(sc, dict):
+                continue
+            v_layout = (sc.get('visual') or {}).get('layout') if isinstance(sc.get('visual'), dict) else None
+            if v_layout:
+                layouts.append(str(v_layout))
+            elif idx < len(components) and components[idx]:
+                layouts.append(components[idx].split('/')[0])
+            else:
+                layouts.append(str(sc.get('archetype') or 'default'))
+    elif components:
+        layouts = [c.split('/')[0] for c in components if c]
+
+    cameras = []
+    if shots:
+        cameras = [_camera_bucket(sh.get('camera')) for sh in shots if isinstance(sh, dict)]
+    elif scenes:
+        for sc in scenes:
+            mbs = sc.get('micro_beats') if isinstance(sc, dict) else None
+            if isinstance(mbs, list) and mbs:
+                cameras.append(_camera_bucket(mbs[min(1, len(mbs) - 1)].get('camera')))
+            else:
+                cameras.append('static')
+
+    transitions = []
+    if isinstance(obj.get('transitions'), list) and obj.get('transitions'):
+        transitions = [str(t) for t in obj['transitions']]
+    elif scenes and any(sc.get('transition') or sc.get('transition_type') for sc in scenes if isinstance(sc, dict)):
+        transitions = [str(sc.get('transition') or sc.get('transition_type') or 'cut') for sc in scenes if isinstance(sc, dict)]
+    elif shots:
+        transitions = [str(sh.get('transition') or 'cut') for sh in shots if isinstance(sh, dict)]
+    elif isinstance(motion_plan.get('transitions'), list):
+        transitions = [str(t) for t in motion_plan['transitions']]
+
+    motion_structures = []
+    if scenes:
+        for idx, sc in enumerate(scenes):
+            sh = shots[idx] if idx < len(shots) else None
+            motion_structures.append(_motion_structure_sig(sc, sh))
+    elif shots:
+        for sh in shots:
+            motion_structures.append(_motion_structure_sig({}, sh))
+
+    opening = str(
+        obj.get('opening')
+        or motion_plan.get('opening')
+        or (scene_sequence[0] if scene_sequence else '')
+        or (components[0] if components else '')
+    )
+    opening_component = str(components[0] if components else opening)
+    theme_preset = str(
+        obj.get('themePreset')
+        or motion_plan.get('themePreset')
+        or (obj.get('meta') or {}).get('themePreset')
+        or ''
+    )
+    primary = str(
+        obj.get('primary')
+        or motion_plan.get('primary')
+        or obj.get('visual_world')
+        or ''
+    )
+    return dict(
+        opening=opening,
+        opening_component=opening_component,
+        themePreset=theme_preset,
+        primary=primary,
+        archetypes=archetypes,
+        scene_sequence=scene_sequence,
+        layout=list(components or scene_sequence),
+        layouts=layouts,
+        cameras=cameras,
+        transitions=transitions,
+        components=components,
+        motion_structures=motion_structures,
+        signature=seed((scene_sequence, layouts, cameras, transitions, components, motion_structures)),
+    )
+
+
+def compare_visual_fingerprints(candidate, recent, threshold=0.72):
+    """Compare candidate fingerprint against recent completed videos across 7 structural axes."""
+    cand = candidate if (isinstance(candidate, dict) and 'motion_structures' in candidate and 'scene_sequence' in candidate) else build_visual_fingerprint(candidate)
+
+    def _ratio(a, b):
+        if not a or not b:
+            return 0.0
+        return SequenceMatcher(None, list(a), list(b), autojunk=False).ratio()
+
+    empty_scores = dict(
+        opening_scene=0.0,
+        scene_sequence=0.0,
+        layout_structure=0.0,
+        camera_choreography=0.0,
+        transition_pattern=0.0,
+        component_selection=0.0,
+        motion_structure=0.0,
+    )
+    if not recent:
+        return dict(max_similarity=0.0, closest_index=None, scores=empty_scores, too_repetitive=False, violations=[])
+
+    weights = (
+        ('opening_scene', 0.14),
+        ('scene_sequence', 0.22),
+        ('layout_structure', 0.14),
+        ('camera_choreography', 0.12),
+        ('transition_pattern', 0.10),
+        ('component_selection', 0.16),
+        ('motion_structure', 0.12),
+    )
+
+    best_overall = -1.0
+    best_idx = None
+    best_scores = dict(empty_scores)
+    violations = []
+
+    for idx, raw_old in enumerate(recent):
+        if not isinstance(raw_old, dict):
+            continue
+        if isinstance(raw_old.get('visual_fingerprint'), dict) and 'motion_structures' in raw_old['visual_fingerprint']:
+            old = raw_old['visual_fingerprint']
+        elif 'motion_structures' in raw_old and 'scene_sequence' in raw_old:
+            old = raw_old
+        else:
+            old = build_visual_fingerprint(raw_old)
+
+        same_open = bool(
+            (cand.get('opening') and old.get('opening') and cand['opening'] == old['opening'])
+            or (cand.get('opening_component') and old.get('opening_component') and cand['opening_component'] == old['opening_component'])
+        )
+        scores = dict(
+            opening_scene=1.0 if same_open else 0.0,
+            scene_sequence=round(_ratio(cand.get('scene_sequence'), old.get('scene_sequence')), 3),
+            layout_structure=round(_ratio(cand.get('layouts'), old.get('layouts')), 3),
+            camera_choreography=round(_ratio(cand.get('cameras'), old.get('cameras')), 3),
+            transition_pattern=round(_ratio(cand.get('transitions'), old.get('transitions')), 3),
+            component_selection=round(_ratio(cand.get('components'), old.get('components')), 3),
+            motion_structure=round(_ratio(cand.get('motion_structures'), old.get('motion_structures')), 3),
+        )
+        active = [(w, scores[k]) for k, w in weights if (
+            k == 'opening_scene'
+            or (cand.get('scene_sequence') and old.get('scene_sequence') and k == 'scene_sequence')
+            or (cand.get('layouts') and old.get('layouts') and k == 'layout_structure')
+            or (cand.get('cameras') and old.get('cameras') and k == 'camera_choreography')
+            or (cand.get('transitions') and old.get('transitions') and k == 'transition_pattern')
+            or (cand.get('components') and old.get('components') and k == 'component_selection')
+            or (cand.get('motion_structures') and old.get('motion_structures') and k == 'motion_structure')
+        )]
+        overall = round(sum(w * x for w, x in active) / sum(w for w, _ in active), 3) if active else 0.0
+        if overall > best_overall:
+            best_overall = overall
+            best_idx = idx
+            best_scores = scores
+
+        if idx < 3 and same_open and 'repeated_opening_scene' not in violations:
+            violations.append('repeated_opening_scene')
+        if cand.get('scene_sequence') and old.get('scene_sequence') and scores['scene_sequence'] >= 0.80:
+            if 'repeated_scene_sequence' not in violations:
+                violations.append('repeated_scene_sequence')
+        if cand.get('layouts') and old.get('layouts') and len(cand['layouts']) >= 2 and scores['layout_structure'] >= 0.85:
+            if 'repeated_layout_structure' not in violations:
+                violations.append('repeated_layout_structure')
+        if cand.get('cameras') and old.get('cameras') and len(cand['cameras']) >= 2 and scores['camera_choreography'] >= 0.85:
+            if 'repeated_camera_choreography' not in violations:
+                violations.append('repeated_camera_choreography')
+        if cand.get('transitions') and old.get('transitions') and len(cand['transitions']) >= 2 and scores['transition_pattern'] >= 0.85:
+            if 'repeated_transition_pattern' not in violations:
+                violations.append('repeated_transition_pattern')
+        if cand.get('components') and old.get('components') and len(cand['components']) >= 2 and scores['component_selection'] >= 0.80:
+            if 'repeated_component_selection' not in violations:
+                violations.append('repeated_component_selection')
+        if cand.get('motion_structures') and old.get('motion_structures') and len(cand['motion_structures']) >= 2 and scores['motion_structure'] >= 0.85:
+            if 'repeated_motion_structure' not in violations:
+                violations.append('repeated_motion_structure')
+
+    if best_overall > threshold and 'overall_similarity_exceeded' not in violations:
+        violations.append('overall_similarity_exceeded')
+
+    return dict(
+        max_similarity=max(0.0, round(best_overall, 3)),
+        closest_index=best_idx,
+        scores=best_scores,
+        too_repetitive=bool(violations),
+        violations=violations,
+    )
+
+
+def history(sb, job_id, format_mode=''):
+    """Fetch last 20 completed videos filtered by status and format_mode."""
+    query = sb.table('video_jobs').select('id,status,format_mode,storyboard_json').neq('id', job_id)
+    if hasattr(query, 'in_'):
+        query = query.in_('status', list(_COMPLETED_STATUSES))
+    if format_mode and hasattr(query, 'eq'):
+        query = query.eq('format_mode', format_mode)
+    rows = query.order('created_at', desc=True).limit(30 if format_mode else 20).execute().data or []
+    result = []
     for r in rows:
-        board=r.get('storyboard_json') or {}
-        motion=board.get('motion_plan') or {}
-        if motion.get('frames'):
-            result.append({k:motion[k] for k in ('frames','layout','transitions','primary','opening','shots','temporal') if k in motion})
+        if not isinstance(r, dict):
+            continue
+        status = str(r.get('status') or '').strip().lower()
+        if status and status not in _COMPLETED_STATUSES:
+            continue
+        board = r.get('storyboard_json') or {}
+        row_fmt = str(r.get('format_mode') or board.get('format_mode') or '').strip()
+        if format_mode and row_fmt != format_mode:
+            continue
+        motion = board.get('motion_plan') or {}
+        fp = motion.get('visual_fingerprint') if isinstance(motion.get('visual_fingerprint'), dict) else build_visual_fingerprint(board)
+        theme_preset = str(motion.get('themePreset') or board.get('themePreset') or (board.get('meta') or {}).get('themePreset') or '')
+        if motion.get('frames') or motion.get('layout') or motion.get('shots'):
+            entry = {
+                k: motion[k]
+                for k in (
+                    'frames', 'layout', 'layouts', 'transitions', 'primary', 'themePreset',
+                    'opening', 'shots', 'temporal', 'archetypes', 'scene_sequence',
+                    'cameras', 'components', 'motion_structures',
+                )
+                if k in motion
+            }
+            entry.setdefault('primary', board.get('visual_world', 'legacy'))
+            entry.setdefault('opening', fp.get('opening', ''))
+            entry.setdefault('layout', fp.get('layout', []))
+            entry.setdefault('layouts', fp.get('layouts', []))
+            entry.setdefault('transitions', fp.get('transitions', []))
+            entry.setdefault('archetypes', fp.get('archetypes', []))
+            entry.setdefault('scene_sequence', fp.get('scene_sequence', []))
+            entry.setdefault('cameras', fp.get('cameras', []))
+            entry.setdefault('components', fp.get('components', []))
+            entry.setdefault('motion_structures', fp.get('motion_structures', []))
+            if theme_preset:
+                entry['themePreset'] = theme_preset
+            entry['visual_fingerprint'] = fp
+            if status:
+                entry['status'] = status
+            if row_fmt:
+                entry['format_mode'] = row_fmt
+            result.append(entry)
         elif board.get('scenes'):
-            layout=[sc.get('visual_grammar','legacy') for sc in board['scenes']]
-            result.append(dict(primary=board.get('visual_world','legacy'),opening=layout[0],layout=layout,
-                         frames=[],transitions=[sc.get('transition_type','legacy') for sc in board['scenes']]))
-    return result[:15]
+            layout = [sc.get('visual_grammar', sc.get('archetype', 'legacy')) for sc in board['scenes']]
+            entry = dict(
+                primary=board.get('visual_world', 'legacy'),
+                opening=layout[0],
+                layout=layout,
+                layouts=fp.get('layouts', layout),
+                frames=[],
+                transitions=[sc.get('transition') or sc.get('transition_type', 'legacy') for sc in board['scenes']],
+                archetypes=fp.get('archetypes', layout),
+                scene_sequence=fp.get('scene_sequence', layout),
+                cameras=fp.get('cameras', []),
+                components=fp.get('components', []),
+                motion_structures=fp.get('motion_structures', []),
+                visual_fingerprint=fp,
+            )
+            if theme_preset:
+                entry['themePreset'] = theme_preset
+            if status:
+                entry['status'] = status
+            if row_fmt:
+                entry['format_mode'] = row_fmt
+            result.append(entry)
+    return result[:20]
 
 def words(text):
     return re.findall(r"[\w+#.-]+",text or '')
@@ -319,7 +619,7 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
             t_items=[compact_word_boundary(x,18) for x in facts['tree_items'][:3] if str(x).strip()]
             if len(t_items)>=3:
                 labels=t_items[:3]
-        cut=min(TRANS,key=lambda k:transitions[k]*.2+bool(cuts and cuts[-1]==k)*4+seed((key,k))%100/100)
+        cut=min(TRANS,key=lambda k:transitions[k]*.2+bool(cuts and cuts[-1]==k)*4+seed((key,k,attempt))%100/100)
         if not i:
             cut='cut'
         layout.append(component);cuts.append(cut);recent[component]+=2;transitions[cut]=transitions.get(cut,0)+1
@@ -327,7 +627,7 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
         dur=max(.1,end-st)
         cue=max(.14,min(.8,(float((sc.get('cues') or {}).get('c2') or st+dur*.45)-st)/dur))
         recent_camera=[h['shots'][i]['camera'] for h in past[:4] if len(h.get('shots',[]))>i]
-        camera=min(CAM,key=lambda x:recent_camera.count(x)+2*bool(shots and shots[-1]['camera']==x)+seed((key,x))%100/100)
+        camera=min(CAM,key=lambda x:recent_camera.count(x)+2*bool(shots and shots[-1]['camera']==x)+seed((key,x,attempt))%100/100)
         emphasis=(h.emphasis if h and h.emphasis and h.emphasis in line else labels[0])
         shots.append(dict(component=component,labels=labels,headline=headline,chapter=purpose,seed=key,
             purpose=purpose,camera=camera,transition=cut,typography='stagger' if family=='type' else 'editorial',
@@ -339,13 +639,23 @@ def plan(job_id,title,scenes,past=(),hints=(),audience='technology readers',fact
             code=command,
             palette={'data':'blue','dev':'lime','product':'indigo','hud':'cyan','iso':'teal','type':'orange','documentary':'rust'}[family]))
     candidate=dict(layout=layout,opening=layout[0],primary=primary,transitions=cuts,shots=shots)
+    fp=build_visual_fingerprint(dict(scenes=scenes,motion=shots,opening=layout[0],primary=primary,transitions=cuts,layout=layout))
+    sim_report=compare_visual_fingerprints(fp,past,threshold=.77)
     sim=max((structure(candidate,h) for h in past),default=0)
-    if sim>.77 or any(layout==h['layout'] for h in past):
+    hard_fp_violation=any(
+        v in ('repeated_opening_scene','repeated_scene_sequence','repeated_component_selection','overall_similarity_exceeded')
+        for v in sim_report['violations']
+    )
+    if sim>.77 or any(layout==h.get('layout') for h in past) or hard_fp_violation:
         if attempt<7:return plan(job_id,title,scenes,past,hints,audience,facts,attempt+1)
-        raise ValueError('Repeated visual sequence. Change the brief.')
+        if sim>.77 or any(layout==h.get('layout') for h in past):
+            raise ValueError('Repeated visual sequence. Change the brief.')
     return dict(video=job_id,category=max(suitability,key=suitability.get),primary=primary,support=support,
         audience=audience[:120],complexity=len(set(words(text))),shots=shots,opening=layout[0],layout=layout,
+        layouts=fp['layouts'],archetypes=fp['archetypes'],scene_sequence=fp['scene_sequence'],
+        cameras=fp['cameras'],components=fp['components'],motion_structures=fp['motion_structures'],
         transitions=cuts,palette=[s['palette'] for s in shots],signature=seed((layout,cuts)),similarity=sim,
+        visual_fingerprint=fp,similarity_report=sim_report,
         window=len(past),attempt=attempt,reuse='Topic fit outweighs recency' if past and primary==past[0]['primary'] else 'Distinct opening')
 
 def inspect_frames(file,board,past):
@@ -390,24 +700,30 @@ def inspect_frames(file,board,past):
     return not any((frame>=.96 and structural>=.70) or combined>=.90 for combined,structural,frame,_ in scores)
 
 
-def direct(sb,job,title,scenes,attempt=0):
+def direct(sb,job,title,scenes,attempt=0,evidence_bundle=None):
     from worker.companion import Companion
     audience=str(job.get("instructions") or "Technology readers")
-    past=history(sb,job['id'])
+    fmt=str(job.get('format_mode') or (job.get('storyboard_json') or {}).get('format_mode') or '').strip()
+    past=history(sb,job['id'],format_mode=fmt)
     hints=suggest(title,scenes,audience)
-    dossier=Companion(sb,job).get('research.json') or {}
-    facts=dict(commands=dossier.get('install_commands',[]),excerpt=dossier.get('raw_excerpt',''),
-               source=dossier.get('evidence_url',''))
-    # Only reviewed, same-unit observations from a known source are chartable.
-    source=job.get('id')
-    measured=Companion(sb,job).get('verified-measurements.json') if source else None
-    if measured and measured['source']==facts['source']:
-        facts['metrics']=measured['metrics']
+    if evidence_bundle is not None and hasattr(evidence_bundle, 'to_facts_dict'):
+        facts=evidence_bundle.to_facts_dict()
+    else:
+        dossier=Companion(sb,job).get('research.json') or {}
+        facts=dict(commands=dossier.get('install_commands',[]),excerpt=dossier.get('raw_excerpt',''),
+                   source=dossier.get('evidence_url',''))
+        # Only reviewed, same-unit observations from a known source are chartable.
+        source=job.get('id')
+        measured=Companion(sb,job).get('verified-measurements.json') if source else None
+        if measured and measured['source']==facts['source']:
+            facts['metrics']=measured['metrics']
     p=plan(job['id'],title,scenes,past,hints,audience,facts,attempt)
     p['openingSource']=str(facts.get('excerpt') or title or '')[:800]
     provide_assets(p,Companion(sb,job))
     if past and p['opening']==past[0]['opening']:
         raise ValueError('Approved asset would repeat the last opening. Select another composition.')
+    p['visual_fingerprint']=build_visual_fingerprint(dict(scenes=scenes,motion=p['shots'],opening=p['opening'],primary=p['primary'],transitions=p['transitions'],layout=p['layout']))
+    p['similarity_report']=compare_visual_fingerprints(p['visual_fingerprint'],past,threshold=.77)
     p['usedAI']=bool(hints)
     return p,past
 

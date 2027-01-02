@@ -171,25 +171,29 @@ export async function findActiveRenderRunId(): Promise<number | null> {
   const pat = process.env.GITHUB_PAT;
   if (!owner || !repo || !pat) return null;
 
-  try {
-    const endpoint = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/render-job.yml/runs?per_page=10`;
-    const res = await fetch(endpoint, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${pat}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      workflow_runs?: Array<{ id: number; status?: string }>;
-    };
-    const active = (data.workflow_runs ?? []).filter(
-      (r) => r.status === "in_progress" || r.status === "queued"
-    );
-    return active.length === 1 ? active[0].id : null;
-  } catch {
-    return null;
+  const headers = {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${pat}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const activeIds: number[] = [];
+
+  for (const wf of ["render-job.yml", "render-longform.yml"]) {
+    try {
+      const endpoint = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${wf}/runs?per_page=10`;
+      const res = await fetch(endpoint, { headers, cache: "no-store" });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        workflow_runs?: Array<{ id: number; status?: string }>;
+      };
+      for (const r of data.workflow_runs ?? []) {
+        if (r.status === "in_progress" || r.status === "queued") {
+          activeIds.push(r.id);
+        }
+      }
+    } catch {
+      continue;
+    }
   }
+  return activeIds.length === 1 ? activeIds[0] : null;
 }

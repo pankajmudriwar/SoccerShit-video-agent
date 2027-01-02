@@ -20,6 +20,70 @@ def ui_stems(directory):
     return files
 
 
+_ACTION_VERB_RE = re.compile(
+    r"\b(run|check|verify|test|set|compare|benchmark|inspect|open|try|measure|pin|cap|enable|disable|add|update|review|export|pass)\b",
+    re.I,
+)
+_CLI_ACTION_RE = re.compile(
+    r"(?:[A-Z][A-Z0-9_]{2,}=\S+\s+)?(?:docker|ollama|curl|git|npm|npx|pip3?|kubectl|python3?|pytest|cargo|gh)\s+[^\n,;]{2,32}",
+    re.I,
+)
+
+
+def _clamp_step(text, limit=38):
+    clean = " ".join(str(text or "").strip(" .,;:!?`'\"").split())
+    if len(clean) <= limit:
+        return clean
+    out = []
+    cur = 0
+    for tok in clean.split():
+        nxt = cur + len(tok) + (1 if out else 0)
+        if nxt > limit:
+            break
+        out.append(tok)
+        cur = nxt
+    while len(out) > 1 and out[-1].lower() in {"a", "an", "the", "to", "of", "in", "on", "for", "with", "and", "or"}:
+        out.pop()
+    return " ".join(out)
+
+
+def _extract_cta_entries(scene, source, phrase):
+    steps = []
+    seen = set()
+
+    def _add(raw):
+        label = _clamp_step(raw, 38)
+        if not label or len(label) < 6:
+            return
+        low = label.lower()
+        if any(b in low for b in ("revisit the example", "check the assumptions", "share your findings", "choose a small test", "compare the result", "tell us what changed", "preview only")):
+            return
+        if low not in seen:
+            seen.add(low)
+            steps.append({"label": label})
+
+    for explicit in scene.get("action_steps") or []:
+        if isinstance(explicit, str):
+            _add(explicit)
+        elif isinstance(explicit, dict) and explicit.get("label"):
+            _add(explicit["label"])
+
+    spoken = str(scene.get("spoken_text") or phrase or "")
+    for m in _CLI_ACTION_RE.finditer(spoken):
+        _add(m.group(0))
+    for clause in re.split(r"[.!?;\n]+", spoken):
+        cl = clause.strip()
+        vm = _ACTION_VERB_RE.search(cl)
+        if vm and len(cl.split()) >= 3:
+            _add(cl[vm.start():])
+    if not steps and source:
+        for m in _CLI_ACTION_RE.finditer(source):
+            _add(m.group(0))
+            if len(steps) >= 2:
+                break
+    return steps[:3]
+
+
 def direct_toolkit(props, topic, audience, past, source=''):
     from worker.longform_progression import direct_scene
     import hashlib
@@ -35,7 +99,7 @@ def direct_toolkit(props, topic, audience, past, source=''):
         idx = int(hashlib.sha256(f"{topic}:{len(past)}".encode()).hexdigest()[:6], 16) % len(presets)
         preset = presets[idx]
     if past and isinstance(past, list):
-        recent = [str(p.get('primary') or p.get('themePreset') or '') for p in past[:2] if isinstance(p, dict)]
+        recent = [str(p.get('themePreset') or p.get('primary') or '') for p in past[:2] if isinstance(p, dict)]
         if preset in recent:
             for cand in ('paper', 'marine', 'orchard', 'terminal'):
                 if cand not in recent:
@@ -51,19 +115,19 @@ def direct_toolkit(props, topic, audience, past, source=''):
             s.setdefault('contrastInvert',s.get('act_index')==3)
         if not i or s['end_sec']-s['start_sec']<2.5:
             continue
-        phrase=' '.join(w['w'] for w in words if s['start_sec']<=w['start']<s['end_sec']).lower()
+        phrase=(' '.join(w['w'] for w in words if s['start_sec']<=w['start']<s['end_sec']) or str(s.get('spoken_text') or '')).lower()
         metrics=shot.get('metrics',[])
         nodes=[n['label'] for n in s.get('nodes',[]) if n.get('label')]
         dates=s.get('milestones',[])
         code=shot.get('code','').splitlines()
         candidates={}
         if s.get('is_final_beat'):
-            candidates['animated_cta_card']=[]
+            candidates['animated_cta_card']=_extract_cta_entries(s, source, phrase)
             s['cta']='review' if 'review' in phrase or shot['seed']%2 else 'try'
         elif s['archetype'] in ('mechanism_flow','timeline_escalation','economics_chart','clash_scorecard'):
             if 3<=len(nodes)<=11 and all(len(x)<=12 and x in source for x in nodes) and re.search('network|connect|hub|depend',phrase):
                 candidates['radial_map']=[dict(label=x) for x in nodes]
-            if 3<=len(metrics)<=4 and all(0<m['value']<1e7 and len(m['label'])<=12 for m in metrics) and re.search('rank|highest|largest',phrase):
+            if 2<=len(metrics)<=4 and all(0<m['value']<1e7 and len(m['label'])<=12 for m in metrics) and re.search('rank|highest|largest|compare|versus|vs',phrase):
                 candidates['ranked_pillars']=sorted(metrics,key=lambda m:-m['value'])
             if 3<=len(code)<=4 and all(0<len(x)<=38 for x in code) and 'assert ' in shot['code'] and shot['code'] in source and 'test' in phrase:
                 candidates['live_code_tdd']=[dict(label=x) for x in code]

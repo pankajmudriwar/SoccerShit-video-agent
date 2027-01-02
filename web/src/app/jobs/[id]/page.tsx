@@ -1,6 +1,6 @@
 "use client";
 
-import React, { use, useEffect, useState } from "react";
+import React, { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Blender3DJobPanel } from "@/components/Blender3DControls";
+import { ACTIVE_NON_TERMINAL_STATUSES } from "@/lib/staleJobReaper";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import type { VideoJob } from "@/lib/types";
 import {
@@ -28,6 +29,8 @@ import {
   type VideoCanvasOption,
 } from "@/lib/audioOptions";
 
+const REAUTH_ERR_RE = /reconnect youtube|invalid_grant|\b401\b|reauth|token expired or revoked/i;
+
 export default function JobDetailPage({
   params,
 }: {
@@ -37,12 +40,22 @@ export default function JobDetailPage({
   const [job, setJob] = useState<VideoJob | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Editable YouTube metadata state
+  // Editable YouTube metadata state + dirty guard so Realtime never clobbers unsaved edits
   const [ytTitle, setYtTitle] = useState("");
   const [ytDesc, setYtDesc] = useState("");
   const [ytTags, setYtTags] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState("");
   const [ytComment, setYtComment] = useState("");
+  const dirtyFieldsRef = useRef(false);
+  const [overrideVisionWarning, setOverrideVisionWarning] = useState(false);
+
+  const [previewUrls, setPreviewUrls] = useState<{
+    videoUrl: string | null;
+    thumbnailUrl: string | null;
+    posterUrl: string | null;
+    contactSheetUrl: string | null;
+    blender3dThumbs: Record<string, string>;
+  } | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -66,7 +79,7 @@ export default function JobDetailPage({
     const res = await fetch(`/api/jobs/${id}/publish-wp`,{cache:"no-store"});
     if(res.ok) setReview(await res.json());
   };
-  useEffect(() => { setReview(null); }, [id]);
+  useEffect(() => { setReview(null); setPreviewUrls(null); dirtyFieldsRef.current = false; setOverrideVisionWarning(false); }, [id]);
   const [bgmPreset, setBgmPreset] = useState(DEFAULT_BGM_PRESET);
   const [voicePreset, setVoicePreset] = useState(DEFAULT_VOICE_PRESET);
   const [bgmOptions, setBgmOptions] = useState<AudioPresetOption[]>(DEFAULT_BGM_OPTIONS);
@@ -76,10 +89,12 @@ export default function JobDetailPage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const syncFormFields = (data: VideoJob) => {
-    setYtTitle((prev) => prev || data.yt_title || "");
-    setYtDesc((prev) => prev || data.yt_description || "");
-    setYtTags((prev) => (prev.length > 0 ? prev : data.yt_tags || []));
-    setYtComment((prev) => prev || data.yt_pinned_comment || "");
+    if (!dirtyFieldsRef.current) {
+      setYtTitle((prev) => prev || data.yt_title || "");
+      setYtDesc((prev) => prev || data.yt_description || "");
+      setYtTags((prev) => (prev.length > 0 ? prev : data.yt_tags || []));
+      setYtComment((prev) => prev || data.yt_pinned_comment || "");
+    }
     const meta = (data.storyboard_json as { meta?: Record<string, unknown> } | null)?.meta;
     if (meta && typeof meta.bgm_preset === "string" && meta.bgm_preset) {
       setBgmPreset(meta.bgm_preset);
@@ -131,10 +146,12 @@ export default function JobDetailPage({
           (payload) => {
             const updated = payload.new as VideoJob;
             setJob(updated);
-            if (updated.yt_title) setYtTitle(updated.yt_title);
-            if (updated.yt_description) setYtDesc(updated.yt_description);
-            if (updated.yt_tags) setYtTags(updated.yt_tags);
-            if (updated.yt_pinned_comment) setYtComment(updated.yt_pinned_comment);
+            if (!dirtyFieldsRef.current) {
+              if (updated.yt_title) setYtTitle(updated.yt_title);
+              if (updated.yt_description) setYtDesc(updated.yt_description);
+              if (updated.yt_tags) setYtTags(updated.yt_tags);
+              if (updated.yt_pinned_comment) setYtComment(updated.yt_pinned_comment);
+            }
           }
         )
         .subscribe();
@@ -158,12 +175,35 @@ export default function JobDetailPage({
     };
   }, [id]);
 
+  useEffect(() => {
+    if (!job?.video_storage_path && !job?.video_public_url) return;
+    let live = true;
+    fetch(`/api/jobs/${id}/preview`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (live && data && typeof data === "object") {
+          setPreviewUrls(data);
+        }
+      })
+      .catch(() => {
+        // Safe fallback to legacy public URLs handled during render
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, job?.video_storage_path, job?.video_public_url, job?.thumbnail_public_url]);
+
   const totalTagsChars = ytTags.join(",").length;
+  const jobMetaAll = ((job?.storyboard_json as { meta?: Record<string, unknown> } | null)?.meta || {});
+  const isLongformJob = jobMetaAll.format_mode === "long_16x9";
+  const qaReportMeta = (jobMetaAll.qa_report as { vision_transient_warning?: boolean } | undefined) || {};
+  const hasVisionTransientWarning = qaReportMeta.vision_transient_warning === true;
 
   const handleAddTag = () => {
     const clean = tagDraft.trim().replace(/^#/, "");
     if (!clean) return;
     if (!ytTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      dirtyFieldsRef.current = true;
       setYtTags([...ytTags, clean]);
     }
     setTagDraft("");
@@ -189,6 +229,7 @@ export default function JobDetailPage({
       if (!res.ok || !data.job) {
         throw new Error(data.error || "Failed to save edits.");
       }
+      dirtyFieldsRef.current = false;
       setJob(data.job);
       setFeedback("YouTube metadata saved to Supabase.");
     } catch (err) {
@@ -198,15 +239,27 @@ export default function JobDetailPage({
     }
   };
 
-  const handleTrigger = async (eventType: "render_video" | "upload_video") => {
+  const handleTrigger = async (eventType: "render_video" | "render_longform" | "upload_video") => {
     if (!job || actionLoading) return;
     setErrorMsg(null);
     setFeedback(null);
     setActionLoading(eventType);
     try {
-      // Auto-save any edited metadata before publishing
-      if (eventType === "upload_video") {
-        await fetch(`/api/jobs/${job.id}`, {
+      const resolvedEvent: "render_video" | "render_longform" | "upload_video" =
+        eventType === "upload_video"
+          ? "upload_video"
+          : isLongformJob
+            ? "render_longform"
+            : eventType;
+
+      // Auto-save any edited metadata before publishing; abort upload if PATCH fails
+      if (resolvedEvent === "upload_video") {
+        if (hasVisionTransientWarning && !overrideVisionWarning) {
+          throw new Error(
+            "Vision QA was skipped after a transient timeout. Confirm the override checkbox after inspecting the video."
+          );
+        }
+        const patchRes = await fetch(`/api/jobs/${job.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -216,6 +269,31 @@ export default function JobDetailPage({
             yt_pinned_comment: ytComment,
           }),
         });
+        if (!patchRes.ok) {
+          const patchData = (await patchRes.json().catch(() => ({}))) as { error?: string };
+          throw new Error(patchData.error || "Failed to save metadata edits; upload aborted.");
+        }
+        dirtyFieldsRef.current = false;
+
+        if (hasVisionTransientWarning) {
+          const pubRes = await fetch(`/api/jobs/${job.id}/publish`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              yt_title: ytTitle,
+              yt_description: ytDesc,
+              yt_tags: ytTags,
+              yt_pinned_comment: ytComment,
+              overrideVisionWarning: true,
+            }),
+          });
+          const pubData = (await pubRes.json().catch(() => ({}))) as { message?: string; error?: string };
+          if (!pubRes.ok) {
+            throw new Error(pubData.error || "Failed to dispatch YouTube upload.");
+          }
+          setFeedback(pubData.message || "YouTube upload dispatched.");
+          return;
+        }
       }
 
       const res = await fetch("/api/trigger", {
@@ -223,7 +301,7 @@ export default function JobDetailPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           jobId: job.id,
-          eventType,
+          eventType: resolvedEvent,
           renderStyle: job.render_style,
           bgmPreset,
           voicePreset,
@@ -237,6 +315,29 @@ export default function JobDetailPage({
       setFeedback(data.message || "Workflow dispatched.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Dispatch failed.");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleRetryStage = async (stage: "prepare" | "render" | "qa" | "upload") => {
+    if (!job || actionLoading) return;
+    setErrorMsg(null);
+    setFeedback(null);
+    setActionLoading(`retry_${stage}`);
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stage }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || `Failed to retry stage '${stage}'.`);
+      }
+      setFeedback(data.message || `Retrying stage '${stage}'.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Stage retry failed.");
     } finally {
       setActionLoading(null);
     }
@@ -320,6 +421,7 @@ export default function JobDetailPage({
           yt_description: ytDesc,
           yt_tags: ytTags,
           yt_pinned_comment: ytComment,
+          ...(hasVisionTransientWarning ? { overrideVisionWarning } : {}),
         }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
@@ -350,6 +452,9 @@ export default function JobDetailPage({
       </div>
     );
   }
+
+  const showReauthLink =
+    REAUTH_ERR_RE.test(job.error_message || "") || REAUTH_ERR_RE.test(errorMsg || "");
 
   return (
     <div className="space-y-5">
@@ -394,26 +499,60 @@ export default function JobDetailPage({
         </p>
 
         {job.error_message && (
-          <p className="rounded-2xl border border-red-200 bg-[#FEE2E2] p-3 text-xs font-bold text-[#991B1B]">
-            {job.error_message}
-          </p>
+          <div className="space-y-2 rounded-2xl border border-red-200 bg-[#FEE2E2] p-3 text-xs font-bold text-[#991B1B]">
+            <p>{job.error_message}</p>
+            {showReauthLink && (
+              <Link
+                href="/settings"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#991B1B] px-3.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#7F1D1D]"
+              >
+                <span>Reconnect YouTube</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            )}
+          </div>
         )}
 
         {(job.status === "failed" ||
           job.status === "cancelled" ||
           (job.status === "queued" && job.progress_percent <= 2)) && (
-          <button
-            type="button"
-            disabled={Boolean(actionLoading)}
-            onClick={() => handleTrigger("render_video")}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-black/15 bg-white px-5 py-2 text-xs font-extrabold text-[#111111] transition hover:bg-neutral-100 active:scale-95 disabled:opacity-50"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{actionLoading === "render_video" ? "Retrying..." : "Retry Render"}</span>
-          </button>
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={Boolean(actionLoading)}
+              onClick={() => handleTrigger(isLongformJob ? "render_longform" : "render_video")}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-black/15 bg-white px-5 py-2 text-xs font-extrabold text-[#111111] transition hover:bg-neutral-100 active:scale-95 disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {actionLoading === "render_video" || actionLoading === "render_longform"
+                  ? "Retrying..."
+                  : "Retry Render"}
+              </span>
+            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-[#6B7280] mr-1">
+                Retry Failed Stage:
+              </span>
+              {(["prepare", "render", "qa", "upload"] as const).map((stg) => (
+                <button
+                  key={stg}
+                  type="button"
+                  disabled={
+                    Boolean(actionLoading) ||
+                    (stg === "upload" && (!job.video_storage_path || Boolean(job.yt_video_id)))
+                  }
+                  onClick={() => handleRetryStage(stg)}
+                  className="rounded-full border border-black/15 bg-[#FAFAFA] px-3 py-1 text-[11px] font-bold capitalize text-[#111111] hover:bg-[#EFEFEF] disabled:opacity-40"
+                >
+                  {actionLoading === `retry_${stg}` ? `${stg}...` : stg.toUpperCase() === "QA" ? "QA" : stg.charAt(0).toUpperCase() + stg.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
-        {!["awaiting_review", "published", "failed", "cancelled"].includes(job.status) && (
+        {ACTIVE_NON_TERMINAL_STATUSES.has(String(job.status || "").toLowerCase()) && (
           <button
             type="button"
             disabled={Boolean(actionLoading)}
@@ -461,6 +600,7 @@ export default function JobDetailPage({
                 lufs?: number;
                 duration_sec?: number;
                 warnings?: string[];
+                vision_transient_warning?: boolean;
               };
               resource_bundle?: {
                 items?: unknown[];
@@ -545,6 +685,11 @@ export default function JobDetailPage({
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </Link>
             )}
+            {qa?.vision_transient_warning && (
+              <p className="w-full rounded-xl border border-amber-300 bg-[#FFFBEB] px-3 py-2 text-[11px] font-bold text-[#92400E]">
+                Vision QA was skipped due to a transient API timeout/error. Inspect the video and contact sheet before publishing to YouTube.
+              </p>
+            )}
             {qa?.warnings && qa.warnings.length > 0 && (
               <p
                 className={`w-full rounded-xl px-3 py-1.5 text-[11px] font-bold ${
@@ -564,14 +709,18 @@ export default function JobDetailPage({
       <Blender3DJobPanel job={job} onJobUpdated={setJob} />
 
       {/* Video Preview (16:9 Long-Form OR 9:16 Vertical Shorts) */}
-      {job.video_public_url && (
+      {(previewUrls?.videoUrl || job.video_public_url || job.video_storage_path) && (
         <section className="studio-card space-y-4 p-5">
           {(() => {
             const sbMetaCover = (job.storyboard_json as {
               meta?: { poster_url?: string; format_mode?: string; chapter_timestamps_text?: string };
             } | null)?.meta;
             const isLongform = sbMetaCover?.format_mode === "long_16x9";
-            const coverUrl = isLongform ? job.thumbnail_public_url : sbMetaCover?.poster_url;
+            const videoSrc = previewUrls?.videoUrl || job.video_public_url || undefined;
+            const thumbSrc = previewUrls?.thumbnailUrl || job.thumbnail_public_url || undefined;
+            const posterSrc = previewUrls?.posterUrl || sbMetaCover?.poster_url || undefined;
+            const coverUrl = isLongform ? thumbSrc : posterSrc;
+            const contactSheetUrl = previewUrls?.contactSheetUrl || undefined;
             const chaptersTxt = sbMetaCover?.chapter_timestamps_text || "";
 
             if (isLongform) {
@@ -588,8 +737,8 @@ export default function JobDetailPage({
                   <div className="grid gap-4 lg:grid-cols-2">
                     <div className="overflow-hidden rounded-2xl border border-black/15 bg-black shadow-xl">
                       <video
-                        src={job.video_public_url || undefined}
-                        poster={coverUrl || undefined}
+                        src={videoSrc}
+                        poster={coverUrl}
                         controls
                         playsInline
                         preload="metadata"
@@ -606,6 +755,18 @@ export default function JobDetailPage({
                       </div>
                     )}
                   </div>
+                  {contactSheetUrl && (
+                    <details className="rounded-2xl border border-black/10 bg-[#FAFAFA] p-3">
+                      <summary className="cursor-pointer text-xs font-extrabold text-[#111111]">
+                        QA Contact Sheet
+                      </summary>
+                      <img
+                        src={contactSheetUrl}
+                        alt="QA Contact Sheet"
+                        className="mt-2 w-full rounded-xl border border-black/10 object-contain"
+                      />
+                    </details>
+                  )}
                   {chaptersTxt && (
                     <div className="rounded-2xl border border-black/10 bg-[#FAFAFA] p-3.5 dark:border-[#1F2937] dark:bg-[#0F172A]">
                       <div className="mb-1.5 flex items-center justify-between">
@@ -637,8 +798,8 @@ export default function JobDetailPage({
                 <div className={`mx-auto grid gap-4 ${coverUrl ? "max-w-[680px] grid-cols-1 sm:grid-cols-2" : "max-w-[330px] grid-cols-1"}`}>
                   <div className="mx-auto w-full max-w-[330px] overflow-hidden rounded-[28px] border border-black/15 bg-black shadow-2xl">
                     <video
-                      src={job.video_public_url || undefined}
-                      poster={coverUrl || job.thumbnail_public_url || undefined}
+                      src={videoSrc}
+                      poster={coverUrl || thumbSrc}
                       controls
                       playsInline
                       preload="metadata"
@@ -662,7 +823,8 @@ export default function JobDetailPage({
           {/* 1-Tap Cross-Post Pack (Reels / Shorts) */}
           {(() => {
             const sbMeta = (job.storyboard_json as { meta?: { poster_url?: string; resource_bundle?: { items?: unknown[] } } } | null)?.meta;
-            const posterUrl = sbMeta?.poster_url || job.thumbnail_public_url;
+            const downloadVideoUrl = previewUrls?.videoUrl || job.video_public_url || "#";
+            const posterUrl = previewUrls?.posterUrl || previewUrls?.thumbnailUrl || sbMeta?.poster_url || job.thumbnail_public_url;
             const hasHub = Boolean(sbMeta?.resource_bundle?.items?.length);
             const handleCopyCrossPost = async () => {
               const tagsLine = ytTags.slice(0, 5).map((t) => `#${t.replace(/\s+/g, "")}`).join(" ");
@@ -683,7 +845,7 @@ export default function JobDetailPage({
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <a
-                    href={job.video_public_url || "#"}
+                    href={downloadVideoUrl}
                     download={`${job.id}.mp4`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -751,7 +913,10 @@ export default function JobDetailPage({
                 id="yt-title"
                 type="text"
                 value={ytTitle}
-                onChange={(e) => setYtTitle(e.target.value)}
+                onChange={(e) => {
+                  dirtyFieldsRef.current = true;
+                  setYtTitle(e.target.value);
+                }}
                 placeholder="Curiosity-driven headline..."
                 className="studio-input"
               />
@@ -767,7 +932,10 @@ export default function JobDetailPage({
             id="yt-desc"
             rows={5}
             value={ytDesc}
-            onChange={(e) => setYtDesc(e.target.value)}
+            onChange={(e) => {
+              dirtyFieldsRef.current = true;
+              setYtDesc(e.target.value);
+            }}
             className="studio-textarea"
           />
         </div>
@@ -796,7 +964,10 @@ export default function JobDetailPage({
                 <button
                   type="button"
                   aria-label={`Remove tag ${tag}`}
-                  onClick={() => setYtTags(ytTags.filter((t) => t !== tag))}
+                  onClick={() => {
+                    dirtyFieldsRef.current = true;
+                    setYtTags(ytTags.filter((t) => t !== tag));
+                  }}
                   className="rounded-full p-0.5 text-[#6B7280] hover:text-[#991B1B]"
                 >
                   <X className="h-3 w-3" aria-hidden="true" />
@@ -841,16 +1012,28 @@ export default function JobDetailPage({
             id="yt-comment"
             rows={2}
             value={ytComment}
-            onChange={(e) => setYtComment(e.target.value)}
+            onChange={(e) => {
+              dirtyFieldsRef.current = true;
+              setYtComment(e.target.value);
+            }}
             className="studio-textarea"
           />
         </div>
 
         <div role="status" aria-live="polite">
           {errorMsg && (
-            <p className="rounded-2xl border border-red-200 bg-[#FEE2E2] px-3.5 py-2.5 text-xs font-bold text-[#991B1B]">
-              {errorMsg}
-            </p>
+            <div className="space-y-2 rounded-2xl border border-red-200 bg-[#FEE2E2] px-3.5 py-2.5 text-xs font-bold text-[#991B1B]">
+              <p>{errorMsg}</p>
+              {REAUTH_ERR_RE.test(errorMsg) && (
+                <Link
+                  href="/settings"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#991B1B] px-3 py-1 text-[11px] font-extrabold text-white"
+                >
+                  <span>Reconnect YouTube</span>
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </Link>
+              )}
+            </div>
           )}
           {feedback && (
             <p className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-[#047857]">
@@ -858,6 +1041,20 @@ export default function JobDetailPage({
             </p>
           )}
         </div>
+
+        {hasVisionTransientWarning && (
+          <label className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-[#FFFBEB] p-3 text-xs font-bold text-[#92400E]">
+            <input
+              type="checkbox"
+              checked={overrideVisionWarning}
+              onChange={(e) => setOverrideVisionWarning(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-amber-400"
+            />
+            <span>
+              I inspected the rendered video and contact sheet after the transient Vision QA timeout and confirm publishing anyway.
+            </span>
+          </label>
+        )}
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <button
@@ -872,7 +1069,11 @@ export default function JobDetailPage({
 
           <button
             type="button"
-            disabled={Boolean(actionLoading) || !job.video_storage_path}
+            disabled={
+              Boolean(actionLoading) ||
+              !job.video_storage_path ||
+              (hasVisionTransientWarning && !overrideVisionWarning)
+            }
             onClick={() => handleTrigger("upload_video")}
             className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#111111] px-5 py-2.5 text-sm font-extrabold text-white shadow-md active:scale-95 disabled:opacity-45"
           >
@@ -893,7 +1094,7 @@ export default function JobDetailPage({
               <button
                 key={slot.label}
                 type="button"
-                disabled={Boolean(actionLoading) || !job.video_storage_path}
+                disabled={Boolean(actionLoading) || !job.video_storage_path || (hasVisionTransientWarning && !overrideVisionWarning)}
                 onClick={() => handleSchedulePublish(slot.iso)}
                 className="min-h-[38px] rounded-full border border-black/15 bg-white px-3.5 py-1.5 text-xs font-bold text-[#111111] hover:bg-[#EFEFEF] disabled:opacity-45"
               >
@@ -910,7 +1111,7 @@ export default function JobDetailPage({
             />
             <button
               type="button"
-              disabled={Boolean(actionLoading) || !job.video_storage_path || !customScheduleLocal}
+              disabled={Boolean(actionLoading) || !job.video_storage_path || !customScheduleLocal || (hasVisionTransientWarning && !overrideVisionWarning)}
               onClick={() => {
                 if (customScheduleLocal) {
                   handleSchedulePublish(new Date(customScheduleLocal).toISOString());
@@ -1056,12 +1257,14 @@ export default function JobDetailPage({
         <button
           type="button"
           disabled={Boolean(actionLoading)}
-          onClick={() => handleTrigger("render_video")}
+          onClick={() => handleTrigger(isLongformJob ? "render_longform" : "render_video")}
           className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border border-black/10 bg-[#EFEFEF] px-5 py-2.5 text-sm font-bold text-[#111111] active:scale-95 disabled:opacity-50 dark:border-[#1F2937] dark:bg-[#1F2937] dark:text-[#F8FAFC]"
         >
           <RotateCcw className="h-4 w-4" aria-hidden="true" />
           <span>
-            {actionLoading === "render_video" ? "Re-queuing..." : "Regenerate Video"}
+            {actionLoading === "render_video" || actionLoading === "render_longform"
+              ? "Re-queuing..."
+              : "Regenerate Video"}
           </span>
         </button>
       </section>

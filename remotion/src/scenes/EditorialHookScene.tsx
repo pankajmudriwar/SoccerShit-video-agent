@@ -8,15 +8,19 @@ export const EditorialHookScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
   const globalFrame = scene.startFrame + localFrame;
   const mbs = scene.micro_beats;
 
-  const parseNum = (raw: string | undefined, fallback: number): number => {
+  const parseNumStrict = (raw: string | undefined): number | null => {
     const cleaned = String(raw || "").replace(/[^0-9.\-]/g, "");
+    if (!cleaned) return null;
     const parsed = Number.parseFloat(cleaned);
-    return Number.isFinite(parsed) ? parsed : fallback;
+    return Number.isFinite(parsed) ? parsed : null;
   };
 
-  const startNum = parseNum(scene.start_num, 200);
-  const endNum = parseNum(scene.end_num, 0);
-  const unit = (scene.unit || "$/mo").trim();
+  const parsedStart = parseNumStrict(scene.start_num);
+  const parsedEnd = parseNumStrict(scene.end_num);
+  const hasOdometer = parsedStart !== null && parsedEnd !== null && parsedEnd !== 0;
+  const startNum = parsedStart ?? 0;
+  const endNum = parsedEnd ?? 0;
+  const unit = (scene.unit || "").trim();
   const emphasis = (scene.emphasis_text || "").trim();
   const badgeText = (scene.badge_text || "INVESTIGATION").trim();
 
@@ -198,52 +202,56 @@ export const EditorialHookScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
           )}
         </div>
 
-        {/* Numeric spring odometer card */}
-        <div
-          style={{
-            backgroundColor: PALETTE.paper,
-            border: `2px solid ${activeStep >= 1 ? PALETTE.indigo : PALETTE.border}`,
-            borderRadius: 26,
-            padding: "46px 40px",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 12,
-          }}
-        >
+        {/* Numeric spring odometer card (only when grounded numbers exist) */}
+        {hasOdometer && (
           <div
             style={{
-              fontSize: 18,
-              fontWeight: 800,
-              letterSpacing: "0.1em",
-              color: PALETTE.indigo,
+              backgroundColor: PALETTE.paper,
+              border: `2px solid ${activeStep >= 1 ? PALETTE.indigo : PALETTE.border}`,
+              borderRadius: 26,
+              padding: "46px 40px",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 12,
             }}
           >
-            MEASURED DELTA
+            <div
+              style={{
+                fontSize: 18,
+                fontWeight: 800,
+                letterSpacing: "0.1em",
+                color: PALETTE.indigo,
+              }}
+            >
+              MEASURED DELTA
+            </div>
+            <div
+              style={{
+                fontSize: 122,
+                fontWeight: 900,
+                lineHeight: 0.96,
+                letterSpacing: "-0.04em",
+                color: PALETTE.ink,
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {currentNum}
+            </div>
+            {unit && (
+              <div
+                style={{
+                  fontSize: 30,
+                  fontWeight: 800,
+                  color: PALETTE.terracotta,
+                }}
+              >
+                {unit}
+              </div>
+            )}
           </div>
-          <div
-            style={{
-              fontSize: 122,
-              fontWeight: 900,
-              lineHeight: 0.96,
-              letterSpacing: "-0.04em",
-              color: PALETTE.ink,
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {currentNum}
-          </div>
-          <div
-            style={{
-              fontSize: 30,
-              fontWeight: 800,
-              color: PALETTE.terracotta,
-            }}
-          >
-            {unit}
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

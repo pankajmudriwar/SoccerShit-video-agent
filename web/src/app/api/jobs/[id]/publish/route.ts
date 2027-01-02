@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dispatchGitHubWorkflow } from "@/lib/github";
+import { isAllowedOrigin } from "@/lib/origin";
+import { ACTIVE_NON_TERMINAL_STATUSES } from "@/lib/staleJobReaper";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(request: NextRequest, context: RouteContext) {
   try {
+    if (!isAllowedOrigin(request)) {
+      return NextResponse.json({ error: "Origin mismatch." }, { status: 403 });
+    }
     const { id } = await context.params;
     const body = (await request.json().catch(() => ({}))) as {
       scheduledPublishAt?: string | null;
@@ -13,17 +18,31 @@ export async function POST(request: NextRequest, context: RouteContext) {
       yt_description?: string;
       yt_tags?: string[];
       yt_pinned_comment?: string;
+      overrideVisionWarning?: boolean;
     };
 
     const sb = getSupabaseAdmin();
     const { data: job, error: fetchErr } = await sb
       .from("video_jobs")
-      .select("id, video_storage_path, storyboard_json, render_style")
+      .select("id, status, yt_video_id, video_storage_path, storyboard_json, render_style")
       .eq("id", id)
       .single();
 
     if (fetchErr || !job) {
       return NextResponse.json({ error: "Job not found." }, { status: 404 });
+    }
+    const curStatus = String(job.status || "").trim().toLowerCase();
+    if (ACTIVE_NON_TERMINAL_STATUSES.has(curStatus)) {
+      return NextResponse.json(
+        { error: `Job is currently active (${curStatus}). Wait for it to finish before publishing.` },
+        { status: 409 }
+      );
+    }
+    if (job.yt_video_id) {
+      return NextResponse.json(
+        { error: "This job has already been uploaded to YouTube." },
+        { status: 409 }
+      );
     }
     if (!job.video_storage_path) {
       return NextResponse.json(
@@ -34,6 +53,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const sbJson = ((job.storyboard_json as Record<string, unknown> | null) || {});
     const prevMeta = ((sbJson.meta as Record<string, unknown> | undefined) || {});
+    const qaReport = ((prevMeta.qa_report as Record<string, unknown> | undefined) || {});
+    if (qaReport.vision_transient_warning === true && body.overrideVisionWarning !== true) {
+      return NextResponse.json(
+        {
+          error:
+            "Vision QA skipped due to a transient timeout/error. Inspect the rendered video and confirm overrideVisionWarning=true before publishing.",
+          code: "vision_transient_warning",
+        },
+        { status: 409 }
+      );
+    }
+
     const nextMeta: Record<string, unknown> = { ...prevMeta };
     const sched = typeof body.scheduledPublishAt === "string" ? body.scheduledPublishAt.trim() : "";
     if (sched) {
@@ -59,9 +90,23 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
     if (typeof body.yt_pinned_comment === "string") updates.yt_pinned_comment = body.yt_pinned_comment.trim();
 
-    await sb.from("video_jobs").update(updates).eq("id", id);
+    const { error: updateErr } = await sb.from("video_jobs").update(updates).eq("id", id);
+    if (updateErr) {
+      return NextResponse.json({ error: updateErr.message }, { status: 500 });
+    }
 
-    await dispatchGitHubWorkflow("upload_video", id, job.render_style || "auto");
+    const dispatch = await dispatchGitHubWorkflow("upload_video", id, job.render_style || "auto");
+    if (!dispatch.ok) {
+      await sb
+        .from("video_jobs")
+        .update({
+          status: "failed",
+          error_message: dispatch.message,
+          current_step_log: "Failed to dispatch YouTube upload workflow.",
+        })
+        .eq("id", id);
+      return NextResponse.json({ error: dispatch.message }, { status: 502 });
+    }
 
     return NextResponse.json({
       ok: true,

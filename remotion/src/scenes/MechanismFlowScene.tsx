@@ -8,14 +8,42 @@ export const MechanismFlowScene: React.FC<{ scene: SceneProps }> = ({ scene }) =
   const globalFrame = scene.startFrame + localFrame;
   const mbs = scene.micro_beats;
 
-  const nodes = (scene.nodes && scene.nodes.length >= 2
-    ? scene.nodes
-    : [
-        { label: "Legacy Input", sub: "Bottleneck", tone: "danger" as const },
-        { label: "Core Engine", sub: "Direct Path", tone: "accent" as const },
-        { label: "Verified Output", sub: "Zero Tax", tone: "success" as const },
-      ]
-  ).slice(0, 4);
+  const nodes = (scene.nodes && scene.nodes.length >= 2 ? scene.nodes : []).slice(0, 4);
+
+  if (nodes.length < 2) {
+    return (
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          padding: "98px 110px 172px 110px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          gap: 24,
+        }}
+      >
+        <div
+          style={{
+            backgroundColor: PALETTE.card,
+            border: `2px solid ${PALETTE.border}`,
+            borderRadius: 28,
+            padding: "56px 64px",
+            boxShadow: "0 12px 28px rgba(15, 23, 42, 0.07)",
+          }}
+        >
+          <div style={{ fontSize: 58, fontWeight: 900, letterSpacing: "-0.03em", color: PALETTE.ink }}>
+            {scene.headline}
+          </div>
+          {scene.sublabel && (
+            <div style={{ fontSize: 28, fontWeight: 600, color: PALETTE.inkMuted, marginTop: 18 }}>
+              {scene.sublabel}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const isBypass = scene.flow_mode === "bypass" && nodes.length >= 3;
 

@@ -31,6 +31,7 @@ export type PublishMode =
 
 export type JobStatus =
   | "queued"
+  | "processing"
   | "scripting"
   | "audio"
   | "syncing"

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isAllowedOrigin } from "@/lib/origin";
 import { reapStaleJob } from "@/lib/staleJobReaper";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import type { VideoJob } from "@/lib/types";
@@ -26,8 +27,31 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
 export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
+    if (!isAllowedOrigin(request)) {
+      return NextResponse.json({ error: "Origin mismatch." }, { status: 403 });
+    }
     const { id } = await context.params;
     const sb = getSupabaseAdmin();
+    const { data: existing, error: fetchErr } = await sb
+      .from("video_jobs")
+      .select("id, status")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (fetchErr) {
+      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    }
+    if (!existing) {
+      return NextResponse.json({ error: "Job not found." }, { status: 404 });
+    }
+    const curStatus = String(existing.status || "").trim().toLowerCase();
+    if (curStatus === "uploading" || curStatus === "published") {
+      return NextResponse.json(
+        { error: `Metadata cannot be edited while job is '${curStatus}'.` },
+        { status: 409 }
+      );
+    }
+
     const body = (await request.json()) as Record<string, unknown>;
 
     const updates: Record<string, unknown> = {};

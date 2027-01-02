@@ -8,12 +8,16 @@ and records published YouTube URL back into `video_jobs`.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from config import update_job_status
+try:
+    from worker.config import update_job_status
+except ImportError:
+    from config import update_job_status
 
+YOUTUBE_REAUTH_HINT = "Reconnect YouTube in Studio Settings (/settings)."
 YOUTUBE_SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.force-ssl",
@@ -22,38 +26,107 @@ YOUTUBE_SCOPES = [
 ]
 
 
+class YouTubeReauthError(RuntimeError):
+    """Raised when YouTube OAuth2 credentials are missing, expired, or revoked."""
+
+
+def _parse_token_expiry_utc_naive(raw_expiry: Any) -> Optional[datetime]:
+    """Parse ISO token_expiry into a naive UTC datetime compatible with google.oauth2.credentials.Credentials."""
+    if not raw_expiry:
+        return None
+    if isinstance(raw_expiry, datetime):
+        dt = raw_expiry
+    else:
+        text = str(raw_expiry).strip()
+        if not text:
+            return None
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except Exception:
+            return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def get_oauth_credentials(sb: Any, require_scopes: Optional[list[str]] = None):
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
+    try:
+        from google.auth.exceptions import RefreshError
+    except Exception:
+        RefreshError = Exception  # type: ignore[assignment,misc]
+
     res = sb.table("youtube_credentials").select("*").eq("id", 1).limit(1).execute()
     rows = res.data or []
     if not rows:
-        raise RuntimeError(
-            "No YouTube credentials stored in Supabase `youtube_credentials`. "
-            "Connect your YouTube channel in the Web PWA Settings tab first."
+        raise YouTubeReauthError(
+            f"No YouTube credentials stored in Supabase `youtube_credentials`. {YOUTUBE_REAUTH_HINT}"
         )
 
     row = rows[0]
-    client_id = os.environ["YOUTUBE_CLIENT_ID"]
-    client_secret = os.environ["YOUTUBE_CLIENT_SECRET"]
+    client_id = (os.environ.get("YOUTUBE_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("YOUTUBE_CLIENT_SECRET") or "").strip()
+    refresh_token = (row.get("refresh_token") or "").strip()
+    missing = [
+        name
+        for name, val in (
+            ("YOUTUBE_CLIENT_ID", client_id),
+            ("YOUTUBE_CLIENT_SECRET", client_secret),
+            ("refresh_token", refresh_token),
+        )
+        if not val
+    ]
+    if missing:
+        raise YouTubeReauthError(
+            f"Missing YouTube OAuth credential(s): {', '.join(missing)}. {YOUTUBE_REAUTH_HINT}"
+        )
 
+    parsed_expiry = _parse_token_expiry_utc_naive(row.get("token_expiry"))
     creds = Credentials(
         token=row.get("access_token"),
-        refresh_token=row["refresh_token"],
+        refresh_token=refresh_token,
         token_uri="https://oauth2.googleapis.com/token",
         client_id=client_id,
         client_secret=client_secret,
         scopes=require_scopes,
+        expiry=parsed_expiry,
     )
 
-    if not creds.valid:
-        creds.refresh(Request())
-        expiry_iso = (
-            creds.expiry.astimezone(timezone.utc).isoformat()
-            if creds.expiry
-            else datetime.now(timezone.utc).isoformat()
-        )
+    now_utc_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    needs_refresh = (
+        not creds.token
+        or not creds.valid
+        or parsed_expiry is None
+        or parsed_expiry <= now_utc_naive + timedelta(minutes=2)
+    )
+    if needs_refresh:
+        try:
+            creds.refresh(Request())
+        except Exception as exc:
+            err_low = str(exc).lower()
+            is_reauth = (
+                (RefreshError is not Exception and isinstance(exc, RefreshError))
+                or "invalid_grant" in err_low
+                or "invalid_client" in err_low
+                or "token has been expired or revoked" in err_low
+                or "unauthorized_client" in err_low
+            )
+            if is_reauth:
+                raise YouTubeReauthError(
+                    f"YouTube OAuth token expired or revoked ({str(exc)[:180]}). {YOUTUBE_REAUTH_HINT}"
+                ) from exc
+            raise
+        if creds.expiry:
+            exp_utc = (
+                creds.expiry.replace(tzinfo=timezone.utc)
+                if creds.expiry.tzinfo is None
+                else creds.expiry.astimezone(timezone.utc)
+            )
+            expiry_iso = exp_utc.isoformat()
+        else:
+            expiry_iso = datetime.now(timezone.utc).isoformat()
         sb.table("youtube_credentials").update({
             "access_token": creds.token,
             "token_expiry": expiry_iso,
@@ -309,7 +382,10 @@ def upload_job_to_youtube(
 
     from worker.delivery import verify_export
     report = ((job.get("storyboard_json") or {}).get("meta") or {}).get("qa_report") or {}
-    verify_export(local_mp4_path, expected_sha256=report.get("sha256", ""))
+    expected_sha256 = str(report.get("sha256") or "").strip()
+    if not expected_sha256:
+        raise ValueError("QA report is missing sha256 digest; refusing upload.")
+    verify_export(local_mp4_path, expected_sha256=expected_sha256)
     creds = _get_oauth_credentials(sb)
     youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
 
@@ -426,6 +502,7 @@ def upload_job_to_youtube(
         status="published",
         progress_percent=100,
         step_log=final_msg,
+        error_message=None,
         extra=extra_payload,
     )
     try:

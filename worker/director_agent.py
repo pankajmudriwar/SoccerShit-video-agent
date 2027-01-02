@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Type, TypeVar
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 
 from audio_sync import align_timestamps_to_script
 from config import ROOT_DIR, SKILL_DIR, get_fast_model, get_primary_model, get_supabase_admin
@@ -29,6 +29,19 @@ from scene_artist import BespokeStoryboard, generate_bespoke_scenes, generate_sw
 T = TypeVar("T", bound=BaseModel)
 
 
+class HookCandidate(BaseModel):
+    text: str = Field(..., description="Opening spoken line (1-3s crisp hook, <=10 words for Shorts)")
+    hook_type: str = Field(
+        default="problem_solution",
+        description=(
+            "One of: contradiction, problem_solution, visual_experiment, unexpected_verified_result, "
+            "before_after, hidden_mechanism, story_led, live_demo, open_question"
+        ),
+    )
+    visual_idea: str = Field(default="", description="Concrete first-frame visual matching this hook")
+    reason: str = Field(default="", description="Brief grounded reason this hook holds viewer retention")
+
+
 class NarrationBeat(BaseModel):
     beat: Literal["hook", "problem", "reveal", "proof", "catch", "cta"] = Field(default="proof")
     style: str = Field(default="confident, clear, engaging storytelling cadence")
@@ -36,10 +49,16 @@ class NarrationBeat(BaseModel):
 
 
 class ViralScriptOutput(BaseModel):
+    _hook_selection: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+
     title: str = Field(..., max_length=100, description="Working video title")
     hook_candidates: List[str] = Field(
         default_factory=list,
         description="3 distinct 0-3s conflict/curiosity-gap hooks (each answering What happened + Who is threatened).",
+    )
+    typed_hook_candidates: List[HookCandidate] = Field(
+        default_factory=list,
+        description="3 distinct typed hook candidates drawn from different HOOK_TYPES (zero generic openings).",
     )
     selected_hook_reason: str = Field(
         default="",
@@ -61,6 +80,14 @@ class ViralScriptOutput(BaseModel):
         default="",
         description="Brief 3-5 line director notes summarizing visual metaphors to illustrate.",
     )
+
+    @property
+    def hook_selection(self) -> Optional[Dict[str, Any]]:
+        return self._hook_selection
+
+    @hook_selection.setter
+    def hook_selection(self, value: Optional[Dict[str, Any]]) -> None:
+        self._hook_selection = value
 
 
 _ESSAY_CONNECTOR_RE = re.compile(
@@ -289,9 +316,13 @@ def pass1_generate_script(
         f"{anti_repetition_clause}"
         f"{strategy_memory_clause}\n\n"
         f"SOURCE MATERIAL:\n{source_text}\n\n"
-        "Write three hook_candidates for FetchUp developers, then perform the strongest.\n"
+        "Write 3 distinct hook candidates in `typed_hook_candidates` (and mirror their lines in `hook_candidates`) drawn from 3 DIFFERENT HOOK_TYPES: "
+        "contradiction, problem_solution, visual_experiment, unexpected_verified_result, before_after, hidden_mechanism, story_led, live_demo, open_question.\n"
         "Follow one task or artifact through six beats.\n"
-        "hook (0-3s): the first spoken line is eight words or fewer, opens immediately with a concrete problem, cost contrast, or real repo payoff from the source. No greeting, logo intro, channel welcome, 'stop scrolling', or generic warning.\n"
+        "hook (0-3s): crisp 1-3s spoken opening (<= 10 words preferred, eight words ideal), opens immediately with a concrete problem, cost contrast, or real repo payoff from the source. "
+        "STRICTLY BAN generic openings: 'In today's fast-paced world', 'Imagine a world where', 'This changes everything', 'Here's what nobody tells you', "
+        "'did you know', 'ever wondered', 'let's talk about', 'mind-blowing', 'most people don't know', 'you need to see this', 'welcome back', 'in today's video', 'stop scrolling', 'wait till the end'. "
+        "Zero greetings, logo intros, generic warnings, or fabricated drama/numbers.\n"
         "If Director Instructions or SOURCE MATERIAL give an exact opening line, speak that line as written.\n"
         "problem (3-12s): ask the viewer to predict what happens. Make the stakes specific.\n"
         "reveal (12-24s): name the tool and explain one mechanism in plain English.\n"
@@ -379,8 +410,44 @@ def pass1_generate_script(
     cadence_hits = validate_spoken_cadence(out.spoken_narration)
     if cadence_hits:
         print(f"[Director] Spoken-cadence warning (essay connectors detected): {cadence_hits}")
-    from worker.opening_hooks import apply_opening_to_short_script
-    return apply_opening_to_short_script(out, source_text, instructions)
+    from worker.opening_hooks import (
+        first_sentence,
+        generate_and_select_hooks,
+        replace_first_sentence,
+        score_hook_candidate,
+    )
+    current_opening = first_sentence(out.spoken_narration)
+    raw_candidates: List[Any] = list(out.typed_hook_candidates or []) + list(out.hook_candidates or [])
+    if current_opening:
+        raw_candidates.append(current_opening)
+    hook_sel = generate_and_select_hooks(
+        raw_candidates,
+        source_text=source_text,
+        instructions=instructions,
+        format_mode="short_9x16",
+        topic=out.title,
+    )
+    winner_line = str(hook_sel.get("selected_hook") or "").strip()
+    current_score = score_hook_candidate(current_opening, source_text=source_text, format_mode="short_9x16")
+    should_replace = bool(winner_line) and (
+        hook_sel.get("exact_override")
+        or bool(current_score.get("rejected_reasons"))
+        or (int(hook_sel.get("selected_score") or 0) > int(current_score.get("score") or 0))
+    )
+    if should_replace and winner_line != current_opening:
+        out.spoken_narration = replace_first_sentence(out.spoken_narration, winner_line)
+        beats = list(out.narration_beats or [])
+        if beats:
+            beats[0].text = replace_first_sentence(beats[0].text, winner_line)
+            out.narration_beats = beats
+            joined = strip_speech_tags(" ".join(b.text for b in beats if getattr(b, "text", "")))
+            if joined:
+                out.spoken_narration = joined
+    out.selected_hook_reason = str(hook_sel.get("selected_hook_reason") or out.selected_hook_reason or "")
+    if len(out.hook_candidates) < 3:
+        out.hook_candidates = [c["line"] for c in (hook_sel.get("candidates") or []) if c.get("line")][:3]
+    out.hook_selection = hook_sel
+    return out
 
 
 TTS_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
@@ -972,18 +1039,30 @@ def pass2_direct_storyboard(
     Direct bespoke storyboard routed cleanly to either `swiss_studio` Minimalist Kinetic UI
     or `cinematic_flux` Full-Bleed Storytelling.
     """
+    def _attach_hook_selection(sb_obj: Any) -> Any:
+        hook_sel_val = getattr(script, "hook_selection", None)
+        if hook_sel_val:
+            if isinstance(sb_obj, dict):
+                sb_obj.setdefault("meta", {})["hook_selection"] = hook_sel_val
+            else:
+                try:
+                    object.__setattr__(sb_obj, "hook_selection", hook_sel_val)
+                except Exception:
+                    pass
+        return sb_obj
+
     if ((render_style or "auto").strip().lower() in ("swiss_studio", "auto")
             and os.getenv("SHORTS_VISUAL_STYLE", "context_mode") == "context_mode"):
         from worker.context_director import direct
         directed = direct(client, script.title, timestamps_data, watermark, instructions)
         if directed:
-            return directed
+            return _attach_hook_selection(directed)
     chosen_style = resolve_render_style(render_style, script.title, script.spoken_narration, instructions)
     print(f"[Director] Resolved render_style='{chosen_style}' (requested='{render_style}')")
 
     if chosen_style == "swiss_studio":
         assets_dir = (work_dir / "hf_project" / "assets") if work_dir else None
-        return generate_swiss_storyboard(
+        return _attach_hook_selection(generate_swiss_storyboard(
             client=client,
             script_text=script.spoken_narration,
             timestamps_data=timestamps_data,
@@ -991,7 +1070,7 @@ def pass2_direct_storyboard(
             title=script.title,
             instructions=instructions,
             assets_dir=assets_dir,
-        )
+        ))
 
     recent_jobs = fetch_recent_video_styles(limit=5)
     recent_themes = [j.get("theme_id") for j in recent_jobs if j.get("theme_id")]
@@ -1031,4 +1110,4 @@ def pass2_direct_storyboard(
         recent_signatures=recent_jobs,
         title=script.title,
     )
-    return storyboard
+    return _attach_hook_selection(storyboard)

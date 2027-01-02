@@ -124,7 +124,54 @@ def build_fallback_youtube_metadata(
     }
 
 
+def _reset_router_state_safe() -> None:
+    try:
+        from worker.llm_router import reset_router_state
+    except ImportError:
+        try:
+            from llm_router import reset_router_state
+        except ImportError:
+            return
+    try:
+        reset_router_state()
+    except Exception:
+        pass
+
+
+def _is_youtube_reauth_error(exc: BaseException) -> bool:
+    if type(exc).__name__ == "YouTubeReauthError":
+        return True
+    try:
+        from worker.youtube_uploader import YouTubeReauthError
+        if isinstance(exc, YouTubeReauthError):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _redact_secret_values(text: str) -> str:
+    out = str(text or "")
+    for key in (
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "YOUTUBE_CLIENT_SECRET",
+        "WP_APP_PASSWORD",
+        "WP_USERNAME",
+        "ELEVENLABS_API_KEY",
+        "CLOUDFLARE_API_TOKEN",
+        "GITHUB_PAT",
+        "GITHUB_TOKEN",
+    ):
+        val = (os.environ.get(key) or "").strip()
+        if len(val) >= 6 and val in out:
+            out = out.replace(val, "[REDACTED]")
+    return out
+
+
 def process_render_job(job_id: str) -> None:
+    _reset_router_state_safe()
     try:
         from worker.config import get_channel_watermark, get_genai_client
         from worker.director_agent import (
@@ -154,6 +201,7 @@ def process_render_job(job_id: str) -> None:
     genai_client = get_genai_client()
     work_dir = ROOT_DIR / ".temp" / "jobs" / job_id
     stage = "init"
+    should_cleanup = False
 
     try:
         stage = "fetch_job"
@@ -165,12 +213,14 @@ def process_render_job(job_id: str) -> None:
         save_github_run_id(sb, job_id)
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before start; halting cleanly.")
+            should_cleanup = True
             return
 
         job_meta_pre = ((job.get("storyboard_json") or {}).get("meta") if isinstance(job.get("storyboard_json"), dict) else None) or {}
         format_mode = str(job.get("format_mode") or job_meta_pre.get("format_mode") or "short_9x16").strip()
         if format_mode == "long_16x9":
             process_longform_render_job(job_id)
+            should_cleanup = True
             return
 
         if os.getenv("BLENDER3D_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
@@ -194,6 +244,7 @@ def process_render_job(job_id: str) -> None:
                     quality=_b3d_quality,
                     max_3d_sec=_b3d_max_sec,
                 )
+                should_cleanup = True
                 return
 
         watermark = get_channel_watermark(job.get("watermark_text"))
@@ -205,7 +256,13 @@ def process_render_job(job_id: str) -> None:
         stage_timings: Dict[str, float] = {}
         t_s0 = _time.monotonic()
         stage = "ingest_script"
-        update_job_status(sb, job_id, status="scripting", progress_percent=12, step_log="Ingesting source & writing high-retention script...")
+        update_job_status(
+            sb, job_id,
+            status="scripting",
+            progress_percent=12,
+            step_log="Ingesting source & writing high-retention script...",
+            error_message=None,
+        )
         source_text = ingest_job_source(sb, job, work_dir)
         from worker.companion import Companion
         companion = Companion(sb,job)
@@ -215,6 +272,7 @@ def process_render_job(job_id: str) -> None:
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before TTS; halting cleanly.")
+            should_cleanup = True
             return
 
         update_job_status(
@@ -243,6 +301,7 @@ def process_render_job(job_id: str) -> None:
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before Whisper sync; halting cleanly.")
+            should_cleanup = True
             return
 
         # 3. Word-Level Whisper Alignment + Ground-Truth Script Alignment
@@ -254,6 +313,7 @@ def process_render_job(job_id: str) -> None:
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before storyboarding; halting cleanly.")
+            should_cleanup = True
             return
 
         # 4. AI Visual Direction
@@ -271,6 +331,7 @@ def process_render_job(job_id: str) -> None:
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before Playwright render; halting cleanly.")
+            should_cleanup = True
             return
 
         stage_timings["alignment_direction_sec"] = round(_time.monotonic() - t_direction, 2)
@@ -291,6 +352,7 @@ def process_render_job(job_id: str) -> None:
 
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before YouTube strategy/upload; halting cleanly.")
+            should_cleanup = True
             return
 
         from worker.companion import description
@@ -347,11 +409,13 @@ def process_render_job(job_id: str) -> None:
                     if meta_fallback_used
                     else "Ready for mobile preview & YouTube publish approval."
                 ),
+                error_message=None,
                 extra=meta_updates,
             )
         else:
             if is_job_cancelled(sb, job_id):
                 print(f"[Worker:{job_id[:8]}] Job cancelled before auto-upload; halting cleanly.")
+                should_cleanup = True
                 return
             refreshed = sb.table("video_jobs").select("*").eq("id", job_id).single().execute().data
             qa_rep = ((refreshed.get("storyboard_json") or {}).get("meta") or {}).get("qa_report") or {}
@@ -364,6 +428,7 @@ def process_render_job(job_id: str) -> None:
                     status="awaiting_review",
                     progress_percent=90,
                     step_log=f"Manual review required. QA {qa_score}/100, minimum {min_qa}.",
+                    error_message=None,
                     extra=meta_updates,
                 )
             else:
@@ -377,26 +442,36 @@ def process_render_job(job_id: str) -> None:
                     local_mp4_path=render_out["local_mp4"],
                     local_cover_path=render_out.get("local_cover"),
                 )
+        should_cleanup = True
 
     except Exception as exc:
         err_trace = traceback.format_exc()
         print(err_trace)
         run_url = _github_run_url()
         url_tag = f" | Run: {run_url}" if run_url else ""
-        concise_err = f"{type(exc).__name__} [{stage}]: {str(exc)[:220]}{url_tag}"
+        if _is_youtube_reauth_error(exc):
+            clean_msg = _redact_secret_values(str(exc))
+            concise_err = f"{clean_msg[:220]}{url_tag}"
+            full_err = f"{clean_msg[:700]}{url_tag}"[:780]
+        else:
+            safe_exc = _redact_secret_values(str(exc))
+            concise_err = f"{type(exc).__name__} [{stage}]: {safe_exc[:220]}{url_tag}"
+            full_err = f"{type(exc).__name__} [{stage}]: {safe_exc[:600]}{url_tag}"[:780]
         update_job_status(
             sb, job_id,
             status="failed",
             step_log=concise_err[:240],
-            error_message=f"{type(exc).__name__} [{stage}]: {str(exc)[:600]}{url_tag}"[:780],
+            error_message=full_err,
         )
+        print(f"[Worker:{job_id[:8]}] Preserving local work_dir for recovery/debugging: {work_dir}")
         raise
     finally:
-        if work_dir.exists():
+        if should_cleanup and work_dir.exists():
             shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def process_upload_only_job(job_id: str) -> None:
+    _reset_router_state_safe()
     try:
         from worker.youtube_uploader import upload_job_to_youtube
     except ImportError:
@@ -404,6 +479,7 @@ def process_upload_only_job(job_id: str) -> None:
 
     sb = get_supabase_admin()
     work_dir = ROOT_DIR / ".temp" / "jobs" / f"{job_id}_upload"
+    should_cleanup = False
     try:
         res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
         job = res.data
@@ -412,19 +488,28 @@ def process_upload_only_job(job_id: str) -> None:
         save_github_run_id(sb, job_id)
         if is_job_cancelled(sb, job_id):
             print(f"[Worker:{job_id[:8]}] Job cancelled before upload-only; halting cleanly.")
+            should_cleanup = True
             return
         upload_job_to_youtube(sb, job, work_dir, privacy_override="public" if job.get("publish_mode") != "auto_unlisted" else "unlisted")
+        should_cleanup = True
     except Exception as exc:
         print(traceback.format_exc())
+        if _is_youtube_reauth_error(exc):
+            clean_msg = _redact_secret_values(str(exc))
+            step_log = clean_msg[:240]
+            err_msg = clean_msg[:800]
+        else:
+            step_log = "YouTube upload failed."
+            err_msg = f"{type(exc).__name__}: {_redact_secret_values(str(exc))[:800]}"
         update_job_status(
             sb, job_id,
             status="failed",
-            step_log="YouTube upload failed.",
-            error_message=f"{type(exc).__name__}: {str(exc)[:800]}",
+            step_log=step_log,
+            error_message=err_msg,
         )
         raise
     finally:
-        if work_dir.exists():
+        if should_cleanup and work_dir.exists():
             shutil.rmtree(work_dir, ignore_errors=True)
 
 
@@ -443,24 +528,42 @@ def run_daemon(poll_interval: int = 15) -> None:
             )
             rows = res.data or []
             if rows:
+                _reset_router_state_safe()
                 process_render_job(rows[0]["id"])
         except Exception as err:
             print(f"[Daemon Error] {err}")
         time.sleep(poll_interval)
 
 
+def _classify_wp_failure(exc: BaseException) -> str:
+    name = type(exc).__name__
+    if name == "RegistryNetworkError":
+        return "registry_network"
+    if name == "YouTubeReauthError":
+        return "reauth"
+    if name == "ValidationError":
+        return "validation"
+    if name == "Hold" or isinstance(exc, ValueError):
+        return "hold"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    return "runtime"
+
+
 def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None:
-    t0 = time.monotonic()
     sb = get_supabase_admin()
+    wp_work_dir = ROOT_DIR / ".temp" / "jobs" / f"{job_id}_wp"
+    companion = None
+    should_cleanup = False
     try:
         res = sb.table("video_jobs").select("*").eq("id", job_id).single().execute()
         job = res.data
         if not job:
             raise RuntimeError(f"Job {job_id} not found.")
         from worker.companion import Companion, Hold
-        companion = Companion(sb,job)
-        if (wp_status or os.getenv("WP_PUBLISH_STATUS"))=="publish":
-            companion.publish(os.getenv("WP_REVISION",""))
+        companion = Companion(sb, job)
+        if (wp_status or os.getenv("WP_PUBLISH_STATUS")) == "publish":
+            companion.publish(os.getenv("WP_REVISION", ""))
         else:
             if ((job.get("storyboard_json") or {}).get("meta") or {}).get("fetchup_article"):
                 raise Hold("Existing article. Review in Editorial.")
@@ -470,19 +573,50 @@ def process_wp_publish_job(job_id: str, wp_status: Optional[str] = None) -> None
                 raise Hold("Review the preserved recovery evidence before requesting a new draft.")
             if not job.get("video_storage_path") or not job.get("generated_script"):
                 raise Hold("A finished render is required.")
-            companion.begin(job.get("raw_text") or "")
+            source_text = job.get("raw_text") or ""
+            if str(job.get("source_type") or "text").strip().lower() == "file":
+                try:
+                    from worker.ingest import ingest_job_source
+                except ImportError:
+                    from ingest import ingest_job_source
+                source_text = ingest_job_source(sb, job, wp_work_dir)
+            companion.begin(source_text)
             companion.prepare(job["generated_script"])
-            qa=((job.get('storyboard_json') or {}).get('meta') or {}).get('qa_report') or {}
-            companion.rendered(qa.get('passed',qa.get('pass')) is True)
+            qa = ((job.get('storyboard_json') or {}).get('meta') or {}).get('qa_report') or {}
+            companion.rendered(qa.get('passed', qa.get('pass')) is True)
+        should_cleanup = True
     except Exception as exc:
-        print("[FetchUp] Review publication state:",type(exc).__name__)
-        raise RuntimeError("Companion workflow stopped. Inspect Studio.") from None
+        failure_class = _classify_wp_failure(exc)
+        safe_msg = _redact_secret_values(str(exc))[:360]
+        if companion is not None:
+            try:
+                events = companion.state.get("events") or []
+                last_state = events[-1].get("state") if events else ""
+                if last_state == "editorial_hold":
+                    companion.state["failure_class"] = failure_class
+                    companion.put("lifecycle.json", companion.state)
+                else:
+                    companion.record(
+                        "editorial_hold" if failure_class == "hold" else "failed",
+                        failure_class=failure_class,
+                        error=safe_msg or f"{type(exc).__name__} during companion workflow",
+                        article="private preview" if companion.state.get("revision") else ("held" if failure_class == "hold" else "failed"),
+                    )
+            except Exception as rec_exc:
+                print("[FetchUp] Could not persist failure classification:", type(rec_exc).__name__)
+        print(f"[FetchUp] Review publication state: class={failure_class} type={type(exc).__name__}")
+        raise RuntimeError(f"Companion workflow stopped ({failure_class}). Inspect Studio.") from None
+    finally:
+        if should_cleanup and wp_work_dir.exists():
+            shutil.rmtree(wp_work_dir, ignore_errors=True)
 
 
 def process_longform_render_job(job_id: str) -> None:
     """Isolated 16:9 Remotion v4 long-form render pipeline (never alters 9:16 Shorts)."""
+    _reset_router_state_safe()
     sb = get_supabase_admin()
     work_dir = ROOT_DIR / ".temp" / "longform_jobs" / job_id
+    should_cleanup = False
     try:
         try:
             from worker.longform_pipeline import run_longform_end_to_end
@@ -491,20 +625,24 @@ def process_longform_render_job(job_id: str) -> None:
 
         save_github_run_id(sb, job_id)
         if is_job_cancelled(sb, job_id):
+            should_cleanup = True
             return
         run_longform_end_to_end(sb=sb, job_id=job_id, work_dir=work_dir)
+        should_cleanup = True
     except Exception as exc:
         print(traceback.format_exc())
         if "QA Gate Failed" not in str(exc):
+            safe_err = _redact_secret_values(str(exc))
             update_job_status(
                 sb, job_id,
                 status="failed",
-                step_log=f"Long-form render failed: {str(exc)[:200]}",
-                error_message=f"{type(exc).__name__} [longform]: {str(exc)[:600]}",
+                step_log=f"Long-form render failed: {safe_err[:200]}",
+                error_message=f"{type(exc).__name__} [longform]: {safe_err[:600]}",
             )
+        print(f"[LongformWorker:{job_id[:8]}] Preserving local work_dir for recovery/debugging: {work_dir}")
         raise
     finally:
-        if work_dir.exists():
+        if should_cleanup and work_dir.exists():
             shutil.rmtree(work_dir, ignore_errors=True)
 
 

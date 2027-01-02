@@ -8,15 +8,44 @@ export const ClashScorecardScene: React.FC<{ scene: SceneProps }> = ({ scene }) 
   const globalFrame = scene.startFrame + localFrame;
   const mbs = scene.micro_beats;
 
-  const leftTitle = scene.left_title || "Legacy Way";
-  const rightTitle = scene.right_title || "New Engine";
-  const rows = (scene.rows && scene.rows.length > 0
-    ? scene.rows
-    : [
-        { label: "Unit Cost", left_val: "High", right_val: "Low", winner: "right" as const, bar_left_pct: 84, bar_right_pct: 22 },
-        { label: "Execution Speed", left_val: "2.0s", right_val: "14ms", winner: "right" as const, bar_left_pct: 32, bar_right_pct: 94 },
-      ]
-  ).slice(0, 4);
+  const leftTitle = (scene.left_title || "").trim();
+  const rightTitle = (scene.right_title || "").trim();
+  const rows = (scene.rows && scene.rows.length > 0 ? scene.rows : []).slice(0, 4);
+
+  if (rows.length === 0) {
+    return (
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          padding: "98px 110px 172px 110px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          gap: 24,
+        }}
+      >
+        <div
+          style={{
+            backgroundColor: PALETTE.card,
+            border: `2px solid ${PALETTE.border}`,
+            borderRadius: 28,
+            padding: "56px 64px",
+            boxShadow: "0 12px 28px rgba(15, 23, 42, 0.07)",
+          }}
+        >
+          <div style={{ fontSize: 56, fontWeight: 900, letterSpacing: "-0.03em", color: PALETTE.ink }}>
+            {scene.headline}
+          </div>
+          {(scene.verdict_text || scene.sublabel) && (
+            <div style={{ fontSize: 28, fontWeight: 600, color: PALETTE.inkMuted, marginTop: 18 }}>
+              {scene.verdict_text || scene.sublabel}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
