@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import requests
 from bs4 import BeautifulSoup
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from worker.editorial_review import storage, save_preview, verify_link, check_copy, CLAIM
 from worker.resource_deep_reader import ResourceDossier, fetch_github_dossier, _extract_install_commands
 
@@ -184,10 +184,13 @@ class Companion:
 
     def problem(self,exc):
         hold=isinstance(exc,ValueError)
-        reason=(str(exc)[:600] if isinstance(exc,Hold) or type(exc) is ValueError and str(exc).startswith(('Missing source','Unexpected active','Installation ','Label examples','Repeated ','No identifiable','Use a problem','Article must','Source returned','Missing article','Review unsupported','Remove internal')) else
+        reason=(str(exc)[:600] if isinstance(exc,Hold) or type(exc) is ValueError and str(exc).startswith(('Missing source','Unexpected active','Installation ','Label examples','Repeated ','No identifiable','Use a problem','Article must','Source returned','Missing article','Review unsupported','Remove internal','Off-topic article','A technical source','Source is not public','Expected a public HTTPS','Excessive redirects','Slug already exists','The guide must link')) else
                 'Editorial validation failed. Check the technical source, claims and examples.' if hold else
                 type(exc).__name__+' during '+self.state['events'][-1]['state']+'. Retry or inspect the private job.')
-        self.record('editorial_hold' if hold else 'failed',error=reason,
+        if isinstance(exc,ValidationError):
+            issues=exc.errors(include_input=False,include_context=False,include_url=False)
+            reason='Invalid article fields: '+', '.join('.'.join(map(str,i['loc']))+' ('+i['type']+')' for i in issues[:8])
+        self.record('editorial_hold' if hold else 'failed',error=reason[:600],
                     article='private preview' if self.state.get('revision') else ('held' if hold else 'failed'),
                     **({'wordpress':'verification pending'} if self.state.get('wordpress')=='publishing'
                        else {'validation':'hold' if hold else 'failed'}))
