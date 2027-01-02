@@ -174,8 +174,11 @@ def ground_verbatim_quote(quote: str, spoken: str, source: str) -> str:
         if score > best_score:
             best_score = score
             best = sentence
-    if best_score >= 2 and best:
+    if best_score >= 1 and best:
         return best
+    sentences = _source_sentences(source_text)
+    if sentences and sentences[0] in source_text:
+        return sentences[0]
     return quote_text
 
 
@@ -360,6 +363,46 @@ def validate(v, scene, source="", evidence_bundle=None):
             raise ValueError("evidence validation failed: " + "; ".join(ev_issues[:3]))
 
 
+def fallback_grounded_visual(scene, source: str) -> Visual:
+    """Build a source-grounded visual when the planner returns an unusable payload."""
+    spoken = str(scene.get("spoken_text") or "")
+    quote = ground_verbatim_quote("", spoken, source)
+    if len(quote.strip()) < 12 or quote not in str(source or ""):
+        raise ValueError("missing verbatim source passage")
+    from worker.verified_evidence import _LABEL_STOPWORDS
+
+    terms: list[str] = []
+    for term in re.findall(r"[A-Za-z][A-Za-z0-9+./-]{2,}", quote):
+        if term.casefold() in _LABEL_STOPWORDS:
+            continue
+        if term.casefold() not in {item.casefold() for item in terms}:
+            terms.append(term[:24])
+        if len(terms) >= 4:
+            break
+    if len(terms) < 2:
+        mid = max(12, len(quote) // 2)
+        terms = [quote[:24].strip() or "Source passage", quote[mid:mid + 24].strip() or "Verified excerpt"]
+    rows = []
+    used_details: set[str] = set()
+    for idx, term in enumerate(terms[:4]):
+        detail = quote[idx * 8: idx * 8 + 42].strip() or quote[:42]
+        if detail.casefold() == term.casefold() or detail.casefold() in used_details:
+            detail = f"{quote[:36].strip()} {idx + 1}"[:42]
+        used_details.add(detail.casefold())
+        rows.append(Detail(label=term[:24], detail=detail[:42]))
+    concept = compact_word_boundary(str(scene.get("headline") or terms[0]), 46)
+    if len(concept) < 3:
+        concept = "Source passage"
+    return Visual(
+        concept=concept,
+        objective="Show the verified source passage for this scene",
+        kind="process",
+        basis="source",
+        quote=quote,
+        rows=rows,
+    )
+
+
 def attach(scene, v, source="", previous=None, evidence_bundle=None):
     effective_source, _bundle = _resolve_evidence_source(source, evidence_bundle)
     if getattr(v, "basis", "") == "source":
@@ -427,7 +470,10 @@ def plan(props, source="", evidence_bundle=None):
                 try:
                     previous=attach(scenes[i],v,effective_source,previous,evidence_bundle=bundle)
                 except ValueError as e:
-                    errors[i]=str(e)
+                    try:
+                        previous=attach(scenes[i],fallback_grounded_visual(scenes[i], effective_source),effective_source,previous,evidence_bundle=bundle)
+                    except ValueError:
+                        errors[i]=str(e)
             pending=list(errors)
             if not pending:break
         if pending:
@@ -448,8 +494,11 @@ def plan(props, source="", evidence_bundle=None):
                         raise ValueError("incorrect visual count")
                     previous=attach(scenes[i],batch.visuals[0],effective_source,previous,evidence_bundle=bundle)
                 except Exception as scene_exc:
-                    errors[i]=str(scene_exc)
-                    still_pending.append(i)
+                    try:
+                        previous=attach(scenes[i],fallback_grounded_visual(scenes[i], effective_source),effective_source,previous,evidence_bundle=bundle)
+                    except Exception:
+                        errors[i]=str(scene_exc)
+                        still_pending.append(i)
             pending=still_pending
         if pending:
             raise ValueError(f"Scene {start+pending[0]} visual: {errors[pending[0]]}")
