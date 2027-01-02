@@ -321,6 +321,8 @@ def prepare_longform_job(
         restore_checkpoint_bundle(sb, job_id, out_dir, fingerprint, stage="prepare")
         restore_latest_stage_bundle(sb, job_id, out_dir, fingerprint, ("tts", "script"))
     if reusable_prep(out_dir, fingerprint):
+        from worker.animation_style import apply_style_to_prep
+        apply_style_to_prep(out_dir, job)
         props = preflight(out_dir / "props.json")
         storyboard = json.loads((out_dir / "storyboard.json").read_text(encoding="utf-8"))
         total_chunks = 1 if float(props.get("total_duration_sec") or 0.0) <= 90.0 else 6
@@ -627,7 +629,12 @@ def prepare_longform_job(
     )
     props["audio_meta"] = audio_meta
 
-    if os.getenv("BLENDER3D_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+    from worker.animation_style import resolve_animation_style as _resolve_style_for_blender
+    _style_for_blender = _resolve_style_for_blender(job, job_meta)
+    if (
+        _style_for_blender == "mixed"
+        and os.getenv("BLENDER3D_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+    ):
         from worker.blender3d.hybrid import resolve_blender_mode, stage_hybrid_longform_clips
         _b3d_mode, _b3d_style, _b3d_quality, _b3d_max_sec = resolve_blender_mode(
             {
@@ -728,6 +735,62 @@ def prepare_longform_job(
         full_canvas_ratio=full_canvas_ratio,
         similarity_report=sim_report,
     )
+    from worker.animation_style import apply_cinematic_plan, inspect_cinematic, resolve_animation_style
+    animation_style = resolve_animation_style(job, job_meta)
+    storyboard.setdefault("meta", {})["animation_style"] = animation_style
+    props["animation_style"] = animation_style
+    if animation_style == "3d_cinematic":
+        from worker.animation_style import load_recent_cinematic
+        recent_3d = load_recent_cinematic(sb, str(job_id))
+        apply_cinematic_plan(
+            props,
+            evidence=str(fact_evidence or storyboard.get("title") or ""),
+            seed_key=str(job_id),
+            recent_types=recent_3d.get("scene_types") or [],
+            recent_cameras=recent_3d.get("cameras") or [],
+            recent_palettes=recent_3d.get("palettes") or [],
+        )
+        cinematic_report = inspect_cinematic(props)
+        if not cinematic_report["pass"]:
+            raise RuntimeError("3D cinematic pre-check failed: " + "; ".join(cinematic_report["issues"][:6]))
+        storyboard["meta"]["cinematic_fingerprint"] = props.get("cinematic_fingerprint")
+        visual_fp = build_visual_fingerprint(
+            {
+                "scenes": props.get("scenes") or [],
+                "motion": props.get("motion") or [],
+                "opening": (storyboard.get("motion_plan") or {}).get("opening") or "",
+                "primary": "3d_cinematic",
+                "transitions": (storyboard.get("motion_plan") or {}).get("transitions") or [],
+                "layout": (props.get("cinematic_fingerprint") or {}).get("scene_types") or [],
+            }
+        )
+        storyboard.setdefault("motion_plan", {})["visual_fingerprint"] = visual_fp
+        sim_report = compare_visual_fingerprints(visual_fp, past, threshold=0.77)
+        if sim_report.get("too_repetitive"):
+            apply_cinematic_plan(
+                props,
+                evidence=str(fact_evidence or storyboard.get("title") or ""),
+                seed_key=f"{job_id}:alt",
+                recent_types=recent_3d.get("scene_types") or [],
+                recent_cameras=recent_3d.get("cameras") or [],
+                recent_palettes=recent_3d.get("palettes") or [],
+            )
+            visual_fp = build_visual_fingerprint(
+                {
+                    "scenes": props.get("scenes") or [],
+                    "motion": props.get("motion") or [],
+                    "opening": (storyboard.get("motion_plan") or {}).get("opening") or "",
+                    "primary": "3d_cinematic",
+                    "transitions": (storyboard.get("motion_plan") or {}).get("transitions") or [],
+                    "layout": (props.get("cinematic_fingerprint") or {}).get("scene_types") or [],
+                }
+            )
+            sim_report = compare_visual_fingerprints(visual_fp, past, threshold=0.77)
+            storyboard["meta"]["cinematic_fingerprint"] = props.get("cinematic_fingerprint")
+            storyboard["motion_plan"]["visual_fingerprint"] = visual_fp
+            if sim_report.get("too_repetitive"):
+                raise RuntimeError("3D cinematic sequence repeated a recent video. Change the brief before rendering.")
+        storyboard["motion_plan"]["similarity_report"] = sim_report
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
     props = preflight(props_path)

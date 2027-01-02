@@ -4,6 +4,8 @@ export type FormatMode = "short_9x16" | "long_16x9";
 
 export type RenderStyle = "auto" | "swiss_studio" | "cinematic_flux";
 
+export type AnimationStyle = "mixed" | "motion_graphics" | "3d_cinematic";
+
 export type RenderMode = "motion_graphics" | "hybrid" | "full_3d";
 
 export type BlenderStyle =

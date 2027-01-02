@@ -37,6 +37,7 @@ import { EconomicsChartScene } from "./scenes/EconomicsChartScene";
 import { TimelineEscalationScene } from "./scenes/TimelineEscalationScene";
 import { StoryMetaphorScene } from "./scenes/StoryMetaphorScene";
 import { BlenderHybridScene } from "./scenes/BlenderHybridScene";
+import { CinematicStage } from "./cinematic/CinematicStage";
 import { Geometry, geometric, phase } from "./scenes/Geometry";
 
 const ZERO_COUNTDOWN_RE = /\b0(?:\.0+)?\s*(?:%|percent|verified)\b/i;
@@ -976,7 +977,13 @@ export const InsiderForceLongform: React.FC<LongformProps> = (props) => {
                       : undefined
                   }
                 >
-                  {scene.blenderClip ? (
+                  {props.animation_style === "3d_cinematic" && scene.cinematic ? (
+                    <CinematicStage
+                      spec={scene.cinematic}
+                      palette={props.cinematic_palette}
+                      durationInFrames={scene.durationInFrames}
+                    />
+                  ) : scene.blenderClip ? (
                     <BlenderHybridScene scene={scene} theme={props.themePreset} />
                   ) : !semanticVisual && Object.hasOwn(library, scene.archetype) ? (
                     <CameraRig25D

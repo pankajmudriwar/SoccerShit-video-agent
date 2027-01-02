@@ -44,6 +44,11 @@ on:
         required: false
         default: ""
         type: string
+      animation_style:
+        description: "Optional animation style override: mixed, motion_graphics, or 3d_cinematic"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: viral-longform-${{ github.event.action || github.event_name }}-${{ github.event.client_payload.job_id || github.event.inputs.job_id || github.run_id }}
@@ -159,10 +164,15 @@ jobs:
             echo "No persisted prep checkpoint available for resume." >&2
             exit 1
           fi
+          ANIMATION_STYLE="${{ github.event.client_payload.animation_style || inputs.animation_style || '' }}" \
+            python -u -m worker.animation_style apply-prep \
+              --prep-dir longform_prep \
+              --job-id "${{ steps.params.outputs.job_id }}"
 
       - name: Prepare Micro-Beats, Master Audio & Thumbnail
         env:
           FETCHUP_SMART_AUTHORIZED: ${{ steps.release_policy.outputs.approved }}
+          ANIMATION_STYLE: ${{ github.event.client_payload.animation_style || inputs.animation_style || '' }}
         id: prep_worker
         if: steps.params.outputs.action == 'render-longform' && steps.params.outputs.from_stage == 'prepare'
         shell: bash
@@ -283,7 +293,7 @@ jobs:
       needs.prepare.outputs.from_stage != 'qa' &&
       needs.prepare.outputs.from_stage != 'upload'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -388,7 +398,7 @@ jobs:
       needs.prepare.result == 'success' &&
       (needs.render_chunks.result == 'success' || needs.render_chunks.result == 'skipped')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
