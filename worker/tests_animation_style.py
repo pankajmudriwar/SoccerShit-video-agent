@@ -147,6 +147,7 @@ class AnimationStyleTests(unittest.TestCase):
         self.assertNotEqual(first, "Six hours downtime")
         self.assertNotIn("You'll", second)
         self.assertNotIn("ll", second.lower().split())
+        self.assertNotEqual(second, "Signal Path")
         self.assertGreaterEqual(len(second.split()), 2)
         self.assertLessEqual(len(second.split()), 4)
         props = {
@@ -163,6 +164,7 @@ class AnimationStyleTests(unittest.TestCase):
         self.assertTrue(report["pass"], report["issues"])
         captions = [" ".join(word["w"] for word in group["words"]) for group in props["caption_groups"]]
         self.assertTrue(all(2 <= len(caption.split()) <= 4 for caption in captions))
+        self.assertFalse(any(caption == "Signal Path" for caption in captions))
         self.assertFalse(any("You'll" in caption or "We'll" in caption for caption in captions))
         labels = [label for scene in props["scenes"] for label in scene["cinematic"]["labels"]]
         self.assertFalse(any("ll" in label.lower().split() for label in labels))
@@ -180,6 +182,43 @@ class AnimationStyleTests(unittest.TestCase):
         )
         spoken = " ".join(word["w"] for word in props["caption_groups"][0]["words"])
         self.assertEqual(spoken, "You'll see the sync fail")
+
+    def test_filler_captions_use_the_scene_label_instead_of_signal_path(self):
+        props = {
+            "width": 1920,
+            "height": 1080,
+            "caption_groups": [
+                {
+                    "start_sec": 6.07,
+                    "end_sec": 7.53,
+                    "words": [
+                        {"w": "You'll", "start": 6.07, "end": 6.4},
+                        {"w": "see", "start": 6.4, "end": 6.7},
+                        {"w": "exactly", "start": 6.7, "end": 7.1},
+                        {"w": "how", "start": 7.1, "end": 7.3},
+                        {"w": "this", "start": 7.3, "end": 7.53},
+                    ],
+                }
+            ],
+            "scenes": [
+                {
+                    "headline": "Xbox outage",
+                    "spoken_text": "failure. You'll see exactly how this systemic breakdown occurred.",
+                    "start_sec": 5.1,
+                    "end_sec": 9.5,
+                }
+            ],
+        }
+        apply_cinematic_plan(
+            props,
+            evidence="Xbox Outage: 2nd Major Failure, 6 Hours, 1 Sync Error. A single sync error caused a systemic breakdown.",
+            seed_key="8458",
+        )
+        caption = " ".join(word["w"] for word in props["caption_groups"][0]["words"])
+        self.assertNotEqual(caption, "Signal Path")
+        self.assertIn("Systemic", caption)
+        self.assertFalse(label_problem(caption))
+        self.assertTrue(inspect_cinematic(props)["pass"], inspect_cinematic(props)["issues"])
 
     def test_word_salad_labels_are_rejected_and_replaced(self):
         evidence = "Xbox Outage: 2nd Major Failure, 6 Hours, 1 Sync Error. A single sync error caused a systemic breakdown."

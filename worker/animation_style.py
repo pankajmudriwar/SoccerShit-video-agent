@@ -449,21 +449,53 @@ def refine_labels_with_llm(props: Dict[str, Any], evidence: str) -> None:
         print(f"[AnimationStyle] label LLM fallback kept: {type(exc).__name__}")
 
 
-def keyword_caption_groups(groups: Sequence[Dict[str, Any]], evidence: str = "") -> List[Dict[str, Any]]:
+def _scene_caption_at(scenes: Sequence[Dict[str, Any]], t_sec: float) -> str:
+    for scene in scenes or []:
+        if not isinstance(scene, dict):
+            continue
+        start = float(scene.get("start_sec") or 0.0)
+        end = float(scene.get("end_sec") or start)
+        if start <= t_sec <= end or (end <= start and abs(t_sec - start) < 0.05):
+            labels = ((scene.get("cinematic") or {}).get("labels") or []) if isinstance(scene.get("cinematic"), dict) else []
+            for label in labels:
+                text = str(label or "").strip()
+                if text and text != "Signal Path" and not label_problem(text):
+                    return text
+            spoken = str(scene.get("spoken_text") or scene.get("headline") or "")
+            phrases = evidence_noun_phrases(spoken, spoken, limit=1)
+            if phrases and phrases[0] != "Signal Path" and not label_problem(phrases[0]):
+                return phrases[0]
+    return ""
+
+
+def keyword_caption_groups(
+    groups: Sequence[Dict[str, Any]],
+    evidence: str = "",
+    scenes: Sequence[Dict[str, Any]] = (),
+) -> List[Dict[str, Any]]:
     """Replace spoken caption lines with short keyword captions for 3D long-form."""
     rewritten: List[Dict[str, Any]] = []
-    previous = "Signal path"
+    previous = ""
     for group in groups or []:
         if not isinstance(group, dict):
             continue
         raw_words = [word for word in (group.get("words") or []) if isinstance(word, dict)]
         text = " ".join(str(word.get("w") or "") for word in raw_words)
-        phrases = evidence_noun_phrases(text, evidence or previous, limit=1)
-        phrase = phrases[0] if phrases else previous
-        if label_problem(phrase):
+        start = float(group.get("start_sec") or 0.0)
+        end = float(group.get("end_sec") or start)
+        phrases = evidence_noun_phrases(text, evidence or text, limit=1)
+        phrase = phrases[0] if phrases else ""
+        if not phrase or phrase == "Signal Path" or label_problem(phrase):
+            phrase = _scene_caption_at(scenes, (start + end) / 2) or previous
+        if not phrase or phrase == "Signal Path" or label_problem(phrase):
+            fallback = evidence_noun_phrases(evidence, evidence, limit=1)
+            phrase = fallback[0] if fallback and fallback[0] != "Signal Path" else previous
+        if phrase and phrase != "Signal Path" and not label_problem(phrase):
+            previous = phrase
+        elif previous:
             phrase = previous
         else:
-            previous = phrase
+            phrase = "Key Fact"
         tokens = phrase.split()
         start = float(group.get("start_sec") or 0.0)
         end = float(group.get("end_sec") or start)
@@ -600,7 +632,11 @@ def apply_cinematic_plan(
             previous_labels = labels
     refine_labels_with_llm(props, evidence)
     if _is_longform_canvas(props):
-        props["caption_groups"] = keyword_caption_groups(props.get("caption_groups") or [], evidence)
+        props["caption_groups"] = keyword_caption_groups(
+            props.get("caption_groups") or [],
+            evidence,
+            scenes,
+        )
     props["cinematic_fingerprint"] = {
         "scene_types": [((scene.get("cinematic") or {}).get("scene_type")) for scene in props.get("scenes") or [] if isinstance(scene, dict)],
         "cameras": [((scene.get("cinematic") or {}).get("camera")) for scene in props.get("scenes") or [] if isinstance(scene, dict)],
@@ -688,6 +724,8 @@ def inspect_cinematic(props: Dict[str, Any]) -> Dict[str, Any]:
             words = [str(word.get("w") or "") for word in (group.get("words") or []) if isinstance(word, dict)]
             caption = " ".join(words).strip()
             problem = label_problem(caption)
+            if caption == "Signal Path":
+                problem = "placeholder caption"
             if problem:
                 issues.append(f"caption group {index} {problem}: {caption}")
     if scenes and cinematic_count < max(1, int(len(scenes) * 0.9)):
