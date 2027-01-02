@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
+import io
 import json
 import subprocess
 import tempfile
@@ -155,18 +158,18 @@ class TestFfmpegFiltergraph(unittest.TestCase):
 
 class TestRegisterClipDryRun(unittest.TestCase):
     def test_dry_run_sha256_and_manifest_upsert_roundtrip(self):
+        spec = importlib.util.spec_from_file_location(
+            "register_clip", REPO_ROOT / "scripts" / "register_clip.py"
+        )
+        register_clip = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(register_clip)
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             mp4 = root / "gpu_hook_vertical.mp4"
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-f", "lavfi",
-                    "-i", "color=c=black:s=1080x1920:d=1",
-                    "-pix_fmt", "yuv420p", str(mp4),
-                ],
-                check=True,
-                capture_output=True,
-            )
+            # PR Verify does not install ffmpeg. SHA256 is computed from these bytes;
+            # ffprobe is covered separately when the binary is present.
+            mp4.write_bytes(b"fake-vertical-hook-mp4-bytes")
             manifest_path = root / "clip_library_manifest.json"
             original = {
                 "schema_version": "1.0.0",
@@ -176,23 +179,29 @@ class TestRegisterClipDryRun(unittest.TestCase):
             }
             manifest_path.write_text(json.dumps(original, indent=2) + "\n", encoding="utf-8")
             expected = hashlib.sha256(mp4.read_bytes()).hexdigest()
-            proc = subprocess.run(
-                [
-                    "python3", str(REPO_ROOT / "scripts" / "register_clip.py"),
-                    "--file", str(mp4),
-                    "--id", "gpu_hook_vertical",
-                    "--keywords", "gpu,vram,hook",
-                    "--orientation", "9:16",
-                    "--title", "GPU hook vertical",
-                    "--manifest", str(manifest_path),
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            self.assertIn(f"sha256={expected}", proc.stdout)
-            self.assertIn("dry-run: release upload skipped", proc.stdout)
-            self.assertIn("gh release upload tech-3d-clips-v1", proc.stdout)
+
+            def _run(keywords: str) -> str:
+                buf = io.StringIO()
+                with mock.patch.object(
+                    register_clip,
+                    "probe_mp4",
+                    return_value={"duration_sec": 1.0, "width": 1080, "height": 1920},
+                ), contextlib.redirect_stdout(buf):
+                    code = register_clip.main([
+                        "--file", str(mp4),
+                        "--id", "gpu_hook_vertical",
+                        "--keywords", keywords,
+                        "--orientation", "9:16",
+                        "--title", "GPU hook vertical",
+                        "--manifest", str(manifest_path),
+                    ])
+                self.assertEqual(code, 0)
+                return buf.getvalue()
+
+            first_out = _run("gpu,vram,hook")
+            self.assertIn(f"sha256={expected}", first_out)
+            self.assertIn("dry-run: release upload skipped", first_out)
+            self.assertIn("gh release upload tech-3d-clips-v1", first_out)
             loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["clips"][0], original["clips"][0])
             added = loaded["clips"][1]
@@ -202,24 +211,20 @@ class TestRegisterClipDryRun(unittest.TestCase):
             self.assertEqual(loaded["clip_count"], 2)
 
             # Upsert replaces only the matching id and keeps the Long-Form entry verbatim.
-            subprocess.run(
-                [
-                    "python3", str(REPO_ROOT / "scripts" / "register_clip.py"),
-                    "--file", str(mp4),
-                    "--id", "gpu_hook_vertical",
-                    "--keywords", "gpu,vram,hook,vertical",
-                    "--orientation", "9:16",
-                    "--title", "GPU hook vertical",
-                    "--manifest", str(manifest_path),
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
+            _run("gpu,vram,hook,vertical")
             again = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(again["clips"][0], original["clips"][0])
             self.assertEqual(again["clip_count"], 2)
             self.assertEqual(again["clips"][1]["keywords"], ["gpu", "vram", "hook", "vertical"])
+
+    def test_ffprobe_rejects_missing_file(self):
+        spec = importlib.util.spec_from_file_location(
+            "register_clip", REPO_ROOT / "scripts" / "register_clip.py"
+        )
+        register_clip = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(register_clip)
+        with self.assertRaises(SystemExit):
+            register_clip.probe_mp4(Path("/tmp/definitely-missing-clip.mp4"))
 
 
 class TestWorkflowFlag(unittest.TestCase):
