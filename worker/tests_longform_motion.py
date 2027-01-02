@@ -101,6 +101,15 @@ class Motion(unittest.TestCase):
         p["scenes"][0]["focusWords"] = ["one", "two", "three"]
         self.assertFalse(analyse([frame(i * 4) for i in range(16)], p)["pass"])
 
+    def test_cinematic_motion_does_not_require_focus_word_cues(self):
+        p = props()
+        p["animation_style"] = "3d_cinematic"
+        p["motion"] = [{}]
+        p["scenes"][0]["focusWords"] = ["one", "two", "three"]
+        p["scenes"][0]["cinematic"] = {"scene_type": "hardware_reveal", "labels": ["Xbox sync failed", "server timeout"]}
+        report = analyse([frame(i * 4) for i in range(16)], p)
+        self.assertTrue(report["pass"], report["issues"])
+
     def test_bounds(self):
         for arch in PURPOSE:
             for fps in (24, 30):

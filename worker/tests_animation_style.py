@@ -177,6 +177,10 @@ class AnimationStyleTests(unittest.TestCase):
     def test_resume_reseals_the_current_remotion_lockfile(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "render-longform.yml").read_text(encoding="utf-8")
         resume = workflow.split("Restore Prepared Checkpoint when Resuming", 1)[1].split("Prepare Micro-Beats", 1)[0]
+        stage = (Path(__file__).resolve().parents[1] / "remotion" / "src" / "cinematic" / "CinematicStage.tsx").read_text(encoding="utf-8")
+        self.assertIn("slice(0, 2)", stage)
+        self.assertIn('flexDirection: "column"', stage)
+        self.assertIn('whiteSpace: "nowrap"', stage)
         self.assertIn("cp remotion/package-lock.json longform_prep/package-lock.json", resume)
         self.assertLess(
             resume.index("cp remotion/package-lock.json longform_prep/package-lock.json"),

@@ -253,7 +253,7 @@ def plan_cinematic_scene(
     if recent_cameras and camera == recent_cameras[-1]:
         camera = CAMERAS[(camera_start + 1) % len(CAMERAS)]
     lighting = LIGHTING[_seed(f"{seed_key}:{index}:light") % len(LIGHTING)]
-    labels = phrase_labels(text, evidence or " ".join(terms), limit=3)
+    labels = phrase_labels(text, evidence or " ".join(terms), limit=2)
     metric_match = re.search(r"\b\d+(?:\.\d+)?\b", text or "")
     metric = metric_match.group(0)[:8] if metric_match else ""
     chosen = palette or choose_palette(seed_key)

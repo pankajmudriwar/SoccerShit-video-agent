@@ -170,7 +170,7 @@ export const CinematicStage: React.FC<{
 }> = ({ spec, palette, durationInFrames }) => {
   const { width, height } = useVideoConfig();
   const colors = palette || FALLBACK;
-  const labels = (spec.labels || []).slice(0, 3);
+  const labels = (spec.labels || []).slice(0, 2);
   return (
     <AbsoluteFill style={{ background: colors.bg }}>
       <ThreeCanvas width={width} height={height} style={{ width, height }}>
@@ -199,8 +199,10 @@ export const CinematicStage: React.FC<{
           right: 48,
           top: height > width ? 160 : 64,
           display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
           gap: 12,
-          flexWrap: "wrap",
+          maxWidth: spec.metric ? "62%" : "78%",
         }}
       >
         {labels.map((label) => (
@@ -216,7 +218,8 @@ export const CinematicStage: React.FC<{
               fontWeight: 800,
               fontSize: height > width ? 36 : 28,
               lineHeight: 1.1,
-              maxWidth: "90%",
+              whiteSpace: "nowrap",
+              maxWidth: "100%",
             }}
           >
             {label}
