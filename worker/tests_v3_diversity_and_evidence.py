@@ -408,6 +408,38 @@ class TestDirectorSemanticAndCompiler(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "snake_case"):
             validate(bad_snake, scene, "", evidence_bundle=bundle)
 
+    def test_semantic_attach_grounds_paraphrased_source_quote(self) -> None:
+        from worker.longform_semantic import Visual, attach, ground_verbatim_quote
+        from worker.verified_evidence import build_verified_evidence_bundle
+
+        src = "Xbox Cloud Gaming sync failed after the January outage. Players could not resume sessions."
+        spoken = "Xbox Cloud Gaming sync failed after the January outage."
+        paraphrased = "Cloud gaming sync broke during the January outage."
+        grounded = ground_verbatim_quote(paraphrased, spoken, src)
+        self.assertIn(grounded, src)
+        self.assertGreaterEqual(len(grounded), 12)
+
+        bundle = build_verified_evidence_bundle(src)
+        scene = {
+            "archetype": "mechanism_flow",
+            "headline": "Sync failure",
+            "spoken_text": spoken,
+            "micro_beats": [{}, {}],
+        }
+        visual = Visual(
+            kind="process",
+            basis="source",
+            quote=paraphrased,
+            concept="Sync failure",
+            objective="Show the verified outage sequence",
+            rows=[
+                {"label": "Xbox Cloud", "detail": "sync failed"},
+                {"label": "January", "detail": "outage window"},
+            ],
+        )
+        attach(scene, visual, src, evidence_bundle=bundle)
+        self.assertIn(scene["visual"]["quote"], src)
+
     def test_compile_micro_beats_clears_stale_payloads_preserves_motion_and_gates_evidence(self) -> None:
         from worker.compile_micro_beats import (
             compile_micro_beats,

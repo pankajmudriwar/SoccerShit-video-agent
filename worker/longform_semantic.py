@@ -116,6 +116,69 @@ _EXPLICIT_UNIT_RE = re.compile(
 )
 
 
+def _collapse_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def _source_sentences(source: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?])\s+", str(source or "").strip())
+    return [part.strip() for part in parts if len(part.strip()) >= 12]
+
+
+def ground_verbatim_quote(quote: str, spoken: str, source: str) -> str:
+    """Replace a non-verbatim model quote with a real source passage when one exists."""
+    source_text = str(source or "")
+    quote_text = str(quote or "").strip()
+    if len(quote_text) >= 12 and quote_text in source_text:
+        return quote_text
+
+    collapsed_source = _collapse_ws(source_text)
+    collapsed_quote = _collapse_ws(quote_text)
+    if len(collapsed_quote) >= 12 and collapsed_quote in collapsed_source:
+        # Recover the original source span when only whitespace differs.
+        needle = collapsed_quote
+        compact_map: list[int] = []
+        collapsed_chars: list[str] = []
+        prev_space = False
+        for idx, ch in enumerate(source_text):
+            if ch.isspace():
+                if collapsed_chars and not prev_space:
+                    collapsed_chars.append(" ")
+                    compact_map.append(idx)
+                prev_space = True
+                continue
+            collapsed_chars.append(ch)
+            compact_map.append(idx)
+            prev_space = False
+        collapsed_joined = "".join(collapsed_chars).strip()
+        start = collapsed_joined.find(needle)
+        if start >= 0 and compact_map:
+            # compact_map aligns to collapsed_chars before strip; rebuild without leading spaces.
+            lead = 0
+            while lead < len(collapsed_chars) and collapsed_chars[lead] == " ":
+                lead += 1
+            orig_start = compact_map[min(lead + start, len(compact_map) - 1)]
+            orig_end = compact_map[min(lead + start + len(needle) - 1, len(compact_map) - 1)] + 1
+            recovered = source_text[orig_start:orig_end].strip()
+            if len(recovered) >= 12 and recovered in source_text:
+                return recovered
+
+    spoken_tokens = set(re.findall(r"[A-Za-z0-9]{3,}", str(spoken or "").lower()))
+    best = ""
+    best_score = 0
+    for sentence in _source_sentences(source_text):
+        if sentence not in source_text:
+            continue
+        tokens = set(re.findall(r"[A-Za-z0-9]{3,}", sentence.lower()))
+        score = len(tokens & spoken_tokens)
+        if score > best_score:
+            best_score = score
+            best = sentence
+    if best_score >= 2 and best:
+        return best
+    return quote_text
+
+
 def validate(v, scene, source="", evidence_bundle=None):
     from worker.verified_evidence import build_verified_evidence_bundle, validate_visual_matches_evidence
 
@@ -170,6 +233,15 @@ def validate(v, scene, source="", evidence_bundle=None):
 
 
 def attach(scene, v, source="", previous=None, evidence_bundle=None):
+    effective_source, _bundle = _resolve_evidence_source(source, evidence_bundle)
+    if getattr(v, "basis", "") == "source":
+        grounded = ground_verbatim_quote(
+            getattr(v, "quote", ""),
+            scene.get("spoken_text") or "",
+            effective_source,
+        )
+        if grounded and grounded != getattr(v, "quote", ""):
+            v = v.model_copy(update={"quote": grounded})
     validate(v, scene, source, evidence_bundle=evidence_bundle)
     native=scene["archetype"] in GEOMETRY or scene["archetype"] in PRO
     layout="native" if native else ("split" if previous=="full" and v.kind in ("takeaway","evidence","cta") else "full")
